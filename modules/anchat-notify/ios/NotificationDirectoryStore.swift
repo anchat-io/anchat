@@ -210,7 +210,7 @@ public enum NotificationDirectoryStore {
     }
 }
 
-/// "Show in notifications" (AnChat, forensic finding F7): what a notification
+/// "Show in notifications" (AnChat): what a notification
 /// shows of who wrote and where, ONE setting for the phone, stored in the App Group's UserDefaults so
 /// the Notification Service Extension and the PushKit handler read it before any JavaScript runs (the
 /// Android twin is `NotificationShown.kt`, SharedPreferences). Kept in this file because the

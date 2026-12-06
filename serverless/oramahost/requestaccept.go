@@ -60,7 +60,7 @@ func AcceptRequest(w ClientWrite, conversationID, userID, acceptedAt string) Wri
 	        WHERE p.conversation_id = ? AND p.user_id = ?`
 	row := []interface{}{conversationID, userID}
 
-	// The canonical conversation seq rides every copy as server_seq (#6/#14):
+	// The canonical conversation seq rides every copy as server_seq:
 	// the participant row is multi-topic.
 	copied := Copy{Kind: CopyEvent, EventType: "message-request.accepted", IDs: ids, Stamp: StampServerSeq}
 	owe := w.OweRows(home, copied, RowData{

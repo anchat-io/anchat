@@ -543,7 +543,7 @@ export async function getCallHistory(userId: string, limit: number = 50): Promis
 
       // Avatar decryption context for the Calls list. CANONICAL COLUMN ONLY:
       // the legacy `preferences.avatar_encryption_key` blob was explicitly
-      // DROPPED (the maintainers' notes on legacy behaviours Drop #4/#5) — no pre-column
+      // DROPPED — no pre-column
       // rows exist (zero real users), so a fallback would be a forbidden
       // dual-path.
       const otherAvatarEncryptionKey: string | null = other?.avatar_encryption_key ?? null;

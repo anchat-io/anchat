@@ -136,8 +136,8 @@ func main() {
 	// ONE commit: the role, stamped with the conversation seq it is
 	// announced at, its event on the conversation topic and a
 	// copy to every participant's feed — idle clients hold only their feed
-	// (#8) — each built from the row as the commit wrote it, its server_seq
-	// the conversation's (#6/#14).
+	// — each built from the row as the commit wrote it, its server_seq
+	// the conversation's.
 	//
 	// GUARDED on the target still being a current MEMBER, read once before
 	// anything changes. It used to be an UPDATE ... AND role = 'MEMBER' whose

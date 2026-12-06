@@ -277,7 +277,7 @@ export default function ChatsScreen() {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const hasGlassSupport = useLiquidGlass();
 
-  // #7 lag: tell useSummaries (app-root SummariesProvider) when the chats list is
+  // In-chat lag: tell useSummaries (app-root SummariesProvider) when the chats list is
   // on/off screen. While the user is inside a chat this list is off-screen, so
   // useSummaries throttles its heavy aggregation hard (it was re-running on every
   // presence/reaction event and janking the chat — query spikes to seconds on a

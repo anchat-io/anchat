@@ -594,7 +594,7 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
   },
   "PRIV-007": {
     summary: "The Show in notifications setting could not be stored (native defaults)",
-    where: "SettingsScreen (Show in notifications, forensic finding F7)",
+    where: "SettingsScreen (Show in notifications)",
   },
   // Calls
   "CALL-001": { summary: "Incoming/outgoing call couldn't connect", where: "GlobalCallOverlay" },

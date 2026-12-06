@@ -120,7 +120,7 @@ const READ_PAGE_BYTES = 512 * 1024;
 const INDEX_MAX = 256;
 const INDEX_PUTS_PER_DAY = 16;
 const FULL_PER_DAY = 4;
-/** Rev. 25 #3: one slot class; a box row at most 4 KiB (`oh.GlogBoxMaxBytes`). */
+/** One slot class; a box row at most 4 KiB (`oh.GlogBoxMaxBytes`). */
 const SLOT_BYTES = 16 * 1024;
 const BOX_MAX_BYTES = 4096;
 

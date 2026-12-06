@@ -42,7 +42,7 @@ export interface KeysClaimRosterVerifier {
       accountPublicKey: Uint8Array;
       /**
        * The head the links must start from: the member's recorded keys' head, or for an
-       * accept the head its invite recorded (Rev. 25 #4); null walks from genesis.
+       * accept the head its invite recorded; null walks from genesis.
        */
       previousHead: RosterHead | null;
       requireDevice: boolean;

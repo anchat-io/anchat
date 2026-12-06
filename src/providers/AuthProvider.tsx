@@ -115,7 +115,7 @@ async function initializeEncryptionLocal(userId: string): Promise<boolean> {
  * the sync auto-cancels the moment AuthProvider sees a userId change. Without
  * this, a sync started for user A keeps running against the new B infra after
  * an account switch, doubling sync.deltas traffic and risking A's writes
- * landing under B's JWT (the smoking-gun behavior in #298).
+ * landing under B's JWT.
  *
  * The legacy `syncInProgress` module-level flag is removed: it was
  * incompatible with the per-userId dedup path. When A was mid-sync and B
@@ -453,7 +453,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // closure-captured comparison without depending on React render timing.
   // The cancellation contract in `syncEncryptionToNetwork` / `syncGroupKeyShares`
   // reads this via `() => currentUserIdRef.current === capturedUserId` and
-  // bails the moment they diverge. Core fix for #298.
+  // bails the moment they diverge. Core fix for that cross-account race.
   //
   // CRITICAL: updated SYNCHRONOUSLY during render, NOT in a useEffect. The
   // sync callback fires from inside the auth subscriber, which races render
@@ -557,7 +557,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // ONCE per account per session, gated by `syncedUserIdsRef`, and starts when
   // BOTH hold:
   //   - local encryption init proved the seed loads (`seedProvenFor`), the
-  //     ordering the consolidated effect of #298 lacked;
+  //     ordering the earlier consolidated effect lacked;
   //   - this device SERVES the account (`deviceServing`): a verified roster
   //     lists it and its session is bound.
   // The second was once missing. Those three calls are HTTP-invoked, so the router's

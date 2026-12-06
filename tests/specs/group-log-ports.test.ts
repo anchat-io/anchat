@@ -273,7 +273,7 @@ describe("the R-derived group keys", () => {
   it("derives the publics, the index claim, Sign_R(rejoin_kem_pub) and the rejoin key, and the body is a valid group-keys record", () => {
     const d = deriveGroupKeys(R, ALICE);
     const k = glogRecoveryKeys(R);
-    // Rev. 26: the rejoin key itself is kept on the account's devices; the index keys' secrets never.
+    // The rejoin key itself is kept on the account's devices; the index keys' secrets never.
     expect(toBase64(d.rejoinKey.x25519Secret)).toBe(toBase64(k.rejoinKem.x25519Secret));
     expect(toBase64(fromBase64(d.body.rejoin_mlkem_seed))).toBe(toBase64(k.rejoinKem.mlkemSeed));
     expect(JSON.stringify(d.body)).not.toContain(toBase64(k.indexSign.seed));
@@ -350,7 +350,7 @@ describe("the R-derived group keys", () => {
       );
       await facade.recoveryKeyOpen(R, "recovery");
       expect(kept).not.toBeNull();
-      // Rev. 26: the facade opens `R` for nothing else (no words entry, no owner session); the
+      // The facade opens `R` for nothing else (no words entry, no owner session); the
       // only other members are a Forget's flush of owed index entries and its index,
       // neither of which takes `R`.
       expect(Object.keys(facade).sort()).toEqual([

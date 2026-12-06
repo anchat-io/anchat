@@ -1,5 +1,5 @@
 /**
- * What the phone's call screen is given of a call's people (forensic finding F7, "Show in
+ * What the phone's call screen is given of a call's people (setting "Show in
  * notifications"): CallKit's caller and handle on the iPhone, and whether its
  * calls go to the Phone app's Recents. EVERY name or handle `CallKeepService.ios.ts` hands
  * react-native-callkeep (`displayIncomingCall`, `startCall`, `updateDisplay`) goes through

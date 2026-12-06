@@ -114,13 +114,13 @@ func main() {
 	// The cap follows the GROUP CREATOR's tier (owner's plan = capacity), not
 	// the acting admin's. FREE → max 5 total members.
 	//
-	// Count only OCCUPIED seats (#5): accepted members, plus the GENUINELY NEW
+	// Count only OCCUPIED seats: accepted members, plus the GENUINELY NEW
 	// seats of this batch — user_ids without a current row. A re-invite of a
 	// current PENDING or ACCEPTED member takes no new seat. Read here to name the
 	// refusal; the commit's guard holds the same count (SeatsOf), so parallel admissions cannot each pass on the same free seats.
 	var creatorTier string
 	{
-		// #6 (review): the gate fails CLOSED. A SQL error surfaces, and a missing
+		// The gate fails CLOSED. A SQL error surfaces, and a missing
 		// conversations row is NOT_FOUND — never a skipped gate.
 		var owner []struct {
 			CreatedBy string `json:"created_by"`
@@ -355,7 +355,7 @@ func main() {
 	        'server_timestamp', (unixepoch('now') * 1000))`
 	convIDs := map[string]string{"conversation_id": req.ConversationID}
 
-	// #2: each member this commit invited gets the full `conversation.created`
+	// Each member this commit invited gets the full `conversation.created`
 	// on their feed — they have no conversations row for the group yet, and the
 	// message-request inbox INNER JOINs it. It carries the conversation, the
 	// group's accepted members and everyone this admission invited; their names

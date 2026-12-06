@@ -903,7 +903,7 @@ export class World {
           userId: accountOf(target),
           accountPublicKey: toBase64(identityOf(target).publicKey),
           inviteSecret: toBase64(inviteSecret),
-          // Rev. 25 #4: the invitee's head as the inviter verified it (the fake roster's now).
+          // The invitee's head as the inviter verified it (the fake roster's now).
           rosterHead: {
             version: this.rosters.head(target).version,
             hash: hexOf(this.rosters.head(target).hash),

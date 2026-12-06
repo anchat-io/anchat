@@ -1,7 +1,6 @@
 /**
  * An account asks the server for a conversation's sender keys and history only
- * once the SERVER has confirmed it a member (open-items-32
- * #52).
+ * once the SERVER has confirmed it a member.
  *
  * On phones: accepting a DM request logged
  * `senderKeyReconcile.failed … not a participant` and

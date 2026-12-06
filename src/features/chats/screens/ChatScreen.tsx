@@ -1407,7 +1407,7 @@ export default function ChatScreen() {
     },
   ]).current;
 
-  // #7 lag (authoritative throttle signal): while THIS chat is open, the
+  // In-chat lag (authoritative throttle signal): while THIS chat is open, the
   // app-root chats-list aggregation (useSummaries) is off-screen — tell it to
   // throttle hard so it stops hogging the shared read connection on every
   // presence/reaction/receipt event and janking this chat (incl. room switches).

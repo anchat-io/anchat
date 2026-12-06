@@ -2,10 +2,10 @@
  * The user is told, by name, when the server refuses a group action — and the device still converges.
  *
  * - participant.promote / .demote refused AUTH_FORBIDDEN (only the owner changes
- *   admin roles, #1): an alert (GRP-021) and the participants reconcile, which
+ *   admin roles): an alert (GRP-021) and the participants reconcile, which
  *   puts the role back as the server holds it.
- * - participant.add refused TIER_GATE (the group is full on its owner's plan,
- *   #2): an alert (GRP-022) and the reconcile, which takes the invited members
+ * - participant.add refused TIER_GATE (the group is full on its owner's plan):
+ *   an alert (GRP-022) and the reconcile, which takes the invited members
  *   back. The screen said "added" when the write was queued; this says it was not.
  * - conversation.update refused for a fact of its own: a taken slug, a
  *   right this account no longer has, a tier gate, anything else — each its own
@@ -76,7 +76,7 @@ beforeEach(() => {
   mockRollbackAccept.mockClear();
 });
 
-describe("#1: a promotion or demotion the server refused", () => {
+describe("a promotion or demotion the server refused", () => {
   it.each(["participant.promote", "participant.demote"])(
     "%s: tells the user why, with its support code, and reconciles the roles",
     async op => {
@@ -108,7 +108,7 @@ describe("#1: a promotion or demotion the server refused", () => {
   });
 });
 
-describe("#2: an admission the server refused for the group's size", () => {
+describe("an admission the server refused for the group's size", () => {
   it("tells the user nobody was added, naming the cap, and reconciles", async () => {
     await handleFailedParticipantOp(
       failed({

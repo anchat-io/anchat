@@ -69,7 +69,7 @@ func TestWakeLegs_refusesAWakeBuiltWrong(t *testing.T) {
 		"a seal that is not base64": {Type: WakeRing, Tag: TestPushTag, Ring: "!" + testRingSeal[1:], RingSecond: testRingSecond},
 		"a seal on a deposit":       {Type: WakeDeposit, Tag: TestPushTag, Ring: testRingSeal, RingSecond: testRingSecond},
 		"a ring with no tag":        {Type: WakeRing, Ring: testRingSeal, RingSecond: testRingSecond},
-		// Review #13. MUTATION: a ring without the server's second — the phone
+		// MUTATION: a ring without the server's second — the phone
 		// cannot bound a replayed ring from the future side.
 		"a ring with no second": {Type: WakeRing, Tag: TestPushTag, Ring: testRingSeal},
 		"a second on a deposit": {Type: WakeDeposit, Tag: TestPushTag, RingSecond: testRingSecond},

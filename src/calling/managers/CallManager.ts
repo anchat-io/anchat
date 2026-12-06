@@ -1598,7 +1598,7 @@ export class CallManager extends EventEmitter {
       await this.signaling!.sendReject(rejectPayload);
     } catch (err) {
       // Local teardown must run regardless — a failed reject send (e.g.
-      // encrypt failure, now throwing per #873) must not leave THIS side
+      // encrypt failure, which now throws) must not leave THIS side
       // stuck RINGING with the ring timeout already cleared above. The
       // caller self-heals via its own ring timeout. Same invariant as
       // P2PCallHandler.rejectAndEnd.

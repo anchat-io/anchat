@@ -6,7 +6,7 @@
  *
  *   create (own/d1)            the genesis is projected at once and lands; own/d2 is handed the
  *                              member secret (own-door) and follows as a sibling;
- *   invite (own/d1 → m1)       the invite entry records m1's verified roster head (Rev. 25 #4);
+ *   invite (own/d1 → m1)       the invite entry records m1's verified roster head;
  *                              once it lands, `glog.invite` reaches BOTH of m1's devices, which
  *                              start the log as anchor readers and show the invitation;
  *   accept (m1/d1)             its claim carries roster links from the invited head only; the
@@ -477,7 +477,7 @@ describe("a private group on its log, two devices per account", () => {
       expect(logState(d)).toMatchObject({ state: "live", tail_rev: 1 });
       expect(member(d, M1)).toMatchObject({ acceptance_status: "PENDING" });
     }
-    // Rev. 25 #4: the invite recorded m1's head as own/d1 verified it.
+    // The invite recorded m1's head as own/d1 verified it.
     const head = own1.db.raw
       .prepare(
         `SELECT invite_roster_version AS v FROM group_log_peers WHERE conversation_id = ? AND account_id = ?`,

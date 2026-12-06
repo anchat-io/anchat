@@ -4,7 +4,7 @@
  * MULTI-ACCOUNT SESSION ISOLATION: the JWT and the SDK refresh token
  * are PER-ACCOUNT identity, not device-global. Keying them under a single
  * `@network/sdk:` slot let account A's refresh token mint a JWT while account B
- * was active (the #298 / R1 hazard). This adapter routes the session keys
+ * was active. This adapter routes the session keys
  * (`jwt`, `refreshToken`) under a per-rootId namespace
  * `@network/sdk:acct:<rootId>:` while keeping namespace-level keys (`apiKey`,
  * `namespace`) device-global — the API key is the same for every account on the

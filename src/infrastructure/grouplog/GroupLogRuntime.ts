@@ -510,7 +510,7 @@ export class GroupLogRuntime implements GroupLogControlHandler {
           }
         }
         if (r.secretWant !== null) await this.deps.memberKeys.want(conv, r.secretWant, tx);
-        // Rev. 26: the owner key moved; the roots it superseded go.
+        // The owner key moved; the roots it superseded go.
         if (r.ownerKeyChanged) await this.deps.memberKeys.pruneOwnerRoots(conv, tx);
         if (r.ownKeysCurrent !== null)
           await this.deps.memberKeys.onOwnKeysCurrent(conv, r.ownKeysCurrent, tx);
@@ -814,7 +814,7 @@ export class GroupLogRuntime implements GroupLogControlHandler {
   private async tellSiblingsOfOwnJoin(conv: string, rev: number, tx: Tx): Promise<void> {
     const e = (await this.deps.store.entries(conv, tx)).find(x => x.rev === rev);
     if (!e || e.verdict !== "applied" || e.authorUserId !== this.deps.selfUserId) return;
-    // Rev. 26: the root an own offer names goes to the siblings once the log holds the offer.
+    // The root an own offer names goes to the siblings once the log holds the offer.
     if (e.linkKind === "owner-offer") {
       await this.deps.memberKeys.shareOwnerRoots(conv, tx);
       return;

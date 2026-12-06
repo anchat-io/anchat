@@ -9,7 +9,7 @@
  * (never a key the links or a server bring):
  *
  * - no recorded head: the links must walk from the account's genesis (an accept starts from
- *   the head its invite recorded, Rev. 25 #4, handed in as the recorded head);
+ *   the head its invite recorded, handed in as the recorded head);
  * - a recorded head: the first link must BE that head (its version and its hash), its own
  *   signatures verified standalone, and every later link must extend it;
  * - the walk must reach exactly the head the claim names, and every link must name the

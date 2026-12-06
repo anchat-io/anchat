@@ -67,11 +67,11 @@ func main() {
 	// ONE commit of a size that does not grow with the group: the
 	// row, the tombstone, the members leaving, the exceptions, room.deleted on
 	// the parent topic — the room entity's home — one copy owed to every
-	// accepted member's feed (#9), and the record. The deletion empties the
+	// accepted member's feed, and the record. The deletion empties the
 	// room, not its group: the audience is the parent's accepted members, which
 	// the commit leaves as it found them, so the commit selects them itself
 	// (one statement, however many) rather than a list read before it. Every
-	// copy carries the parent topic's seq as server_seq (C2/C3);
+	// copy carries the parent topic's seq as server_seq;
 	// applyRoomDeleted is a topic-agnostic tombstone, so a copy delivered twice
 	// changes nothing.
 	//

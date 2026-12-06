@@ -64,7 +64,7 @@ func RemoveMember(w ClientWrite, conversationID, targetUserID, removedAt string)
 	home := "conversation/" + conversationID
 	heard := MemberDepartedHere(conversationID, targetUserID, removedAt)
 	r.Owe = w.OweTo(home, selfCopy, []string{"user/" + targetUserID + "/feed"})
-	// #8: every remaining participant's feed — idle clients hold only their
+	// Every remaining participant's feed — idle clients hold only their
 	// feed, never the conversation topic unless the chat is open, so the
 	// roster stayed stale (removed member still listed) until they opened it.
 	// Selected as the commit leaves the group: the departed member is not in

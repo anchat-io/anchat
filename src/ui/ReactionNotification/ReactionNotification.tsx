@@ -10,7 +10,7 @@ interface ReactionNotificationProps {
   emoji: string;
   count: number;
   onPress: () => void;
-  /** #263: long-press = "mark all reactions read" (clears without jumping). */
+  /** Long-press = "mark all reactions read" (clears without jumping). */
   onLongPress?: () => void;
   visible: boolean;
   style?: any;

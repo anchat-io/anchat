@@ -281,7 +281,7 @@ async function queueIndexForOwnJoin(
 }
 
 /**
- * Rev. 26: the log's owner key moved to one this account holds a root for (a rotation, a
+ * The log's owner key moved to one this account holds a root for (a rotation, a
  * transfer to it, the owner's rejoin), so the index owes an entry carrying that root (its
  * old entry, if any, carries a superseded one) — AT ONCE (owned
  * groups are indexed immediately; an owner lost within a delay lost its root for good). Put

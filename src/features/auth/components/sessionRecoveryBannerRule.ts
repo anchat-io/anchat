@@ -1,5 +1,5 @@
 /**
- * When the session-recovery banner may be drawn (#17, Seeker, Play release).
+ * When the session-recovery banner may be drawn (Seeker, Play release).
  *
  * An incoming call on a LOCKED phone, cold start: the call's trampoline launched the app over
  * the keyguard. The wallet's internal password is sealed under the history key (`pwdh1:`), which

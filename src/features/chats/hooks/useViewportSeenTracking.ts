@@ -193,7 +193,7 @@ export function useViewportSeenTracking({
   // purpose (alert + tap-to-jump). Gating on interaction means auto-mark engages
   // only after the user's FIRST scroll — the pill survives conversation-open and
   // clears as the user actually scrolls through the reacted messages, which is
-  // exactly #169's intent. The pill (tap-to-jump / long-press mark-all) stays the
+  // exactly the pill's intent. The pill (tap-to-jump / long-press mark-all) stays the
   // way to clear without scrolling.
   const viewabilityConfig = useRef({
     itemVisiblePercentThreshold: 50,

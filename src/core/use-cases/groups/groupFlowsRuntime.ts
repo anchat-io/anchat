@@ -53,7 +53,7 @@ export interface GroupFlowsRuntime {
   /** The account key this device pinned for `userId` (a contact's). Throws `AccountKeyUnknownError`. */
   accountKeyOf(userId: string): Promise<Uint8Array>;
   /**
-   * Rev. 25 #4: `userId`'s roster head as this device verified it through their 1:1 door (the
+   * `userId`'s roster head as this device verified it through their 1:1 door (the
    * roster it holds verified, or a `door.keys` read now). What an invite records.
    */
   verifiedRosterHead(userId: string): Promise<RosterHead>;

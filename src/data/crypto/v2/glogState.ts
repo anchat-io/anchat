@@ -127,7 +127,7 @@ function keyFields(r: MemberKeyRecord): Array<string | number | Uint8Array> {
   ];
 }
 
-/** Rev. 25 #1: what a light rekey carries per member instead of its publics. */
+/** What a light rekey carries per member instead of its publics. */
 export function memberKeyHash(r: MemberKeyRecord): Uint8Array {
   return sha256(concat(stringToBytes(L_KEY_HASH), canonicalBytes(keyFields(r))));
 }
@@ -355,7 +355,7 @@ export interface Checkpoint {
   adminChain: KeyChainLink[];
   ownerChain: KeyChainLink[];
   /**
-   * Rev. 25 #4: every pending invitee of the head with the roster head its inviter verified
+   * Every pending invitee of the head with the roster head its inviter verified
    * through their 1:1 door (recorded by the invite entry). An accept carries roster links from
    * that head, so a reader that anchors after the invite must hold it to judge the accept.
    * Encoded as a trailing section present only when non-empty, so a checkpoint with no
@@ -670,7 +670,7 @@ export function adminsCommit(nonce: Uint8Array, adminKeys: ReadonlyArray<Uint8Ar
   return sha256(concat(stringToBytes(L_ADMINS), nonce, ...sorted));
 }
 
-// ── an invite's attested roster heads (Rev. 25 #4) ──────────────────────────
+// ── an invite's attested roster heads ───────────────────────────────────────
 
 const L_INVITE_HEADS = "anchat-glog-invite-heads-v1";
 

@@ -9,7 +9,7 @@ import { createStyles } from "./MentionNotification.styles";
 interface MentionNotificationProps {
   count: number;
   onPress: () => void;
-  /** #263: long-press = "mark all mentions read" (clears without jumping). */
+  /** Long-press = "mark all mentions read" (clears without jumping). */
   onLongPress?: () => void;
   visible: boolean;
   style?: any;

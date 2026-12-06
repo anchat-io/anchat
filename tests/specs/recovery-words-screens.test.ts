@@ -1,10 +1,10 @@
 /**
  * The screens that show or take the 12 words.
  *
- *   #22 no "I forgot my recovery phrase": in v2 the identity derives from the
- *       seed, so a phrase made for an existing account is not that account's.
- *       No code path generates a phrase for an existing rootId.
- *   #21/#30 every such screen holds the screen-capture block while it shows.
+ *   no "I forgot my recovery phrase": in v2 the identity derives from the
+ *     seed, so a phrase made for an existing account is not that account's.
+ *     No code path generates a phrase for an existing rootId.
+ *   every such screen holds the screen-capture block while it shows.
  *   every word field is private whatever the keyboard-suggestions setting says.
  */
 

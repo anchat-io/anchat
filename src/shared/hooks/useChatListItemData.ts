@@ -103,7 +103,7 @@ export function chatListPreview(
 
   // Check if decryption failed for this message. Groups get a more
   // specific placeholder because "no key yet" is the dominant failure
-  // mode for groups (rotation/race-on-open #312), distinct from genuine
+  // mode for groups (rotation/race-on-open), distinct from genuine
   // corruption in DMs. UI signals to the user that the message exists
   // server-side but the group key is still in flight.
   // The history is locked: the preview waits for the unlock, which

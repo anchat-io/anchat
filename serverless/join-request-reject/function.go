@@ -83,7 +83,7 @@ func main() {
 	}
 	// The participant row as the decline wrote it — DECLINED and left_at with
 	// it — so a receiver's upsert learns both. Its server_seq is the
-	// conversation's, whichever topic delivers it (#6/#14).
+	// conversation's, whichever topic delivers it.
 	rejected := oh.ParticipantJSON("p")
 	const theRow = `FROM conversation_participants p WHERE p.conversation_id = ? AND p.user_id = ?`
 	row := []interface{}{req.ConversationID, req.RequesterUserID}
@@ -93,7 +93,7 @@ func main() {
 		Topic: `'user/' || p.user_id || '/requests'`, JSON: rejected, From: theRow, Args: row,
 	})
 	// Every owner and admin, on the group's admins' topic: the ones of this
-	// moment and any promoted later, who replays it (#7).
+	// moment and any promoted later, who replays it.
 	owe = append(owe, w.OweJoinRequestEvent(home, "join-request.rejected", ids, theRow, row)...)
 
 	pending := oh.Cond{SQL: `EXISTS (SELECT 1 FROM conversation_participants

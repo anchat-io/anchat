@@ -399,7 +399,7 @@ type Verdict =
       offer?: Uint8Array;
       /** A transfer's: the heir's offer it carries whole. */
       transferOffer?: Uint8Array | null;
-      /** An invite's attested roster heads, by invitee (Rev. 25 #4). */
+      /** An invite's attested roster heads, by invitee. */
       inviteHeads?: Map<string, RosterHead>;
     }
   | { ok: false; reason: string };
@@ -1507,7 +1507,7 @@ export class GroupLogApplier {
       prev?.link.members.find(m => m.userId === link.authorUserId);
     switch (link.kind) {
       case "invite": {
-        // Rev. 25 #4: every invitee's roster head as its inviter verified it, required.
+        // Every invitee's roster head as its inviter verified it, required.
         if (!attached) return { ok: false, reason: "GROUP_INVITE_HEADS_MISSING" };
         let heads: Map<string, RosterHead>;
         try {
@@ -1551,7 +1551,7 @@ export class GroupLogApplier {
         if (offer.accountId !== author.userId || !eq(offer.logId, w.s.logId)) {
           return { ok: false, reason: "GROUP_OFFER_NOT_AUTHORS" };
         }
-        // Rev. 26: the offer is the admin's account key's, under the `I_acct` the log
+        // The offer is the admin's account key's, under the `I_acct` the log
         // records for it, and its roster links walk under the same key.
         if (!verifyOwnerOffer(offer, author.accountPublicKey)) {
           return { ok: false, reason: "GROUP_OFFER_SIGNATURE" };
@@ -1670,7 +1670,7 @@ export class GroupLogApplier {
     memberKeys: Uint8Array | null,
     link: SignedGroupStateLinkV4,
     requireDevice: boolean,
-    /** An accept's: the head its invite recorded (Rev. 25 #4); else the recorded keys' head. */
+    /** An accept's: the head its invite recorded; else the recorded keys' head. */
     acceptFrom: RosterHead | null = null,
   ): { ok: true; claim: KeysClaim; roster: VerifiedRoster } | { ok: false; reason: string } {
     if (!memberKeys) return { ok: false, reason: "GROUP_KEYS_CLAIM_MISSING" };
@@ -1690,7 +1690,7 @@ export class GroupLogApplier {
     if (requireDevice && !claim.deviceProof)
       return { ok: false, reason: "GROUP_KEYS_DEVICE_PROOF_MISSING" };
     if (link.kind === "accept" && !acceptFrom) {
-      // Rev. 25 #4: an accept's links start at the head its invite recorded; a reader that
+      // An accept's links start at the head its invite recorded; a reader that
       // holds none cannot judge it (required, never a walk from genesis instead).
       return { ok: false, reason: "GROUP_ACCEPT_INVITE_HEAD_UNKNOWN" };
     }
@@ -2177,7 +2177,7 @@ export class GroupLogApplier {
       if (!sameChain(cp.adminChain, s.adminChain) || !sameChain(cp.ownerChain, s.ownerChain)) {
         return "key chains";
       }
-      // Rev. 25 #4: exactly the head's invitees, each with the head its invite recorded here.
+      // Exactly the head's invitees, each with the head its invite recorded here.
       const invitees = head.link.members.filter(m => m.status === "INVITED").map(m => m.userId);
       const stated = new Map(cp.invited.map(i => [i.accountId, i.rosterHead]));
       if (stated.size !== invitees.length || invitees.some(id => !stated.has(id))) {
@@ -2391,7 +2391,7 @@ export class GroupLogApplier {
     }
     w.members = next;
     w.membersDirty = true;
-    // Rev. 25 #4: the invitees' attested heads, so this base can judge their accepts.
+    // The invitees' attested heads, so this base can judge their accepts.
     for (const i of cp.invited) {
       if (!w.peers) w.peers = new Map();
       const p = w.peers.get(i.accountId) ?? emptyPeer(i.accountId);

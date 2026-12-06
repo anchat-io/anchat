@@ -1,5 +1,5 @@
 /**
- * Settings row "Show in notifications" (forensic finding F7): Name (the
+ * Settings row "Show in notifications": Name (the
  * default: who wrote and where in the title, never a message's text) or Nothing (the app's name and
  * a generic line, for every notification and an incoming call's screen). The phone's one setting,
  * stored natively (`anchat-notify`), because the notification composers read it before any

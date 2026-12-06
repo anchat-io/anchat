@@ -326,7 +326,7 @@ export const ownerOfferHash = (o: OwnerOffer): Uint8Array => sha256(encodeOwnerO
 
 // ── the slot record ──────────────────────────────────────────────────
 
-/** Rev. 25 #3: boxes are rows of their own, so a slot holds only its member's record: one class, 16 KiB. */
+/** Boxes are rows of their own, so a slot holds only its member's record: one class, 16 KiB. */
 export const GLOG_SLOT_CLASSES = [16 * 1024] as const;
 
 export interface SlotSeq {

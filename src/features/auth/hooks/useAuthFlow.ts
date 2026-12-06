@@ -491,7 +491,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
   // so both paths run the SAME finalize (user.finalize → server is_active=1).
   // A ref avoids the TDZ/dep trap of referencing a later const in deps.
   const finalizeSignupRef = useRef<(() => Promise<void>) | null>(null);
-  // Idempotency guard for handleUsernameSubmit (#305-followup). Without this,
+  // Idempotency guard for handleUsernameSubmit. Without this,
   // a double-tap on the username submit button created TWO separate users
   // (af904039 + 0b9edfde in observed runtime), each tried to bootstrap LocalDb
   // and got "database is locked" cascade + ghost-row stomp on wallets.
@@ -1023,7 +1023,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
   /** True once the flow moved past the username step; false when it did not (said on screen). */
   const handleUsernameSubmit = useCallback(
     async (user: User): Promise<boolean> => {
-      // Idempotency guard (#305-followup). Without this, a double-tap on the
+      // Idempotency guard. Without this, a double-tap on the
       // username submit button or a re-fire from a parent component creates
       // TWO distinct users (server-side user.create is NOT idempotent on
       // wallet — it generates new user_id per call). Observed runtime:

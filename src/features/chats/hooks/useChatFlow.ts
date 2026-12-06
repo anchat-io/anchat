@@ -152,7 +152,7 @@ export function useChatFlow(conversationId: string | string[]) {
     });
 
   // Read-state cursor per participant for this conversation. Replaces the
-  // legacy per-message READ receipts model (feature #82). One row per
+  // legacy per-message READ receipts model. One row per
   // active participant, with the position of their read cursor
   // (`cp.last_read_seq`, migration 0068 — the cursor message itself may be
   // older than this device's history) so we can do a single position comparison per

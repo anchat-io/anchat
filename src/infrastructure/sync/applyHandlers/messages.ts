@@ -944,7 +944,7 @@ export const applyMessagesDeleted =
  *
  * Emitted by the server `receipt-cursor-update` function whenever some
  * device advances a participant's read-state cursor. Replaces the legacy
- * `receipts.read` per-message-batch event (retired with feature #82).
+ * `receipts.read` per-message-batch event (now retired).
  *
  * The apply handler is symmetric for self vs other participants — the
  * server is the canonical source of truth for ALL participants' cursors,

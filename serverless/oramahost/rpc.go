@@ -472,7 +472,7 @@ func NowIso() string {
 // Returns "" if not authenticated, if the wallet is no account, or if the
 // lookup failed.
 //
-// DEPRECATED for authorization: see #215. GetCallerWallet() can be eclipsed
+// DEPRECATED for authorization. GetCallerWallet() can be eclipsed
 // by the namespace API-key identity under combined auth. Use
 // RequireOwnedUserID / JwtSubjectUserID for caller checks.
 func CallerUserID() string {
@@ -498,7 +498,7 @@ func JwtSubjectUserID() string {
 // should `return` immediately.
 //
 // Replaces the legacy `caller := oh.JwtSubjectUserID(); if caller != userID`
-// pattern, which was vulnerable to #215.
+// pattern, which was vulnerable to that eclipse.
 func RequireOwnedUserID(userID string) (string, bool) {
 	wallet := GetCallerJwtSubject()
 	if wallet == "" {

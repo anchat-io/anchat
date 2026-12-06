@@ -466,7 +466,7 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
             // never be legitimate. groups=2 also let a ghost native call
             // (survived JS reload) silently coexist with the next outgoing
             // start as a "second call" — the multi-call system surface over
-            // our in-app UI (task #18 suspect; see sweepStaleNativeCalls).
+            // our in-app UI (see sweepStaleNativeCalls).
             maximumCallGroups: 1,
             maximumCallsPerCallGroup: 1,
           });

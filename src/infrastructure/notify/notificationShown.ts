@@ -1,5 +1,5 @@
 /**
- * "Show in notifications" (forensic finding F7) as JavaScript reads it: the
+ * "Show in notifications" as JavaScript reads it: the
  * one place the app reads and stores the phone's setting. The value is parsed by
  * `parseNotificationShown` (anchat-notify), whose rule the native twins share: an unknown stored
  * value is `nothing`, the private side, and it is said here by name (`notify.shown_unknown_value`)

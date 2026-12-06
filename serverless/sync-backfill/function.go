@@ -128,7 +128,7 @@ func main() {
 		// (oh.SubscriptionGrantsSQL), each with exactly the fields every line's
 		// event carries (oh.SubscriptionLineColumns — never a store id, a payment
 		// reference or the server's bookkeeping). consistency:"none" —
-		// tier self-heals via the live event and #1266 auto-degrade covers a
+		// tier self-heals via the live event and the gateway's auto-degrade covers a
 		// lagging follower; UPSERT-only client-side.
 		subsOK = tips.read([]interface{}{"user/" + caller + "/account"},
 			[]oh.DBOp{oh.Query(
@@ -349,7 +349,7 @@ func main() {
 	//     read when this follower is behind. That is strictly STRONGER than
 	//     rqlite `freshness`, which only checks last-leader-CONTACT
 	//     time and passes a follower that received but hasn't APPLIED the log
-	//     (apply-lag — the #139 root cause). So `"none"` is read-your-own-writes
+	//     (apply-lag — the cause of stale follower reads). So `"none"` is read-your-own-writes
 	//     safe; `weak` would just pay an unconditional ~273ms leader round-trip
 	//     even when the follower is fresh, for zero correctness gain.
 	//   - A fresh import occasionally showing a few ALREADY-seen reactions/mentions

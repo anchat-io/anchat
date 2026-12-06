@@ -104,9 +104,9 @@ func main() {
 	}
 
 	// ONE COMMIT: the edit, room.updated on the parent topic — the
-	// room entity's home — and a copy owed to every accepted member's feed
-	// (#9), each built from the room's row as the commit wrote it and carrying
-	// the parent's seq as server_seq (C2/C3), so the client's monotonic guard
+	// room entity's home — and a copy owed to every accepted member's feed,
+	// each built from the room's row as the commit wrote it and carrying
+	// the parent's seq as server_seq, so the client's monotonic guard
 	// compares one axis whichever topic delivered it.
 	//
 	// The edit applies only while the room is there: a room deleted between

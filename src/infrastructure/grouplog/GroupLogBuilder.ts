@@ -141,7 +141,7 @@ export type GroupLogIntent =
         userId: string;
         accountPublicKey: string;
         inviteSecret: string;
-        /** Rev. 25 #4: the invitee's roster head as this device verified it (hash in hex). */
+        /** The invitee's roster head as this device verified it (hash in hex). */
         rosterHead: { version: number; hash: string };
       }>;
       certs?: string[];
@@ -521,7 +521,7 @@ export class GroupLogBuilder {
 
   // ── every other change ────────────────────────────────────────────────────
 
-  /** The attested roster head of every invitee this device holds one for (Rev. 25 #4). */
+  /** The attested roster head of every invitee this device holds one for. */
   private async invitedHeads(conversationId: string, tx: Tx): Promise<Map<string, RosterHead>> {
     const out = new Map<string, RosterHead>();
     for (const [id, p] of await this.deps.store.peers(conversationId, tx)) {
@@ -677,7 +677,7 @@ export class GroupLogBuilder {
         if (!me) return { kind: "superseded", reason: "GROUP_NOT_INVITED" };
         me.status = "ACCEPTED";
         me.joinedAtSeq = head.seq + 1;
-        // Rev. 25 #4: the links start at the head the invite recorded for this account.
+        // The links start at the head the invite recorded for this account.
         const invitedAt = (await st.peer(conversationId, self, tx))?.inviteRosterHead ?? null;
         if (!invitedAt) return { kind: "blocked", reason: "GROUP_ACCEPT_INVITE_HEAD_UNKNOWN" };
         const c = this.claimFor(
@@ -1367,7 +1367,7 @@ export class GroupLogBuilder {
     layer: AdminLayer;
     link: SignedGroupStateLinkV4;
     newInvites: Array<{ userId: string; secret: Uint8Array; rosterHead: RosterHead }>;
-    /** Every invitee's attested head this device holds (Rev. 25 #4), for the checkpoint. */
+    /** Every invitee's attested head this device holds, for the checkpoint. */
     invitedHeads: Map<string, RosterHead>;
     bans: BanRow[];
     cause: RekeyCause;
@@ -1537,7 +1537,7 @@ export class GroupLogBuilder {
           { gen: adminRotation.adminGen, pub: adminRotation.adminPubNext, rev: a.rev },
         ]
       : s.adminChain;
-    // Rev. 25 #4: every pending invitee with the head its invite recorded, so a reader that
+    // Every pending invitee with the head its invite recorded, so a reader that
     // anchors after the invite can judge the accept.
     const invited: Checkpoint["invited"] = [];
     for (const m of link.members) {

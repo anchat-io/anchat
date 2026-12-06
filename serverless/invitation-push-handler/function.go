@@ -19,7 +19,7 @@
 // forever, so a LEGITIMATE re-invitation after the invitee blocked-then-unblocked
 // the group lost the claim and sent NO banner ("re-invite doesn't arrive"). A new
 // add → new seq → fresh key → the re-invite DOES notify. (Same fixed-key no-op
-// class as the block/unblock idempotency bugs, #117.)
+// class as the block/unblock idempotency bugs.)
 //
 // Wake envelope shape (published by participant-add/function.go via WrapWake):
 //

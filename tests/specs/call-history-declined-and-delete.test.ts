@@ -74,7 +74,7 @@ async function entryOf(id: string) {
   return toCallEntry(rows.find(r => r.callId === id));
 }
 
-describe("#16c: a declined call is not a missed one", () => {
+describe("a declined call is not a missed one", () => {
   it("the callee's declined call is typed and worded Declined, and is not missed", async () => {
     addCall("declined", PEER, ME, "DECLINED");
 
@@ -112,7 +112,7 @@ describe("#16c: a declined call is not a missed one", () => {
   });
 });
 
-describe("#16a: every row the list shows can be deleted", () => {
+describe("every row the list shows can be deleted", () => {
   it.each([
     ["an incoming call", "COMPLETED"],
     ["a missed call", "MISSED"],

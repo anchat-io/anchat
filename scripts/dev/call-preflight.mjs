@@ -171,7 +171,7 @@ async function checkTls(host, port) {
         record(
           name,
           true,
-          "TCP closed — EXPECTED (firewalled by design since #938; relay rides :443)",
+          "TCP closed — EXPECTED (firewalled by design; relay rides :443)",
         );
         return;
       }

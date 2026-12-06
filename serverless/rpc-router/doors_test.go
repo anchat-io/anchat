@@ -393,7 +393,7 @@ func TestRunsInOrder_W4a_ringFlagsAndCallsOffInOrder(t *testing.T) {
 	}
 }
 
-// Review #4, #12: a door socket relays at most RelaysPerSocketPerMinute frames
+// A door socket relays at most RelaysPerSocketPerMinute frames
 // a minute, counted in its own memory; past it RATE_LIMITED, sent nowhere.
 func TestDoorSocket_relaysAreLimitedPerSocketInMemory(t *testing.T) {
 	openDoor(t)

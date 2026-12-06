@@ -12,7 +12,7 @@
  * own); `sent` is what the user is waiting for. The badge counts the first
  * only, because only that is a thing to do; the row carries both.
  *
- * Change-1102: the row is on Chats only, can be closed, and both it and the
+ * The row is on Chats only, can be closed, and both it and the
  * badge count only the received requests the user has not yet seen
  * (`requestsEntryOf`).
  */

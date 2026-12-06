@@ -4,7 +4,7 @@ import android.content.Context
 import android.util.Log
 
 /**
- * "Show in notifications" (AnChat, forensic finding F7): what a notification
+ * "Show in notifications" (AnChat): what a notification
  * shows of who wrote and where, ONE setting for the phone, read by the composers natively before any
  * JavaScript runs ([expo.modules.anchatntfy.WakeComposer], the ring's
  * [expo.modules.anchatntfy.CallNotifications]), as the keyboard setting is (anchat-private-keyboard).

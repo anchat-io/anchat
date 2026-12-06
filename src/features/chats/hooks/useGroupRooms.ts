@@ -154,7 +154,7 @@ export function useGroupRooms({
 
     const infra = liveInfra;
 
-    // (1) Room list create/rename/reorder/delete reactivity (audit #18/#19).
+    // (1) Room list create/rename/reorder/delete reactivity.
     // The room apply handlers + GroupRoomRepository emit
     // `rooms_changed:<parentGroupId>` on every room mutation — that is the
     // CANONICAL reactive channel for the room tab strip. Previously

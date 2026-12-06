@@ -139,7 +139,7 @@ export function ringAeadOpen(
 }
 
 /**
- * "Show in notifications" (forensic finding F7): `name` (the default: who wrote and where in the
+ * "Show in notifications": `name` (the default: who wrote and where in the
  * title, never a message's text) or `nothing` (the app's name and the type's generic line, for
  * every notification and CallKit's caller). The phone's one setting, stored natively (the App
  * Group's defaults on iPhone, SharedPreferences on Android) because the composers read it before

@@ -107,7 +107,7 @@ export async function runRelayProbe(turnService: TurnService): Promise<RelayProb
     ...(relayCandidates === 0
       ? {
           error:
-            "credentials minted but ZERO relay candidates bound — TURN server unreachable or mint/validate secret divergence (report on feat #124)",
+            "credentials minted but ZERO relay candidates bound — TURN server unreachable or mint/validate secret divergence",
         }
       : {}),
   };

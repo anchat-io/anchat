@@ -1,14 +1,14 @@
 /**
  * The group rules, held on the client the way the server holds them.
  *
- * - #29: a group's type, its end and its size are not edited. The client's
+ * - A group's type, its end and its size are not edited. The client's
  *   allowlist does not carry `is_public`, `status` or `max_participants`, and a
  *   caller that names one is told, not dropped quietly (the server refuses each
  *   by name: serverless/conversation-update). `join_allowed_tiers` stays an
  *   editable column here; the owner-only rule is the server's and the screen's.
- * - #1: promote and demote are the OWNER's alone (participant-promote/-demote):
+ * - Promote and demote are the OWNER's alone (participant-promote/-demote):
  *   changeMemberRole refuses an admin before it writes a role or queues a row.
- * - #2: an admission past the cap is refused before anything is written
+ * - An admission past the cap is refused before anything is written
  *   (`assertGroupHasRoomFor`), by the rule participant-add applies.
  *
  * RULE FOR THIS FILE: every case traces to those decisions.
@@ -112,7 +112,7 @@ describe("what an edit never carries", () => {
   });
 });
 
-describe("#1: promote and demote are the owner's alone", () => {
+describe("promote and demote are the owner's alone", () => {
   const change = (as: string, target: string, newRole: "ADMIN" | "MEMBER") =>
     changeMemberRole(
       { conversationId: CONV, adminUserId: as, targetUserId: target, newRole },
@@ -167,7 +167,7 @@ describe("#1: promote and demote are the owner's alone", () => {
   });
 });
 
-describe("#2: an admission past the cap is refused before it is written", () => {
+describe("an admission past the cap is refused before it is written", () => {
   const add = (ids: string[], ownerTier: "FREE" | "PREMIUM" | null) =>
     assertGroupHasRoomFor(
       { conversationId: CONV, userIds: ids, ownerTier },

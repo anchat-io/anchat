@@ -203,13 +203,13 @@ func TestRemove_theCopiesGoWhereTheDepartureMustBeHeard(t *testing.T) {
 		t.Fatalf("the departed member's own feed is owed its copy: %s", all)
 	}
 	// MUTATION: AcceptedFeeds, or every row of the group — a pending
-	// requester learns the roster; or the remaining members not told (#8).
+	// requester learns the roster; or the remaining members not told.
 	if !strings.Contains(all, "requested_by IS NOT NULL") {
 		t.Fatalf("every remaining participant's feed, never a pending requester: %s", all)
 	}
 	// A withdrawn join request is admins-only data. MUTATION: its end
 	// not told on the group's admins' topic — it lingers in every admin's inbox,
-	// and in one promoted later (#7-class).
+	// and in one promoted later.
 	if sql := oh.JoinRequestEventOnAdminsTopic(ops, "join-request.closed"); sql == "" ||
 		!strings.Contains(sql, oh.JoinRequestRowSQL("p")) || !strings.Contains(sql, "p.left_at = ?") {
 		t.Fatalf("a request's end is owed to the admins' topic, for the row this commit left a request: %v", ops)

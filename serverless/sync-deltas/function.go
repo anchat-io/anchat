@@ -133,7 +133,7 @@ func main() {
 	// Why NOT the explicit `freshness` primitive here: rqlite-native
 	// freshness checks only last-leader-CONTACT time, so a follower that RECEIVES
 	// the Raft log but is slow to APPLY it (single-threaded replay lag — the
-	// actual #139 root cause) still passes freshness and serves stale applied
+	// actual cause of stale follower reads) still passes freshness and serves stale applied
 	// state. The freshness path (BatchQueryFresh) also BYPASSES the auto-gate. The
 	// commit-applied-gap check in the auto-gate is the only thing that catches
 	// apply-lag, so plain "none" (which routes through it) is STRICTER + correct,

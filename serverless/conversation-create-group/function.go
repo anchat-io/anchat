@@ -234,7 +234,7 @@ func main() {
 	// conversation.created on its topic, the copy owed to the creator's feed and
 	// the record — the topic's seq allocated first and recorded on the owner's
 	// row. Separate writes left a group half-made by a failure between them — an
-	// owner with no row (bug-#218) — and copies announced after the commit were
+	// owner with no row — and copies announced after the commit were
 	// lost to a run that stopped there.
 	//
 	// The conversation id is the client's, and inserted plainly, as is

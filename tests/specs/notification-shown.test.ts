@@ -1,5 +1,5 @@
 /**
- * "Show in notifications" (forensic finding F7): Name (DEFAULT) or Nothing.
+ * "Show in notifications": Name (DEFAULT) or Nothing.
  * The composers read it natively before any JavaScript runs, so it is held at the source here
  * (Kotlin and Swift do not run under Node; the Swift parts the harnesses compile run there), and
  * the JS facade and the settings row are run.

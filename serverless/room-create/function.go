@@ -123,7 +123,7 @@ func main() {
 	// The room ENTITY (group_rooms) lives on the parent group's topic, its
 	// home: room.created, room.updated and room.deleted are all announced
 	// there, at the parent's seq, which every copy carries as server_seq
-	// (C2/C3) so the client's monotonic guard compares one axis whichever
+	// so the client's monotonic guard compares one axis whichever
 	// topic delivered it. That seq is the one the answer carries.
 	//
 	// The ids are the client's, and inserted plainly: an id another row holds
@@ -207,7 +207,7 @@ func main() {
 			append([]interface{}{req.CreatedAt}, membersArgs...)...,
 		),
 	}
-	// #9 and #10: every member's feed is told of the room's conversation —
+	// Every member's feed is told of the room's conversation —
 	// at the room's seq — and then of the room — at the parent's — so an idle
 	// member resolves the room's parent and holds its row before a room
 	// message reaches their feed. The parts order the two on each feed.

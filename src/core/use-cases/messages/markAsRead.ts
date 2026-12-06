@@ -12,7 +12,6 @@
  * field in the read path — the cursor's position (`last_read_seq`) against each
  * message's `created_seq` is the canonical "is this message read" source,
  * derived in UI rather than stored per-message.
- * See feature #82.
  *
  * The cursor MUST clamp to the newest incoming message, never the user's own
  * newest. The unread COUNT queries (useSummaries,

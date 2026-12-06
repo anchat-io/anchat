@@ -5780,7 +5780,7 @@ export async function createLocalFirstInfra(
         vanishProofHolds: makeVanishProofCheck(pinnedKeyOf),
       });
       // THE PAIR DOORS of the group log: over this account's door keeper, built here
-      // so the flows can prove an invitee's roster through its 1:1 door (Rev. 25 #4).
+      // so the flows can prove an invitee's roster through its 1:1 door.
       const pairDoors = new PairDoors({
         selfUserId: deliveryUserId,
         deviceId,
@@ -5811,7 +5811,7 @@ export async function createLocalFirstInfra(
           if (!pin) throw new AccountKeyUnknownError(userId);
           return fromBase64(pin.account_public_key);
         },
-        // Rev. 25 #4: the roster this device holds verified for the contact (refreshed through
+        // The roster this device holds verified for the contact (refreshed through
         // the pair's door), else a `door.keys` read through that door now.
         verifiedRosterHead: async userId => {
           const held = await localMemberTrust(

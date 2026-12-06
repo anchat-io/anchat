@@ -103,7 +103,7 @@ export function byLastMessageDesc(a: OrderedChatRow, b: OrderedChatRow): number 
   return compareConversationTieBreak(a.conversation, b.conversation);
 }
 
-// #274: a group's list activity time must include child-room messages.
+// A group's list activity time must include child-room messages.
 // `lastMessage` is the room-inclusive last message (useSummaries), while
 // `conversation.last_message_at` tracks the parent alone; the LATER of the two
 // makes a group active only in a room rank by that room. DIRECT: the same value.

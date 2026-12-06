@@ -119,7 +119,7 @@ type dbBatchRequest struct {
 	// leave it blank and always commit through the leader.
 	//
 	// NOTE: we deliberately do NOT use rqlite's explicit `freshness` param. It checks only last-leader-CONTACT time, so a follower that receives
-	// the Raft log but lags on APPLYING it (replay lag — the #139 root cause) still
+	// the Raft log but lags on APPLYING it (replay lag — the cause of stale follower reads) still
 	// passes. Plain "none" instead routes through the gateway's in-process
 	// auto-degrade gate, which also checks the commit-applied gap and
 	// degrades to a leader read when the follower is behind — strictly stronger.

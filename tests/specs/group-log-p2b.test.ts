@@ -529,7 +529,7 @@ describe("the group index", () => {
     expect(listed.map(x => [Buffer.from(x.logId).toString("hex"), x.conversationId])).toEqual([
       [Buffer.from(w.logId!).toString("hex"), CONV],
     ]);
-    // Rev. 26: the owner's entry carries the group's owner root, which only `R` opens.
+    // The owner's entry carries the group's owner root, which only `R` opens.
     expect(listed[0].ownerRoots.map(r => Buffer.from(r).toString("hex"))).toEqual([
       Buffer.from(w.ownerRoot!).toString("hex"),
     ]);
@@ -612,7 +612,7 @@ describe("the group index", () => {
       { logIdHex: "a", answer: "member" as const },
       { logIdHex: "b", answer: "gone" as const },
       { logIdHex: "c", answer: "no-wrap" as const },
-      // Rev. 26: the same log with another owner root is not a duplicate (a rotation's entry).
+      // The same log with another owner root is not a duplicate (a rotation's entry).
       { logIdHex: "a", ownerRootHex: "r1", answer: "member" as const },
       { logIdHex: "a", ownerRootHex: "r1", answer: "member" as const },
     ];

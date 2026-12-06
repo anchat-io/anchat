@@ -1,7 +1,7 @@
 /**
  * The one way JavaScript posts a notification of its own (a missed call, a lapse warning).
  *
- * "Show in notifications" (forensic finding F7) is the phone's one setting
+ * "Show in notifications" is the phone's one setting
  * for what a notification shows of who and where. The native composers read it before any
  * JavaScript runs (`WakeComposer`, `CallNotifications`, the iOS extension, CallKit's caller); a
  * notification the app posts from JavaScript reads the same stored value here, so no path shows a

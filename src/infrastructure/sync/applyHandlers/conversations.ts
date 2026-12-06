@@ -97,7 +97,7 @@ export const applyConversationUpserted =
     }
     // conversation.created is now MULTI-TOPIC: conversation-create-group fans it
     // to each member's user/<uid>/feed via PublishWakeManyWithData, and
-    // participant-add fans it to a newly-added member's /feed (C7 #2). Each feed
+    // participant-add fans it to a newly-added member's /feed. Each feed
     // carries an INDEPENDENT NextSeq, so event.seq on a feed delivery is the
     // small feed-topic counter, NOT the conversation row's home seq. The server
     // bakes the canonical conversation-topic seq into the payload as
@@ -105,7 +105,7 @@ export const applyConversationUpserted =
     // carrier — without this, a feed-delivered conversation.created would write a
     // tiny feed seq into the conversation row and poison upsertFromSync's
     // monotonic LWW guard (the same cross-topic contamination class as
-    // participants, findings #6/#14). Both conversation.created AND
+    // participants). Both conversation.created AND
     // conversation.updated are MULTI-topic (conversation/<id> + every member's
     // user/<uid>/feed) and BOTH stamp data.server_seq = the conversation-topic
     // seq, so canonicalSeq reads the canonical conv-topic seq on every carrier.

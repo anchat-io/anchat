@@ -884,7 +884,7 @@ export class ConversationParticipantRepository {
    * must have moved created_by before it marks the old owner left.
    *
    * `serverSeq` (optional, trailing) is the CANONICAL conversation-topic seq of
-   * a SYNCED removal event (finding #15). When provided it is written under a
+   * a SYNCED removal event. When provided it is written under a
    * monotonic guard so the removal advances the row's single comparable LWW
    * axis (canonicalSeq, same axis upsertFromSync writes) instead of stranding a
    * stale value that a later legitimate re-add would lose against — and the
@@ -1071,7 +1071,7 @@ export class ConversationParticipantRepository {
    *   - the read cursor (`last_read_message_id` / `last_read_seq`): advances to a
    *     strictly further message, never retreats, learns an unknown position —
    *     a stale membership event must not undo a fresher read, and a newer one
-   *     must not rewind it (feature #82);
+   *     must not rewind it;
    *   - the seen cursors (`last_seen_reaction_at` / `last_seen_mention_at`):
    *     advance-only timestamps, so a restore moves them forward onto
    *     a row a payload without them inserted first;
@@ -1305,8 +1305,8 @@ export class ConversationParticipantRepository {
    *
    * The unread count query in MessageRepository.getTotalUnreadCount keys
    * off this column; advancing here is the contract that makes unread
-   * counts (and the iOS badge) react to reads. See feature #82 for the
-   * planned cleanup that retires per-message receipt rows entirely.
+   * counts (and the iOS badge) react to reads. A planned cleanup retires
+   * per-message receipt rows entirely.
    */
   async advanceReadCursor(
     conversationId: string,
@@ -1694,10 +1694,10 @@ export class GroupRoomRepository {
 
   /**
    * Sync-path room write — idempotent + monotonic, mirroring
-   * ConversationParticipantRepository.upsertFromSync (findings #12/#22/#24).
+   * ConversationParticipantRepository.upsertFromSync.
    *
    * Rooms are now MULTI-TOPIC: room.* is fanned to each member's user/<uid>/feed
-   * in addition to conversation/<parentGroupId> (finding #9), so room rows need
+   * in addition to conversation/<parentGroupId>, so room rows need
    * the same idempotent + monotonic sync write as participants/conversations.
    *
    * - INSERT ... ON CONFLICT(room_id) DO UPDATE of the MUTABLE columns only.
@@ -1707,8 +1707,8 @@ export class GroupRoomRepository {
    *   constraint. Leaving them out makes the creator's own self-echo a pure
    *   no-op against the already-present row (fixes the bare-INSERT PK collision
    *   that rolled back the whole topic batch).
-   * - client_status='SYNCED' (canonical server row, NOT a pending local write —
-   *   #22/#24). insertLocal/updateLocal keep hardcoding PENDING for the
+   * - client_status='SYNCED' (canonical server row, NOT a pending local write).
+   *   insertLocal/updateLocal keep hardcoding PENDING for the
    *   optimistic local-write path only.
    * - Monotonic guard (`server_seq IS NULL OR excluded.server_seq > server_seq`)
    *   so a stale replay can't revert a newer name/sort_order or downgrade SYNCED.

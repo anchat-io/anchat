@@ -219,7 +219,7 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
   // Work that arrived while a read was in flight, drained when it finishes.
   const pendingPatchesRef = useRef<Set<string>>(new Set());
   const pendingFullRef = useRef(false);
-  // #7 lag: the chats list lives at app-root (SummariesProvider), so this heavy
+  // In-chat lag: the chats list lives at app-root (SummariesProvider), so this heavy
   // aggregation was re-running on EVERY presence/reaction/receipt event even while
   // the user is inside a chat and the list is off-screen — the in-chat jank
   // (query spikes to 800ms–3.4s on a group-with-rooms, under sync-write
@@ -356,7 +356,7 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
           FROM conversations c
           INNER JOIN conversation_participants cp ON cp.conversation_id = c.conversation_id
           -- Per-conversation last message (indexed on (conversation_id, sent_at)).
-          -- #274's GROUP rollup (preview across child rooms) is applied in JS via
+          -- The GROUP rollup (preview across child rooms) is applied in JS via
           -- getChildRoomLastMessageByParentGroup — NOT with an OR/IN subquery here,
           -- which broke the index and turned this per-row lookup into a full
           -- messages scan on every reload (chat-list jank while in a conversation).

@@ -11,14 +11,14 @@
 //     disconnect the gateway auto-publishes a synthetic clear for every
 //     owned (topic,key) — zero cron lag — with a TTL sweeper as backstop.
 //   - Set/Clear also publish synthetic events on the SAME topic the state
-//     lives on, shaped as the _orama control frame (#321 pattern):
+//     lives on, shaped as the _orama control frame:
 //       {"_orama":"ephemeral.set","topic":..,"key":..,"client_id":..,"payload":"<b64>"}
 //       {"_orama":"ephemeral.clear","topic":..,"key":..,"client_id":..,"reason":"explicit|disconnect|expired"}
 //   - List is read-only, needs NO WS client (HTTP-invoked snapshot fns
 //     work), never surfaces entries at/past their deadline, sorted by key.
 //
 // Caps (gateway-enforced): 256 keys/client, 16 KiB payload, 30 min max TTL.
-// ttlMs is int64 on the wire — NOT uint32 (#929 explicit trap warning).
+// ttlMs is int64 on the wire — NOT uint32.
 
 package oramahost
 

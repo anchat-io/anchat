@@ -262,7 +262,7 @@ func main() {
 	// the rule lives with the members' phones.
 	if actorTier == "FREE" {
 		over := conv.IsPublic == 1
-		// #5: count occupied seats (ACCEPTED, not-left) — NOT PENDING
+		// Count occupied seats (ACCEPTED, not-left) — NOT PENDING
 		// invitees. The old CountActiveMembers counted PENDING rows, so a
 		// public→private downgrade was wrongly blocked for a FREE group that
 		// only had pending invitations (≤5 real members).

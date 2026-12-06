@@ -14,7 +14,7 @@ import { openAccountBytes, PlainMediaError, sealAccountBytes } from "./plainMedi
 import { logger } from "@/infrastructure/logger";
 
 // PER-ACCOUNT cache index (bug: storage was device-global while the DB is
-// per-account at profiles/{accountId}/ — the bug-#300 isolation). The attachment
+// per-account at profiles/{accountId}/ — the per-account isolation). The attachment
 // media cache index is now keyed by accountId so StorageScreen reflects the
 // CURRENT account's usage only, switching accounts isolates, and forgetting one
 // account cannot wipe another's cache. `setAccount()` is called from
@@ -629,7 +629,7 @@ class PersistentCacheManager {
 
   /**
    * Clear all cached entries for the CURRENT account only. (Per-account index:
-   * this can never touch another account's cache — the bug-#300 isolation.)
+   * this can never touch another account's cache — the per-account isolation.)
    *
    * EVERYTHING, files the storage network no longer holds included:
    * for erasing an account or an index (teardown, vanish, a version mismatch).

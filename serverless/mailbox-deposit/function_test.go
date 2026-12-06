@@ -1025,7 +1025,7 @@ func TestDeposit_aRingIsShaped(t *testing.T) {
 	}
 }
 
-// Review #6: the callee's answer is stored as well as relayed: it lands as an
+// The callee's answer is stored as well as relayed: it lands as an
 // ordinary deposit (no flags, no ring budget), wakes the owner, pushes nothing.
 func TestDeposit_anAnswerIsStoredAndPushesNothing(t *testing.T) {
 	s := openContact()

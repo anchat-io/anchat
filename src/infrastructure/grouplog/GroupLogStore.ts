@@ -2081,7 +2081,7 @@ export interface PeerRow {
    * device never applied: it was invited at or before it. A bound on the floor, never the floor.
    */
   inviteRevAtMost: number | null;
-  /** The roster head the invite recorded for the account (Rev. 25 #4): its accept's links start there. */
+  /** The roster head the invite recorded for the account: its accept's links start there. */
   inviteRosterHead: RosterHead | null;
 }
 

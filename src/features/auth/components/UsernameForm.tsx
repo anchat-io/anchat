@@ -55,7 +55,7 @@ export function UsernameForm({
   const [error, setError] = useState<string | null>(null);
   // Set when the failure cannot be retried on this screen.
   const [isTerminal, setIsTerminal] = useState(false);
-  // Ref-based double-tap guard for the Continue button (#305-followup-2).
+  // Ref-based double-tap guard for the Continue button.
   // setIsRegistering is async — React doesn't flush the disabled state before
   // a fast 2nd tap captures the press. A useRef flips synchronously inside
   // the handler so the 2nd tap returns immediately. Without this, a double

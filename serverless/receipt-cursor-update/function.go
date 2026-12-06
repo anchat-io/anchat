@@ -30,7 +30,7 @@
 // no-op write — so rapid client calls do not compound on the server. An
 // advance that moves nothing announces nothing and takes no seq.
 //
-// Reference: feature #82 (Read-state cursor)
+// Read state is a per-conversation cursor.
 package main
 
 import (

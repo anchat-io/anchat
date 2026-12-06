@@ -267,7 +267,7 @@ export const applyParticipantRemoved =
     // from this device — armed after the seq-guarded close below, which is what
     // tells a removal from a replay of one already handled (armConversationWipe).
     const self = deps.selfUserId();
-    // Pass the CANONICAL conversation-topic seq (finding #15) so the removal
+    // Pass the CANONICAL conversation-topic seq so the removal
     // advances the row's single comparable LWW axis under markLeftLocal's
     // monotonic guard — instead of stranding a stale per-topic seq that a
     // later legitimate re-add would lose against.
@@ -374,8 +374,7 @@ export const applyMessageRequestAccepted =
  * room.updated wake. The server carries the FULL canonical RoomRow in the
  * event payload (BuildRoomWake) so upsertFromSync has every column on both the
  * INSERT and the ON CONFLICT DO UPDATE branch — required because a feed-fanned
- * room.updated may reach an idle member who never received room.created
- * (findings #9/#12).
+ * room.updated may reach an idle member who never received room.created.
  */
 function toRoomRow(data: Record<string, unknown>): Omit<RoomRow, "client_status" | "server_seq"> {
   return {
@@ -393,14 +392,13 @@ function toRoomRow(data: Record<string, unknown>): Omit<RoomRow, "client_status"
 }
 
 // room.created / room.updated are now MULTI-TOPIC (fanned to each member's
-// /feed in addition to conversation/<parentGroupId>, finding #9), so the room
+// /feed in addition to conversation/<parentGroupId>), so the room
 // row needs the same idempotent + monotonic sync write as participants and
 // conversations. upsertFromSync writes client_status='SYNCED' + server_seq
 // (canonical conversation/<parent> seq, stamped by the server into
 // data.server_seq) under a monotonic guard — NOT insertLocal/updateLocal,
 // which hardcode PENDING and would (a) collide on the creator's own echo
-// (finding #12) and (b) mis-stamp a synced row as a pending local write
-// (findings #22/#24).
+// and (b) mis-stamp a synced row as a pending local write.
 //
 // A copy at or below a room's deletion is the room the delete ended,
 // read late from the other topic: it writes nothing (the repository's guard).
@@ -614,8 +612,8 @@ export function registerGroupsRoomsApplyHandlers(
   // left_at, the row as the server wrote it): applyParticipantUpserted (→
   // upsertFromSync via toParticipantRow) lands the canonical DECLINED state
   // under the monotonic seq guard — NOT applyParticipantRemoved/markLeftLocal,
-  // which only sets left_at and would strand the row at PENDING (findings
-  // #21/#23). participant.removed / .removed-self stay on
+  // which only sets left_at and would strand the row at PENDING.
+  // participant.removed / .removed-self stay on
   // applyParticipantRemoved — a genuine leave/remove is left_at-only with
   // status unchanged; do NOT overload the two handlers.
   engine.registerHandler("join-request.rejected-self", applyParticipantUpserted(deps));
