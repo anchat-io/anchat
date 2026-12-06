@@ -185,7 +185,7 @@ require("./scripts/dev-overrides-guard.cjs").assertNoDevOverridesInProduction(
 // build that ships. It is the iOS CFBundleVersion and the Android versionCode —
 // what device attestation proves and the namespace's minimum app version is
 // held against — so it lives here, in the repository.
-const BUILD_NUMBER = 112;
+const BUILD_NUMBER = 113;
 
 /** The microphone's purpose, said once for Info.plist and the expo-audio plugin. */
 const MICROPHONE_USAGE =
@@ -213,7 +213,9 @@ const config = {
   scheme: variant.scheme,
   userInterfaceStyle: "automatic",
   ios: {
-    supportsTablet: true,
+    // iPhone only: the app has not been tested on iPad. iPad support can be added
+    // in a later version; once a version ships with it, it cannot be removed.
+    supportsTablet: false,
     bundleIdentifier: variant.id,
     buildNumber: String(BUILD_NUMBER),
     // The group-link host's universal links (app-identity.json `link_host`),
