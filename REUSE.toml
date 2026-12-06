@@ -62,7 +62,7 @@ SPDX-License-Identifier = "BUSL-1.1"
 
 # Documentation.
 [[annotations]]
-path = ["docs/**", "SECURITY.md"]
+path = ["docs/**", "SECURITY.md", "CODE_OF_CONDUCT.md"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 ICXCNIKA OÜ"
 SPDX-License-Identifier = "CC-BY-SA-4.0"

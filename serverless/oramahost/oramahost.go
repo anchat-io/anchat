@@ -2,8 +2,8 @@
 // functions. It is designed for serverless functions compiled with TinyGo
 // (target=wasi) and deployed to Orama Network.
 //
-// Source of truth for the WASM ABI: core/pkg/serverless/engine.go in
-// github.com/Orama-Network/orama. Host functions are exposed under the "orama"
+// Source of truth for the WASM ABI: core/pkg/serverless/engine.go in the
+// Orama Network's repository (https://orama.network). Host functions are exposed under the "orama"
 // module and use raw (ptr,len) uint32 pairs for byte-slice arguments.
 //
 // Usage:
