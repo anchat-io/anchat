@@ -55,17 +55,18 @@ deploy scripts goes in REUSE.toml's BUSL-1.1 list in the same change.
 3. If you'll touch serverless functions: Go, [TinyGo](https://tinygo.org/getting-started/install/)
    and the Orama CLI at the release your network runs; [docs/run-your-own.md](docs/run-your-own.md)
    lists the versions.
-4. Set the scoped npm registries (docs/run-your-own.md, "What you need"), clone, then
+4. Clone, then
    `pnpm install && (cd tests && pnpm install)`.
 5. Read the architecture rules below. They're load-bearing — start there.
 
-## Branch + PR workflow
+## Pull requests
 
 - Branch from `main`.
-- One purpose per PR.
+- One purpose per pull request.
 - CI must pass ([.github/workflows/ci.yml](.github/workflows/ci.yml)): a pull request runs the
-  static checks, the Rust core's tests and the serverless checks; the Jest shards and the
-  channel check run when it is merged. `pnpm verify` runs all of it locally.
+  static checks, the Rust core's tests and the serverless checks; the Jest shards, the channel
+  check and the licence check run on our `main` once we bring your change in. `pnpm verify`
+  runs all of it locally.
 - CI reads one repository variable: `CI_RUNNER` (the runner label every job runs on; unset, it is
   `ubuntu-latest`).
 - No pre-commit hook runs today: format the files you changed (`npx prettier --write <files>`)
@@ -124,7 +125,7 @@ Authoring rules in [db/migrations/README.md](db/migrations/README.md). Forward-o
 
 ## Tests
 
-`pnpm verify` runs every check CI blocks on: type-check, schema and codegen drift, the Rust crypto core's tests, the Jest suite (about 17,500 tests), the server functions' SQL, `go vet`, ESLint and the channel check. The whole run takes about 25 minutes; while you work, run the part you touch (`pnpm test -- <pattern>` and the table in the [README](README.md#testing)).
+`pnpm verify` runs every check CI blocks on: type-check, schema and codegen drift, the Rust crypto core's tests, the Jest suite (about 19,000 tests), the server functions' SQL, `go vet`, ESLint and the channel check. The whole run takes about 25 minutes; while you work, run the part you touch (`pnpm test -- <pattern>`).
 
 Then smoke-test against your development namespace (docs/run-your-own.md):
 
@@ -136,9 +137,11 @@ If you're touching backend serverless code: `orama function invoke <name> --data
 
 ## Commits
 
-- Imperative mood: "add X", "fix Y", "remove Z" (not "added", "fixes")
-- One logical change per commit
-- Reference the affected entity / area: `feat(calls): record completed call via outbox` / `fix(sync): drop duplicate apply on idempotency hit`
+- The subject is a sentence that says what is now true, for example "A muted call sends nothing,
+  a sender without a track included". No `feat(x):` prefixes.
+- One logical change per commit.
+- When your pull request lands, we write the final commit in this style and credit you as
+  `Co-authored-by`.
 
 ## Asking questions
 

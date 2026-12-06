@@ -15,8 +15,7 @@
 // NEVER emit an error envelope, only a claims object.
 //
 // account_id carries users.user_id — the recipient identity that PushSendV2
-// queries on. The gateway read-side (resolveCallerUserID, shipped per
-// comment #891 + renamed to account_id per #920) prefers this claim over the
+// queries on. The gateway read-side (resolveCallerUserID) prefers this claim over the
 // wallet sub for push_devices keying, collapsing N linked wallets on one
 // device to one identity row and killing the wallet×device duplicate-push
 // fan-out.

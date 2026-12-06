@@ -46,9 +46,9 @@ so explicitly, and we do.
 
 ## Forks
 
-Forks are welcome under the code licences. To make one, replace everything in `assets/brand/`
-and the app names and ids in `app.config.js`; the repository builds with neutral placeholder
-assets for this purpose. State in your listing that your app is not AnChat and is not
+Forks are welcome under the code licences. To make one, replace the files REUSE.toml lists under
+LicenseRef-AnChat-Trademark (`assets/brand/` and the icons in `assets/images/`), the app names in
+`app.config.js`, and the app id in your config overlay. State in your listing that your app is not AnChat and is not
 affiliated with us.
 
 ## Official channels

@@ -59,7 +59,7 @@ db/migrations/
   0001_baseline_local.sql        ← the whole local schema (per-device expo-sqlite)
   0002_baseline_server.sql       ← the whole server schema (RQLite namespace), CREATEs only
   0338_seed_namespace_config.sql ← the rows every namespace holds (app_min_builds, trial_offer)
-  0339_…                         ← the next change, and every one after it
+  0339_… and on                  ← every change after the baselines
   NNNN_short_snake_name.sql
 ```
 
@@ -75,7 +75,7 @@ db/migrations/
   (`tests/specs/baseline-equals-chain.test.ts` freezes the second). Development
   namespaces and phones hold databases that applied those numbers, and both runners
   apply by set difference, so a new migration with one of them would be skipped
-  there. **The next migration is `0339`.** A database that recorded some of
+  there. **A new migration takes the next free id after the highest file here.** A database that recorded some of
   the retired numbers but not the chain's last one (0336 on a device, 0337 on a
   namespace) stopped part-way and would open short of the baseline's schema:
   the runners refuse it by name, `db.layout_behind_baseline` on the device
@@ -121,7 +121,7 @@ comma-separated targets allowed; whitespace is fine.
    schemas aligned.
 8. **Local foreign keys are ON** (`PRAGMA foreign_keys = ON`, `LocalDb`).
    `message_addressed_devices` and `group_message_keys` reference `messages`
-   with `ON DELETE CASCADE` (0117). A local migration that REBUILDS `messages`
+   with `ON DELETE CASCADE`. A local migration that REBUILDS `messages`
    (create a new table, copy, `DROP TABLE messages`, rename) would therefore
    cascade-delete both: turn foreign keys off around the rebuild, or rebuild
    the side tables with it. Nothing may write `messages` with

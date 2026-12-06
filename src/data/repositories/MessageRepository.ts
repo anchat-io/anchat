@@ -1319,7 +1319,7 @@ export class MessageRepository {
 
     // Room (CHANNEL) unread rolls into the icon badge VIA the parent
     // GROUP — never by re-adding CHANNEL to the GROUP|DIRECT filter above (that
-    // reintroduced the phantom-badge bug, comment #1163). Count unread from
+    // reintroduced a phantom-badge bug). Count unread from
     // non-muted child rooms whose PARENT group is itself badge-eligible: active,
     // joined, and NON-MUTED. The parent-non-muted requirement mirrors the base
     // query's own mute exclusion, so a muted group contributes nothing to the

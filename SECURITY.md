@@ -78,9 +78,9 @@ proven vanish. A plain member and a hostile server together cannot add, remove o
   rostered devices, so swapping a fingerprint to sit in the middle would need breaking both. The
   media keys themselves come from DTLS and are classical: recorded call media is not protected
   against a future quantum computer.
-- **Spaces** (live audio rooms in a public group) are **not end to end**: media is encrypted to
+- **Spaces** (live audio and video rooms in a public group) are **not end to end**: media is encrypted to
   the SFU, which decrypts and forwards it. The server runs a Space: it knows who hosts it, who
-  holds a seat and who is muted. Frames between participants are sealed to the seated members.
+  holds a seat and who is muted. Control frames between participants are sealed to the seated members.
 
 ### On the phone
 

@@ -87,8 +87,8 @@ reproducible.
 ## Build
 
 You need Node (the version in [.nvmrc](.nvmrc)), pnpm, Rust, and Xcode or the Android SDK.
-[docs/run-your-own.md](docs/run-your-own.md) lists the versions, and the npm registry setting
-the Orama SDK needs before the first install.
+[docs/run-your-own.md](docs/run-your-own.md) lists the versions. Everything installs from the
+public npm registry.
 
 ```bash
 pnpm install && (cd tests && pnpm install)

@@ -19,7 +19,7 @@ core (`native/crypto-core`), which is native code.
 
 ## 1. What every release publishes
 
-Every release attaches these files to its release page; the repository holds none of them:
+Every release attaches these files to its GitHub release (https://github.com/anchat-io/anchat/releases, tag `v<version>-<build>`); the repository holds none of them:
 
 | File | What it is |
 |---|---|
@@ -27,7 +27,7 @@ Every release attaches these files to its release page; the repository holds non
 | `REPRO-HASHES.txt` | everything a rebuild needs and must match, one fact per line (below) |
 | `anchat-<version>-<build>-overlay.tar.gz` | the release's config overlay without its env files (below) |
 | `*.sig` | the signature of each hashes file, made by the release key (an SSH signing key) |
-| `allowed_signers` | the release key's public half. Take it from a second place too: the AnChat website publishes the same key |
+| `allowed_signers` | the release key's public half (fingerprint `SHA256:46S2omcR5iSf2fx8qxdGGkehZ/37XgeNkxyZh8OZxpY`). Take it from a second place too: the AnChat website publishes the same key |
 
 ```bash
 ssh-keygen -Y verify -f allowed_signers -I release@anchat.io -n anchat-release \
@@ -48,9 +48,9 @@ After a first `#` comment line, one fact per line, `<key> <value>`:
 
 - `version`, `build`: the app version and `BUILD_NUMBER` (iOS `CFBundleVersion`, Android
   `versionCode`);
-- `tag`, `commit`, `tree`: the public repository's tag, its commit, and the commit's tree. The
-  public repository may hold the source under another history than the one we build in; the
-  tree is the same either way (`git rev-parse HEAD^{tree}` on your checkout must print it);
+- `tag`, `commit`, `tree`: the release tag, the commit it points at, and that commit's tree.
+  The release is built from exactly that commit of the public repository
+  (`git rev-parse HEAD^{tree}` on your checkout must print the tree);
 - `node`: the Node.js version the bundles were built with (the `.nvmrc` one, written with a
   leading `v`);
 - `overlay <sha256>  <file>`: the overlay archive. It holds `app-identity.json`, `networks.json`,
@@ -102,7 +102,7 @@ Keep the release's files (`allowed_signers`, `REPRO-HASHES.txt`, the overlay arc
 directory, and clone beside them, so that they are `..` from the checkout:
 
 ```bash
-git clone <public repository> anchat && cd anchat
+git clone https://github.com/anchat-io/anchat anchat && cd anchat
 git -c gpg.ssh.allowedSignersFile="$PWD/../allowed_signers" tag -v <tag>   # signed by the release key
 git checkout <tag>
 git rev-parse HEAD^{tree}               # must be REPRO-HASHES.txt's `tree`
@@ -303,7 +303,7 @@ resources, and the JavaScript is a resource:
 | cargo-ndk | Unpinned install. | `crypto-core-build.mjs` refuses any version but 4.1.2. |
 | The C++ glue of the core (`libanchat-crypto-core.so`) | clang writes source paths (`__FILE__`, debug info). | `-ffile-prefix-map=<repository root>=.` in `modules/anchat-crypto-core/android/CMakeLists.txt`, which `modules/anchat-crypto-core/ubrn.config.yaml` `noOverwrite` keeps from being regenerated. Not measured yet (no native build). |
 | The build machine's paths in the apps | clang wrote the repository and home paths into the native libraries (`libappmodules.so`, the codegen libraries, the iOS executable); Swift's `#filePath` literals and the dSYM paths (the checkout and Xcode's DerivedData) kept them too; the Play build's config named the Firebase file by its absolute path. | A production release is built from a checkout outside the home directory (`release-build.mjs` refuses otherwise): no flag remaps Swift's `#filePath`; Xcode's DerivedData is inside the checkout. `plugins/withReproducibleBuild.js` passes `-ffile-prefix-map` for the home directory and the repository to the app module's CMake build, and `release-build.mjs` the same maps to Xcode (`-file-prefix-map` for Swift), for debug info and `__FILE__`. `app.config.js` names the Firebase file by its overlay name, not a path. `release-check.mjs` refuses an APK, AAB or IPA that holds the build machine's home directory. |
-| `META-INF/version-control-info.textproto` in the APK/AAB | AGP 8.3+ writes the git commit; the public repository's commit differs from the one we build in. | `plugins/withReproducibleBuild.js`: `vcsInfo { include = false }` on the release build type. |
+| `META-INF/version-control-info.textproto` in the APK/AAB | AGP 8.3+ writes the git commit and the checkout's state, which would tie the APK to how it was checked out rather than to its source. | `plugins/withReproducibleBuild.js`: `vcsInfo { include = false }` on the release build type. |
 
 These change the native libraries and the Android project: they reach a phone
 only with a native rebuild (`expo prebuild` and the core rebuilt).
