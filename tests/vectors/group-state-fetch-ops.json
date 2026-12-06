@@ -1,0 +1,11 @@
+[
+  {
+    "name": "members",
+    "sql": "SELECT p.user_id, p.role, p.acceptance_status,\n\t\t        CASE WHEN p.invited_by IS NOT NULL THEN 1 ELSE 0 END AS invited\n\t\t   FROM conversation_participants p\n\t\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t\t    AND (p.acceptance_status IS NULL OR p.acceptance_status != 'DECLINED')\n\t\t    AND (NOT ((COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) AND p.user_id != ?)\n\t\t         OR EXISTS (SELECT 1 FROM conversation_participants me\n\t\t                    WHERE me.conversation_id = p.conversation_id AND me.user_id = ?\n\t\t                      AND me.left_at IS NULL AND me.role IN ('OWNER', 'ADMIN')\n\t\t                      AND COALESCE(me.acceptance_status, 'ACCEPTED') = 'ACCEPTED'))",
+    "args": [
+      "g1",
+      "me",
+      "me"
+    ]
+  }
+]

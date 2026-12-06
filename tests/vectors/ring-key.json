@@ -1,0 +1,36 @@
+{
+  "_comment": "The ring key: R_ring = HKDF-SHA-256(R_rec, salt \"\", info \"anchat-ring-root-v1\", 32); K_ring(self→peer) = HKDF-SHA-256(R_ring, salt \"\", canonicalBytes([\"anchat-ring-key-v1\", peer_user_id, generation]), 32). Computed with Node's crypto (hkdfSync), independently of the app. Never regenerate to make a test pass.",
+  "records_root_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+  "ring_root_hex": "0bce83fc80fd22c387fdc44c8e1f8f4c0bee6e2501edd8085b369149cafdd07d",
+  "self_user_id": "u-bob-0001",
+  "cases": [
+    {
+      "name": "alice-7f3a generation 1",
+      "peer_user_id": "alice-7f3a",
+      "generation": 1,
+      "info_hex": "00000012616e636861742d72696e672d6b65792d76310000000a616c6963652d376633610000000131",
+      "key_b64": "3zfFQ8sfIwHyJVhHXQndNl2zVn3kjsV4y5WVGFDYLY0="
+    },
+    {
+      "name": "carol-19be generation 3",
+      "peer_user_id": "carol-19be",
+      "generation": 3,
+      "info_hex": "00000012616e636861742d72696e672d6b65792d76310000000a6361726f6c2d313962650000000133",
+      "key_b64": "f4hy4OS9zV/8GGOIgF+xDloCSoQVORbcXRxw9vmWa6s="
+    },
+    {
+      "name": "dave-00c1 generation 0",
+      "peer_user_id": "dave-00c1",
+      "generation": 0,
+      "info_hex": "00000012616e636861742d72696e672d6b65792d763100000009646176652d303063310000000130",
+      "key_b64": "juxXUQRVuUSAeCh0QhrVBzZF2wjEzXDo6nltweLql/E="
+    },
+    {
+      "name": "the own key",
+      "peer_user_id": "u-bob-0001",
+      "generation": 0,
+      "info_hex": "00000012616e636861742d72696e672d6b65792d76310000000a752d626f622d303030310000000130",
+      "key_b64": "wh0ssUnN0gORxl2oxJvEzClJSwHdr92J9MjApRHha/o="
+    }
+  ]
+}

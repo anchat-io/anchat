@@ -1,0 +1,450 @@
+[
+  {
+    "name": "a first card at epoch 1 over no row",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND (NOT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = ?), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = ? AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = ?), ?)))) AND COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0) = ? AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND (NOT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = ?), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = ? AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = ?), ?)))) AND COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0) = ? AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND (NOT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = ?), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = ? AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = ?), ?)))) AND COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0) = ? AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE WHEN NOT (EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'VALIDATION_FAILED', 'message', 'group_only', 'retryable', json('false'),\n\t'details', json_object('reason', 'group_only')))\n\t     WHEN NOT (NOT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = ?), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = ? AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = ?), ?)))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'card_hidden', 'retryable', json('false'),\n\t'details', json_object('reason', 'card_hidden')))\n\t     WHEN COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0) != ? THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'card_epoch', 'retryable', json('false'),\n\t'details', json_object('reason', 'card_epoch', 'current_epoch', COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0))))\n\t     ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'card_changed', 'retryable', json('false'),\n\t'details', json_object('reason', 'card_changed', 'current', json((SELECT json_object('archive_key_id', archive_key_id, 'profile_epoch', profile_epoch)\n\t         FROM group_card_keys WHERE conversation_id = ? AND user_id = ?))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "group-card.publish:e17ff95878b1bb2e156801f8fd46efb6c060f7fd98d096de810ee3a8b588ded5",
+          "group-card.publish",
+          "4cb4af758f8169e7624a45320de1f80f849e7ebd7cbb945dc845c008365c331e",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          1,
+          "g-1",
+          "user-1",
+          "",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          1,
+          "g-1",
+          "user-1",
+          "",
+          "",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          1,
+          "g-1",
+          "user-1",
+          "",
+          "",
+          "{\"result\":{\"stored\":true}}",
+          "{\"result\":{\"stored\":true}}",
+          "",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          1,
+          "user-1",
+          "g-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_card_keys (conversation_id, user_id, archive_key_id, profile_epoch, sealed)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n    archive_key_id = excluded.archive_key_id, profile_epoch = excluded.profile_epoch,\n    sealed = excluded.sealed",
+        "args": [
+          "g-1",
+          "user-1",
+          "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o=",
+          1,
+          "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3+bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ+mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJs=",
+          "group-card.publish:e17ff95878b1bb2e156801f8fd46efb6c060f7fd98d096de810ee3a8b588ded5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "group-card.publish:e17ff95878b1bb2e156801f8fd46efb6c060f7fd98d096de810ee3a8b588ded5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "group-card.publish:e17ff95878b1bb2e156801f8fd46efb6c060f7fd98d096de810ee3a8b588ded5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "group-card.publish:e17ff95878b1bb2e156801f8fd46efb6c060f7fd98d096de810ee3a8b588ded5",
+          "group-card.publish:e17ff95878b1bb2e156801f8fd46efb6c060f7fd98d096de810ee3a8b588ded5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "group-card.publish:e17ff95878b1bb2e156801f8fd46efb6c060f7fd98d096de810ee3a8b588ded5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "group-card.publish:e17ff95878b1bb2e156801f8fd46efb6c060f7fd98d096de810ee3a8b588ded5"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "group-card.publish:e17ff95878b1bb2e156801f8fd46efb6c060f7fd98d096de810ee3a8b588ded5"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a card at epoch 2 under another key over the first",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND (NOT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = ?), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = ? AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = ?), ?)))) AND COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0) = ? AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND (NOT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = ?), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = ? AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = ?), ?)))) AND COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0) = ? AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND (NOT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = ?), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = ? AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = ?), ?)))) AND COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0) = ? AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE WHEN NOT (EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'VALIDATION_FAILED', 'message', 'group_only', 'retryable', json('false'),\n\t'details', json_object('reason', 'group_only')))\n\t     WHEN NOT (NOT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = ?), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = ? AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = ?), ?)))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'card_hidden', 'retryable', json('false'),\n\t'details', json_object('reason', 'card_hidden')))\n\t     WHEN COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0) != ? THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'card_epoch', 'retryable', json('false'),\n\t'details', json_object('reason', 'card_epoch', 'current_epoch', COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0))))\n\t     ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'card_changed', 'retryable', json('false'),\n\t'details', json_object('reason', 'card_changed', 'current', json((SELECT json_object('archive_key_id', archive_key_id, 'profile_epoch', profile_epoch)\n\t         FROM group_card_keys WHERE conversation_id = ? AND user_id = ?))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "group-card.publish:a72914dce8fb2aaef9954f59ffb9cd9c0451cd29c65c17ea40160478bdb62bb1",
+          "group-card.publish",
+          "26e465c886e311c9731d2f4d1f3edab939841d9de4d4ae2e6229183c5a4fb53d",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          2,
+          "g-1",
+          "user-1",
+          "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o=:1",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          2,
+          "g-1",
+          "user-1",
+          "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o=:1",
+          "",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          2,
+          "g-1",
+          "user-1",
+          "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o=:1",
+          "",
+          "{\"result\":{\"stored\":true}}",
+          "{\"result\":{\"stored\":true}}",
+          "",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          2,
+          "user-1",
+          "g-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_card_keys (conversation_id, user_id, archive_key_id, profile_epoch, sealed)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n    archive_key_id = excluded.archive_key_id, profile_epoch = excluded.profile_epoch,\n    sealed = excluded.sealed",
+        "args": [
+          "g-1",
+          "user-1",
+          "AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Ns=",
+          2,
+          "BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3+bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ+mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusHIz9bd5Ovy+QAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZw=",
+          "group-card.publish:a72914dce8fb2aaef9954f59ffb9cd9c0451cd29c65c17ea40160478bdb62bb1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "group-card.publish:a72914dce8fb2aaef9954f59ffb9cd9c0451cd29c65c17ea40160478bdb62bb1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "group-card.publish:a72914dce8fb2aaef9954f59ffb9cd9c0451cd29c65c17ea40160478bdb62bb1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "group-card.publish:a72914dce8fb2aaef9954f59ffb9cd9c0451cd29c65c17ea40160478bdb62bb1",
+          "group-card.publish:a72914dce8fb2aaef9954f59ffb9cd9c0451cd29c65c17ea40160478bdb62bb1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "group-card.publish:a72914dce8fb2aaef9954f59ffb9cd9c0451cd29c65c17ea40160478bdb62bb1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "group-card.publish:a72914dce8fb2aaef9954f59ffb9cd9c0451cd29c65c17ea40160478bdb62bb1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "group-card.publish:a72914dce8fb2aaef9954f59ffb9cd9c0451cd29c65c17ea40160478bdb62bb1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "the second card taken down",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE WHEN NOT (EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'VALIDATION_FAILED', 'message', 'group_only', 'retryable', json('false'),\n\t'details', json_object('reason', 'group_only')))\n\t     ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'card_changed', 'retryable', json('false'),\n\t'details', json_object('reason', 'card_changed', 'current', json((SELECT json_object('archive_key_id', archive_key_id, 'profile_epoch', profile_epoch)\n\t         FROM group_card_keys WHERE conversation_id = ? AND user_id = ?))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "group-card.publish:d8b4d681fe5451542828cd2f3e673e63e5037fbda4b38036f658ccbca85d7baa",
+          "group-card.publish",
+          "f7abe64a80ba24af44b53394a1e294d84338962be75cd6e6efb720688377a7cc",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Ns=:2",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Ns=:2",
+          "",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Ns=:2",
+          "",
+          "{\"result\":{\"stored\":false}}",
+          "{\"result\":{\"stored\":false}}",
+          "",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "g-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_card_keys WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g-1",
+          "user-1",
+          "group-card.publish:d8b4d681fe5451542828cd2f3e673e63e5037fbda4b38036f658ccbca85d7baa"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "group-card.publish:d8b4d681fe5451542828cd2f3e673e63e5037fbda4b38036f658ccbca85d7baa"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "group-card.publish:d8b4d681fe5451542828cd2f3e673e63e5037fbda4b38036f658ccbca85d7baa"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "group-card.publish:d8b4d681fe5451542828cd2f3e673e63e5037fbda4b38036f658ccbca85d7baa",
+          "group-card.publish:d8b4d681fe5451542828cd2f3e673e63e5037fbda4b38036f658ccbca85d7baa"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "group-card.publish:d8b4d681fe5451542828cd2f3e673e63e5037fbda4b38036f658ccbca85d7baa"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "group-card.publish:d8b4d681fe5451542828cd2f3e673e63e5037fbda4b38036f658ccbca85d7baa"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "group-card.publish:d8b4d681fe5451542828cd2f3e673e63e5037fbda4b38036f658ccbca85d7baa"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a take-down by a writer that read no row",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) AND COALESCE((SELECT archive_key_id || ':' || profile_epoch FROM group_card_keys\n\t                    WHERE conversation_id = ? AND user_id = ?), '') = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE WHEN NOT (EXISTS (SELECT 1 FROM conversations\n\t                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)\n\t  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'VALIDATION_FAILED', 'message', 'group_only', 'retryable', json('false'),\n\t'details', json_object('reason', 'group_only')))\n\t     ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'card_changed', 'retryable', json('false'),\n\t'details', json_object('reason', 'card_changed', 'current', json((SELECT json_object('archive_key_id', archive_key_id, 'profile_epoch', profile_epoch)\n\t         FROM group_card_keys WHERE conversation_id = ? AND user_id = ?))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "group-card.publish:7821ee08bf68c44847e54ec82b8fbbfdfb5de6a0206c1b62faf6b58a0f6fddcd",
+          "group-card.publish",
+          "80cbe9f6f1f2c3ce8d2926408a147a666479e1481de74cfc1e3bfd70b681978c",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "",
+          "",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "g-1",
+          "user-1",
+          "",
+          "",
+          "{\"result\":{\"stored\":false}}",
+          "{\"result\":{\"stored\":false}}",
+          "",
+          "g-1",
+          "user-1",
+          "g-1",
+          "g-1",
+          "g-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_card_keys WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g-1",
+          "user-1",
+          "group-card.publish:7821ee08bf68c44847e54ec82b8fbbfdfb5de6a0206c1b62faf6b58a0f6fddcd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "group-card.publish:7821ee08bf68c44847e54ec82b8fbbfdfb5de6a0206c1b62faf6b58a0f6fddcd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "group-card.publish:7821ee08bf68c44847e54ec82b8fbbfdfb5de6a0206c1b62faf6b58a0f6fddcd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "group-card.publish:7821ee08bf68c44847e54ec82b8fbbfdfb5de6a0206c1b62faf6b58a0f6fddcd",
+          "group-card.publish:7821ee08bf68c44847e54ec82b8fbbfdfb5de6a0206c1b62faf6b58a0f6fddcd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "group-card.publish:7821ee08bf68c44847e54ec82b8fbbfdfb5de6a0206c1b62faf6b58a0f6fddcd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "group-card.publish:7821ee08bf68c44847e54ec82b8fbbfdfb5de6a0206c1b62faf6b58a0f6fddcd"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "group-card.publish:7821ee08bf68c44847e54ec82b8fbbfdfb5de6a0206c1b62faf6b58a0f6fddcd"
+        ]
+      }
+    ]
+  }
+]

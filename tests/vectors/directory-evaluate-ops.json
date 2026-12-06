@@ -1,0 +1,7 @@
+[
+  {
+    "name": "spend the token",
+    "kind": "exec",
+    "sql": "INSERT INTO lookup_spent (token_hash, key_epoch, evaluated_min, finds)\n VALUES (?, ?, ?, 0)\n ON CONFLICT(token_hash) DO NOTHING"
+  }
+]

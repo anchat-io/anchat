@@ -1,0 +1,95 @@
+/**
+ * The history key's home on the phone (`historyVault.ts`): the device-key module,
+ * which keeps it where the OS releases it only while the device is unlocked. The
+ * module's refusal codes become the vault's named errors here, and only here.
+ */
+
+import {
+  historyKeyDelete,
+  historyKeyLevel,
+  historyKeyRead,
+  historyKeyStore,
+  isDeviceSecure,
+  onDeviceLockChange,
+} from "anchat-device-key";
+
+import { logger } from "@/infrastructure/logger";
+
+import { fromBase64, toBase64 } from "@/data/crypto/utils/encoding";
+import {
+  HistoryKeyError,
+  HistoryKeyExistsError,
+  HistoryLockedError,
+  type HistoryKeySource,
+} from "@/data/crypto/v2/historyVault";
+
+function codeOf(err: unknown): string | null {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : null;
+}
+
+function mapped(err: unknown, what: string): Error {
+  switch (codeOf(err)) {
+    case "HISTORY_LOCKED":
+      return new HistoryLockedError(what);
+    case "HISTORY_KEY_EXISTS":
+      return new HistoryKeyExistsError();
+    case "HISTORY_KEY_LOST":
+      return new HistoryKeyError(
+        "atrest.history_key_lost",
+        "the wrapped history key is on the device and the Keystore key that opens it is not",
+      );
+    default:
+      return new HistoryKeyError(
+        "atrest.history_key_unavailable",
+        `${what}: ${(err as Error)?.message ?? String(err)}`,
+      );
+  }
+}
+
+export const nativeHistoryKeySource: HistoryKeySource = {
+  async read(rootId) {
+    let b64: string | null;
+    try {
+      b64 = await historyKeyRead(rootId);
+    } catch (err) {
+      throw mapped(err, "the history key");
+    }
+    return b64 === null ? null : fromBase64(b64);
+  },
+  async store(rootId, key) {
+    try {
+      await historyKeyStore(rootId, toBase64(key));
+    } catch (err) {
+      throw mapped(err, "storing the history key");
+    }
+  },
+  async delete(rootId) {
+    await historyKeyDelete(rootId);
+  },
+};
+
+/** The OS's lock and unlock, as triggers (the fact is always the key's read). */
+export function onDeviceLockEvents(onLocked: () => void, onUnlocked: () => void): () => void {
+  return onDeviceLockChange(onLocked, onUnlocked);
+}
+
+/**
+ * Say, once per open, where the history key is guarded and whether the device can lock at
+ * all: StrongBox, the TEE or secure hardware of no named kind (Android), the keychain's
+ * class-A item (iOS); and `atrest.no_secure_lock` for a phone with no passcode, where the OS
+ * never locks and the history key is always readable — the tier gives nothing there.
+ * Facts for a device test, never a gate: a failure to ask is logged by name.
+ */
+export function reportHistoryKeyPosture(rootId: string): void {
+  void (async () => {
+    try {
+      logger.info("atrest.history_key_level", { level: await historyKeyLevel(rootId) });
+      if (!(await isDeviceSecure())) logger.warn("atrest.no_secure_lock", {});
+    } catch (err) {
+      logger.warn("atrest.history_key_posture_unread", {
+        message: (err as Error)?.message ?? String(err),
+      });
+    }
+  })();
+}

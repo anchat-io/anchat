@@ -1,0 +1,8 @@
+name: device-bind
+invocable_by: [rpc-router]
+description: Bind the caller's session (the gateway's did) to one of the account's own devices, proved by that device's signing key.
+runtime: tinygo
+memory: 64
+timeout: 10
+invocation_log: minimal
+invocation_log_retention_days: 7

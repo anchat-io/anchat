@@ -1,0 +1,23 @@
+-- @target: local
+--
+-- A PRIVATE GROUP'S LOG MAY MISS A DEPARTURE ON THIS DEVICE, SINCE WHEN
+-- (`behindOnDepartures`, src/infrastructure/delivery/groupChainRead.ts; marked by
+-- the applier, src/infrastructure/grouplog/GroupLogApplier.ts).
+--
+-- A message from a sender the head lists was read at once, even when this device
+-- knew its head was behind: a member removed by an entry it had not read yet kept
+-- being read. A listed sender now waits while the head may miss a departure, and
+-- only then: a member left out of a rekey reads its group on an old head for as
+-- long as it waits to be wrapped again, and waiting for every message all that time
+-- would lose them past the deposits' retention.
+--
+-- `unread_departure_ms` is set, while this device waits to be wrapped again
+-- (`awaiting`), to the moment it first recorded unread an entry whose clear half
+-- shows a departure: a removal copy, `ends_self`, or a restate (the clear half is all
+-- such a device can read of it). NULL: nothing missed. Cleared when the device
+-- anchors again; a member the anchored head no longer lists, with no departure this
+-- device could read, is dated no later than this moment, so what it sent while the
+-- device waited is judged against when the device first knew someone had left, not
+-- against the re-wrap.
+
+ALTER TABLE group_logs ADD COLUMN unread_departure_ms INTEGER;

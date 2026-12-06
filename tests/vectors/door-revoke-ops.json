@@ -1,0 +1,7 @@
+[
+  {
+    "name": "revoke doors",
+    "kind": "exec",
+    "sql": "UPDATE mailbox_doors SET revoked_min = ?\n WHERE user_id = ? AND revoked_min IS NULL AND door_id IN (SELECT value FROM json_each(?))"
+  }
+]

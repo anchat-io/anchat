@@ -1,0 +1,167 @@
+[
+  {
+    "name": "both keys over this device and this session",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "4miwp/dS3G26Y9186BeTlfFpGZAFT+gzfJqefi9hRlrmjNpH0SIlPMIXXb9kMes2zRN1jqyKDFKhaqhIZ6X/Cw==",
+    "session_key_sig": "zhkkz1LR4-VJ1OIawcvUalaLEi8BOhHUVhq7_HglabKLLKqUsMwYDsDDmSZTjGczn6GXGt3mvpYbVn-G8I9f8g",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": ""
+  },
+  {
+    "name": "a removed device's key binds a healthy phone's session, with no key of it",
+    "user_id": "user-1",
+    "device_id": "android-removed",
+    "did": "GKV0lbQDuyBKMcWIBY9SU8FHa0GVDqgoOp1XbGF2MHQ",
+    "ed25519_pub": "WJNmBKvaESvJSTNWnIL40MwN35Kj+DKfL0SPf0hKWUw=",
+    "binding_sig": "oqTN7dPWo86PUgqDqtczWIAkvYQtUxWgIhDK6FpnYLJtSAsJt3lf2GMt5zGXmTc4jRIT9U7N2PPROa+taHJrDw==",
+    "session_key_sig": "zhkkz1LR4-VJ1OIawcvUalaLEi8BOhHUVhq7_HglabKLLKqUsMwYDsDDmSZTjGczn6GXGt3mvpYbVn-G8I9f8g",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "...and signs over it with a hardware key that is not the victim's",
+    "user_id": "user-1",
+    "device_id": "android-removed",
+    "did": "GKV0lbQDuyBKMcWIBY9SU8FHa0GVDqgoOp1XbGF2MHQ",
+    "ed25519_pub": "WJNmBKvaESvJSTNWnIL40MwN35Kj+DKfL0SPf0hKWUw=",
+    "binding_sig": "oqTN7dPWo86PUgqDqtczWIAkvYQtUxWgIhDK6FpnYLJtSAsJt3lf2GMt5zGXmTc4jRIT9U7N2PPROa+taHJrDw==",
+    "session_key_sig": "9M6MsNpgiNQhk2n52IaHJW1wUL3tZzVNDDzAwAvtejJ8AsYhBTWPPYOyphrmhYlcMW3fxWU-V3vtGVvayTK8HQ",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "the victim's public key presented, the thief's signature",
+    "user_id": "user-1",
+    "device_id": "android-removed",
+    "did": "GKV0lbQDuyBKMcWIBY9SU8FHa0GVDqgoOp1XbGF2MHQ",
+    "ed25519_pub": "WJNmBKvaESvJSTNWnIL40MwN35Kj+DKfL0SPf0hKWUw=",
+    "binding_sig": "oqTN7dPWo86PUgqDqtczWIAkvYQtUxWgIhDK6FpnYLJtSAsJt3lf2GMt5zGXmTc4jRIT9U7N2PPROa+taHJrDw==",
+    "session_key_sig": "9M6MsNpgiNQhk2n52IaHJW1wUL3tZzVNDDzAwAvtejJ8AsYhBTWPPYOyphrmhYlcMW3fxWU-V3vtGVvayTK8HQ",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"8xIIToE6nAXBg0IWAIc8yxJyzBCPXrcAy_QnNw7s7mA\",\"y\":\"pKsZb98h5xLuSfxntMMCFxUDQXRLaK7iCN5STgx59m4\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "a session key whose thumbprint is not the did",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "4miwp/dS3G26Y9186BeTlfFpGZAFT+gzfJqefi9hRlrmjNpH0SIlPMIXXb9kMes2zRN1jqyKDFKhaqhIZ6X/Cw==",
+    "session_key_sig": "zhkkz1LR4-VJ1OIawcvUalaLEi8BOhHUVhq7_HglabKLLKqUsMwYDsDDmSZTjGczn6GXGt3mvpYbVn-G8I9f8g",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"8xIIToE6nAXBg0IWAIc8yxJyzBCPXrcAy_QnNw7s7mA\",\"y\":\"pKsZb98h5xLuSfxntMMCFxUDQXRLaK7iCN5STgx59m4\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "the JWK in another spelling",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "4miwp/dS3G26Y9186BeTlfFpGZAFT+gzfJqefi9hRlrmjNpH0SIlPMIXXb9kMes2zRN1jqyKDFKhaqhIZ6X/Cw==",
+    "session_key_sig": "zhkkz1LR4-VJ1OIawcvUalaLEi8BOhHUVhq7_HglabKLLKqUsMwYDsDDmSZTjGczn6GXGt3mvpYbVn-G8I9f8g",
+    "session_key_jwk": "{ \"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "a point not on the curve",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "WBwz_eydGaUUNqZ9g8aU_R0f3gjSe6XiRpfwTtZPk44",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "adJOighAD8vbD35U2M6kKxRV4rC/WkqVAeU0FbrSzcekLKG/+ybNs5jnCAMxz2t1h7w9sezKfzo5uwANgpDSAQ==",
+    "session_key_sig": "zhkkz1LR4-VJ1OIawcvUalaLEi8BOhHUVhq7_HglabKLLKqUsMwYDsDDmSZTjGczn6GXGt3mvpYbVn-G8I9f8g",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE\",\"y\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "a DER signature: one spelling only",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "4miwp/dS3G26Y9186BeTlfFpGZAFT+gzfJqefi9hRlrmjNpH0SIlPMIXXb9kMes2zRN1jqyKDFKhaqhIZ6X/Cw==",
+    "session_key_sig": "MEYCIQDOGSTPUtHj5UnU4hrBy9RqVosSLwE6EdRWGrv8eCVpsgIhAIssqpSwzBgOwMOZJlOMZzOfoZca3ea-lhtWf4bwj1_y",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "a padded signature",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "4miwp/dS3G26Y9186BeTlfFpGZAFT+gzfJqefi9hRlrmjNpH0SIlPMIXXb9kMes2zRN1jqyKDFKhaqhIZ6X/Cw==",
+    "session_key_sig": "zhkkz1LR4-VJ1OIawcvUalaLEi8BOhHUVhq7_HglabKLLKqUsMwYDsDDmSZTjGczn6GXGt3mvpYbVn-G8I9f8g==",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "the session key's signature over another session",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "4miwp/dS3G26Y9186BeTlfFpGZAFT+gzfJqefi9hRlrmjNpH0SIlPMIXXb9kMes2zRN1jqyKDFKhaqhIZ6X/Cw==",
+    "session_key_sig": "o37ZIGg_z_CLTXc2JUadE-hvRDXSm5pGZo5ew3xha9094RRfOCyqG2YTZvnmiwOy3jscnDPEB5eIs1hPQDX5kA",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "the session key's signature over another device",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "4miwp/dS3G26Y9186BeTlfFpGZAFT+gzfJqefi9hRlrmjNpH0SIlPMIXXb9kMes2zRN1jqyKDFKhaqhIZ6X/Cw==",
+    "session_key_sig": "7MH-lkCHjopx5l1sS4N87C9HMfc2i6gqYnU-bKlziY2qciy2dg7COOeiEipYthV5vMtX6I6VtXqLno5OWL7qRg",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "the session key's signature over another account",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "4miwp/dS3G26Y9186BeTlfFpGZAFT+gzfJqefi9hRlrmjNpH0SIlPMIXXb9kMes2zRN1jqyKDFKhaqhIZ6X/Cw==",
+    "session_key_sig": "dXieU6EiZfJ-sRNk2ej2-Xwkc7nAS329mH3NOl7oItN4JOwUPpFKV-oKWbuFeIKSgnXIn7hidkPw8gqcJcYRqQ",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "session_key_signature_invalid"
+  },
+  {
+    "name": "the device's signature by another device key",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "TmmecH1SDpV3WSvetClrJh4R5jjmRiHMiw1X6XY/FZQrPsYeQgD3XN2Ad/HB5ypSFN6U9LFWxALcTrRQ9p2GCA==",
+    "session_key_sig": "zhkkz1LR4-VJ1OIawcvUalaLEi8BOhHUVhq7_HglabKLLKqUsMwYDsDDmSZTjGczn6GXGt3mvpYbVn-G8I9f8g",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "binding_signature_invalid"
+  },
+  {
+    "name": "the device's signature over another session",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "XuKLU7TX+co8ilB93HU7R36Dmga9/g9TbwjWiJmt7dmY+vnLa6iJbyHDSqoh0OlTOqncr/qOZSOim9wn60/PBg==",
+    "session_key_sig": "zhkkz1LR4-VJ1OIawcvUalaLEi8BOhHUVhq7_HglabKLLKqUsMwYDsDDmSZTjGczn6GXGt3mvpYbVn-G8I9f8g",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "binding_signature_invalid"
+  },
+  {
+    "name": "no session key signature at all",
+    "user_id": "user-1",
+    "device_id": "ios-own",
+    "did": "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+    "ed25519_pub": "dPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqk=",
+    "binding_sig": "4miwp/dS3G26Y9186BeTlfFpGZAFT+gzfJqefi9hRlrmjNpH0SIlPMIXXb9kMes2zRN1jqyKDFKhaqhIZ6X/Cw==",
+    "session_key_sig": "",
+    "session_key_jwk": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+    "want": "session_key_signature_invalid"
+  }
+]

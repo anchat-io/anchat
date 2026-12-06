@@ -1,0 +1,8 @@
+{
+  "app_id": "com.example.anchat",
+  "app_store_id": "100000001",
+  "link_host": "links.example.invalid",
+  "apple_team_id": "EXAMPLE000",
+  "firebase_project_development": "example-dev",
+  "firebase_project_production": "example-prod"
+}

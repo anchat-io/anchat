@@ -1,0 +1,577 @@
+{
+  "devices_sql": "SELECT m.user_id AS user_id, m.push_topic_id AS push_topic_id,\n\t m.push_provider AS push_provider, m.push_tag AS push_tag\n\t FROM mailboxes m\n\t WHERE m.user_id IN (SELECT value FROM json_each(?))\n\t   AND (? = '' OR m.device_id = ?)\n\t   AND m.push_topic_id != '' AND m.push_provider != '' AND m.push_tag != ''\n\t   AND EXISTS (SELECT 1 FROM device_credentials dc\n\t WHERE dc.user_id = m.user_id AND dc.device_id = m.device_id\n\t   AND (dc.expires_at \u003e strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n\t        OR dc.device_id = COALESCE(\n\t             (SELECT json_extract(r.roster_blob, '$.primary_device_id')\n\t                FROM device_rosters r\n\t               WHERE r.user_id = dc.user_id\n\t               ORDER BY r.roster_version DESC LIMIT 1),\n\t             '')))\n\t AND NOT EXISTS (SELECT 1 FROM revoked_devices rv\n\t                  WHERE rv.user_id = m.user_id AND rv.device_id = m.device_id)\n\t ORDER BY m.user_id, m.device_id",
+  "feed_peek_item_sql": "SELECT e.type AS type,\n\t        COALESCE(json_extract(e.data, '$.conversation_id'), '') AS conversation_id,\n\t        COALESCE(json_extract(e.data, '$.message_id'), '') AS message_id,\n\t        COALESCE(json_extract(e.data, '$.space_id'), '') AS space_id,\n\t        COALESCE(json_extract(e.data, '$.device_id'), '') AS device_id,\n\t        COALESCE((SELECT gr.parent_group_id FROM group_rooms gr\n\t                   WHERE gr.conversation_id = json_extract(e.data, '$.conversation_id')), '') AS parent_group_id\n\t   FROM events e WHERE e.topic = ? AND e.seq = ?",
+  "feed_peek_range_max": 200,
+  "feed_peek_range_sql": "SELECT e.seq AS seq, e.type AS type,\n\t        COALESCE(json_extract(e.data, '$.conversation_id'), '') AS conversation_id,\n\t        COALESCE(json_extract(e.data, '$.message_id'), '') AS message_id,\n\t        COALESCE(json_extract(e.data, '$.space_id'), '') AS space_id,\n\t        COALESCE(json_extract(e.data, '$.device_id'), '') AS device_id,\n\t        COALESCE((SELECT gr.parent_group_id FROM group_rooms gr\n\t                   WHERE gr.conversation_id = json_extract(e.data, '$.conversation_id')), '') AS parent_group_id,\n\t        CASE WHEN json_extract(e.data, '$.sender_id') = ? THEN 1 ELSE 0 END AS own,\n\t        CASE WHEN EXISTS (SELECT 1 FROM user_settings us_n\n\t                WHERE us_n.user_id = ?\n\t                  AND COALESCE(us_n.notifications_enabled, 1) = 0)\n\t               OR EXISTS (SELECT 1 FROM conversation_participants cp\n\t                           WHERE cp.conversation_id = json_extract(e.data, '$.conversation_id')\n\t                             AND cp.user_id = ?\n\t                             AND COALESCE(cp.notifications_enabled, 1) = 0)\n\t             THEN 1 ELSE 0 END AS notifications_off\n\t   FROM events e WHERE e.topic = ? AND e.seq \u003e ? AND e.seq \u003c= ? ORDER BY e.seq",
+  "feed_position_window": 256,
+  "feed_positions_sql": "SELECT u.value AS user_id, COALESCE((SELECT e.seq FROM events e\n\t WHERE e.topic = 'user/' || u.value || ?\n\t   AND e.seq \u003e COALESCE((SELECT s.next_seq FROM event_seq s WHERE s.topic = 'user/' || u.value || ?), 0) - ?\n\t   AND (? = '' OR e.type = ?)\n\t   AND json_extract(e.data, ?) = ?\n\t ORDER BY e.seq DESC LIMIT 1), 0) AS seq\n\t FROM json_each(?) u",
+  "test_tag": "0123456789abcdef",
+  "types": [
+    "archive_wants",
+    "badge.sync",
+    "deposit",
+    "group_invitation",
+    "join_request",
+    "mailbox.filling",
+    "message.new",
+    "message.pinned",
+    "prekeys_low",
+    "reports_pending",
+    "ring",
+    "ring.end",
+    "security_alert",
+    "space_started",
+    "subscription"
+  ],
+  "wakes": [
+    {
+      "type": "archive_wants",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "content_available": true,
+            "t": "0123456789abcdef",
+            "type": "archive_wants",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "silent": true,
+            "t": "0123456789abcdef",
+            "type": "archive_wants",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "silent": true,
+            "t": "0123456789abcdef",
+            "type": "archive_wants",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "badge.sync",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "content_available": true,
+            "p": 9223372036854776000,
+            "t": "0123456789abcdef",
+            "type": "badge.sync",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": true,
+            "t": "0123456789abcdef",
+            "type": "badge.sync",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": true,
+            "t": "0123456789abcdef",
+            "type": "badge.sync",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "deposit",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "mutable_content": true,
+            "t": "0123456789abcdef",
+            "type": "deposit",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "deposit",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "deposit",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "group_invitation",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "mutable_content": true,
+            "p": 9223372036854776000,
+            "t": "0123456789abcdef",
+            "type": "group_invitation",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "group_invitation",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "group_invitation",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "join_request",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "mutable_content": true,
+            "t": "0123456789abcdef",
+            "type": "join_request",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "join_request",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "join_request",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "mailbox.filling",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "mutable_content": true,
+            "t": "0123456789abcdef",
+            "type": "mailbox.filling",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "mailbox.filling",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "mailbox.filling",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "message.new",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "mutable_content": true,
+            "p": 9223372036854776000,
+            "t": "0123456789abcdef",
+            "type": "message.new",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "message.new",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "message.new",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "message.pinned",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "mutable_content": true,
+            "p": 9223372036854776000,
+            "t": "0123456789abcdef",
+            "type": "message.pinned",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "message.pinned",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "message.pinned",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "prekeys_low",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "content_available": true,
+            "deviceId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+            "t": "0123456789abcdef",
+            "type": "prekeys_low",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "deviceId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+            "kind": "wake",
+            "silent": true,
+            "t": "0123456789abcdef",
+            "type": "prekeys_low",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "deviceId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+            "kind": "wake",
+            "silent": true,
+            "t": "0123456789abcdef",
+            "type": "prekeys_low",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "reports_pending",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "mutable_content": true,
+            "t": "0123456789abcdef",
+            "type": "reports_pending",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "reports_pending",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "reports_pending",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "ring",
+      "legs": [
+        {
+          "provider": "apns_voip",
+          "data": {
+            "_apns_push_type": "voip",
+            "r": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "t": "0123456789abcdef",
+            "ts": 1790000000,
+            "type": "ring",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "r": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "ts": 1790000000,
+            "type": "ring",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "r": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "ts": 1790000000,
+            "type": "ring",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "ring.end",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "content_available": true,
+            "r": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "t": "0123456789abcdef",
+            "ts": 1790000000,
+            "type": "ring.end",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "r": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "silent": true,
+            "t": "0123456789abcdef",
+            "ts": 1790000000,
+            "type": "ring.end",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "r": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            "silent": true,
+            "t": "0123456789abcdef",
+            "ts": 1790000000,
+            "type": "ring.end",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "security_alert",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "mutable_content": true,
+            "p": 9223372036854776000,
+            "t": "0123456789abcdef",
+            "type": "security_alert",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "security_alert",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "security_alert",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "space_started",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "mutable_content": true,
+            "p": 9223372036854776000,
+            "t": "0123456789abcdef",
+            "type": "space_started",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "space_started",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "kind": "wake",
+            "p": 9223372036854776000,
+            "silent": false,
+            "t": "0123456789abcdef",
+            "type": "space_started",
+            "v": 1
+          }
+        }
+      ]
+    },
+    {
+      "type": "subscription",
+      "legs": [
+        {
+          "provider": "apns",
+          "data": {
+            "event": "payment_issue",
+            "mutable_content": true,
+            "t": "0123456789abcdef",
+            "tier": "PREMIUM",
+            "type": "subscription",
+            "v": 1
+          }
+        },
+        {
+          "provider": "ntfy",
+          "data": {
+            "event": "payment_issue",
+            "kind": "wake",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "tier": "PREMIUM",
+            "type": "subscription",
+            "v": 1
+          }
+        },
+        {
+          "provider": "fcm",
+          "data": {
+            "event": "payment_issue",
+            "kind": "wake",
+            "silent": false,
+            "t": "0123456789abcdef",
+            "tier": "PREMIUM",
+            "type": "subscription",
+            "v": 1
+          }
+        }
+      ]
+    }
+  ]
+}

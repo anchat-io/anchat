@@ -1,0 +1,11 @@
+name: store-sync
+description: Every 5 minutes, pulls Google Play notifications and voided purchases and Apple's notification history, re-reads the store lines due, prunes.
+public: false
+internal: true
+memory: 128
+timeout: 60
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

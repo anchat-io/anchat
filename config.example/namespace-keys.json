@@ -1,0 +1,14 @@
+{
+  "devnet/example-ns": [
+    {
+      "label": "unpin-fn",
+      "purpose": "storage key the functions unpin deleted files with",
+      "value": "the operator's vault, STORAGE_NS_API_KEY"
+    },
+    {
+      "label": "example-admin",
+      "purpose": "the namespace admin key: deploys, migrations, triggers, secrets and this guard",
+      "value": "the operator's vault, ORAMA_TOKEN"
+    }
+  ]
+}

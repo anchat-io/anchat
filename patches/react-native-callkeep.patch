@@ -1,0 +1,220 @@
+diff --git a/ios/RNCallKeep/RNCallKeep.m b/ios/RNCallKeep/RNCallKeep.m
+index 786045fea8f667bd112f90050c8018c96cde6a3b..0bd5e7e3744dd447f91be8bf9413c847c682bcb4 100644
+--- a/ios/RNCallKeep/RNCallKeep.m
++++ b/ios/RNCallKeep/RNCallKeep.m
+@@ -29,6 +29,12 @@ static NSString *const RNCallKeepPerformAnswerCallAction = @"RNCallKeepPerformAn
+ static NSString *const RNCallKeepPerformEndCallAction = @"RNCallKeepPerformEndCallAction";
+ static NSString *const RNCallKeepDidActivateAudioSession = @"RNCallKeepDidActivateAudioSession";
+ static NSString *const RNCallKeepDidDeactivateAudioSession = @"RNCallKeepDidDeactivateAudioSession";
++
++// AnChat patch: the notifications the AnchatCallAudio module observes
++// natively. The names are shared with modules/anchat-call-audio (CallAudioSession.swift).
++static NSString *const AnchatCallAudioConfigureForCall = @"io.anchat.callaudio.configureForCall";
++static NSString *const AnchatCallAudioDidActivate = @"io.anchat.callaudio.didActivate";
++static NSString *const AnchatCallAudioDidDeactivate = @"io.anchat.callaudio.didDeactivate";
+ static NSString *const RNCallKeepDidDisplayIncomingCall = @"RNCallKeepDidDisplayIncomingCall";
+ static NSString *const RNCallKeepDidPerformSetMutedCallAction = @"RNCallKeepDidPerformSetMutedCallAction";
+ static NSString *const RNCallKeepPerformPlayDTMFCallAction = @"RNCallKeepDidPerformDTMFAction";
+@@ -63,6 +69,12 @@ RCT_EXPORT_MODULE()
+         _isReachable = NO;
+         if (_delayedEvents == nil) _delayedEvents = [NSMutableArray array];
+ 
++        // AnChat patch: the AppDelegate makes this singleton at
++        // launch, before a VoIP push can arrive, and the bridge inits the same object
++        // again later. One observer, not two.
++        [[NSNotificationCenter defaultCenter] removeObserver:self
++                                                        name:AVAudioSessionRouteChangeNotification
++                                                      object:nil];
+         [[NSNotificationCenter defaultCenter] addObserver:self
+                                                  selector:@selector(onAudioRouteChange:)
+                                                      name:AVAudioSessionRouteChangeNotification
+@@ -153,6 +165,13 @@ RCT_EXPORT_MODULE()
+     if (output == nil) {
+         return;
+     }
++    // AnChat patch: a route change before JS listens (the
++    // module is made at launch by the AppDelegate) has no one to tell, and
++    // sendEventWithName then throws "RCTCallableJSModules is not set". Nothing
++    // in the app reads this event; it is not queued.
++    if (!_hasListeners) {
++        return;
++    }
+ 
+     [self sendEventWithName:RNCallKeepDidChangeAudioRoute body:@{
+         @"output": output,
+@@ -188,6 +207,49 @@ RCT_EXPORT_MODULE()
+     }
+ }
+ 
++/**
++ * AnChat patch — re-apply the provider configuration.
++ *
++ * WHY. Apple DTS's public recommendation for the CallKit "SessionID 0x0"
++ * silent-capture defect (radar r.157725305 / FB19429215) is:
++ *
++ *   "My recommendation is that all CallKit apps send a setConfiguration
++ *    immediately before they report a new call. It's the best way I can see to
++ *    prevent the problem from occurring and is already fully supported by the
++ *    API... this code can be left in place indefinitely."
++ *
++ * The session id `callservicesd` uses to find our audio session is carried in
++ * the CXProvider configuration payload; re-setting the configuration refreshes
++ * it. DTS names third-party libraries (e.g. WebRTC) activating the audio session
++ * before CallKit as one way that id goes bad — which is exactly this stack.
++ *
++ * The upstream package cannot do this: `setSettings` only writes NSUserDefaults
++ * and the configuration is assigned once, in initCallKitProvider, and never
++ * again. `grep setConfiguration` on the unpatched file returns nothing.
++ *
++ * INCIDENCE REDUCTION, NOT A CURE — one developer in the same DTS thread still
++ * reproduced the failure on iOS 26 with this in place. The user-facing
++ * protection is the app-side containment; this only makes the defect
++ * rarer, and DTS is explicit that it is safe to leave in permanently.
++ *
++ * Deliberately NOT exported to JS: the AppDelegate PushKit path reports a
++ * cold-start incoming call natively, with no JS running, so a JS-callable
++ * method would miss the case that matters most. Doing it here covers every
++ * report path with one implementation instead of two.
++ */
+++ (void)refreshProviderConfiguration {
++    if (sharedProvider == nil) {
++        // Nothing configured yet — initCallKitProvider will build it from the
++        // same settings on first use.
++        return;
++    }
++    NSDictionary *settings = [self getSettings];
++    if (settings == nil) {
++        return;
++    }
++    sharedProvider.configuration = [RNCallKeep getProviderConfiguration:settings];
++}
++
+ + (NSString *) getAudioOutput {
+     @try{
+         NSArray<AVAudioSessionPortDescription *>* outputs = [AVAudioSession sharedInstance].currentRoute.outputs;
+@@ -340,6 +402,11 @@ RCT_EXPORT_METHOD(startCall:(NSString *)uuidString
+ #ifdef DEBUG
+     NSLog(@"[RNCallKeep][startCall] uuidString = %@", uuidString);
+ #endif
++    // AnChat patch: refresh the provider configuration immediately
++    // before reporting the outgoing call, for the same reason as the incoming
++    // path — see +refreshProviderConfiguration.
++    [RNCallKeep refreshProviderConfiguration];
++
+     int _handleType = [RNCallKeep getHandleType:handleType];
+     NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:uuidString];
+     CXHandle *callHandle = [[CXHandle alloc] initWithType:_handleType value:handle];
+@@ -787,6 +854,11 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
+     callUpdate.localizedCallerName = localizedCallerName;
+ 
+     [RNCallKeep initCallKitProvider];
++    // AnChat patch: "send a setConfiguration immediately before they
++    // report a new call" — see +refreshProviderConfiguration. This covers BOTH the
++    // JS displayIncomingCall path and the AppDelegate PushKit path, which reports
++    // a cold-start incoming call with no JS running.
++    [RNCallKeep refreshProviderConfiguration];
+     [sharedProvider reportNewIncomingCallWithUUID:uuid update:callUpdate completion:^(NSError * _Nullable error) {
+         RNCallKeep *callKeep = [RNCallKeep allocWithZone: nil];
+         [callKeep sendEventWithNameWrapper:RNCallKeepDidDisplayIncomingCall body:@{
+@@ -910,37 +982,34 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
+     return providerConfiguration;
+ }
+ 
++/**
++ * AnChat patch - this library no longer configures the audio session.
++ *
++ * WHY. During a call the iOS audio session was written by several parties, each
++ * with its own configuration: this method (Default mode, HFP + A2DP, 44.1 kHz /
++ * 5 ms, and a setActive:TRUE), WebRTC's audio device module (VoiceChat, HFP,
++ * 48 kHz / 20 ms), the ringback player and the speaker switch. A route override
++ * (overrideOutputAudioPort) lasts only until the next category, mode, option or
++ * route change (Apple QA1754), so every one of these writes wiped the speaker the
++ * user had chosen, and the app's re-apply started the cycle again.
++ *
++ * Now the app has ONE owner of the call audio session, the AnchatCallAudio
++ * module: it applies a single configuration, hands the session to WebRTC when
++ * CallKit activates it, owns the route, and never calls setActive (CallKit
++ * activates; Apple DTS forbids an app-driven setActive on a CallKit session).
++ *
++ * This method keeps its three callers (start, answer, activation) and now only
++ * says "configure for this call" with a notification. The module observes it
++ * natively, so nothing depends on JavaScript: a call answered from the lock
++ * screen after a cold start from a VoIP push has no JS when CallKit activates the
++ * session, and the JS event for it is not replayed.
++ */
+ - (void)configureAudioSession
+ {
+ #ifdef DEBUG
+-    NSLog(@"[RNCallKeep][configureAudioSession] Activating audio session");
++    NSLog(@"[RNCallKeep][configureAudioSession] AnchatCallAudio configures the audio session");
+ #endif
+-
+-    NSUInteger categoryOptions = AVAudioSessionCategoryOptionAllowBluetooth | AVAudioSessionCategoryOptionAllowBluetoothA2DP;
+-    NSString *mode = AVAudioSessionModeDefault;
+-
+-    NSDictionary *settings = [RNCallKeep getSettings];
+-    if (settings && settings[@"audioSession"]) {
+-        if (settings[@"audioSession"][@"categoryOptions"]) {
+-            categoryOptions = [settings[@"audioSession"][@"categoryOptions"] integerValue];
+-        }
+-
+-        if (settings[@"audioSession"][@"mode"]) {
+-            mode = settings[@"audioSession"][@"mode"];
+-        }
+-    }
+-
+-    AVAudioSession* audioSession = [AVAudioSession sharedInstance];
+-    [audioSession setCategory:AVAudioSessionCategoryPlayAndRecord withOptions:categoryOptions error:nil];
+-
+-    [audioSession setMode:mode error:nil];
+-
+-    double sampleRate = 44100.0;
+-    [audioSession setPreferredSampleRate:sampleRate error:nil];
+-
+-    NSTimeInterval bufferDuration = .005;
+-    [audioSession setPreferredIOBufferDuration:bufferDuration error:nil];
+-    [audioSession setActive:TRUE error:nil];
++    [[NSNotificationCenter defaultCenter] postNotificationName:AnchatCallAudioConfigureForCall object:nil];
+ }
+ 
+ + (BOOL)application:(UIApplication *)application
+@@ -1135,14 +1204,22 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
+ #ifdef DEBUG
+     NSLog(@"[RNCallKeep][CXProviderDelegate][provider:didActivateAudioSession]");
+ #endif
+-    NSDictionary *userInfo
+-    = @{
+-        AVAudioSessionInterruptionTypeKey: [NSNumber numberWithInt:AVAudioSessionInterruptionTypeEnded],
+-        AVAudioSessionInterruptionOptionKey: [NSNumber numberWithInt:AVAudioSessionInterruptionOptionShouldResume]
+-    };
+-    [[NSNotificationCenter defaultCenter] postNotificationName:AVAudioSessionInterruptionNotification object:nil userInfo:userInfo];
+-
+-    [self configureAudioSession];
++    // AnChat patch: CallKit's activation is only announced, nothing more.
++    // - No made-up "interruption ended": WebRTC's RTCAudioSession answers one by
++    //   setting the session active to match its activation count (0 under manual
++    //   audio), i.e. it asked the system to DEACTIVATE the session CallKit had just
++    //   activated (audiomxd "deactivate" flags 1, refused -12988).
++    // - No configureAudioSession: the module configures at start and answer, before
++    //   CallKit activates the session. Configuring again here rewrote the category
++    //   of the session CallKit had just activated (CallKit sets its own options),
++    //   and from that write on the session carried an empty "allowed port types"
++    //   list: the system's picked route stayed on the receiver while the audio went
++    //   to the speaker, and CallKit's speaker button went dark after every tap
++    //   (unredacted audiomxd log; Apple's Speakerbox
++    //   sample writes nothing after activation and its button stays lit).
++    // The module hands the activated session to WebRTC itself
++    // (RTCAudioSession.audioSessionDidActivate), natively, before and without JS.
++    [[NSNotificationCenter defaultCenter] postNotificationName:AnchatCallAudioDidActivate object:nil];
+     [self sendEventWithNameWrapper:RNCallKeepDidActivateAudioSession body:nil];
+ }
+ 
+@@ -1151,6 +1228,8 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
+ #ifdef DEBUG
+     NSLog(@"[RNCallKeep][CXProviderDelegate][provider:didDeactivateAudioSession]");
+ #endif
++    // AnChat patch: see didActivateAudioSession above.
++    [[NSNotificationCenter defaultCenter] postNotificationName:AnchatCallAudioDidDeactivate object:nil];
+     [self sendEventWithNameWrapper:RNCallKeepDidDeactivateAudioSession body:nil];
+ }
+ 

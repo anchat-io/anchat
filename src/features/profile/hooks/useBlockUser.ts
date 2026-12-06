@@ -1,0 +1,76 @@
+/**
+ * useBlockUser Hook
+ * Manages user blocking/unblocking with confirmation dialogs
+ * Extracted from UserProfileScreen.tsx
+ */
+
+import { useCallback } from "react";
+import { showAlert } from "@/shared/alert";
+
+interface UseBlockUserReturn {
+  handleBlockAction: () => void;
+}
+
+export function useBlockUser(
+  userId: string | null,
+  profileUserId: string,
+  isCurrentUser: boolean,
+  isBlocked: boolean,
+  onBlockStatusChange: (blocked: boolean) => void,
+  blockUser: (id: string) => Promise<void>,
+  unblockUser: (id: string) => Promise<void>,
+  onBlockSuccess?: () => void,
+): UseBlockUserReturn {
+  const handleBlockAction = useCallback(async () => {
+    if (!userId || isCurrentUser) return;
+
+    if (isBlocked) {
+      // Unblock
+      try {
+        await unblockUser(profileUserId);
+        onBlockStatusChange(false);
+        showAlert("Success", "Friend has been unblocked");
+      } catch (error) {
+        console.error("[useBlockUser] Error unblocking user:", error);
+        showAlert("Error", "Failed to unblock user");
+      }
+    } else {
+      // Block with confirmation
+      showAlert("Block Friend", "Are you sure you want to block this friend?", [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Block",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await blockUser(profileUserId);
+              onBlockStatusChange(true);
+              showAlert("Success", "Friend has been blocked", [
+                {
+                  text: "OK",
+                  onPress: () => onBlockSuccess?.(),
+                },
+              ]);
+            } catch (error) {
+              console.error("[useBlockUser] Error blocking user:", error);
+              showAlert("Error", "Failed to block user");
+            }
+          },
+        },
+      ]);
+    }
+  }, [
+    userId,
+    profileUserId,
+    isCurrentUser,
+    isBlocked,
+    blockUser,
+    unblockUser,
+    onBlockStatusChange,
+    onBlockSuccess,
+  ]);
+
+  return {
+    handleBlockAction,
+  };
+}

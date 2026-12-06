@@ -1,0 +1,29 @@
+{
+  "description": "The push tag: t = hex(HMAC-SHA-256(alert secret, canonicalBytes([\"anchat-push-tag-v1\", mailbox_id]))[0..8]); topic_id = hex(SHA-256(secret)). Computed with Node's crypto, independently of the app.",
+  "cases": [
+    {
+      "name": "one mailbox",
+      "secret_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "mailbox_id": "9f1c2b8e6a3d4e1f9b2a1c0d3e5f7a90",
+      "message_hex": "00000012616e636861742d707573682d7461672d7631000000203966316332623865366133643465316639623261316330643365356637613930",
+      "tag": "b629b648f61103c4",
+      "topic_id": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd"
+    },
+    {
+      "name": "the same topic, another account's mailbox",
+      "secret_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "mailbox_id": "0b9e8d7c6b5a4f3e8d2c1b0a9f8e7d6c",
+      "message_hex": "00000012616e636861742d707573682d7461672d7631000000203062396538643763366235613466336538643263316230613966386537643663",
+      "tag": "91a63d2758ecea8e",
+      "topic_id": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd"
+    },
+    {
+      "name": "the next day's secret, the first mailbox",
+      "secret_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "mailbox_id": "9f1c2b8e6a3d4e1f9b2a1c0d3e5f7a90",
+      "message_hex": "00000012616e636861742d707573682d7461672d7631000000203966316332623865366133643465316639623261316330643365356637613930",
+      "tag": "7d728b63f119a142",
+      "topic_id": "00e988677eecf94c0bb9233371c7c0d6f4db8ebdcdecb7c5ebaa666f17249227"
+    }
+  ]
+}

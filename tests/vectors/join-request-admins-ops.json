@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "query",
+    "name": "pending",
+    "sql": "SELECT 1 AS c FROM conversation_participants p\n WHERE p.conversation_id = ? AND p.user_id = ?\n   AND p.acceptance_status = 'PENDING' AND p.requested_by = p.user_id\n   AND p.left_at IS NULL\n LIMIT 1"
+  },
+  {
+    "kind": "query",
+    "name": "admins",
+    "sql": "SELECT a.user_id FROM conversation_participants a\n\t WHERE a.conversation_id = ? AND a.left_at IS NULL AND a.role IN ('OWNER', 'ADMIN')\n\t   AND COALESCE(a.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t ORDER BY a.user_id LIMIT 50"
+  }
+]

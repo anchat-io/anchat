@@ -1,0 +1,11 @@
+name: door-presence-flags
+description: Sets which of the caller's own doors show its presence.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

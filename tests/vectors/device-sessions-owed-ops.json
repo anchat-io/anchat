@@ -1,0 +1,15 @@
+[
+  {
+    "name": "carol's sessions owed",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT b.device_id, b.session_device_id, b.binding_sig, b.session_key_sig, b.session_key_jwk,\n\t\t        k.suite, k.ed25519_pub, k.x25519_pub, k.mlkem_pub\n\t\t   FROM device_session_bindings b\n\t\t   JOIN revoked_devices r ON r.user_id = b.user_id AND r.device_id = b.device_id\n\t\t   LEFT JOIN revoked_device_keys k ON k.user_id = b.user_id AND k.device_id = b.device_id\n\t\t  WHERE b.user_id = ? AND b.session_ended_at IS NULL\n\t\t  ORDER BY b.device_id LIMIT ?",
+        "args": [
+          "carol",
+          50
+        ]
+      }
+    ]
+  }
+]

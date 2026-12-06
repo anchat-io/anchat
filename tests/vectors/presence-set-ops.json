@@ -1,0 +1,7 @@
+[
+  {
+    "name": "set status",
+    "kind": "exec",
+    "sql": "UPDATE users\n   SET status            = CASE WHEN (COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = users.user_id), 0) = 1) THEN 'OFFLINE' ELSE ? END,\n       last_seen         = CASE WHEN (COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = users.user_id), 0) = 1) THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:00.000Z', 'now') END,\n       status_updated_at = CASE WHEN (COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = users.user_id), 0) = 1) THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:00.000Z', 'now') END\n WHERE user_id = ?"
+  }
+]

@@ -1,0 +1,536 @@
+{
+ "_comment": "The encrypted-file format, version 2 (no length in the header, Padmé-padded stream, the true length in the last chunk). Written by tests/scripts/crypto-core-stream-vectors.mjs from @noble/ciphers + node:crypto; read by native/crypto-core/tests/stream_vectors.rs and tests/specs/crypto-core-stream.test.ts. Plaintexts are det(plain_label, plain_bytes): SHA-256(label), then SHA-256 of the previous block, concatenated and cut.",
+ "format": {
+  "magic": "ANCHFILE",
+  "version": 2,
+  "retired_versions": [
+   1
+  ],
+  "header_bytes": 65,
+  "length_bytes": 8,
+  "chunk_bytes": 65536,
+  "tag_bytes": 16,
+  "nonce_prefix_bytes": 19,
+  "kdf_info": "anchat-file-stream-v2"
+ },
+ "seal": [
+  {
+   "name": "empty",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "c4441120263b7e599bc9574161fe6a75b832ea",
+   "plain_label": "anchat-file plaintext empty",
+   "plain_bytes": 0,
+   "padded_bytes": 1024,
+   "plain_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "header": "414e434846494c45020100010000c4441120263b7e599bc9574161fe6a75b832eac1e606f607909c6517dbcacd26844f5f57d92940e2185852049b05298eed6bb5",
+   "sealed_bytes": 1105,
+   "sealed_sha256": "0d7d4c2b10ead423eb2fcc2005e01b412ca800a8193d351c4bab88a3891cc33c",
+   "sealed_hex": "414e434846494c45020100010000c4441120263b7e599bc9574161fe6a75b832eac1e606f607909c6517dbcacd26844f5f57d92940e2185852049b05298eed6bb595a2bcddd170fe12f5516e9b667025719e163753caf4e2cf6828997253ef976f8bd8a3146624b396b0a98481ce7d31f1827d481b5c6c006129ab27d1669b8c22ff3c33c9797f539faf5b0424eccc5bfd1071b689bffc510a3d7124df997a7363d66de9db1f0f1afd9c2c821045009fdc5c6b20e75df41f03edf15ef483b3b9d6e918fc79bf6f95355aa16c7809043a04fac4378c27143db05083ee318461196ee31a2f7ef4ab480e05d0a596cda431f4cfd54e5271f0a9c71514091180a39dda7a224d4ed31f58b54c31f347291e8d860ad478959a688a23e8fc0f7250922b7ed87819fb713186eba31790299ad62a706e45378d3dd25ce90ceb5b384d15fa0625057502df5f662e712573374e195661a7a175ad6d0286be88c03bc5180c95249b5afc953d35d83777917e14e7291e773edb6d8798ff575fda1b84cf4d6253cb2f7b62f01f6eda5b2101ac9fb708709df1350733c25c5f0accf0027f310ca082ed4a62d3c7df5e577dd3e69b94732d410fd8d6fb2381bac111fd5a91f433434e515b543593d105ed9ef8cd8eaf95265b753752e83a9be37ace41c183ba691316eefc66cf44577237ad3d9cdc5a771e4cd7ab221b9814510cf793690f5d89cf2075c039142319c2a2f5fc00809bb21009337d54ebabb2de4c3c0fafed7797030d28a4c75f404a78e7c706cee0acae31ab047fb98d67bc9c2aaea90efa99a5f5e11edb08bd8ae3a7a331526e1080edf6ec0bff66d39277c3f173e9ea68007a34c178325bd1b662bb600c55c52b82853caa52234b7a40079115f0bd6bde590aa8ff424ba8526d042b153c9cb11665820fa860cb6c0143671c58b934d5784e65d5fc415ac0cce2f90834e632be2c6e5c209134a90381faaced38aed7ad10dc0b7e81f4a6a2fcb8a84482a784fa7b4555cc91a39d2cfa9952387568b10a44f7fade005c1189fb5a9d0dd25597f2a715c8d75d632fa38976243464b4a214b0bc780e89ab80534857d7f37dc8e3b9c203aea43ee4da4b86de45a39df3e80942d1ab2ddbf27434c505491b0a9a7171b61ddd08a32af506329371a1dc1dbfb57b6c9273d10d64d109a3b7c8a40c1c30277e1e13c67cb58b74c462bded9e4280b117e0b2aaa4a06010f0280d72fa5d1ce1ebb89f8a40f8ca2c1cab82b1c75e9b657ce27f056ee80c7e804613ea056aa8c363d98590fcbd8ce34aa41b61c4f878ee463f35d43b7a8f65580d40f669db45242ed0fea4162149b1a213c202514f01136ee5dd075efe9d4d3ddbfb5755c20c9683acbe1ea31dad94e6e114d1e396b05a554e30e18f004e93cdd063f7ffb3a1ecc78f77c6858622b466295dce5a8f9d27cb8fd1a7cab8db9eebfbae6d471ecb5a7636f704ea78739ab1d912bb4f7df474a29b9aab0ced6f3eee5159a03591a1e1081c3250f5f278a28e11488226f630d8f0a2021f62e708e9e984e9ff84fd7dddfe9f0daa"
+  },
+  {
+   "name": "one-byte",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "2703156276127fcf4adfd801cca07fb7547171",
+   "plain_label": "anchat-file plaintext one-byte",
+   "plain_bytes": 1,
+   "padded_bytes": 1024,
+   "plain_sha256": "9defb0a9e163278be0e05aa01b312ec78cfa3726869503385e76e3a4b7950648",
+   "header": "414e434846494c450201000100002703156276127fcf4adfd801cca07fb7547171b4736b43162e40d7964aa2434f986256039bf12de13d3f54f673f2ece566c7ae",
+   "sealed_bytes": 1105,
+   "sealed_sha256": "2c9022d34ed017366c45abaeeb43f09c88e08bf85233bafa48d057cd626f7c03",
+   "sealed_hex": "414e434846494c450201000100002703156276127fcf4adfd801cca07fb7547171b4736b43162e40d7964aa2434f986256039bf12de13d3f54f673f2ece566c7ae678ba657f3433513d4e748942c4e90528ee8e9f3c648e881c4c04765db6216bab12340d16b7439ee72d93ee7f0f195569afeb54546ab22e5ea62e769db47856c65c50c3e1464a0d96ddf6ddccd67766a3df1b07646e80377a4796ef8f14d2920f080b61ba3fb8f4deb83d6fd553f37c637af547b8df58e034c0eda32774a2c2949be987a604c7fd4e434109004182451883377810108ed19e630fb8d3dd1102700120ec8c30570c3f65ef6afc6b10108ef1a7c425d26ab037a354dc9efc01aab9c343481447d5f991a38ba1083cb5f8fe9adb986a5bc79b4b83f6d7640d572f113e083630be71aca4888ef05a9e6c85ccd98a22f01a5c47682b4ab58bec188b200fa28b6b1f58f4b04d42f5b75b2bb575e4c87e9052c4a9054fa872737696b91c80fbbc7303b5d921df9cf888b0013f1286adbc669285a0f366945d54f1b14845f2f80a80430999ff7118b622c012acc174e1e3924dba57844bc67ff868b181e46c1292889f40cbfbf603403fa7ca2bb1c93805ea30c2fec190af929960df33b8417398ab2f41c414cabcb8be0daff740f7251127c6beebaf256a3b9e8912f6adb36a7dc7e8a04231f73b9db34ac767d51058ee09edb17ce757c32a1b4dadbe57f4eb71991aa90bf7651d90aeeb2ab257dc91c626d20b538da5a5135a701ba3d0954f947aecc9ee023bba24ae52cd380f45e3cd2c9a5fe45b48ed710d3cd89b045028f71ca1f87d0fe33ec8998e47a02877f7693013d4cf7017b5130fe1edc93c9f8c63363db41e7ee13f2a225520aeabf4d0c913407e4ad0a6dea9209b4187109bef819d35264584c1f0c0804d479775ab39609bf3ce58bee4d60edb2de128f1d4ce8b46d993352be23850a401d52ddca555ebe3136118ef1489c1aa8469aa77384f024e70b86ba47ca47a0d1a82cc4e2e9efa003635fc755b6314894f8b7727a85776bd451c31737ea4a3d5b05744c46e3b6f9a35eeca216c459f7f2a5e6eab42731a2a0a8c6058755fba001fe4654c6e98519bf7446c201acdb31bd2eb02cecd9f3c6cc9bab771fab693a85f151d9726e77d438479b12f159a2579de3069b5f55c7a3cc7273f81c45c7863c5e2c05e2b576e0acafc5997602f36d8931fc10319eb05f203c9a4c8dcf6f01daaf2393044a3718e71a6d02b1f9d1d6dbd3e5133ef99dd31c55d5f524724bec7e86ddabdb9a55ee029f61ab51a169a06c30edac8b33264d11747435ebb08f9456222b0a01e93415dba3a09e0470444ec0b24380ad04202feec5b3fed2d439eadc9ebbce967220fc7d9ea1b68422fcb160ab3cf7e2f724da5014b5229070de56aaa7efe59caa5777a5b0aa38560259fe649ca4848e879aaf35e245e3d6ad3ca0a18c1560c15fa30523bfb1a98073e3576a5180af2b5573aff9bacfb96b20324ef565017f2fc965dc241a2c68a62e4bac3af3036cb7f4823eea9dac886419e893108dc874"
+  },
+  {
+   "name": "small",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "1161ba674cc7e479ab72458549f34243bd20f4",
+   "plain_label": "anchat-file plaintext small",
+   "plain_bytes": 1000,
+   "padded_bytes": 1024,
+   "plain_sha256": "72915d573f0be2844dec06243647aa9c1dc8b5ba82f1b52ff55a2dad584053ad",
+   "header": "414e434846494c450201000100001161ba674cc7e479ab72458549f34243bd20f4085460ec2258e099a707683f28a2ece7b6a01e281813665ed504dfbce335d77e",
+   "sealed_bytes": 1105,
+   "sealed_sha256": "48676987da0c14dfcfbf48ee715d872b91c769bc16dcb4d1b088b0e474434eab",
+   "sealed_hex": "414e434846494c450201000100001161ba674cc7e479ab72458549f34243bd20f4085460ec2258e099a707683f28a2ece7b6a01e281813665ed504dfbce335d77e85e7058763b09e66c99d59e28d1c8a5d345148b85ec77602bc2ac306785027d5cb67f90a5ce479e169f625087ba86150b43e31ba4c6be5b4e4b59e1954489ddcb49a44cd89cc6a48b3d5f6d64bd8026c0438371660419c57da43e96329b5c6dd7f29b76e04006bed2be7e3d0f3b7ace1966ba39343ad252a7a953ebd64a11ca86f9055152f8d82ffafb74689c932698f492c432430a84526b71c95d3f42cc8b3375ed98bb39abba87f2c2519037005ad34599a9fe7d9c2ff4729f67010e4cf58a48ca7d6bb0846239b2bb1c498be939e081cb71a1e56796509a589dbecaa9ad89fafdfd12602c07f07b7bfaaf040bfc2ccfce3152edf0274c360b1e50dff7208a22916fb32c2741c7a428a79afa7920067dd9e8f55257f29951fa1a3ba9db5585ce931c8023ba63b241105fcd89fe918423eff4783be8e4a84f570ea145581c550be7ff9a052fa69ced498a0e354382406a4bcb32434c072b851556864a16c0dd32651a680313eb0be465250eec8a43a6e6e3ecca536b2a846646ba5d421df0b9cdba7b257ca1257f1d3467ca09ad549b27d373fdf0d5e26aa2e8f09d0172a6382a6ba94d710c877f03e5e0a64a251b8258c2c981a723d08004339d3703a3b4f64d4ed5715572f506abe5ec979ae6a82746717b04f766c57776d0b109a2c8be1f64ffaf37015110a2e0572f197912133b432e87458816d6302f0da9b7296148f334abf9b4bd33edaee2d8922949028daa829e74f77c4998e5710f0352a88a7113ee4b86ec8d3f6fb2484f077f37f3b05fd4d7b79a6a7ba8b9b31932d4fb0e3d801e528dd5faf5c43ab7afcc6fe2d8f2d336ea4307bfaf6fb247553721eac6fd357e9c4b8c6e07041876e7389fb0e09306fb117befeee35292ab2950b3a9f4552776e0c9b7bfd4b84dfe4e78d170f3e8863049b57fc0047114d7befa18c5886cc544a7925425c34452720e097dba43da7b80fe1124d66b987f268c9a5263ec94c2c926d53e31498b79d019dc37512508ccebe624ecf80bbbd319bce17de56e34b5fa83a414e2a2e893027fd7c6afacd2f617f97f26db0bbf0e1b3d3c50599e1170bbd0454ac409bda6c51802eaf5925d440d9303790a432c6268cdf70c8b56fc97cdf042d9bb9528655ef4ef1c496b47112d6e39808b98f29bdbd78f1d59130e5ab3a3a1a387412aa11688abf2bc52d4be602ad0a0b371527dd236fa4ffeaab8a4f4ba8700df617c90651fac3d456ed9c89d07d1477f7964338a4f4b5b07408ece88a2cf7b1db4b76d62d93e6c54cda8c9e30759e27d269094fd9d721c974c87fe423f069de044841e31ce7b639c3f4777c7a1a16d4e4753dbe8e734f9feeb55c6b1637cbd3a41aeac44f9cf55460284f79e7aecdb5517d898447e21b1081a6d175635a875c7d5814f1e31b97f76077c831024625140ee3d85fa40ea3956a99c3b77c0a07e004b08a06a63759afee1251"
+  },
+  {
+   "name": "chunk-minus-length",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "0ea4461e5a17ad23551c5ae44a56c925fae2ae",
+   "plain_label": "anchat-file plaintext chunk-minus-length",
+   "plain_bytes": 65528,
+   "padded_bytes": 65536,
+   "plain_sha256": "4fcddaa73e64be7f4833bc0ffb82790f3c1407ddbef0eeab35926054d498d2fc",
+   "header": "414e434846494c450201000100000ea4461e5a17ad23551c5ae44a56c925fae2ae977b90d402e9222e007b996b79c67c84f3b7261cd3f1ba020d0bb83c3fec3c5c",
+   "sealed_bytes": 65617,
+   "sealed_sha256": "e4634846d43355af2de3b4ddfb58dfede93b2a6600f3166d530d389ad9b3edf4"
+  },
+  {
+   "name": "chunk-minus-length-plus-one",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "0e76938eb4a4f9f0576c8a1c9ead74bf809f76",
+   "plain_label": "anchat-file plaintext chunk-minus-length-plus-one",
+   "plain_bytes": 65529,
+   "padded_bytes": 67584,
+   "plain_sha256": "d1354ffae34088a3fffab47310fce7c29f51099ed96df9dc361860aebc09522f",
+   "header": "414e434846494c450201000100000e76938eb4a4f9f0576c8a1c9ead74bf809f768bd748b745f37d2e6e6520f90381987b0ff6e275c3063a70a09b1fdb1b033b5a",
+   "sealed_bytes": 67681,
+   "sealed_sha256": "ae398dd511a61e9675dc1890548b3f2bbc11cd2034959e73c8255448d9e0fd93"
+  },
+  {
+   "name": "one-chunk",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "6110e8555f7b30819d814019098ffc5ab72274",
+   "plain_label": "anchat-file plaintext one-chunk",
+   "plain_bytes": 65536,
+   "padded_bytes": 67584,
+   "plain_sha256": "af2c18f1402e77ebfc2582d8d4093fb31c38c3ce2e83e2b1090a2847f37342fb",
+   "header": "414e434846494c450201000100006110e8555f7b30819d814019098ffc5ab7227452083b60dd38943621cc14281a489188cb32f2f164394af1de580ec89a78f1d4",
+   "sealed_bytes": 67681,
+   "sealed_sha256": "16333bfba2b6a1f6c05e2d645207f54c317d9f6031d83b7c62038c4e8ccbf629"
+  },
+  {
+   "name": "last-chunk-2048",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "ddf644b51c28e78d26a74f1cd3bd975b5cf8c9",
+   "plain_label": "anchat-file plaintext last-chunk-2048",
+   "plain_bytes": 67000,
+   "padded_bytes": 67584,
+   "plain_sha256": "43112d74a545b21d2e003effefd0976411b0870873f214a5c262dfd43e8492ff",
+   "header": "414e434846494c45020100010000ddf644b51c28e78d26a74f1cd3bd975b5cf8c989890cb3a978ae2000b032acc32b7cc9f1e49a3598da5bef6908fd91644d41fd",
+   "sealed_bytes": 67681,
+   "sealed_sha256": "ffae253b1c93910ce6ff661a4dd156aeed2982479e353fd0d25ec583add7ae26"
+  },
+  {
+   "name": "three-chunks",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "0fd21fc6a5b6390020eefa487d4e8130e30665",
+   "plain_label": "anchat-file plaintext three-chunks",
+   "plain_bytes": 150000,
+   "padded_bytes": 151552,
+   "plain_sha256": "99103f406fb05f01360e6133a7c2a281debaa7f065265c366ae0abc2eb490d5a",
+   "header": "414e434846494c450201000100000fd21fc6a5b6390020eefa487d4e8130e3066581b50a38c2c2a706deb577ab8e79c6d4681dd2a00ffd64d007d8726b33011621",
+   "sealed_bytes": 151665,
+   "sealed_sha256": "e10303496bb7d38f7d7e85c51d4ebce17feaaf9d61443f3a1be447d8a97ad79d"
+  },
+  {
+   "name": "full-last-chunk",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "607dbf160ae4bd0355cd4f237e45caa1a4ddb6",
+   "plain_label": "anchat-file plaintext full-last-chunk",
+   "plain_bytes": 131064,
+   "padded_bytes": 131072,
+   "plain_sha256": "ab6d61dec7f6afd4ee72113f7157f7fe0e47e31cdc187194914eb86c2fe82b0f",
+   "header": "414e434846494c45020100010000607dbf160ae4bd0355cd4f237e45caa1a4ddb618a8f0669de20693e2942d0fa828ad50b8fb010665005a2624510b3201aecfaf",
+   "sealed_bytes": 131169,
+   "sealed_sha256": "0ac60d7d18bed3d69b25fec871da1baf74193364ca68d2858af9e6942d726c2e"
+  },
+  {
+   "name": "multi",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "090a8a60d39395e5ac2673d5dc34017f1162b0",
+   "plain_label": "anchat-file plaintext multi",
+   "plain_bytes": 197842,
+   "padded_bytes": 200704,
+   "plain_sha256": "a2e16e06180eebd28974151a3e744b2014d4c75eafc8a1c2ee406916463d8dce",
+   "header": "414e434846494c45020100010000090a8a60d39395e5ac2673d5dc34017f1162b0d44361e3e6d8d47c771e140bc0cc56a1f656351a39b81a14ea9bb19d52d65ad1",
+   "sealed_bytes": 200833,
+   "sealed_sha256": "b60052df478dc54801a9b90c07271ef18967995b4d7549bc0f3e4f982ab816be"
+  },
+  {
+   "name": "multi-b",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "3c9583cdde1dbe97e4db9e5e5af87edab3cc44",
+   "plain_label": "anchat-file plaintext multi",
+   "plain_bytes": 197842,
+   "padded_bytes": 200704,
+   "plain_sha256": "a2e16e06180eebd28974151a3e744b2014d4c75eafc8a1c2ee406916463d8dce",
+   "header": "414e434846494c450201000100003c9583cdde1dbe97e4db9e5e5af87edab3cc44aa3620c3702b0ee41ba1079d20f8ea0eed898d9f98e8aa44c7ebe1be8c5913ce",
+   "sealed_bytes": 200833,
+   "sealed_sha256": "18bb2be1a7a859732022a4f2c16ca502fb3cfacdfa506e05d954ff78e29a35de"
+  },
+  {
+   "name": "padding-spans-chunks",
+   "key": "067e718cbd5efda29cedaf4cdcaef44e9d1bb9e12ef8f6716aa9e4a44fc03475",
+   "suite": 1,
+   "nonce_prefix": "48b1f64e97dda9055c13259b2aba0e4689aa6c",
+   "plain_label": "anchat-file plaintext padding-spans-chunks",
+   "plain_bytes": 4194305,
+   "padded_bytes": 4325376,
+   "plain_sha256": "c778cc547ba0da3464bbe9797b9c0dd76f45c9d8ee9b53a352bd14498ffbcf17",
+   "header": "414e434846494c4502010001000048b1f64e97dda9055c13259b2aba0e4689aa6c8f9b976c008c127c1a28cf438f5cff430cd6d186a52b5d0f7d2eaed863133cc3",
+   "sealed_bytes": 4326497,
+   "sealed_sha256": "0cd764eaa4c72eb461c86142d0be2225992a0be4b0383ee08468e54d0b24c066"
+  }
+ ],
+ "refuse": [
+  {
+   "name": "the retired AES-GCM envelope is refused by name",
+   "case": "small",
+   "edit": {
+    "op": "replace",
+    "at": 0,
+    "hex": "414e434847434d31"
+   },
+   "error": "LegacyEnvelope"
+  },
+  {
+   "name": "a file that is not this format",
+   "case": "small",
+   "edit": {
+    "op": "replace",
+    "at": 0,
+    "hex": "4e4f544146494c45"
+   },
+   "error": "NotASealedFile"
+  },
+  {
+   "name": "an empty file is not a sealed file",
+   "case": "small",
+   "edit": {
+    "op": "cut",
+    "keep": 0
+   },
+   "error": "NotASealedFile"
+  },
+  {
+   "name": "a file that ends inside its header",
+   "case": "small",
+   "edit": {
+    "op": "cut",
+    "keep": 40
+   },
+   "error": "HeaderTruncated"
+  },
+  {
+   "name": "format version 1 is retired by name",
+   "case": "small",
+   "edit": {
+    "op": "replace",
+    "at": 8,
+    "hex": "01"
+   },
+   "error": "FileVersionRetired"
+  },
+  {
+   "name": "another format version",
+   "case": "small",
+   "edit": {
+    "op": "replace",
+    "at": 8,
+    "hex": "03"
+   },
+   "error": "UnsupportedVersion",
+   "fields": {
+    "version": 3
+   }
+  },
+  {
+   "name": "a stripped suite",
+   "case": "small",
+   "edit": {
+    "op": "replace",
+    "at": 9,
+    "hex": "00"
+   },
+   "error": "MissingSuite"
+  },
+  {
+   "name": "another suite than the reader's",
+   "case": "small",
+   "edit": {
+    "op": "replace",
+    "at": 9,
+    "hex": "02"
+   },
+   "error": "UnexpectedSuite",
+   "fields": {
+    "declared": 2,
+    "expected": 1
+   }
+  },
+  {
+   "name": "another chunk size",
+   "case": "small",
+   "edit": {
+    "op": "replace",
+    "at": 10,
+    "hex": "00020000"
+   },
+   "error": "UnsupportedChunkSize",
+   "fields": {
+    "chunk_bytes": 131072
+   }
+  },
+  {
+   "name": "the wrong key",
+   "case": "multi",
+   "key": "02b90ffba179e1212dfb8ad5842d4425628761b4107b7f20dd8fec93357e8474",
+   "error": "HeaderAuthenticationFailed"
+  },
+  {
+   "name": "an edited nonce prefix",
+   "case": "multi",
+   "edit": {
+    "op": "flip",
+    "at": 14
+   },
+   "error": "HeaderAuthenticationFailed"
+  },
+  {
+   "name": "an edited key check",
+   "case": "multi",
+   "edit": {
+    "op": "flip",
+    "at": 40
+   },
+   "error": "HeaderAuthenticationFailed"
+  },
+  {
+   "name": "the genuine header of another stream",
+   "case": "multi",
+   "edit": {
+    "op": "header_of",
+    "case": "multi-b"
+   },
+   "error": "HeaderSwapped"
+  },
+  {
+   "name": "a header with no chunk has no padded size",
+   "case": "multi",
+   "edit": {
+    "op": "cut",
+    "keep": 65
+   },
+   "error": "Malformed",
+   "fields": {
+    "sealed_bytes": 65
+   }
+  },
+  {
+   "name": "a cut inside a chunk leaves no padded size",
+   "case": "multi",
+   "edit": {
+    "op": "cut",
+    "keep": 65717
+   },
+   "error": "Malformed",
+   "fields": {
+    "sealed_bytes": 65717
+   }
+  },
+  {
+   "name": "a cut inside the last chunk leaves no padded size",
+   "case": "multi",
+   "edit": {
+    "op": "cut",
+    "keep": 200832
+   },
+   "error": "Malformed",
+   "fields": {
+    "sealed_bytes": 200832
+   }
+  },
+  {
+   "name": "bytes appended after the last chunk leave no padded size",
+   "case": "multi",
+   "edit": {
+    "op": "append",
+    "hex": "00112233"
+   },
+   "error": "Malformed",
+   "fields": {
+    "sealed_bytes": 200837
+   }
+  },
+  {
+   "name": "the last chunk removed, at a padded size",
+   "case": "multi",
+   "edit": {
+    "op": "cut",
+    "keep": 196721
+   },
+   "error": "Truncated",
+   "fields": {
+    "chunks": 3
+   }
+  },
+  {
+   "name": "all but the first chunk removed, at a padded size",
+   "case": "multi",
+   "edit": {
+    "op": "cut",
+    "keep": 65617
+   },
+   "error": "Truncated",
+   "fields": {
+    "chunks": 1
+   }
+  },
+  {
+   "name": "a whole chunk appended after a full last chunk",
+   "case": "full-last-chunk",
+   "edit": {
+    "op": "append_chunk",
+    "index": 0
+   },
+   "error": "TrailingData",
+   "fields": {
+    "extra_bytes": 65552
+   }
+  },
+  {
+   "name": "a chunk removed from the middle",
+   "case": "multi",
+   "edit": {
+    "op": "drop_chunk",
+    "index": 1
+   },
+   "error": "ChunkDropped",
+   "fields": {
+    "index": 1,
+    "count": 1
+   }
+  },
+  {
+   "name": "two chunks removed, the one before the last among them",
+   "case": "multi",
+   "edit": {
+    "op": "drop_chunk",
+    "index": 1,
+    "count": 2
+   },
+   "error": "ChunkDropped",
+   "fields": {
+    "index": 1,
+    "count": 2
+   }
+  },
+  {
+   "name": "two chunks swapped",
+   "case": "multi",
+   "edit": {
+    "op": "swap_chunks",
+    "a": 1,
+    "b": 2
+   },
+   "error": "ChunkReordered",
+   "fields": {
+    "index": 1,
+    "found": 2
+   }
+  },
+  {
+   "name": "a chunk repeated in place of a later one",
+   "case": "multi",
+   "edit": {
+    "op": "copy_chunk",
+    "from": 0,
+    "to": 2
+   },
+   "error": "ChunkReordered",
+   "fields": {
+    "index": 2,
+    "found": 0
+   }
+  },
+  {
+   "name": "a flipped bit in a middle chunk",
+   "case": "multi",
+   "edit": {
+    "op": "flip",
+    "at": 131176
+   },
+   "error": "ChunkTampered",
+   "fields": {
+    "index": 2
+   }
+  },
+  {
+   "name": "a flipped bit in the first chunk",
+   "case": "multi",
+   "edit": {
+    "op": "flip",
+    "at": 68
+   },
+   "error": "ChunkTampered",
+   "fields": {
+    "index": 0
+   }
+  },
+  {
+   "name": "a flipped bit in the last chunk's tag",
+   "case": "multi",
+   "edit": {
+    "op": "flip",
+    "at": 200832
+   },
+   "error": "ChunkTampered",
+   "fields": {
+    "index": 3
+   }
+  },
+  {
+   "name": "a flipped bit in a one-chunk stream",
+   "case": "small",
+   "edit": {
+    "op": "flip",
+    "at": 75
+   },
+   "error": "ChunkTampered",
+   "fields": {
+    "index": 0
+   }
+  },
+  {
+   "name": "a length past the padding",
+   "case": "small",
+   "edit": {
+    "op": "object",
+    "hex": "414e434846494c45020100010000e791157b7fc55eaef1d81151026b34396c39cbddcfa5804d48dd55c29456599ee4423bfc8e09701f52ec840b7d6e1dfef654ce1fa30ba7a5ca30231af799334d13d3230cadf305c364d681607e29bdf22c948aa72666004f3976932e39688e3d584510d2dd96f15bd5910a1f9b7b9d2bce86db9d2c42557ebb832b612152e2dbef289da67c63d41bd058b90913f95e9fd6a6220204b01e82bd9cb91752359851489330e3241f4cbe4c31efe57663e174f6fe32e766a7e72a796f2ce1bef8df0a68bd9463f38cb72966f972e35ea8a5a6fb91235b27218be510657869b5a1be5c74e5279b9c41408ced5e34f2e8fac25fa0cc82df2d41af9010a73e254651aa903893355f387f494efde45f64aa90c3969ee61eded3ef5e304f5fee6234df3448b0efddbca65d30f8be24457130f12055abb077b386a7566a3507c1372ef0e49dcfa303547fd4e9299dc3f7c1f145bccb5a41329ba3ba95cfcf8d10ccc7c7e154c88b0d8d6e4e2450b057031e430689b07b6914589891e0269c2c0c622e8fb817e357fa893e53bf341eecf136daf43e64ae596655ed8345f47e24e7d8366d40731ac2777f55fd622e84dfafc010acffd1bf780cd35e52e6a74a1d7c40c9c20caba215847a31ad4ecf8b3d6f81aeb7ea14a5145ce527268eda15473c266903f93bb81076266ca2b67f46018cace997ba2c01d718c99932968405fa3330f6dffec0a32cb9ebe8d6d430ccc0a5a76b56e362a2cad73b641f9c0efe277605fd7d7ae14c552710d3286e670516b295b12fe2ff714f7cc531f909b362304392a2b7c509e96df0bfb846c4bac3b9c6d0a6925807fc9fcbc9baea66eca6541d62809457f9e35d2f1e786dcab1a9970e26ddfcb45a4b5ae231d9188ad004da588011062fbd7a77911eb70d9a8db6c68b4710c0336d8c48a04ea116993663f75057e1807d45a8d4f5519afccb1bbbd6bb2bc27abf75bbd80268fed32acc259300a388cd1206797055dc6cc18d27e864c861b2d49cce2595c3ef8a9eb36b34c6790b44ee42a9a720304255f570c6266ad338f01f540813774281bc798a3960b475d108a022c2e6febd4228fc435968307d621e40c8db06fea17901ba8ba73e60add20ab45841a81635ae646b5b4d48d47120956e7742a006c70b72233fedd5d5a156ca78e627e7761030eeec680ecf8573318aa91b63a5a38f67ce98a6217d670ee5934857b5e62f3b10222dae89ebc42e5289cf9e5298ccbe431d0141fe06e37ef982588a5f81ddb70d2935b539247e3cf01692660cb1dc3dc73fccf64ac55e8d890854a85d529bc82aa9d0e94f80278d9ff1f8b0372ffcc51717438f0edd04ec0f0739dd4bbedbcdbb5f1e8c253ab9b53baad83a1b2f9b7926fd67df09aae90fb853c3ebf0f27d67d3a6dc3491a23808e23c8a44bf755adaceac8d6ac9f3645c057810dd7027e2c07a6177d74baaf4113b80dd9d45a135e6b0c5d30a616e7d28e971982cd9d16c42dfb19f225114a584c52dd2796539ed4760e73dc804c5fc3d70d6f4f0f0381e45"
+   },
+   "error": "PaddingNotCanonical"
+  },
+  {
+   "name": "a nonzero byte in the padding",
+   "case": "small",
+   "edit": {
+    "op": "object",
+    "hex": "414e434846494c4502010001000064f937480736a83797fd90994eaf90cd458b37342693e6360c0b52d1c033a75cab24120a88d57a21cff5bce8219ced39b87398ad769acb68f2f84a92daee4cf37a2102629dd4aa37362d6cff27b5b62152f6d3434a646ff34314eeb314ca69011b693c9437b83ffaa8d092ca4bd4063046fbdd86e946d27e0be8d97b45cc648f8c1e34d7049916d49d6a7ab39d7b410abe9ed4c77c5f51e840688d8e14fa27d4ea0e3821e27b26090c213dd4b6be0601a6880eae4bab968475bf9832f0a62a52d270fd9cf81f6cd576e9afdcca1ec5fff188526f7f0ee6e45609bb384edddcd54f11e6d4311c2ecdf8f4646756a4968b031fb04fc7754ed45d0e04858c8316bede3080daefd7cbf52fa4e2efc6afe5e2e101c9d5a23373970bcc8243d25108afa48f98832abb419399d0b4465472f233e3183b3470de3b621ede9d83596a8e84cdfa8e760eb6d58e4a33a9bfc485b0f42de999af1c0e409b6a06e4b76902792e5af1040bb7d1352aa2529a0201b58da02a294b74c76ffd999e5a943d23c0c24a0f8e6274e677406ad1a2e0e6d425e4064cbed5c099903bf01b09b9ea4860305ec26d6a70d55d058879ddfe92ea72fbbad33f1f6531c8288444e14347cf3e443f6823b890d85d5fff42df54a892821c8d3cc85e4c66e9df880fa6eb4aa5062ca99e9c80eee4713ff925b8dab5426ab964e71183a60c961610c9dbaa75df7c30a56b1bd2aa4382caf73adfaab0c1d1c4e207238b5d5b3b6596457f0a1a5a93dce427012bbb45c00efaf98c16476c97003c6c8c9f6988bf2988cfbf839227222e93d8b52748af25451f5858d5efb5d17cf91c229483026e4ce8d64b6ee090a7aa28d478ed9a9faaa32d0997b51582c7ce510d0959ce35d8ba9708803e0b24a88e420e046c1f85ee039fe4ca1ff80a42543414e7cfbf4d0290bd5e04cf8dfa895efa2919bb36747e5f393ee25513ae2212c3d8a3c7258b12653162517ae99fe4c8339154cfe9e4c154608848b9d84aba4296510a4e6299781f763ef6097512c3944158557af39ddd03557b236cfb72084de75a21c24a8acaff40024cf1c9bbee627835cb26b0af270cf5a6eb4c0885ddba5d60f3b18f5c29e41a6b44378f722abb6123d432ace0a6da9b07d88da21736c4a1444b751a1bd7f290c52fd161047cc5d65281af5277ef433e0e56aa65a9d0980b2e12ca130963c6ddfbe8f9713d05418e5ad5e88cece65364d036dcfc2b0562949e3cb036dac63fb17368770db3a4931b638e6871f00d06807bc2219d861a7bd2069329f65e56538f26bf9b59dd38b80df8e42627d0e8bfd2050bebcc92b680401aa1cb31dd2b810dcc67724b14eaf6d62f2ab81f2135be33dd8dd0039e42ad9e3f8b932147a5032ccb91fa598eb970607256dbea1306d802dd542fb5a77f8591f3d3dfdf0ae4b0039a89bb601168ecb0f36a811df598dd0a2cf43491547652a5b96d81a7a9158bb77b8b11e129c974c272313fc8eeb0e448612282f04cac238a008d09a50256cc25c80f4afefff26d8bd11e12"
+   },
+   "error": "PaddingNotCanonical"
+  },
+  {
+   "name": "a length that Padmé pads to another size",
+   "case": "small",
+   "edit": {
+    "op": "object",
+    "hex": "414e434846494c450201000100007510b5a83dbe854b81a7f289ae411e0b87601045f2846ab4ba1a3df8a10c7789ce61890759f898d9998ef13434c159ace39cfe3c3c2289d6a64af18cb4bc8eea28012b3a087340790876bbc3762daaf998e3ed904e0b54bd6c999ff50764c6c153f66f178b809af90d4d569e13bcd84e088b6b90a0e5598ef036a63aeb776b9b61efeeb2bb71a4bb86d953c5bbf12916795b6f8a03e4b11713c39d2a24e35eca3892a91ee1e0267525db3446760219b8ce6d3a164abfa3360f42f0ce589641d5c72dbc03ea5760993e026287e4f9baf2b8aec0355446f9d67a5df6f24c1045d4efa9aa61bcc4ba428cee2622d38e1c9ab2a4ed29a239b8faff8c7b97b371f598682f3e278229f19cb2cdead8bfbaca599eeca479b35fad1e7d83165cf0389be6cd9e701e9f4adbf133e401d33cc07edc2be4eea09525147dcceb926df4541c9482b97f1156b56d6063aed44494fabf6bd6f014c3de6933db066c3ee3f31b85e61b35882b46e86336b9fe01a113680b38e7a132928fb40987640652287899d95608ae2d600b095ec11cf03d13c7d135c46a551048ce689e279450153c077b44bc0719f79677d912f10d4f0c5702b64bfa9181cb260d254c85642be54e1dac9961ed2daef5e654edef8bcb975086798a6340d30a38ba3e5e10e358dd70f78225d78f6a416c44a6fa64ad1f0d2cae2a371a96708b03e4963c0b2a2ed0a062c50fc33314096b6c9861844db1ab031812efb4e7ec14878f60d3af7c70ac9387d6ead196ea9f04b4500c412575ac6901165522955e7ddfab5b434e6fd23a6123e98cfb9f5cfe91bfe06af7083d4677e3cb0be8a239be56701942d19edff5b489254bd3e0e96e649b523d8215d9841f0b7cbe14f1cf150d537389d1915fd39e41474624c456ef936d05f12033ac65f593b4465db71ee5a8dedce827ad99cd4cd2a89e860e6fd5cf44019e2418ecac30dc553a6c8e8d85b6fba2d62e72552af774404f76f6fce69c87c0b78a2efc62bac4d2cb286cd675088b07ba86eadc4e3b65be0cff1f82513ee9cdcb5b4dad57b8c75212f36fb50e10d4954aba43d356ddcbae08e83186de90a0a028644977be6815d74d5ce05eeea8caf2301f4ff20ba4086e965da1fcc2754ae7494943f8ec0e88f72c6e7905e96e9d52ca0a68ec2c79c7b26320b0afcc5e338b34f9da0b5a74b93e5ff0e087a250543961dde0472bac24dc4617f49ff494467c48849ca55dc4904d19229c384101ff6c99202de4660f465812e7cf24860b3c1bb38c25cf726e7d599025f4065244256b32ac267936fcb062225bc69e433eba58cd8d42fc734bb24d88cc48e5e1b4735bdb515a20509e1a56866e60755b0825e7733c897807aa7de92c21210fcb30e3cd94020ce5e6518ef23ae82c40fe8eb441f3572d91f41a484d41c40aef3be9a917644420a9b80dfdb188dddd842433c25bf1274bab56d36645e6b8d5493c36bf6f5a4658373d09722785d687dd9005c5c35482f270d98c599e67ab2e9a2bdb917fa876836bdd8f790b73d80b0fbc19a2d3b443000d47ec362cb9d6fe73d5f72f2752016601504b8d2457d8c568319bb58ecadc6542856120ba6ac20704e731e18728b7b66350c8471bfb88eca4ff88c4b223ac678c3aae84a184972cbd6fbd5bdbf3d82d2073a191c448439b79a38ef403f0f77600a492900fa21c213e2398e7e06ed5d374962958edcf00ca576e6a0010de47f1c5432cb0a037034d69e2c69d9ee448456463fbf0134fe1d54a813a5c338383bcf2435bcaf5819c33710ce01373a401c038d417fcb5d4442ec8d3954efb3f009594732de46f3c652853f8e9518c747d1b0d559ac64f24dc942b05b75b7b0cb705dd0b9cb299e7f51fefdb1001e325f1bd48f300fdd6eb9ce64cba5242fd3d46f6b6b5c4d33c2dd0a85433200b81781e375f6ad55e15eb1f4c4a633b339e48666f64f36341dd930d2387149b5661fd99bbc181fc288b5e8e69521a7acc79126cc6bda2e2011052ab25330fa4acfe9cc60a935af6faf1d7be0c77fe2923401b6476a759cb3bbfb5bbee323dc5953113793d95a3f8f05c5f27d47bb05750b2e8177eb69392b80f881108be2e1bb78489372a83d457f003ca72c005fb12d7fa1673c2fccf6772774363b5cf33c615375af9086fbf80bd7fc3848146bc421ecb62e4b39a1652c80543d06d68032e6088666e090c2d674ad47b9d6508d97585c05dbc17d60ba571f3c5a4c37a44deab980a35da659012dba037e8279b77fb49964ee8db2d66c3d0e47e425d93051f7130bbfc7db5e47684bf22385e63bdd422304857e6badfd61451a83017e947e6d2df7281b6014cfaea9d2f4120d816e3ad69a5ab12281f6da324f7b0333703a6cae306ae5943b58be8b8e3729e808360f0261f92e786892d6adad1d3b7e8db10707eaea62cd9fef2939ff81e1997474e4aa2d5c58e486b1c20b3d8241e4b91be047d6fbe42397b61789a201d97ff63096eae80ff8a16c66bb818fecdcb84b6f078ddee12dc31d3b1d46adba5dd5f0bd927747921bc8d7df04d3882b6f330f1429e0f744c32acd167b3bd45df711483f76eb0e76490662295ab6571cdc2ae4f48dd86d8f96374c383f4e204903c576a24b9b08ec2d387b46d3ad4e0a4075dff053f326cbb8699298e933cb9d570b45648f50fce868c24debc52e220d9b33c41f424a510837f5a3d080e9b1efb5f69fcf0664c965fe1090c9eb38e3b4eb0214036759e6c7364256a77a0790f5ccb34c07a2d16a65e134b1fba789b838cc74bd620dc61ad35a9bd54d2468c54d56a867ef92a0951a3f6eeeff2415fbae89af8a5b7b94e9f75dbc0c12b26d1e2287542effae5725216479e16086a7f26f0f1afcb5ed7dfe2ffb884098fc1c49ed0da0e21cd1bc856991517d62ac79868fe956821f9b5fae87c822813d29efe783b29daa4f041c0472cb419e2c6269ad707f471c7c2e355a1ce82083142f0bcf0bb15f5c4"
+   },
+   "error": "PaddingNotCanonical"
+  },
+  {
+   "name": "a stream padded under the 1 KiB floor has no padded size",
+   "case": "small",
+   "edit": {
+    "op": "object",
+    "hex": "414e434846494c450201000100008f089eb9d059ea37e9c9507d56f767e0a641fbfc2fd4971a4bf1bfdac5c533fdbff07e4c95c33a0146d94c9ea2248eaaef3c82c8a9be0cc32fd1eb7d7552d4a7286d459c385611e632aaa9b282b995aa9c88d2"
+   },
+   "error": "Malformed",
+   "fields": {
+    "sealed_bytes": 97
+   }
+  }
+ ]
+}

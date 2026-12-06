@@ -1,0 +1,35 @@
+{
+  "_about": "The bytes a mailbox's peek key signs and the signature (iPhone notification extension). Computed with the Go reference and checked against oramahost/mailboxpeek.go (mailboxpeek_vectors_test.go); read by TS (tests/specs/mailbox-peek-vector.test.ts) and Swift (tests/harness/ios-nse). Ed25519 is deterministic: the same seed and bytes give the same signature.",
+  "cases": [
+    {
+      "name": "first peek of a mailbox",
+      "seed_hex": "7373737373737373737373737373737373737373737373737373737373737373",
+      "peek_pub_b64": "/sFChnP2r+iSZLOAc0SuiyadElpQOFUgJofbWnEoV58=",
+      "mailbox_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "after_seq": 0,
+      "at_min": 29400000,
+      "signed_bytes_hex": "00000016616e636861742d6d61696c626f782d7065656b2d76310000002062626262626262626262626262626262626262626262626262626262626262620000000130000000083239343030303030",
+      "sig_b64": "13T+u2pwzq2lRyLfiBq3Tmm4o+suLiII++UiWTNyztNDMTk8ffyxHS0mxHC5g9plF0/xmTqUYUZ4L0F3+BIlCQ=="
+    },
+    {
+      "name": "after a position",
+      "seed_hex": "0707070707070707070707070707070707070707070707070707070707070707",
+      "peek_pub_b64": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+      "mailbox_id": "00112233445566778899aabbccddeeff",
+      "after_seq": 4,
+      "at_min": 29400000,
+      "signed_bytes_hex": "00000016616e636861742d6d61696c626f782d7065656b2d76310000002030303131323233333434353536363737383839396161626263636464656566660000000134000000083239343030303030",
+      "sig_b64": "YBlSD+wbv4O27OrkaTu4x2NeV0raJrNGKl3iCXqM/p0+HHePq6dVasZeY9tlem3psE2ZAqJFFlP1NtccgVfyAQ=="
+    },
+    {
+      "name": "large position",
+      "seed_hex": "7373737373737373737373737373737373737373737373737373737373737373",
+      "peek_pub_b64": "/sFChnP2r+iSZLOAc0SuiyadElpQOFUgJofbWnEoV58=",
+      "mailbox_id": "ffeeddccbbaa99887766554433221100",
+      "after_seq": 4294967296,
+      "at_min": 29400123,
+      "signed_bytes_hex": "00000016616e636861742d6d61696c626f782d7065656b2d76310000002066666565646463636262616139393838373736363535343433333232313130300000000a34323934393637323936000000083239343030313233",
+      "sig_b64": "B0Gsp/GEnptKbqb6y5KnKMsx0zg6iy5gfBBb9HrILz/PtDMh9GBNNXt2RDlHqwX+gwAf13Z3GbX0mRpZumuPAw=="
+    }
+  ]
+}

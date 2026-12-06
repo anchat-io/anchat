@@ -1,0 +1,8 @@
+name: account-vanish-status
+invocable_by: [rpc-router]
+description: Serve an account's device-signed vanish statement, with the roster links it is verified against, to a device that can no longer resolve its account.
+runtime: tinygo
+memory: 64
+timeout: 10
+invocation_log: minimal
+invocation_log_retention_days: 7

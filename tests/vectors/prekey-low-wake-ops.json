@@ -1,0 +1,144 @@
+[
+  {
+    "name": "wake msg",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n SELECT ?, '', ?, 'publish', ?, ?, '{}', (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n  WHERE (SELECT COUNT(*) FROM user_one_time_prekeys\n\t WHERE user_id = ? AND device_id = ? AND pool = ? AND used = 0) \u003c ?\n\tAND NOT EXISTS (SELECT 1 FROM prekey_low_wake WHERE user_id = ? AND device_id = ?)\n ON CONFLICT(change_key, part, topic) DO NOTHING",
+        "args": [
+          "prekeys-low:u1:d1",
+          "user/u1/account",
+          "prekeys.low",
+          "{\"kind\":\"event\",\"topic\":\"user/u1/account\",\"data\":{\"device_id\":\"d1\",\"type\":\"prekeys.low\"}}",
+          "prekeys-low:u1:d1",
+          "prekeys-low:u1:d1",
+          "u1",
+          "d1",
+          "msg",
+          20,
+          "u1",
+          "d1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n SELECT ?, '', ?, 'publish', ?, ?, '{}', (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n  WHERE (SELECT COUNT(*) FROM user_one_time_prekeys\n\t WHERE user_id = ? AND device_id = ? AND pool = ? AND used = 0) \u003c ?\n\tAND NOT EXISTS (SELECT 1 FROM prekey_low_wake WHERE user_id = ? AND device_id = ?)\n ON CONFLICT(change_key, part, topic) DO NOTHING",
+        "args": [
+          "prekeys-low:u1:d1",
+          "prekeys:low",
+          "prekeys.low",
+          "{\"kind\":\"event\",\"topic\":\"prekeys:low\",\"data\":{\"ids\":{\"device_id\":\"d1\",\"user_id\":\"u1\"},\"seq\":0,\"topic\":\"prekeys:low\",\"type\":\"prekeys.low\"}}",
+          "prekeys-low:u1:d1",
+          "prekeys-low:u1:d1",
+          "u1",
+          "d1",
+          "msg",
+          20,
+          "u1",
+          "d1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO prekey_low_wake (user_id, device_id, woken_at)\n SELECT ?, ?, (unixepoch('now') * 1000)\n  WHERE (SELECT COUNT(*) FROM user_one_time_prekeys\n\t WHERE user_id = ? AND device_id = ? AND pool = ? AND used = 0) \u003c ?\n\tAND NOT EXISTS (SELECT 1 FROM prekey_low_wake WHERE user_id = ? AND device_id = ?)\n ON CONFLICT(user_id, device_id) DO NOTHING",
+        "args": [
+          "u1",
+          "d1",
+          "u1",
+          "d1",
+          "msg",
+          20,
+          "u1",
+          "d1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "wake call",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n SELECT ?, '', ?, 'publish', ?, ?, '{}', (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n  WHERE (SELECT COUNT(*) FROM user_one_time_prekeys\n\t WHERE user_id = ? AND device_id = ? AND pool = ? AND used = 0) \u003c ?\n\tAND NOT EXISTS (SELECT 1 FROM prekey_low_wake WHERE user_id = ? AND device_id = ?)\n ON CONFLICT(change_key, part, topic) DO NOTHING",
+        "args": [
+          "prekeys-low:u1:d1",
+          "user/u1/account",
+          "prekeys.low",
+          "{\"kind\":\"event\",\"topic\":\"user/u1/account\",\"data\":{\"device_id\":\"d1\",\"type\":\"prekeys.low\"}}",
+          "prekeys-low:u1:d1",
+          "prekeys-low:u1:d1",
+          "u1",
+          "d1",
+          "call",
+          10,
+          "u1",
+          "d1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n SELECT ?, '', ?, 'publish', ?, ?, '{}', (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n  WHERE (SELECT COUNT(*) FROM user_one_time_prekeys\n\t WHERE user_id = ? AND device_id = ? AND pool = ? AND used = 0) \u003c ?\n\tAND NOT EXISTS (SELECT 1 FROM prekey_low_wake WHERE user_id = ? AND device_id = ?)\n ON CONFLICT(change_key, part, topic) DO NOTHING",
+        "args": [
+          "prekeys-low:u1:d1",
+          "prekeys:low",
+          "prekeys.low",
+          "{\"kind\":\"event\",\"topic\":\"prekeys:low\",\"data\":{\"ids\":{\"device_id\":\"d1\",\"user_id\":\"u1\"},\"seq\":0,\"topic\":\"prekeys:low\",\"type\":\"prekeys.low\"}}",
+          "prekeys-low:u1:d1",
+          "prekeys-low:u1:d1",
+          "u1",
+          "d1",
+          "call",
+          10,
+          "u1",
+          "d1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO prekey_low_wake (user_id, device_id, woken_at)\n SELECT ?, ?, (unixepoch('now') * 1000)\n  WHERE (SELECT COUNT(*) FROM user_one_time_prekeys\n\t WHERE user_id = ? AND device_id = ? AND pool = ? AND used = 0) \u003c ?\n\tAND NOT EXISTS (SELECT 1 FROM prekey_low_wake WHERE user_id = ? AND device_id = ?)\n ON CONFLICT(user_id, device_id) DO NOTHING",
+        "args": [
+          "u1",
+          "d1",
+          "u1",
+          "d1",
+          "call",
+          10,
+          "u1",
+          "d1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "clear",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM prekey_low_wake\n WHERE user_id = ? AND device_id = ?\n   AND (SELECT COUNT(*) FROM user_one_time_prekeys\n         WHERE user_id = ? AND device_id = ? AND pool = 'msg' AND used = 0) \u003e= ?\n   AND (SELECT COUNT(*) FROM user_one_time_prekeys\n         WHERE user_id = ? AND device_id = ? AND pool = 'call' AND used = 0) \u003e= ?",
+        "args": [
+          "u1",
+          "d1",
+          "u1",
+          "d1",
+          20,
+          "u1",
+          "d1",
+          10
+        ]
+      }
+    ]
+  },
+  {
+    "name": "marked",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT 1 AS woken FROM prekey_low_wake WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "u1",
+          "d1"
+        ]
+      }
+    ]
+  }
+]

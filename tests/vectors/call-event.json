@@ -1,0 +1,210 @@
+{
+  "_comment": "The inner payload of a call-domain envelope, UTF-8 JSON {call_id, n, type, body}, keys in this order. `valid` are encoded byte for byte as `json`; `refused` are refused with `reason`. Written by hand from the spec; W4d adds its group types.",
+  "valid": [
+    {
+      "name": "a ring",
+      "json": "{\"call_id\":\"53179d38-91f7-4714-8242-b02ceb97b3e6\",\"n\":0,\"type\":\"call.ring\",\"body\":{\"media\":\"VIDEO\",\"started_at_ms\":1763390000123,\"sdp_offer\":\"v=0\\r\\n\",\"r_hash\":\"8d0f6c2b1e9a4d3c5b7a6e8f9d0c1b2a3e4f5d6c7b8a9e0f1d2c3b4a5e6f7d8c\"}}"
+    },
+    {
+      "name": "an answer",
+      "json": "{\"call_id\":\"c1\",\"n\":1,\"type\":\"call.answer\",\"body\":{\"sdp\":\"v=0\\r\\n\"}}"
+    },
+    {
+      "name": "a decline",
+      "json": "{\"call_id\":\"c1\",\"n\":2,\"type\":\"call.reject\",\"body\":{\"reason\":\"declined\"}}"
+    },
+    {
+      "name": "a cancel",
+      "json": "{\"call_id\":\"c1\",\"n\":3,\"type\":\"call.cancel\",\"body\":{}}"
+    },
+    {
+      "name": "taken on another device",
+      "json": "{\"call_id\":\"c1\",\"n\":4,\"type\":\"call.taken\",\"body\":{\"by_device\":\"dev-2\"}}"
+    },
+    {
+      "name": "an end",
+      "json": "{\"call_id\":\"c1\",\"n\":5,\"type\":\"call.end\",\"body\":{}}"
+    },
+    {
+      "name": "late candidates, bundled",
+      "json": "{\"call_id\":\"c1\",\"n\":6,\"type\":\"call.ice\",\"body\":{\"candidates\":[{\"candidate\":\"candidate:1 1 udp 1 10.0.0.1 3478 typ relay\",\"sdpMid\":\"0\",\"sdpMLineIndex\":0},{\"candidate\":\"candidate:2 1 udp 1 10.0.0.2 3478 typ relay\",\"sdpMid\":null,\"sdpMLineIndex\":null}]}}"
+    },
+    {
+      "name": "a renegotiation",
+      "json": "{\"call_id\":\"c1\",\"n\":7,\"type\":\"call.renegotiate\",\"body\":{\"sdp\":\"v=0\\r\\n\"}}"
+    },
+    {
+      "name": "media state",
+      "json": "{\"call_id\":\"c1\",\"n\":8,\"type\":\"call.media\",\"body\":{\"audio\":true,\"video\":false}}"
+    },
+    {
+      "name": "a reaction",
+      "json": "{\"call_id\":\"c1\",\"n\":4294967295,\"type\":\"call.reaction\",\"body\":{\"emoji\":\"👍\"}}"
+    },
+    {
+      "name": "an offer request",
+      "json": "{\"call_id\":\"53179d38-91f7-4714-8242-b02ceb97b3e6\",\"n\":7,\"type\":\"call.offer-request\",\"body\":{\"kinds\":[\"audio\",\"video\"]}}"
+    },
+    {
+      "name": "group.veto-ask on the 1:1 call it grows from",
+      "json": "{\"call_id\":\"c-1to1\",\"n\":7,\"type\":\"group.veto-ask\",\"body\":{\"ask_id\":\"0123456789abcdef0123456789abcdef\",\"origin_call_id\":\"c-1to1\",\"invitees\":[\"user-c\"],\"adder_tier_cert\":\"cert-b64url\"}}"
+    },
+    {
+      "name": "group.veto-answer",
+      "json": "{\"call_id\":\"c-1to1\",\"n\":3,\"type\":\"group.veto-answer\",\"body\":{\"ask_id\":\"0123456789abcdef0123456789abcdef\",\"ok\":false}}"
+    },
+    {
+      "name": "group.roster",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":4,\"type\":\"group.roster\",\"body\":{\"version\":2,\"seats\":[{\"seat_id\":\"0123456789abcdef0123456789abcdef\",\"user_id\":\"user-a\",\"device_id\":\"dev-a\"},{\"seat_id\":\"fedcba9876543210fedcba9876543210\",\"user_id\":\"user-b\",\"device_id\":\"dev-b\"},{\"seat_id\":\"00112233445566778899aabbccddeeff\",\"user_id\":\"user-c\",\"device_id\":null}]}}"
+    },
+    {
+      "name": "group.seat as a ring",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.seat\",\"body\":{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"seat_id\":\"00112233445566778899aabbccddeeff\",\"seat_secret\":\"abababababababababababababababababababababababababababababababab\",\"media\":\"VIDEO\",\"started_at_ms\":1763380000000,\"origin_call_id\":null,\"r_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"roster\":[{\"seat_id\":\"0123456789abcdef0123456789abcdef\",\"user_id\":\"user-a\",\"device_id\":\"dev-a\"},{\"seat_id\":\"fedcba9876543210fedcba9876543210\",\"user_id\":\"user-b\",\"device_id\":\"dev-b\"},{\"seat_id\":\"00112233445566778899aabbccddeeff\",\"user_id\":\"user-c\",\"device_id\":null}],\"adder_tier_cert\":\"cert-b64url\"}}"
+    },
+    {
+      "name": "group.seat to the origin peer",
+      "json": "{\"call_id\":\"c-1to1\",\"n\":9,\"type\":\"group.seat\",\"body\":{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"seat_id\":\"fedcba9876543210fedcba9876543210\",\"seat_secret\":\"abababababababababababababababababababababababababababababababab\",\"media\":\"AUDIO\",\"started_at_ms\":1763380000000,\"origin_call_id\":\"c-1to1\",\"r_hash\":null,\"roster\":[{\"seat_id\":\"0123456789abcdef0123456789abcdef\",\"user_id\":\"user-a\",\"device_id\":\"dev-a\"},{\"seat_id\":\"fedcba9876543210fedcba9876543210\",\"user_id\":\"user-b\",\"device_id\":\"dev-b\"},{\"seat_id\":\"00112233445566778899aabbccddeeff\",\"user_id\":\"user-c\",\"device_id\":null}],\"adder_tier_cert\":\"cert-b64url\"}}"
+    },
+    {
+      "name": "group.offer",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":1,\"type\":\"group.offer\",\"body\":{\"join_seq\":3,\"offer_seq\":1,\"sdp\":\"{\\\"type\\\":\\\"offer\\\",\\\"sdp\\\":\\\"v=0\\\"}\"}}"
+    },
+    {
+      "name": "group.answer",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":2,\"type\":\"group.answer\",\"body\":{\"join_seq\":1,\"answers_offer\":1,\"sdp\":\"{\\\"type\\\":\\\"answer\\\",\\\"sdp\\\":\\\"v=0\\\"}\"}}"
+    },
+    {
+      "name": "group.ice",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":5,\"type\":\"group.ice\",\"body\":{\"join_seq\":3,\"candidates\":[{\"candidate\":\"candidate:1 1 udp 1 10.0.0.1 9 typ relay\",\"sdpMid\":\"0\",\"sdpMLineIndex\":0}]}}"
+    },
+    {
+      "name": "group.renegotiate",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":6,\"type\":\"group.renegotiate\",\"body\":{\"join_seq\":2,\"kinds\":[\"audio\",\"video\"],\"recover\":true}}"
+    },
+    {
+      "name": "group.media",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":8,\"type\":\"group.media\",\"body\":{\"audio\":true,\"video\":false}}"
+    },
+    {
+      "name": "group.leave",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":9,\"type\":\"group.leave\",\"body\":{\"join_seq\":2}}"
+    }
+  ],
+  "refused": [
+    {
+      "name": "not JSON",
+      "json": "call.end",
+      "reason": "call-event-not-json"
+    },
+    {
+      "name": "an extra key",
+      "json": "{\"call_id\":\"c1\",\"n\":0,\"type\":\"call.end\",\"body\":{},\"x\":1}",
+      "reason": "call-event-malformed"
+    },
+    {
+      "name": "n past a u32",
+      "json": "{\"call_id\":\"c1\",\"n\":4294967296,\"type\":\"call.end\",\"body\":{}}",
+      "reason": "call-event-malformed"
+    },
+    {
+      "name": "a negative n",
+      "json": "{\"call_id\":\"c1\",\"n\":-1,\"type\":\"call.end\",\"body\":{}}",
+      "reason": "call-event-malformed"
+    },
+    {
+      "name": "no call id",
+      "json": "{\"call_id\":\"\",\"n\":0,\"type\":\"call.end\",\"body\":{}}",
+      "reason": "call-event-malformed"
+    },
+    {
+      "name": "the old invite",
+      "json": "{\"call_id\":\"c1\",\"n\":0,\"type\":\"call.invite\",\"body\":{}}",
+      "reason": "call-event-unknown-type"
+    },
+    {
+      "name": "a reject for another reason",
+      "json": "{\"call_id\":\"c1\",\"n\":0,\"type\":\"call.reject\",\"body\":{\"reason\":\"timeout\"}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "a ring with no r_hash",
+      "json": "{\"call_id\":\"c1\",\"n\":0,\"type\":\"call.ring\",\"body\":{\"media\":\"AUDIO\",\"started_at_ms\":1,\"sdp_offer\":\"v=0\"}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "an end with a body",
+      "json": "{\"call_id\":\"c1\",\"n\":0,\"type\":\"call.end\",\"body\":{\"why\":\"x\"}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "no candidates",
+      "json": "{\"call_id\":\"c1\",\"n\":0,\"type\":\"call.ice\",\"body\":{\"candidates\":[]}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "an offer request naming a kind twice",
+      "json": "{\"call_id\":\"53179d38-91f7-4714-8242-b02ceb97b3e6\",\"n\":7,\"type\":\"call.offer-request\",\"body\":{\"kinds\":[\"video\",\"video\"]}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "group.seat naming both a ring and an origin call",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.seat\",\"body\":{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"seat_id\":\"00112233445566778899aabbccddeeff\",\"seat_secret\":\"abababababababababababababababababababababababababababababababab\",\"media\":\"VIDEO\",\"started_at_ms\":1,\"origin_call_id\":\"c-1to1\",\"r_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"roster\":[{\"seat_id\":\"0123456789abcdef0123456789abcdef\",\"user_id\":\"user-a\",\"device_id\":\"dev-a\"},{\"seat_id\":\"fedcba9876543210fedcba9876543210\",\"user_id\":\"user-b\",\"device_id\":\"dev-b\"},{\"seat_id\":\"00112233445566778899aabbccddeeff\",\"user_id\":\"user-c\",\"device_id\":null}],\"adder_tier_cert\":\"x\"}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "group.seat whose seat is not in its roster",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.seat\",\"body\":{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"seat_id\":\"ffffffffffffffffffffffffffffffff\",\"seat_secret\":\"abababababababababababababababababababababababababababababababab\",\"media\":\"VIDEO\",\"started_at_ms\":1,\"origin_call_id\":null,\"r_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"roster\":[{\"seat_id\":\"0123456789abcdef0123456789abcdef\",\"user_id\":\"user-a\",\"device_id\":\"dev-a\"},{\"seat_id\":\"fedcba9876543210fedcba9876543210\",\"user_id\":\"user-b\",\"device_id\":\"dev-b\"},{\"seat_id\":\"00112233445566778899aabbccddeeff\",\"user_id\":\"user-c\",\"device_id\":null}],\"adder_tier_cert\":\"x\"}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "group.roster of five seats",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.roster\",\"body\":{\"version\":1,\"seats\":[{\"seat_id\":\"0123456789abcdef0123456789abcdef\",\"user_id\":\"user-a\",\"device_id\":\"dev-a\"},{\"seat_id\":\"fedcba9876543210fedcba9876543210\",\"user_id\":\"user-b\",\"device_id\":\"dev-b\"},{\"seat_id\":\"00112233445566778899aabbccddeeff\",\"user_id\":\"user-c\",\"device_id\":null},{\"seat_id\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"user_id\":\"user-d\",\"device_id\":null},{\"seat_id\":\"dddddddddddddddddddddddddddddddd\",\"user_id\":\"user-e\",\"device_id\":null}]}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "group.roster naming one person twice",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.roster\",\"body\":{\"version\":1,\"seats\":[{\"seat_id\":\"0123456789abcdef0123456789abcdef\",\"user_id\":\"user-a\",\"device_id\":\"dev-a\"},{\"seat_id\":\"fedcba9876543210fedcba9876543210\",\"user_id\":\"user-a\",\"device_id\":null}]}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "group.veto-ask of four invitees",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.veto-ask\",\"body\":{\"ask_id\":\"0123456789abcdef0123456789abcdef\",\"origin_call_id\":\"c\",\"invitees\":[\"a\",\"b\",\"c\",\"d\"],\"adder_tier_cert\":\"x\"}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "group.leave of join 0",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.leave\",\"body\":{\"join_seq\":0}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "group.offer of join 0",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.offer\",\"body\":{\"join_seq\":0,\"offer_seq\":1,\"sdp\":\"x\"}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "group.veto-answer with an upper-case ask id",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.veto-answer\",\"body\":{\"ask_id\":\"0123456789ABCDEF0123456789ABCDEF\",\"ok\":true}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "a ring whose call id is no UUID",
+      "json": "{\"call_id\":\"c1\",\"n\":0,\"type\":\"call.ring\",\"body\":{\"media\":\"AUDIO\",\"started_at_ms\":1763390000123,\"sdp_offer\":\"v=0\\r\\n\",\"r_hash\":\"8d0f6c2b1e9a4d3c5b7a6e8f9d0c1b2a3e4f5d6c7b8a9e0f1d2c3b4a5e6f7d8c\"}}",
+      "reason": "call-event-call-id-not-uuid"
+    },
+    {
+      "name": "a ring whose call id is an upper-case UUID",
+      "json": "{\"call_id\":\"53179D38-91F7-4714-8242-B02CEB97B3E6\",\"n\":0,\"type\":\"call.ring\",\"body\":{\"media\":\"AUDIO\",\"started_at_ms\":1763390000123,\"sdp_offer\":\"v=0\\r\\n\",\"r_hash\":\"8d0f6c2b1e9a4d3c5b7a6e8f9d0c1b2a3e4f5d6c7b8a9e0f1d2c3b4a5e6f7d8c\"}}",
+      "reason": "call-event-call-id-not-uuid"
+    },
+    {
+      "name": "a ring whose call id is the nil UUID",
+      "json": "{\"call_id\":\"00000000-0000-0000-0000-000000000000\",\"n\":0,\"type\":\"call.ring\",\"body\":{\"media\":\"AUDIO\",\"started_at_ms\":1763390000123,\"sdp_offer\":\"v=0\\r\\n\",\"r_hash\":\"8d0f6c2b1e9a4d3c5b7a6e8f9d0c1b2a3e4f5d6c7b8a9e0f1d2c3b4a5e6f7d8c\"}}",
+      "reason": "call-event-call-id-not-uuid"
+    },
+    {
+      "name": "a ring whose call id is a group call's 32 hex",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"call.ring\",\"body\":{\"media\":\"AUDIO\",\"started_at_ms\":1763390000123,\"sdp_offer\":\"v=0\\r\\n\",\"r_hash\":\"8d0f6c2b1e9a4d3c5b7a6e8f9d0c1b2a3e4f5d6c7b8a9e0f1d2c3b4a5e6f7d8c\"}}",
+      "reason": "call-event-call-id-not-uuid"
+    }
+  ]
+}

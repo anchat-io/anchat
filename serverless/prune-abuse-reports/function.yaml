@@ -1,0 +1,14 @@
+name: prune-abuse-reports
+public: false
+# The reports' retention and the reviewers' reminder: a
+# report closed 90 days ago, or open 180 days, is deleted with its sealed file;
+# an open report older than 20 hours wakes the reviewers again, at most once in
+# 6 hours. Cron, hourly (serverless/triggers.json). No client can reach it.
+internal: true
+memory: 64
+timeout: 60
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

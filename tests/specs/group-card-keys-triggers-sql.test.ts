@@ -1,0 +1,268 @@
+/**
+ * A MEMBER THAT IS NOT VISIBLE IN A GROUP HAS NO CARD ROW THERE — the triggers of
+ * `group_card_keys`, EXECUTED on db/schema.server.sql.
+ *
+ * A card row lets whoever joins a public group read a member's name and avatar. So
+ * it must stop existing in the same commit as the member's place or visibility in
+ * that group, whichever function wrote that commit: a removal, a ban, a leave, a
+ * group that ends and an account that vanishes all stamp the participant row; Ghost
+ * Trail is a settings write; an exception is a flag on the participant row. None of
+ * those functions names this table. The schema's triggers do it for all of them,
+ * and for the next one written.
+ *
+ * Each case below runs the statement shape those functions run and holds which
+ * rows are gone and — as much the rule — which stay.
+ */
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { serverSchemaSql } from "../helpers/serverSchema";
+
+const ROOT = join(__dirname, "..", "..");
+
+let db: DatabaseSync;
+beforeEach(() => {
+  db = new DatabaseSync(":memory:");
+  db.exec(serverSchemaSql());
+  // user-1 is in three groups, other in two; every membership has its card.
+  for (const g of ["g-1", "g-2", "g-3"]) member("user-1", g);
+  for (const g of ["g-1", "g-2"]) member("other", g);
+  for (const g of ["g-1", "g-2", "g-3"]) card("user-1", g);
+  for (const g of ["g-1", "g-2"]) card("other", g);
+});
+afterEach(() => db.close());
+
+function member(u: string, g: string) {
+  db.prepare(
+    `INSERT INTO conversation_participants
+       (participant_id, conversation_id, user_id, role, joined_at, acceptance_status)
+     VALUES (?, ?, ?, 'MEMBER', 't', 'ACCEPTED')`,
+  ).run(`${g}:${u}`, g, u);
+}
+const card = (u: string, g: string) =>
+  db.prepare(`INSERT INTO group_card_keys VALUES (?, ?, 'key', 1, 'sealed')`).run(g, u);
+/** The rows that stand, as "group:account". */
+const cards = () =>
+  (
+    db
+      .prepare(
+        `SELECT conversation_id || ':' || user_id AS at FROM group_card_keys ORDER BY conversation_id, user_id`,
+      )
+      .all() as { at: string }[]
+  ).map(r => r.at);
+const EVERY = ["g-1:other", "g-1:user-1", "g-2:other", "g-2:user-1", "g-3:user-1"];
+const without = (...gone: string[]) => EVERY.filter(at => !gone.includes(at));
+/** Settings as user-settings.update writes them: the row first, flag off, then the change. */
+function setGhostTrail(u: string, on: 0 | 1) {
+  db.prepare(`INSERT INTO user_settings (user_id) SELECT ? ON CONFLICT(user_id) DO NOTHING`).run(u);
+  db.prepare(
+    `UPDATE user_settings SET ghost_trail_enabled = ?, updated_at = 't' WHERE user_id = ?`,
+  ).run(on, u);
+}
+const exempt = (u: string, g: string, on: 0 | 1) =>
+  db
+    .prepare(
+      `UPDATE conversation_participants SET ghost_trail_exempt = ? WHERE conversation_id = ? AND user_id = ?`,
+    )
+    .run(on, g, u);
+
+test("the fixture: five memberships, five cards", () => {
+  expect(cards()).toEqual(EVERY);
+});
+
+describe("a member whose place in the group ends", () => {
+  test("a leave or a removal (left_at stamped) deletes that member's row in that group alone", () => {
+    db.exec(
+      `UPDATE conversation_participants SET left_at = 't2', server_seq = 4
+        WHERE conversation_id = 'g-1' AND user_id = 'user-1'`,
+    );
+    // MUTATION: the trigger dropped — the departed member's card is stored for good and handed to no one.
+    // MUTATION: the delete by account alone — leaving one group takes the member's cards down in every group.
+    expect(cards()).toEqual(without("g-1:user-1"));
+  });
+
+  test.each(["PENDING", "DECLINED", "WITHDRAWN"])(
+    "an acceptance moved off ACCEPTED (%s) deletes the row",
+    acceptance => {
+      db.prepare(
+        `UPDATE conversation_participants SET acceptance_status = ? WHERE conversation_id = 'g-2' AND user_id = 'other'`,
+      ).run(acceptance);
+      // MUTATION: the trigger on left_at alone.
+      expect(cards()).toEqual(without("g-2:other"));
+    },
+  );
+
+  test("a group that ends stamps every member: every row of that group goes, no other", () => {
+    db.exec(`UPDATE conversation_participants SET left_at = 't2' WHERE conversation_id = 'g-2'`);
+    expect(cards()).toEqual(without("g-2:other", "g-2:user-1"));
+  });
+
+  test("a participant row deleted takes its card with it", () => {
+    db.exec(
+      `DELETE FROM conversation_participants WHERE conversation_id = 'g-3' AND user_id = 'user-1'`,
+    );
+    // MUTATION: no delete trigger — a row erased outright leaves a card no later update can reach.
+    expect(cards()).toEqual(without("g-3:user-1"));
+  });
+
+  test("a member coming back, or accepted, deletes nothing", () => {
+    db.exec(`UPDATE conversation_participants SET left_at = NULL, acceptance_status = 'ACCEPTED'`);
+    db.exec(
+      `UPDATE conversation_participants SET acceptance_status = NULL WHERE user_id = 'other'`,
+    );
+    // MUTATION: the WHEN clause dropped — any write that names the two columns empties the table.
+    expect(cards()).toEqual(EVERY);
+  });
+
+  test("a participant row changed in any other way keeps its card", () => {
+    db.exec(
+      `UPDATE conversation_participants
+          SET role = 'ADMIN', last_read_seq = 9, notifications_enabled = 0, server_seq = 7`,
+    );
+    expect(cards()).toEqual(EVERY);
+  });
+});
+
+describe("an account that vanishes", () => {
+  // account.vanish stamps every participant row of the account in one statement.
+  // That statement — the one its own vectors hold — is run here as it is committed,
+  // and the trigger on `left_at` does the rest. So the vanish commit carries no
+  // statement of its own for this table: it stands at the most statements one
+  // commit may hold, and a row deleted by the schema cannot be forgotten by it.
+  const VANISH = (
+    JSON.parse(
+      readFileSync(join(ROOT, "tests", "vectors", "account-vanish-peers-ops.json"), "utf8"),
+    ) as { sql: string; args: unknown[] }[]
+  ).find(op => op.sql.startsWith("UPDATE conversation_participants SET left_at = ?"));
+
+  test("its participant update leaves it no card in any group, and touches no one else's", () => {
+    // A vector that stopped holding the statement would pass on nothing.
+    expect(VANISH?.args[VANISH.args.length - 1]).toBe("user-1");
+
+    db.prepare(VANISH!.sql).run(...(VANISH!.args as never[]));
+
+    // MUTATION: the trigger narrowed to one conversation per statement, or the vanish update no longer naming left_at.
+    expect(cards()).toEqual(["g-1:other", "g-2:other"]);
+  });
+});
+
+describe("Ghost Trail turned on", () => {
+  test("with no exception anywhere: the account's row goes in every group, nobody else's", () => {
+    setGhostTrail("user-1", 1);
+    // MUTATION: the trigger dropped — a member who hides stays named by its rows until its device next runs.
+    expect(cards()).toEqual(["g-1:other", "g-2:other"]);
+  });
+
+  test("with an exception for one group: that row stays, the others go", () => {
+    exempt("user-1", "g-2", 1);
+
+    setGhostTrail("user-1", 1);
+
+    // MUTATION: the exception not asked — turning Ghost Trail on hides the member in the one group it chose to be seen in.
+    expect(cards()).toEqual(without("g-1:user-1", "g-3:user-1"));
+  });
+
+  test("another member's exception in the same group saves nobody else's row", () => {
+    exempt("other", "g-1", 1);
+    setGhostTrail("user-1", 1);
+    // MUTATION: the exception read by conversation alone.
+    expect(cards()).toEqual(["g-1:other", "g-2:other"]);
+  });
+
+  test("on an account whose settings row already existed", () => {
+    setGhostTrail("user-1", 0);
+    expect(cards()).toEqual(EVERY);
+    setGhostTrail("user-1", 1);
+    expect(cards()).toEqual(["g-1:other", "g-2:other"]);
+  });
+
+  test("turned off deletes nothing", () => {
+    exempt("user-1", "g-2", 1);
+    setGhostTrail("user-1", 1);
+    const hidden = cards();
+
+    setGhostTrail("user-1", 0);
+
+    // MUTATION: the trigger firing on any change of the flag.
+    expect(cards()).toEqual(hidden);
+  });
+
+  test("any other setting changed deletes nothing", () => {
+    setGhostTrail("user-1", 0);
+    db.exec(
+      `UPDATE user_settings SET theme = 'DARK', voice_mask_enabled = 1, wallet_cloak_enabled = 1`,
+    );
+    expect(cards()).toEqual(EVERY);
+  });
+
+  test("no function creates a settings row with the flag already on: the update is the only way in", () => {
+    // The trigger is on UPDATE. A row INSERTed with ghost_trail_enabled = 1 would
+    // hide a member without it; this holds that no server code writes one.
+    const inserts: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) {
+          if (name !== "migrations" && name !== "node_modules") walk(path);
+        } else if (name.endsWith(".go") && !name.endsWith("_test.go")) {
+          for (const m of readFileSync(path, "utf8").matchAll(
+            /INSERT\s+(?:OR\s+\w+\s+)?INTO\s+user_settings\s*\(([^)]*)\)/gi,
+          )) {
+            inserts.push(m[1]);
+          }
+        }
+      }
+    };
+    walk(join(ROOT, "serverless"));
+    // The scan finds the inserts it must (user-settings.update's and the pair code's).
+    expect(inserts.length).toBeGreaterThanOrEqual(2);
+    // MUTATION: a new upsert that sets the flag in its INSERT — Ghost Trail turns on and every card stays.
+    expect(inserts.filter(cols => /ghost_trail_enabled/.test(cols))).toEqual([]);
+  });
+});
+
+describe("an exception for one group taken back", () => {
+  test("while Ghost Trail is on: the row in that group goes, the rest stay", () => {
+    exempt("user-1", "g-2", 1);
+    exempt("user-1", "g-3", 1);
+    setGhostTrail("user-1", 1);
+    expect(cards()).toEqual(without("g-1:user-1"));
+
+    exempt("user-1", "g-2", 0);
+
+    // MUTATION: the trigger dropped — the member is hidden in the group again and its card still names it.
+    expect(cards()).toEqual(without("g-1:user-1", "g-2:user-1"));
+  });
+
+  test("while Ghost Trail is off: the exception decides nothing and the row stays", () => {
+    exempt("user-1", "g-2", 1);
+    setGhostTrail("user-1", 0);
+
+    exempt("user-1", "g-2", 0);
+
+    // MUTATION: Ghost Trail not asked — taking back an exception that hid nothing takes a visible member's card down.
+    expect(cards()).toEqual(EVERY);
+  });
+
+  test("with no settings row at all (Ghost Trail never touched): the row stays", () => {
+    exempt("user-1", "g-2", 1);
+    exempt("user-1", "g-2", 0);
+    expect(cards()).toEqual(EVERY);
+  });
+
+  test("an exception GRANTED deletes nothing", () => {
+    setGhostTrail("other", 1);
+    card("other", "g-1");
+    exempt("other", "g-1", 1);
+    // (Only a writer the guard let through plants a card for a hidden member; here it stands to show the grant leaves it.)
+    expect(cards()).toEqual(["g-1:other", "g-1:user-1", "g-2:user-1", "g-3:user-1"]);
+  });
+
+  test("another member's Ghost Trail does not take this member's row", () => {
+    exempt("user-1", "g-2", 1);
+    setGhostTrail("other", 1);
+    exempt("user-1", "g-2", 0);
+    // MUTATION: the setting read without the account.
+    expect(cards()).toEqual(["g-1:user-1", "g-2:user-1", "g-3:user-1"]);
+  });
+});

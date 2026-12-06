@@ -1,0 +1,8 @@
+name: attachment-reserve
+invocable_by: [rpc-router]
+description: Reserves an attachment's storage before its upload — judges the tier's per-file cap and the storage quota, records the reservation.
+runtime: tinygo
+memory: 64
+timeout: 10
+invocation_log: minimal
+invocation_log_retention_days: 7

@@ -1,0 +1,11 @@
+name: account-record-put
+description: Writes one of the caller's sealed account records, compare-and-set on its version.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

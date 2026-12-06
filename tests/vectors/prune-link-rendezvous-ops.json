@@ -1,0 +1,12 @@
+[
+  {
+    "name": "slots",
+    "kind": "exec",
+    "sql": "DELETE FROM link_slots WHERE rowid IN\n   (SELECT s.rowid FROM link_slots s JOIN link_rendezvous r ON r.rv_id = s.rv_id\n     WHERE r.expires_at_ms \u003c= ? LIMIT ?)"
+  },
+  {
+    "name": "rendezvous",
+    "kind": "exec",
+    "sql": "DELETE FROM link_rendezvous WHERE rowid IN\n   (SELECT rowid FROM link_rendezvous\n     WHERE expires_at_ms \u003c= ? AND key_epoch \u003c ?\n       AND NOT EXISTS (SELECT 1 FROM link_slots s WHERE s.rv_id = link_rendezvous.rv_id) LIMIT ?)"
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "devnet/example-ns": {
+    "public_key": "IIKL9cW9ystoSGMzbCAvtVmdpIvlWWYVdCFwcFvsqfc="
+  },
+  "testnet/example-ns": {
+    "public_key": "WJNmBKvaESvJSTNWnIL40MwN35Kj+DKfL0SPf0hKWUw="
+  }
+}

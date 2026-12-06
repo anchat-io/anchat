@@ -1,0 +1,1877 @@
+/**
+ * Initial-backfill snapshot apply path.
+ *
+ * A fresh device (new-device login with the seed, app reinstall, local-DB
+ * wipe) replays per-topic events from the Orama events log, but that log is
+ * ring-buffered to 7 days (`prune-events-log`). So a new device only ever sees
+ * the trailing week — older conversations never materialize and the chat
+ * history diverges between devices. The `sync.backfill` serverless function
+ * returns the DURABLE current state (conversations + participants + recent
+ * messages + receipts + reactions) regardless
+ * of age; this module applies that snapshot into local SQLite.
+ *
+ * It is NOT a second source of truth. Each row is written through the SAME repo
+ * primitives the live SyncEngine uses, so the snapshot and the live stream
+ * converge to the same local rows. Reconciliation per table:
+ *   - conversations / participants / messages / receipts / reactions →
+ *     `upsertFromSync`, monotonic-LWW-gated on `server_seq` (the server stamps
+ *     it, so a live delta with a higher seq always wins).
+ *   - users → none. The page carries no profile: a peer's
+ *     profile arrives only by ProfileSync's pull, and the stub row an account gets
+ *     comes from the participant writer.
+ *   - mutes, chat pins, folders and backgrounds → none: they are
+ *     the account's own sealed records, listed whole by the records
+ *     sync, never in a server snapshot.
+ * Running it twice is a no-op (every write is a pure UPSERT / insert-if-absent).
+ *
+ * Each conversation applies in its OWN transaction so a large page never holds
+ * the single write handle long enough to starve concurrent live `sync.deltas`.
+ */
+
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { logger } from "@/infrastructure/logger";
+import type { Tx } from "@/infrastructure/db";
+import type { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
+import { isUserPurged } from "@/data/repositories/purgedUsers";
+import { isConversationClosed } from "@/data/repositories/conversationWipes";
+import { noteRestoreSnapshot } from "@/data/repositories/AccountRestoreRepository";
+import { RpcError } from "@/infrastructure/sync/types";
+import { claimMessageRange, conversationOfTopic } from "@/data/repositories/messageRanges";
+import { addPageTips, emptyBackfillTips, seedsOf, type BackfillTips } from "./backfillTips";
+import type { SeqRange } from "@/shared/seqRanges";
+import {
+  applyEmbeddedAttachments,
+  bumpLastMessageAt,
+  eventVersionOf,
+  openIncomingDirect,
+  recordAddressed,
+} from "@/infrastructure/sync/applyHandlers/messages";
+import { isGroupV2Payload } from "@/data/crypto/v2/groupEnvelope";
+import { isArchivePayload } from "@/data/crypto/v2/archiveEnvelope";
+import { isSealedMessageContent } from "@/data/crypto/v2/secretStore";
+import { acceptanceStatusOf } from "@/data/sql/acceptedMember";
+import type { ConversationRow } from "@/data/repositories/ConversationRepository";
+import type {
+  ParticipantRow,
+  ParticipantSyncInput,
+} from "@/data/repositories/ParticipantRoomRepositories";
+import {
+  dropOthersOpenJoinRequests,
+  ROOMS_CHANGED,
+} from "@/data/repositories/ParticipantRoomRepositories";
+import { versionOf, type ServerMessageInput } from "@/data/repositories/MessageRepository";
+import { DIRECT_V2_ENCRYPTION_VERSION } from "@/data/crypto/v2/directEnvelope";
+import { positionMs } from "@/infrastructure/delivery/dmClock";
+import type { ReceiptRow } from "@/data/repositories/MessageReceiptRepository";
+import type { ReactionRow } from "@/data/repositories/MessageReactionRepository";
+import {
+  endAdminTopic,
+  startAdminTopic,
+  type GroupBanRow,
+} from "@/data/repositories/GroupBanRepository";
+import type { PinRow as MessagePinRow } from "@/data/repositories/MessagePinRepository";
+import type { UserSettingsSyncRow } from "@/data/repositories/UserRepositories";
+import { historyDeviceId } from "@/data/crypto/v2/deviceInstallId";
+import { subscriptionLineOf, upsertSubscriptionRow } from "@/data/repositories/subscriptionRows";
+import { applySystemNotice, systemNoticeOf } from "@/data/repositories/SystemNoticeRepository";
+import {
+  clearSuspensionUpTo,
+  laySuspension,
+  snapshotSuspensionOf,
+} from "@/data/repositories/AccountSuspensionRepository";
+import { tierOverrideOf, upsertTierOverride } from "@/data/repositories/tierOverrideRows";
+import {
+  applyUnpinnedAttachments,
+  unpinnedOf,
+  type UnpinnedAttachment,
+} from "@/infrastructure/sync/unpinnedAttachments";
+
+type Infra = ReturnType<typeof getLocalFirstInfra>;
+type Row = Record<string, unknown>;
+
+/**
+ * A served message row as every non-live writer takes it: the repo's input,
+ * and the attachments the storage network released, which the live
+ * apply learns from `attachment.freed` and a catch-up page must carry itself.
+ */
+type SyncedMessage = ServerMessageInput & { unpinned_attachments: readonly UnpinnedAttachment[] };
+
+/** Shape of one `sync.backfill` page (raw server table rows). */
+export interface BackfillPage {
+  conversations?: Row[];
+  participants?: Row[];
+  messages?: Row[];
+  receipts?: Row[];
+  reactions?: Row[];
+  message_pins?: Row[];
+  pinned_messages?: Row[];
+  /**
+   * Room→parent mapping for CHANNEL conversations. Rooms have no
+   * group_keys row of their own — they share the parent group's key, resolved
+   * via parent_group_id. Without this a fresh import can't resolve room→parent
+   * until pruneable `room.created` events replay → "No local key record" spam.
+   */
+  group_rooms?: Row[];
+  /**
+   * The ban lists of the page's groups, never null when present: a
+   * ban is state, and the 7-day events log cannot carry state to a new or
+   * recovered device. ABSENT means the server could not read them this time, which
+   * is not "nobody is banned": the device keeps what it holds.
+   */
+  group_bans?: Row[];
+  /**
+   * The groups whose ban list the page STATES — the ones the caller owns or administers
+   * (the list is secret at the data level, a member is served none).
+   * A group named here with no row in `group_bans` is "nobody is banned"; a group of the page
+   * not named is one this account may not read, and the device holds nothing of its bans.
+   * Absent with `group_bans`: the server could not read them this time.
+   */
+  group_ban_lists?: string[];
+  /**
+   * The OPEN join requests of the page's groups this caller owns or administers
+   * (a pending request is admins-only data, as a ban is): the
+   * requester's row, PENDING, at its conversation seq. The participants read
+   * carries nobody's request but the caller's own.
+   */
+  group_join_requests?: Row[];
+  /**
+   * The groups whose open requests the page STATES — the ones the caller owns or
+   * administers. Named with none in `group_join_requests`: nobody is asking. A
+   * group of the page not named: this account may hold no other person's request
+   * there. Absent (both keys): the server could not read them this time, and the
+   * device keeps what it holds.
+   */
+  join_request_lists?: string[];
+  /** User-global sets — present only on the first page (cursor 0). The call
+   *  history is not among them: it is local to the device the call was on,
+   * and a new or recovered device starts empty. */
+  /**
+   * The caller's active subscription row(s) + their OWN settings row.
+   * Present only on page 0. Without these a fresh /
+   * beyond-7d-retention / 2nd device never learns its tier (subscriptions) or its
+   * privacy settings (user_settings) from the DURABLE snapshot — only from the
+   * prunable `subscription.created` / `user-settings.updated` events on
+   * user/<uid>/{account,settings}, which a beyond-retention device never replays.
+   * Both apply through the SAME idempotent, server_seq-guarded upserts the live
+   * handlers use (applySubscriptionCreated / UserSettingsRepository.upsertFromSync).
+   */
+  subscriptions?: Row[];
+  /** The account's test tier (devnet only): its row, a cleared one included. */
+  tier_overrides?: Row[];
+  user_settings?: Row[];
+  /** AnChat's notices to the account, not expired, withdrawn ones included (page 0 only). */
+  system_notices?: Row[];
+  /**
+   * The account's suspension (page 0 only): null when none was ever
+   * made, else the row as its last event left it — {reason, until, lifted, seq}.
+   * Read with the account topic's tip first; an absent key means the read
+   * failed (nothing is laid or cleared).
+   */
+  account_suspension?: Row | null;
+  /**
+   * Every privacy exception the caller holds (page 0 only). They reach
+   * a device otherwise only as `conversation.privacy-exception-set` events on
+   * the feed, pruned after 7 days: a new device, or one whose cursor fell behind
+   * that, would show an empty list while the server enforces them, and the user
+   * could not revoke what the device does not list. `[]` means the account has
+   * none; an absent key means the page did not carry them.
+   */
+  privacy_exceptions?: Row[];
+  /**
+   * Per-user topic → current MAX seq, present only on page 0.
+   * The client seeds these into local_sync_state so `sync.deltas` pulls only
+   * events NEWER than the snapshot instead of replaying the whole per-topic
+   * history (the feed/calls replay storm). MAX-guarded, so it never rewinds a
+   * cursor a live delta already advanced.
+   */
+  /**
+   * Per topic whose state this page read: the LOWEST tip among the reads that
+   * carried it, each tip read first in the same batch as that state.
+   * Folded across the pages of a run and seeded after the last one.
+   */
+  topic_tips?: Record<string, number>;
+  /** Topics a failed read of this page covered: seeded nowhere this run. */
+  topic_tips_unread?: string[];
+  /**
+   * Per conversation, the positional interval its `messages` cover:
+   * every message of the conversation in [from_seq, to_seq] that this member
+   * may read is on the page; `from_seq = 0` is the start. Absent for a
+   * conversation whose messages the server could not read — then none were
+   * served and nothing is claimed.
+   */
+  message_ranges?: Record<string, { from_seq: number; to_seq: number }>;
+  /** Next page offset, or null when no more pages. */
+  cursor: number | null;
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+/**
+ * The role the server's snapshot row holds for this user. A participant row
+ * always has one, so a row without it is a malformed snapshot and an error, not
+ * a MEMBER: a default here would write a role the server never said,
+ * and keeping the old one would restore an admin role the departure ended.
+ */
+function snapshotRole(
+  own: Row,
+  conversationId: string,
+  writer: "reopen" | "invited" | "participants",
+): string {
+  const role = str(own.role);
+  if (!role) {
+    throw new Error(
+      `backfillSnapshot (${writer}): the snapshot's participant row for conversation ${conversationId} carries no role`,
+    );
+  }
+  return role;
+}
+/** A served ban row; one that does not say who, whom and when is a server bug, thrown. */
+function banRowOf(b: Row, cid: string): GroupBanRow {
+  const userId = str(b.user_id);
+  const bannedBy = str(b.banned_by);
+  if (!userId || !bannedBy || typeof b.banned_at !== "number") {
+    throw new Error(
+      `backfillSnapshot (group_bans): a ban row of conversation ${cid} is incomplete`,
+    );
+  }
+  return {
+    conversation_id: cid,
+    user_id: userId,
+    banned_by: bannedBy,
+    banned_at: b.banned_at,
+    server_seq: seqNum(b.server_seq),
+  };
+}
+
+/**
+ * A served open join request; one that does not say who asks, in
+ * which row, at which seq, or that is not an open request of its requester, is a
+ * server bug, thrown.
+ */
+function joinRequestRowOf(r: Row, cid: string): ParticipantSyncInput {
+  const participantId = str(r.participant_id);
+  const userId = str(r.user_id);
+  const seq = seqNum(r.server_seq);
+  if (
+    !participantId ||
+    !userId ||
+    seq === null ||
+    str(r.requested_by) !== userId ||
+    acceptanceStatusOf(r.acceptance_status) !== "PENDING" ||
+    str(r.left_at) !== null
+  ) {
+    throw new Error(
+      `backfillSnapshot (group_join_requests): a request of conversation ${cid} is not an open request`,
+    );
+  }
+  return {
+    participant_id: participantId,
+    conversation_id: cid,
+    user_id: userId,
+    role: snapshotRole(r, cid, "participants") as ParticipantRow["role"],
+    acceptance_status: "PENDING",
+    joined_at: str(r.joined_at) ?? new Date().toISOString(),
+    left_at: null,
+    invited_by: str(r.invited_by),
+    requested_by: userId,
+    last_read_at: null,
+    last_read_message_id: null,
+    last_read_seq: null,
+    join_seq: null,
+    last_seen_reaction_at: null,
+    last_seen_mention_at: null,
+    ghost_trail_exempt: null,
+    server_seq: seq,
+  };
+}
+
+const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
+/** Server stores booleans as 0/1; the message repo input wants real booleans. */
+const bool = (v: unknown): boolean => v === 1 || v === true;
+/**
+ * Coerce a server_seq to a number. The LWW gating across every table hinges on
+ * this: if the gateway serializes an INTEGER column as a JSON string, a plain
+ * `typeof === "number"` check would null it out and the row would stomp a
+ * fresher live row. Accept a numeric string too; non-numeric → null.
+ */
+const seqNum = (v: unknown): number | null => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+};
+
+/**
+ * A reaction row as the snapshot or a history page carries it — present, or
+ * removed (`removed = 1`, at the removal's seq: the server keeps the row,
+ * 0135). Both go through the repo's seq rule, so a page older than
+ * what this device holds changes nothing, and a removal this device missed
+ * is learned from the page.
+ */
+export async function applySyncedReaction(
+  infra: Infra,
+  rx: Row,
+  conversationId: string,
+  tx: Tx,
+): Promise<void> {
+  const reactionId = str(rx.reaction_id);
+  const messageId = str(rx.message_id);
+  const userId = str(rx.user_id);
+  if (!reactionId || !messageId || !userId) return;
+  const serverSeq = seqNum(rx.server_seq);
+  if (seqNum(rx.removed) === 1) {
+    // A removal the server holds is stamped by its commit; one with no seq
+    // has nothing to compare and is not a removal this device can place.
+    if (serverSeq === null) return;
+    await infra.reactionRepo.deleteFromSync(messageId, userId, serverSeq, conversationId, tx);
+    return;
+  }
+  const row: ReactionRow = {
+    reaction_id: reactionId,
+    message_id: messageId,
+    user_id: userId,
+    emoji: str(rx.emoji) ?? "",
+    created_at: str(rx.created_at) ?? new Date().toISOString(),
+    client_status: "SYNCED",
+    server_seq: serverSeq,
+  };
+  await infra.reactionRepo.upsertFromSync(row, conversationId, tx);
+}
+
+/** Epoch ms for a message: prefer the row's server_timestamp, else parse sent_at. */
+function messageServerTimestamp(row: Row): number {
+  const ts = seqNum(row.server_timestamp);
+  if (ts && ts > 0) return ts;
+  const sentAt = str(row.sent_at);
+  const parsed = sentAt ? Date.parse(sentAt) : NaN;
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+/** Group rows by a string key column; rows missing the key are dropped. */
+function groupBy(rows: Row[], key: string): Map<string, Row[]> {
+  const out = new Map<string, Row[]>();
+  for (const r of rows) {
+    const k = str(r[key]);
+    if (!k) continue;
+    const arr = out.get(k);
+    if (arr) arr.push(r);
+    else out.set(k, [r]);
+  }
+  return out;
+}
+
+/**
+ * Apply the page-0 user-global sets. Each guards on `Array.isArray` so it runs
+ * ONLY when the server actually returned the key (page 0), never deleting on a
+ * missing field. Blocks are not here: the blocks reconcile (reconcileBlocks.ts)
+ * is their one authoritative writer. The call history is not here either: it is
+ * local to the device the call was on.
+ */
+export async function applyUserGlobalSets(
+  page: BackfillPage,
+  infra: Infra,
+  selfUserId: string,
+  held: HeldRows,
+): Promise<void> {
+  // Subscriptions. The same writer as the live
+  // `subscription.created` / `subscription.switched` (upsertSubscriptionRow) —
+  // server_seq-monotonic, so a live event with a higher seq always wins over
+  // this snapshot. UPSERT-only (never deletes) — an expired row simply falls
+  // out of the active-window filter at read time (SubscriptionService). This is
+  // how a fresh / beyond-retention device learns its paid tier from durable state.
+  if (Array.isArray(page.subscriptions)) {
+    const subs = page.subscriptions;
+    await infra.db.runInTransaction(async tx => {
+      for (const s of subs) {
+        // The snapshot's own column (no writer stamps it today: null).
+        await upsertSubscriptionRow(
+          tx,
+          subscriptionLineOf(s, "sync.backfill subscriptions", seqNum(s.server_seq)),
+        );
+      }
+      // useSubscription reloads on `users_changed` (its subscription-topic
+      // listener is dead — see useSubscription.ts), so signal tier freshness here.
+      tx.emit("users_changed", { userId: selfUserId });
+    });
+  }
+
+  // The account's test tier (the development tier switch, devnet only).
+  // The same writer as the live `subscription.test_tier` (upsertTierOverride),
+  // server_seq-monotonic: a live switch with a higher seq always wins over this
+  // snapshot. Read in the subscriptions' batch, so it is present exactly when
+  // they are; an account that never switched carries none.
+  if (Array.isArray(page.tier_overrides)) {
+    const overrides = page.tier_overrides;
+    await infra.db.runInTransaction(async tx => {
+      for (const o of overrides) {
+        if (o.user_id !== selfUserId) {
+          throw new Error("sync.backfill tier_overrides: a test tier of another account");
+        }
+        await upsertTierOverride(
+          tx,
+          tierOverrideOf(o, "sync.backfill tier_overrides", seqNum(o.server_seq)),
+        );
+      }
+      tx.emit("subscription_changed", { userId: selfUserId });
+    });
+  }
+
+  // The caller's OWN settings row. upsertFromSync is
+  // server_seq-monotonic, so a live `user-settings.updated` with a higher seq
+  // still wins. This lets a beyond-retention / 2nd device learn its privacy
+  // settings (notifications / theme / DM background) from the
+  // durable snapshot instead of a prunable settings event.
+  if (Array.isArray(page.user_settings)) {
+    const settingsRows = page.user_settings;
+    await infra.db.runInTransaction(async tx => {
+      for (const s of settingsRows) {
+        const suid = str(s.user_id);
+        if (!suid) continue;
+        const row: UserSettingsSyncRow = {
+          user_id: suid,
+          notifications_enabled: num(s.notifications_enabled) ?? 1,
+          invite_only_enabled: num(s.invite_only_enabled) ?? 0,
+          invite_code: str(s.invite_code),
+          screenshot_block_enabled: num(s.screenshot_block_enabled) ?? 0,
+          touch_reveal_enabled: num(s.touch_reveal_enabled) ?? 0,
+          voice_mask_enabled: num(s.voice_mask_enabled) ?? 0,
+          message_preview: num(s.message_preview) ?? 1,
+          typing_indicators_enabled: num(s.typing_indicators_enabled) ?? 1,
+          privacy_level: str(s.privacy_level) ?? "CONTACTS_ONLY",
+          allow_group_invites: num(s.allow_group_invites) ?? 1,
+          theme: str(s.theme) ?? "AUTO",
+          dm_background_id: str(s.dm_background_id),
+          // Absent from an older snapshot → null → the stored value stays.
+          wallet_cloak_enabled: num(s.wallet_cloak_enabled),
+          // Whether the server holds a pair code at this version: 0 drops a code
+          // accepted before it; absent (an older server) moves nothing.
+          invite_code_set: num(s.invite_code_set),
+          updated_at: str(s.updated_at) ?? new Date().toISOString(),
+          server_seq: seqNum(s.server_seq),
+        };
+        await infra.userSettingsRepo.upsertFromSync(row, tx);
+      }
+    });
+  }
+
+  // The caller's privacy exceptions, written exactly as the live
+  // `conversation.privacy-exception-set` handler writes them. UPSERT-only, like
+  // the sets above: a row the snapshot does not list is not deleted here (a
+  // grant still in the outbox is not on the server yet, so absence proves
+  // nothing about it). One for a conversation erased from this
+  // device is held, not written — a later page may carry the
+  // re-join that reopens it.
+  if (Array.isArray(page.privacy_exceptions)) {
+    const exceptions = page.privacy_exceptions;
+    await infra.db.runInTransaction(async tx => {
+      for (const e of exceptions) {
+        const conversationId = str(e.conversation_id);
+        if (conversationId && (await isConversationClosed(tx, conversationId))) {
+          held.exceptions.push(e);
+          continue;
+        }
+        await writePrivacyException(infra, tx, e);
+      }
+    });
+  }
+
+  // AnChat's notices to this account: every one not expired, the
+  // withdrawn ones too, through the live handlers' one order-free writer — so a
+  // device back after the events log's 7 days learns a notice, and a withdrawal
+  // whose event it never pulled. Upsert-only: a row the page does not list is
+  // an expired one, which the writer and the list drop by their own clock.
+  if (Array.isArray(page.system_notices)) {
+    const notices = page.system_notices;
+    await infra.db.runInTransaction(async tx => {
+      for (const n of notices) {
+        const notice = systemNoticeOf(n, "sync.backfill system_notices");
+        if (notice.user_id !== selfUserId) {
+          throw new Error("sync.backfill system_notices: a notice of another account");
+        }
+        await applySystemNotice(tx, notice, Date.now());
+      }
+      tx.emit("notices_changed");
+    });
+  }
+
+  // The account's suspension, through the live handlers' writers,
+  // laid by its seq: a live account.suspended / account.reinstated at or above
+  // it always wins. A null clears only a row laid at or under the tip this read
+  // saw the account topic at: an event the snapshot did not reflect stays.
+  if ("account_suspension" in page && page.account_suspension !== undefined) {
+    const state = page.account_suspension;
+    const accountTopic = `user/${selfUserId}/account`;
+    await infra.db.runInTransaction(async tx => {
+      if (state === null) {
+        const tip = page.topic_tips?.[accountTopic];
+        if (typeof tip !== "number") {
+          throw new Error(
+            "sync.backfill account_suspension: null with no tip of the account topic",
+          );
+        }
+        await clearSuspensionUpTo(tx, selfUserId, tip);
+      } else {
+        await laySuspension(tx, snapshotSuspensionOf(state, selfUserId));
+      }
+      tx.emit("account_suspension_changed");
+    });
+  }
+}
+
+/**
+ * One snapshot exception row into local SQLite, as the live apply writes it.
+ * A row without the membership it belongs to (`member_seq`) is
+ * not one this build can apply — thrown, never defaulted to membership 0, which
+ * the next leave would end as if it were from before every membership.
+ */
+async function writePrivacyException(infra: Infra, tx: Tx, row: Row): Promise<void> {
+  const conversationId = str(row.conversation_id);
+  const userId = str(row.user_id);
+  const updatedAt = str(row.updated_at);
+  const memberSeq = seqNum(row.member_seq);
+  if (!conversationId || !userId || !updatedAt || memberSeq === null) {
+    throw new Error(
+      "backfill privacy exception without its conversation, user, time or member_seq",
+    );
+  }
+  await infra.privacyExceptionRepo.upsertFromSync(
+    {
+      conversation_id: conversationId,
+      user_id: userId,
+      ghost_trail_exempt: num(row.ghost_trail_exempt) ?? 0,
+      voice_mask_exempt: num(row.voice_mask_exempt) ?? 0,
+      wallet_cloak_exempt: num(row.wallet_cloak_exempt) ?? 0,
+      updated_at: updatedAt,
+      server_seq: seqNum(row.server_seq),
+      member_seq: memberSeq,
+    },
+    tx,
+  );
+}
+
+/**
+ * Apply one backfill page into local SQLite. Users are written first (one
+ * transaction), then each conversation + its children in its own transaction so
+ * the write handle is released between conversations. Returns the next cursor
+ * (null = done).
+ */
+
+/**
+ * Keep a copy this device has already made readable.
+ *
+ * `upsertFromSync` overwrites `encrypted_content` outright, and the server's
+ * copy of a v2 message is the CIPHERTEXT — which the author of a group message
+ * can never open: its sender chain stepped past that key the moment it sent.
+ * So a backfill that wrote the server's row over the local one destroyed the
+ * author's own message on the only device guaranteed to hold its plaintext,
+ * and it looked exactly like a key that never arrived.
+ *
+ * This is the rule the live apply already enforces with its repeat-delivery
+ * guard. The backfill is the other writer, and it did not know it — the same
+ * shape as the attachment materialisation and the sender-key intent beside it.
+ *
+ * Keyed on the VERSION, not the id: an edit reuses the id with new ciphertext,
+ * and preserving the old sealed text for it would show the edit as unchanged.
+ */
+async function preserveOpenedContent(
+  infra: ReturnType<typeof getLocalFirstInfra>,
+  row: SyncedMessage,
+  tx: Parameters<typeof applyEmbeddedAttachments>[5],
+): Promise<SyncedMessage> {
+  if (isSealedMessageContent(row.encrypted_content)) return row;
+  const stored = await infra.messageRepo.findVersionById(row.message_id, tx);
+  if (
+    stored &&
+    isSealedMessageContent(stored.encrypted_content) &&
+    row.version_id !== null &&
+    versionOf(stored) === row.version_id
+  ) {
+    return { ...row, encrypted_content: stored.encrypted_content };
+  }
+  return row;
+}
+
+/**
+ * A message row of a conversation in the AUTHOR's order, from a
+ * deposit the pipeline has already opened: the plaintext is in hand, the
+ * ratchet already stepped in the deposit's transaction, and nothing about it
+ * is acknowledged to a server (there is no server row of a DM).
+ */
+export interface AuthorSyncedMessage {
+  seqDomain: "author";
+  message_id: string;
+  conversation_id: string;
+  /** The sender the certificate proved. */
+  sender_id: string;
+  content_type: string;
+  reply_to_message_id: string | null;
+  metadata: string | null;
+  /** The version's time as its author bound it: `sent_at` for the message, ISO. */
+  sent_at: string;
+  edited_at: string | null;
+  version_id: string;
+  /** The message's position on its author's clock: `created_seq`. */
+  position: number;
+  /** The position of the act that made this version (the send, or the edit): `server_seq`. */
+  version_position: number;
+  /**
+   * The reader this row is stamped for. Absent: a DM's (`DIRECT_V2_ENCRYPTION_VERSION`).
+   * A private group's row is stamped as the sender's own copy of a group
+   * message is, so one reader opens both.
+   */
+  encryption_version?: number;
+  text: string;
+  linkPreview?: Record<string, unknown>;
+  attachmentKeys?: Record<string, { key: string; thumbnailKey?: string; name?: string }>;
+  /**
+   * A private group's message: the log rev its body says it was first sealed at. Only the
+   * message's own arrival names it (never an edit's): kept once, on the row (`log_rev`).
+   */
+  logRev?: number;
+}
+
+/**
+ * WRITE ONE SYNCED MESSAGE ROW — the one writer every non-live path goes
+ * through, and the mailbox's: a server row (the snapshot, a history
+ * page, the owed queue) is opened here; a DM row arrives opened from its
+ * deposit and owes the same rules by its own road.
+ */
+export function writeSyncedMessage(
+  infra: Infra,
+  row: AuthorSyncedMessage,
+  tx: Tx,
+): Promise<boolean>;
+export function writeSyncedMessage(
+  infra: Infra,
+  row: SyncedMessage,
+  tx: Tx,
+  anchorRaises: Array<() => Promise<void>>,
+): Promise<boolean>;
+export async function writeSyncedMessage(
+  infra: Infra,
+  row: AuthorSyncedMessage | SyncedMessage,
+  tx: Tx,
+  anchorRaises?: Array<() => Promise<void>>,
+): Promise<boolean> {
+  if ("seqDomain" in row) return writeAuthorMessage(infra, row, tx);
+  if (!anchorRaises) {
+    throw new Error("writeSyncedMessage: a server row raises its anchors");
+  }
+  return writeServerMessage(infra, row, tx, anchorRaises);
+}
+
+/**
+ * Every rule a writer of message rows owes, for a DM row
+ * from the mailbox:
+ *   - nothing for a purged sender or an erased conversation (the erase is
+ *     checked AFTER the open — the session had to step — and before any write);
+ *   - never over a copy this device opened: a version it holds, or an older one
+ *     than it holds (the own copy of a message landing after this device's row
+ *     exists lands nothing new);
+ *   - landed in the transaction of the open (the caller's, always);
+ *   - attachments materialised with the keys the body carried;
+ *   - the held range claimed from 0 to the position: the mailbox is a DM's only
+ *     source and holds everything this device will ever receive of it;
+ *   - the chat list moved.
+ * What the storage network released is learned on download for a DM (a 404
+ * marks the attachment released): no server word on DM files exists.
+ */
+async function writeAuthorMessage(
+  infra: Infra,
+  row: AuthorSyncedMessage,
+  tx: Tx,
+): Promise<boolean> {
+  if (await isUserPurged(tx, row.sender_id)) return false;
+  if (await isConversationClosed(tx, row.conversation_id)) return false;
+  const stored = await infra.messageRepo.findVersionById(row.message_id, tx);
+  if (
+    stored &&
+    (versionOf(stored) === row.version_id ||
+      (stored.server_seq !== null && stored.server_seq >= row.version_position))
+  ) {
+    await bumpLastMessageAt(tx, { conversation_id: row.conversation_id, sent_at: row.sent_at });
+    return false;
+  }
+  await infra.messageRepo.upsertFromSync(
+    {
+      message_id: row.message_id,
+      conversation_id: row.conversation_id,
+      sender_id: row.sender_id,
+      encrypted_content: await infra.directCrypto.sealForSelf(
+        row.text,
+        row.linkPreview,
+        row.attachmentKeys,
+      ),
+      content_type: row.content_type,
+      reply_to_message_id: row.reply_to_message_id,
+      metadata: row.metadata,
+      encryption_version: row.encryption_version ?? DIRECT_V2_ENCRYPTION_VERSION,
+      sent_at: row.sent_at,
+      edited_at: row.edited_at,
+      deleted_at: null,
+      is_edited: row.edited_at !== null,
+      server_seq: row.version_position,
+      created_seq: row.position,
+      server_timestamp: positionMs(row.version_position),
+      version_id: row.version_id,
+      ...(row.logRev !== undefined ? { log_rev: row.logRev } : {}),
+    },
+    tx,
+  );
+  await claimMessageRange(tx, row.conversation_id, 0, row.position);
+  // A message this device did not hold yet brings its attachment rows; an edit
+  // of one it holds keeps them (its descriptors are the message's).
+  if (!stored) {
+    await applyEmbeddedAttachments(
+      infra.attachmentRepo,
+      row.message_id,
+      row.metadata,
+      row.sent_at,
+      row.version_position,
+      tx,
+      row.attachmentKeys
+        ? { values: row.attachmentKeys, seal: hex => infra.directCrypto.sealAttachmentKey(hex) }
+        : undefined,
+    );
+  }
+  await bumpLastMessageAt(tx, { conversation_id: row.conversation_id, sent_at: row.sent_at });
+  return true;
+}
+
+/**
+ * A SERVER ROW (a group's) through the one writer every non-live path goes
+ * through, so the rules the live apply enforces are enforced once.
+ *
+ * Five paths write message rows: the live apply, the backfill snapshot, the
+ * history page, the pinned-message sidecar of each, and edits — and the owed
+ * queue, which is how a closed chat receives its messages. Each of the
+ * non-live ones was discovered separately to be missing one of these rules,
+ * on a device, after it had cost something: attachments not materialised; a group message with nobody recording it was waiting for a key
+ * (a skeleton until some later message happened to arrive live); a direct
+ * envelope written raw and handed to the v1 reader ("Unsupported direct
+ * payload version: 4"); the author's own opened copy overwritten by the
+ * server's ciphertext. "Every path that writes message
+ * rows owes what the live apply owes" — this is that debt, collected in one
+ * function instead of remembered in four loops.
+ *
+ * Returns `false` when the row must not be written at all: a direct envelope
+ * this device can never open, or an older version than the copy it holds (see
+ * `openIncomingDirect`'s `drop`).
+ */
+async function writeServerMessage(
+  infra: Infra,
+  row: SyncedMessage,
+  tx: Tx,
+  anchorRaises: Array<() => Promise<void>>,
+): Promise<boolean> {
+  // A purged sender's message is never stored (the upsert refuses it), so it
+  // must not be OPENED either: an open spends a one-time prekey and steps a
+  // ratchet for a row that will not exist. The live apply skips the whole
+  // handler for the same reason.
+  if (await isUserPurged(tx, row.sender_id)) return false;
+  const opened = await openIncomingDirect(
+    infra,
+    { ...row, encrypted_content: row.encrypted_content },
+    tx,
+    row.server_seq ?? null,
+  );
+  if (opened.drop) {
+    // An older version than the copy held writes nothing — but the conversation
+    // still sorts by its newest message, as the live apply has it.
+    if (opened.alreadyOpened)
+      await bumpLastMessageAt(tx, row as unknown as Record<string, unknown>);
+    return false;
+  }
+  anchorRaises.push(...opened.raiseAnchors);
+  await infra.messageRepo.upsertFromSync(
+    await preserveOpenedContent(infra, { ...row, encrypted_content: opened.content }, tx),
+    tx,
+  );
+  await recordAddressed(
+    { addressedDevices: infra.messageAddressedDeviceRepo },
+    row as unknown as Record<string, unknown>,
+    opened,
+    tx,
+  );
+  // A v2 group row that arrived unopened is waiting on a sender key, and
+  // nothing but this line says so. Without it the row sits behind a
+  // skeleton until some LATER message happens to arrive live and record the
+  // intent for it.
+  //
+  // AN ARCHIVE ROW OWES THE SAME, and this is exactly where it would be
+  // forgotten: the backfill is the other writer, and every rule the live apply
+  // enforces has had to be given to it separately, after a device found the
+  // gap. A member who joins a public group and reads its history reaches ALL of
+  // it through this path — so a missing line here is not an edge case, it is
+  // the whole feature.
+  if (isGroupV2Payload(row.encrypted_content) || isArchivePayload(row.encrypted_content)) {
+    infra.enqueueSenderKeyPull(row.conversation_id);
+  }
+  // Message_attachments is the single render source; a row without
+  // its attachment rows renders "No longer stored on the network".
+  //
+  // WITH THE KEYS THE BODY CARRIED, exactly as the live apply writes them. A v2
+  // descriptor carries none — they travel inside the encrypted body — so a
+  // backfilled image written without them opened as text and stayed "missing
+  // key". And NOT AGAIN for a row this device had already opened: the rewrite
+  // replaces `metadata` wholesale and takes the sealed thumbnail key with it
+  // (the live apply skips the same case for the same reason).
+  if (!opened.alreadyOpened) {
+    const keys = opened.attachmentKeys;
+    await applyEmbeddedAttachments(
+      infra.attachmentRepo,
+      row.message_id,
+      row.metadata,
+      row.sent_at,
+      row.server_seq,
+      tx,
+      keys ? { values: keys, seal: hex => infra.directCrypto.sealAttachmentKey(hex) } : undefined,
+    );
+  }
+  // What the storage network released is marked on the rows just
+  // written, whether or not this call wrote them — a catch-up page is the only
+  // way a device offline past the events ring learns it (the live apply learns
+  // it from `attachment.freed`). Without the mark the rows read as pinned and a
+  // file this device holds, now the only copy, is left to the cache cleanup.
+  await applyUnpinnedAttachments(
+    infra.attachmentRepo,
+    row.message_id,
+    row.unpinned_attachments,
+    tx,
+  );
+  // THE CHAT LIST RE-SORTS WHEN THE ROW LANDS. A member's feed
+  // used to carry the message and its apply moved the conversation up; the feed
+  // now carries a notice, and the row of a closed chat lands HERE — from the
+  // owed queue or a public group's history. Moved on the row, never on the
+  // notice: a list showing a newer position with an older preview is the bug.
+  await bumpLastMessageAt(tx, row as unknown as Record<string, unknown>);
+  return true;
+}
+
+/** One server `messages` row as the repo's sync input. */
+function serverMessageInput(
+  m: Row,
+  messageId: string,
+  conversationId: string,
+  senderId: string,
+): SyncedMessage {
+  return {
+    message_id: messageId,
+    conversation_id: conversationId,
+    sender_id: senderId,
+    encrypted_content: str(m.encrypted_content) ?? "",
+    content_type: str(m.content_type) ?? "TEXT",
+    reply_to_message_id: str(m.reply_to_message_id),
+    is_forwarded: bool(m.is_forwarded),
+    forwarded_from_message_id: str(m.forwarded_from_message_id),
+    metadata: str(m.metadata),
+    encryption_version: num(m.encryption_version) ?? 3,
+    sent_at: str(m.sent_at) ?? new Date().toISOString(),
+    edited_at: str(m.edited_at),
+    deleted_at: str(m.deleted_at),
+    is_edited: bool(m.is_edited),
+    server_seq: seqNum(m.server_seq) ?? 0,
+    created_seq: seqNum(m.created_seq),
+    server_timestamp: messageServerTimestamp(m),
+    version_id: eventVersionOf(m),
+    unpinned_attachments: unpinnedOf(m),
+  };
+}
+
+/**
+ * Room→parent mapping row. ON CONFLICT(room_id) updates the mutable
+ * columns only; identity cols (conversation_id, parent_group_id, created_by,
+ * created_at) are immutable.
+ */
+async function writeGroupRoom(tx: Tx, r: Row): Promise<void> {
+  // What the live apply refuses, the snapshot refuses too (the rule:
+  // every writer of a row owes what the apply owes): a room a
+  // delete at or above this row's seq tombstoned, and a room of a group
+  // deleted here — a group's delete drops its rooms with no delete of each.
+  const refused = await tx.get<{ n: number }>(
+    `SELECT (EXISTS (SELECT 1 FROM group_room_tombstones WHERE room_id = ? AND server_seq >= COALESCE(?, 0))
+          OR EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND deleted_at IS NOT NULL)) AS n`,
+    [str(r.room_id), seqNum(r.server_seq), str(r.parent_group_id)],
+  );
+  if (refused?.n === 1) return;
+  await tx.execute(
+    `INSERT INTO group_rooms
+       (room_id, conversation_id, parent_group_id, name, description, emoji,
+        is_default, sort_order, created_by, created_at, client_status, server_seq)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?)
+     ON CONFLICT(room_id) DO UPDATE SET
+       name        = excluded.name,
+       description = excluded.description,
+       emoji       = excluded.emoji,
+       is_default  = excluded.is_default,
+       sort_order  = excluded.sort_order,
+       client_status = 'SYNCED',
+       server_seq  = excluded.server_seq
+     -- A snapshot row never overwrites a newer live room.updated (the same
+     -- guard GroupRoomRepository.upsertFromSync applies): a row held across
+     -- pages (HeldRows) can land well after one.
+     WHERE group_rooms.server_seq IS NULL
+        OR excluded.server_seq > group_rooms.server_seq`,
+    [
+      str(r.room_id),
+      str(r.conversation_id),
+      str(r.parent_group_id),
+      str(r.name) ?? "",
+      str(r.description),
+      str(r.emoji),
+      num(r.is_default) ?? 0,
+      num(r.sort_order) ?? 0,
+      str(r.created_by) ?? "",
+      str(r.created_at) ?? new Date().toISOString(),
+      seqNum(r.server_seq),
+    ],
+  );
+  tx.emit(ROOMS_CHANGED, { parentGroupId: str(r.parent_group_id) });
+}
+
+/** Rows held across a run's pages until their conversation reopens. */
+export interface HeldRows {
+  rooms: Row[];
+  exceptions: Row[];
+  /**
+   * What the pages of this run reported about where each sync cursor may start
+   * (`backfillTips.ts`): seeded once, after the last page.
+   */
+  tips: BackfillTips;
+  /** Conversations this run wrote, to subscribe once their cursors are seeded. */
+  conversations: Set<string>;
+}
+
+export function newHeldRows(tips: BackfillTips = emptyBackfillTips()): HeldRows {
+  return { rooms: [], exceptions: [], tips, conversations: new Set() };
+}
+
+/**
+ * Write the held rows whose conversation is no longer closed; keep the rest
+ * held. What stays held when the run ends belongs to a conversation that is
+ * still erased here — exactly what must not be written.
+ */
+async function releaseHeldRows(infra: Infra, held: HeldRows): Promise<void> {
+  if (held.rooms.length === 0 && held.exceptions.length === 0) return;
+  await infra.db.runInTransaction(async tx => {
+    const rooms = held.rooms.splice(0);
+    for (const r of rooms) {
+      const convId = str(r.conversation_id) as string;
+      const parentId = str(r.parent_group_id) as string;
+      if ((await isConversationClosed(tx, convId)) || (await isConversationClosed(tx, parentId))) {
+        held.rooms.push(r);
+      } else {
+        await writeGroupRoom(tx, r);
+      }
+    }
+    const exceptions = held.exceptions.splice(0);
+    for (const e of exceptions) {
+      if (await isConversationClosed(tx, str(e.conversation_id) as string)) {
+        held.exceptions.push(e);
+      } else {
+        await writePrivacyException(infra, tx, e);
+      }
+    }
+  });
+}
+
+export async function applyBackfillPage(
+  page: BackfillPage,
+  infra: Infra,
+  selfUserId: string,
+  /**
+   * When the page was asked for (this device's clock, as `armed_at` is). A
+   * page asked for before an erase was armed describes the membership the
+   * erase ended, and reopens nothing.
+   */
+  requestedAt: string,
+  /**
+   * Rows a page carried for a conversation still erased when they arrived —
+   * one set for the whole run, since the page that reopens a conversation may
+   * come after the page that carried its calls or rooms.
+   */
+  held: HeldRows,
+): Promise<number | null> {
+  // User-global sets arrive only on page 0; this is a no-op on later pages.
+  await applyUserGlobalSets(page, infra, selfUserId, held);
+
+  // Where each sync cursor may start: this
+  // page's report, folded into the run's. Nothing is seeded here: a topic is
+  // seeded once, at the lowest tip ANY page reported for it, after the last
+  // page (`finishSnapshotRun`) — a later page read on a follower further behind
+  // must still be able to lower it.
+  if (!page.topic_tips) {
+    // A server that reports no tips proves nothing about any cursor: nothing is
+    // seeded from this page, and what it would have covered is pulled from 0.
+    logger.warn("backfill.no_topic_tips", { cursor: page.cursor ?? null });
+  }
+  held.tips = addPageTips(held.tips, page);
+
+  const conversations = page.conversations ?? [];
+
+  // 1. NO PROFILES HERE. The page carries
+  //    none, and a `users` array a server might still send is not read: a peer's
+  //    profile reaches this device only by ProfileSync's pull. The accounts the
+  //    page names get their STUB local row from the participant writer
+  //    (`upsertFromSync`, the one place every participant row passes through —
+  //    live apply, snapshot and reconcile alike), which also asks ProfileSync for
+  //    the profile; a vanished account gets none.
+
+  // Room→parent mapping for CHANNELs. Without this a fresh import
+  // can't resolve a room's key (which lives under parent_group_id) until
+  // pruneable `room.created` events replay. ON CONFLICT(room_id) updates the
+  // mutable columns only; identity cols (conversation_id, parent_group_id,
+  // created_by, created_at) are immutable.
+  const groupRooms = page.group_rooms ?? [];
+  if (groupRooms.length > 0) {
+    await infra.db.runInTransaction(async tx => {
+      for (const r of groupRooms) {
+        const convId = str(r.conversation_id);
+        const parentId = str(r.parent_group_id);
+        if (!str(r.room_id) || !convId || !parentId) continue;
+        // A room of a group erased from this device is held, not
+        // written: its name would come back to a tombstone. A later page may
+        // carry this user's re-join of the group.
+        if (
+          (await isConversationClosed(tx, convId)) ||
+          (await isConversationClosed(tx, parentId))
+        ) {
+          held.rooms.push(r);
+          continue;
+        }
+        await writeGroupRoom(tx, r);
+      }
+    });
+  }
+
+  // 2. Group child rows by conversation. Receipts carry conversation_id; a
+  //    reaction only has message_id, so map it through its parent message.
+  const participantsByConv = groupBy(page.participants ?? [], "conversation_id");
+  const messagesByConv = groupBy(page.messages ?? [], "conversation_id");
+  const receiptsByConv = groupBy(page.receipts ?? [], "conversation_id");
+  const bansByConv =
+    page.group_bans && page.group_ban_lists ? groupBy(page.group_bans, "conversation_id") : null;
+  const banLists = new Set(page.group_ban_lists ?? []);
+  const requestsByConv =
+    page.group_join_requests && page.join_request_lists
+      ? groupBy(page.group_join_requests, "conversation_id")
+      : null;
+  const requestLists = new Set(page.join_request_lists ?? []);
+  const messagePinsByConv = groupBy(page.message_pins ?? [], "conversation_id");
+  const pinnedMessagesByConv = groupBy(page.pinned_messages ?? [], "conversation_id");
+
+  const convByMessage = new Map<string, string>();
+  for (const m of page.messages ?? []) {
+    const mid = str(m.message_id);
+    const cid = str(m.conversation_id);
+    if (mid && cid) convByMessage.set(mid, cid);
+  }
+  const reactionsByConv = new Map<string, Row[]>();
+  for (const rx of page.reactions ?? []) {
+    const mid = str(rx.message_id);
+    const cid = mid ? convByMessage.get(mid) : undefined;
+    if (!cid) continue; // reaction whose message isn't in this page — skip
+    const arr = reactionsByConv.get(cid);
+    if (arr) arr.push(rx);
+    else reactionsByConv.set(cid, [rx]);
+  }
+
+  // 3. One transaction per conversation. Apply order: conversation → messages →
+  //    participants (its last_read_message_id LWW subquery references messages,
+  //    so they must land first) → receipts → reactions.
+  for (const c of conversations) {
+    const cid = str(c.conversation_id);
+    if (!cid) continue;
+    // Anchors raised AFTER the commit, never inside it: an anchor claims the
+    // session advanced, and a transaction that rolls back did not.
+    const anchorRaises: Array<() => Promise<void>> = [];
+    const outcome = await infra.db.runInTransaction(async tx => {
+      // Erased from this device: nothing of it is written — not its
+      // messages (which would also be OPENED first, spending a one-time prekey
+      // for a row the upsert refuses), not its receipts, reactions, pins or
+      // mutes, not its name — unless this snapshot names this user in it again,
+      // AND was asked for after the erase was armed (a page asked for earlier
+      // is the membership the erase ended, not a new one):
+      //   - an accepted, current member — a re-join: reopened below, before
+      //     the messages, since every writer refuses a closed conversation and
+      //     the snapshot's participant rows land only after the messages;
+      //   - a pending invitee — the invitation is shown (the conversation row
+      //     and this user's pending row) and nothing else: still closed until
+      //     the acceptance moves the seq.
+      const own = (participantsByConv.get(cid) ?? []).find(p => str(p.user_id) === selfUserId);
+      let rejoin: { kind: "reopen" | "invited"; role: string } | null = null;
+      if (await isConversationClosed(tx, cid)) {
+        const wipe = await tx.get<{ armed_at: string }>(
+          `SELECT armed_at FROM conversation_wipes WHERE conversation_id = ?`,
+          [cid],
+        );
+        const status = own ? acceptanceStatusOf(own.acceptance_status) : null;
+        if (!wipe || wipe.armed_at >= requestedAt || !own || str(own.left_at) != null) {
+          return "closed" as const;
+        }
+        if (status === "ACCEPTED") {
+          rejoin = { kind: "reopen", role: snapshotRole(own, cid, "reopen") };
+        } else if (status === "PENDING") {
+          rejoin = { kind: "invited", role: snapshotRole(own, cid, "invited") };
+        } else return "closed" as const;
+      }
+      // Vanish tombstone: skip re-creating a DIRECT (DM) conversation
+      // whose peer is a purged user. self is never purged, so any purged
+      // participant is the peer. Returning skips the whole conv (row + messages +
+      // participants + receipts + reactions) — otherwise the empty DM reappears
+      // (self's own participant row keeps it in the INNER-JOIN chat list, showing
+      // the peer as "Unknown"). The live apply path guards the same in
+      // applyConversationUpserted; this covers the backfill, which upserts the
+      // conversation row directly.
+      if (str(c.conversation_type) === "DIRECT") {
+        for (const p of participantsByConv.get(cid) ?? []) {
+          const pid = str(p.user_id);
+          if (pid && (await isUserPurged(tx, pid))) return;
+        }
+      }
+      // Local-delete tombstone guard. The backfill upserts the
+      // conversation row DIRECTLY (not via applyConversationUpserted), so it
+      // bypasses that handler's tombstone guard — without this, a re-login
+      // RESURRECTS a DIRECT/GROUP the user deleted (or a group they own-deleted)
+      // whenever the server still lists it active (a delete that never converged
+      // server-side). Mirror the handler's guard: if the SERVER row carries no
+      // deleted_at (it thinks the conv is active) but the LOCAL row is tombstoned,
+      // skip the whole conversation (row + messages + participants + …). The
+      // membership reconcile re-sends the delete to converge the server; this
+      // stops the reappearance in the meantime and for any stale replay.
+      // Re-invite-safe: a member re-invite revives via the participant axis
+      // (left_at cleared by participants.added), never by clearing deleted_at.
+      if (str(c.deleted_at) == null) {
+        const localConv = await tx.get<{ deleted_at: string | null; status: string | null }>(
+          `SELECT deleted_at, status FROM conversations WHERE conversation_id = ? LIMIT 1`,
+          [cid],
+        );
+        if (localConv && (localConv.deleted_at != null || localConv.status === "DELETED")) {
+          return; // locally tombstoned — do not resurrect from the snapshot
+        }
+      }
+      // Only past the guards above: a conversation they skip stays as it was.
+      if (rejoin?.kind === "reopen") {
+        // The tombstone goes with it: a re-join read from a snapshot does not
+        // move the row's seq, so a standing wipe would close it again on the
+        // next tap-leave — before the server answers — or re-arm on a replay
+        // of the removal it already handled.
+        await tx.execute(
+          `UPDATE conversation_participants
+           SET left_at = NULL, acceptance_status = 'ACCEPTED',
+               -- The server's word on the role this re-join holds: the
+               -- row that was closed may carry the admin role it had before.
+               role = ?,
+               -- And the server's acceptance, at the seq of the row that says it
+               -- (migration 0171): the participant loop below does not move a seq
+               -- that is equal, so it would not confirm this re-join itself.
+               accepted_seq = ?
+           WHERE conversation_id = ? AND user_id = ?`,
+          [rejoin.role, seqNum(own?.server_seq), cid, selfUserId],
+        );
+        await tx.execute(`DELETE FROM conversation_wipes WHERE conversation_id = ?`, [cid]);
+      }
+      await infra.conversationRepo.upsertFromSync(
+        {
+          ...c,
+          conversation_id: cid,
+          server_seq: seqNum(c.server_seq),
+        } as unknown as Partial<ConversationRow> & Pick<ConversationRow, "conversation_id">,
+        tx,
+      );
+      if (rejoin?.kind === "invited" && own) {
+        await tx.execute(
+          `INSERT INTO conversation_participants
+             (participant_id, conversation_id, user_id, role, acceptance_status,
+              joined_at, left_at, invited_by)
+           VALUES (?, ?, ?, ?, 'PENDING', ?, NULL, ?)
+           ON CONFLICT(conversation_id, user_id) DO UPDATE SET
+             left_at = NULL, acceptance_status = 'PENDING', invited_by = excluded.invited_by,
+             -- A return starts as the server says: the closed row may
+             -- carry the admin role it had before it left.
+             role = excluded.role,
+             -- An invitation is not an acceptance (migration 0171).
+             accepted_seq = NULL`,
+          [
+            str(own.participant_id) ?? `${cid}:${selfUserId}`,
+            cid,
+            selfUserId,
+            rejoin.role,
+            str(own.joined_at) ?? requestedAt,
+            str(own.invited_by),
+          ],
+        );
+        tx.emit(`participants_changed:${cid}`);
+        tx.emit("conversations_changed", { conversationId: cid });
+        return "closed" as const;
+      }
+
+      // Register the conversation's topic in local_sync_state, at 0 — what makes
+      // a later boot subscribe to it if this run is interrupted before it ends.
+      // Its cursor is NOT seeded here: that is the run's, at
+      // the lowest tip any page reported, after the last page. setLastSeq is
+      // MAX-guarded, so this never lowers a cursor a live delta advanced.
+      await infra.syncStateRepo.setLastSeq(`conversation/${cid}`, 0, tx);
+
+      // What the snapshot proved this device holds of the conversation, claimed before its rows so each lands inside it: the newest
+      // messages up to the tip the server read them at. Without it the rows
+      // would be held but contiguous with nothing, and the chat would draw a
+      // boundary under each one.
+      const covered = page.message_ranges?.[cid];
+      if (covered) await claimMessageRange(tx, cid, covered.from_seq, covered.to_seq);
+
+      for (const m of messagesByConv.get(cid) ?? []) {
+        const messageId = str(m.message_id);
+        const senderId = str(m.sender_id);
+        if (!messageId || !senderId) continue;
+        const row = serverMessageInput(m, messageId, cid, senderId);
+        if (!(await writeSyncedMessage(infra, row, tx, anchorRaises))) continue;
+      }
+
+      for (const p of participantsByConv.get(cid) ?? []) {
+        const participantId = str(p.participant_id);
+        const userId = str(p.user_id);
+        // A participant row always has both. A snapshot row without them is
+        // malformed — an error, not a row to skip: skipped, a member
+        // the server holds would silently be missing here.
+        if (!participantId || !userId) {
+          throw new Error(
+            `backfillSnapshot (participants): a participant row of conversation ${cid} carries no ${participantId ? "user_id" : "participant_id"}`,
+          );
+        }
+        // The seq the membership stands at: stamped on every server row,
+        // so a row without one is malformed — thrown, as a row
+        // without its id is, and never written unordered.
+        const participantSeq = seqNum(p.server_seq);
+        if (participantSeq === null) {
+          throw new Error(
+            `backfillSnapshot (participants): the row of ${userId} in conversation ${cid} carries no server_seq`,
+          );
+        }
+        const row: ParticipantSyncInput = {
+          participant_id: participantId,
+          conversation_id: cid,
+          user_id: userId,
+          role: snapshotRole(p, cid, "participants") as ParticipantRow["role"],
+          acceptance_status: acceptanceStatusOf(p.acceptance_status),
+          joined_at: str(p.joined_at) ?? new Date().toISOString(),
+          left_at: str(p.left_at),
+          invited_by: str(p.invited_by),
+          requested_by: str(p.requested_by),
+          // No read time is served: read state is a position.
+          last_read_at: null,
+          last_read_message_id: str(p.last_read_message_id),
+          // Where the cursor stands. This device is new or behind, so the
+          // message the cursor names is often not among what it holds — under
+          // the history floor in a direct chat or private group. Without the
+          // position every such conversation counted nothing unread.
+          last_read_seq: seqNum(p.last_read_seq),
+          // The member's join floor: unread counts only what stands past it.
+          join_seq: seqNum(p.join_seq),
+          last_seen_reaction_at: str(p.last_seen_reaction_at),
+          last_seen_mention_at: str(p.last_seen_mention_at),
+          // Settled below, beside the row: a snapshot states the flag as a
+          // state, which the live rule for the flag cannot take.
+          ghost_trail_exempt: null,
+          server_seq: participantSeq,
+        };
+        // Ordered like every event: the row's seq is
+        // the seq of the last change to its membership or role, so a change
+        // missed offline lands, and nothing at or below what this device applied
+        // changes it.
+        await infra.participantRepo.upsertFromSync(row, tx);
+        // Whether this member lifted Ghost Trail here. It reaches a
+        // device that learns the group from this page in no other way: the
+        // event that carried the grant is behind the cursor seeded below, and
+        // the live handler needs the viewer to have seen the member first.
+        // Said by every row `SELECT p.*` returns, so a row without it is
+        // malformed, not "nobody": thrown, as a row without its id is.
+        if (typeof p.ghost_trail_exempt !== "number") {
+          throw new Error(
+            `backfillSnapshot (participants): the row of ${userId} in conversation ${cid} carries no ghost_trail_exempt`,
+          );
+        }
+        await infra.participantRepo.settleGhostTrailExemptFromSnapshot(
+          cid,
+          userId,
+          p.ghost_trail_exempt === 1,
+          row.server_seq,
+          tx,
+        );
+      }
+
+      for (const r of receiptsByConv.get(cid) ?? []) {
+        if (!str(r.receipt_id) || !str(r.message_id)) continue;
+        await infra.receiptRepo.upsertFromSync(
+          { ...r, server_seq: seqNum(r.server_seq) } as unknown as ReceiptRow,
+          tx,
+        );
+      }
+
+      for (const rx of reactionsByConv.get(cid) ?? []) {
+        await applySyncedReaction(infra, rx, cid, tx);
+      }
+
+      if (bansByConv) {
+        if (banLists.has(cid)) {
+          // An owner or admin: the list the server states replaces what is held, and the
+          // group's admins' topic is followed (its cursor is seeded by the run's tips).
+          await infra.groupBanRepo.replaceForConversation(
+            cid,
+            (bansByConv.get(cid) ?? []).map(b => banRowOf(b, cid)),
+            tx,
+          );
+          await startAdminTopic(tx, cid);
+        } else {
+          // Not an admin of this group (any more): nothing of its ban list stays.
+          await endAdminTopic(tx, cid, selfUserId);
+        }
+      }
+      // The group's open join requests: admins-only data, as its bans.
+      if (requestsByConv) {
+        if (requestLists.has(cid)) {
+          // An owner or admin: what the server states replaces the others' open
+          // requests this device holds. Those it does not list are closed — at or
+          // below the conversation's tip this page read them at; a request opened
+          // after it is newer than what the page can say, and stays. The device's
+          // own request is never touched.
+          const listed = (requestsByConv.get(cid) ?? []).map(r => joinRequestRowOf(r, cid));
+          for (const row of listed) await infra.participantRepo.upsertFromSync(row, tx);
+          const tip = page.topic_tips?.[`conversation/${cid}`];
+          if (typeof tip === "number") {
+            await dropOthersOpenJoinRequests(tx, {
+              conversationId: cid,
+              selfUserId,
+              keep: listed.map(r => r.user_id),
+              atOrBelowSeq: tip,
+            });
+          } else {
+            // No tip read with the conversation: nothing proves which held request
+            // closed before the read, so none is dropped (the listed ones landed).
+            logger.warn("backfill.join_requests_without_tip", { conversationId: cid });
+          }
+        } else {
+          // No admin of this group: no other person's open request stays here
+          // (and a device that stored one from the group's topic in an earlier build
+          // is cleaned).
+          await dropOthersOpenJoinRequests(tx, { conversationId: cid, selfUserId });
+        }
+      }
+      // Pinned MESSAGES first (so the banner has the row even if the pin
+      // predates the recent-N window), then the chat-wide message_pins. Both are
+      // idempotent (upsertFromSync) — a pinned message already in the message set
+      // is a no-op; the message.pinned apply path stays the live source of truth.
+      for (const pm of pinnedMessagesByConv.get(cid) ?? []) {
+        const pmId = str(pm.message_id);
+        const pmSender = str(pm.sender_id);
+        if (!pmId || !pmSender) continue;
+        const pmRow: SyncedMessage = {
+          message_id: pmId,
+          conversation_id: cid,
+          sender_id: pmSender,
+          encrypted_content: str(pm.encrypted_content) ?? "",
+          content_type: str(pm.content_type) ?? "TEXT",
+          reply_to_message_id: str(pm.reply_to_message_id),
+          is_forwarded: bool(pm.is_forwarded),
+          forwarded_from_message_id: str(pm.forwarded_from_message_id),
+          metadata: str(pm.metadata),
+          encryption_version: num(pm.encryption_version) ?? 3,
+          sent_at: str(pm.sent_at) ?? new Date().toISOString(),
+          edited_at: str(pm.edited_at),
+          deleted_at: str(pm.deleted_at),
+          is_edited: bool(pm.is_edited),
+          server_seq: seqNum(pm.server_seq) ?? 0,
+          created_seq: seqNum(pm.created_seq),
+          server_timestamp: messageServerTimestamp(pm),
+          version_id: eventVersionOf(pm),
+          unpinned_attachments: unpinnedOf(pm),
+        };
+        // A pinned message is a message: OPENED and written by the one writer
+        // every non-live path goes through, so it owes — and gets — what the
+        // message loop above gets. It used to be upserted raw: a
+        // direct row stayed an unopened fan-out that nothing ever reopened.
+        await writeSyncedMessage(infra, pmRow, tx, anchorRaises);
+      }
+      for (const mp of messagePinsByConv.get(cid) ?? []) {
+        if (!str(mp.pin_id)) continue;
+        await infra.messagePinRepo.upsertFromSync(mp as unknown as MessagePinRow, tx);
+      }
+    });
+    for (const raise of anchorRaises) await raise();
+    if (outcome === "closed") continue;
+
+    // Subscribed once its cursor is seeded, after the last page
+    // (`finishSnapshotRun`): a catch-up now would pull the conversation from 0.
+    held.conversations.add(cid);
+  }
+
+  // Rows held for a conversation that this page (or an earlier one) reopened.
+  await releaseHeldRows(infra, held);
+
+  // The per-row upsert emits already refreshed each conversation as it committed;
+  // a final coarse signal ensures the chat list re-queries once more.
+  infra.emitter.emit("conversations_changed");
+
+  return page.cursor;
+}
+
+// ── Resumable backfill runner ───────────────────────────────
+// Per-account AsyncStorage keys — where the app's boot flags persist. All
+// three clear on reinstall → a genuinely fresh device re-runs the full backfill.
+const doneKey = (userId: string) => `@anchat:initial_backfill_done:${userId}`;
+const cursorKey = (userId: string) => `@anchat:backfill_cursor:${userId}`;
+const incompleteKey = (userId: string) => `@anchat:backfill_incomplete:${userId}`;
+/** What the pages of a run reported so far, kept with its resume cursor. */
+const tipsKey = (userId: string) => `@anchat:backfill_tips:${userId}`;
+
+/**
+ * The reports of the pages an interrupted run already applied, for the run
+ * that resumes it; none for a run from 0. A stored report that cannot be read
+ * is not guessed at: the run seeds from what its own pages report, and what
+ * the lost pages covered is pulled from 0 — except a topic one of them read
+ * at a LOWER tip, which no later page can know. So an unreadable report makes
+ * the run seed nothing, rather than seed too far.
+ */
+async function loadRunTips(userId: string, startCursor: number): Promise<BackfillTips> {
+  if (startCursor === 0) return emptyBackfillTips();
+  let raw: string | null = null;
+  try {
+    raw = await AsyncStorage.getItem(tipsKey(userId));
+  } catch {
+    raw = null;
+  }
+  try {
+    const parsed = raw ? (JSON.parse(raw) as BackfillTips) : null;
+    if (parsed && typeof parsed.lowest === "object" && Array.isArray(parsed.unread)) {
+      return parsed;
+    }
+  } catch {
+    /* unreadable: below */
+  }
+  logger.warn("backfill.resume_without_tips", { startCursor });
+  return { lowest: {}, unread: [ALL_TOPICS_UNREAD] };
+}
+
+/** In `unread`, every topic: an interrupted run whose earlier reports are lost. */
+const ALL_TOPICS_UNREAD = "*";
+
+/**
+ * Seed every cursor the run may, once, after its last page:
+ * each topic some page reported and none failed to read, at the lowest tip any
+ * page reported — never a conversation erased from this device. Then the
+ * conversations it wrote are subscribed, their catch-up starting from that
+ * cursor, and the boot's initial sync is released.
+ */
+export async function finishSnapshotRun(infra: Infra, held: HeldRows): Promise<void> {
+  const everything = held.tips.unread.includes(ALL_TOPICS_UNREAD);
+  const seeds = everything ? [] : seedsOf(held.tips);
+  const closed = new Set<string>();
+  await infra.db.runInTransaction(async tx => {
+    for (const { topic, seq } of seeds) {
+      const cid = conversationOfTopic(topic);
+      if (cid && (await isConversationClosed(tx, cid))) {
+        closed.add(cid);
+        continue;
+      }
+      await infra.syncStateRepo.setLastSeq(topic, seq, tx);
+    }
+  });
+  logger.info("backfill.cursors_seeded", {
+    seeded: seeds.length - closed.size,
+    unread: held.tips.unread.length,
+  });
+  for (const cid of held.conversations) {
+    if (!closed.has(cid)) infra.syncEngine.subscribeTopic(`conversation/${cid}`, { catchUp: true });
+  }
+  // The boot's initial fullSync waits for this on a fresh device (feed cursor 0)
+  // so it pulls from the seeded cursors instead of replaying from 0.
+  // emitImmediate (NOT emit): the backfill runs inside a coalescing batch, and a
+  // plain emit would hold this control signal until the batch ended.
+  infra.emitter.emitImmediate("initial_backfill_seeded");
+}
+
+// Runaway guard on the page loop. Resumable, so even a pathological account past
+// this many pages completes ACROSS sessions instead of being silently truncated
+// (the G2 partial-backfill bug — the old hard 50-page cap set the done-marker on
+// a partial run and the remainder was lost beyond retention). On hitting the
+// bound we leave the account marked incomplete so the next connect resumes.
+const BACKFILL_PAGE_BOUND = 500;
+
+/**
+ * Shared page loop: fetch `sync.backfill` from `startCursor`, apply each page,
+ * optionally persisting the resume cursor after each committed page. The whole
+ * run is wrapped in ONE coalescing batch so a re-login lands the
+ * chat list in a single paint instead of flashing it in conversation-by-
+ * conversation. `initial_backfill_seeded` uses emitImmediate, so the boot
+ * fullSync gate is never trapped inside this batch.
+ *
+ * Returns the final cursor (null = fully drained), pages applied, and whether a
+ * `shouldContinue` cancel interrupted it mid-flight.
+ */
+async function backfillFrom(
+  infra: Infra,
+  userId: string,
+  startCursor: number,
+  opts: { shouldContinue?: () => boolean; persist?: boolean } = {},
+): Promise<{ cursor: number | null; pages: number; interrupted: boolean }> {
+  const { authRpcInvoke } = await import("@/auth/authRpc");
+  let cursor: number | null = startCursor;
+  let pages = 0;
+  let interrupted = false;
+  // Which device is asking: its history floor is part of the answer.
+  const deviceId = await historyDeviceId(infra.devicePrekeySecretRepo);
+  const held = newHeldRows(opts.persist ? await loadRunTips(userId, startCursor) : undefined);
+  await infra.emitter.runCoalesced(async () => {
+    while (cursor !== null && pages < BACKFILL_PAGE_BOUND) {
+      if (opts.shouldContinue && !opts.shouldContinue()) {
+        interrupted = true;
+        return;
+      }
+      const requestedAt = new Date().toISOString();
+      const page = await authRpcInvoke<
+        { cursor: number; messages_per_conversation: number; device_id: string },
+        BackfillPage
+      >("sync.backfill", { cursor, messages_per_conversation: 200, device_id: deviceId });
+      if (opts.shouldContinue && !opts.shouldContinue()) {
+        interrupted = true;
+        return;
+      }
+      cursor = await applyBackfillPage(page, infra, userId, requestedAt, held);
+      pages++;
+      if (opts.persist && cursor !== null) {
+        // Persist the resume point AFTER the page committed, so an interruption
+        // resumes from the last FULLY-applied page — never re-fetching from 0.
+        // Best-effort: a failed write only costs an idempotent re-apply.
+        try {
+          await AsyncStorage.setItem(cursorKey(userId), String(cursor));
+          // What the pages so far reported, with the resume point: a run that
+          // resumes must still seed at the lowest tip of EVERY page.
+          await AsyncStorage.setItem(tipsKey(userId), JSON.stringify(held.tips));
+        } catch {
+          /* idempotent re-apply on next resume */
+        }
+      }
+    }
+  });
+  // The last page is in: every cursor the run may seed, once, at the lowest tip
+  // any page reported. An interrupted run seeds nothing; it
+  // resumes with what its pages reported so far.
+  if (!interrupted && cursor === null) {
+    await finishSnapshotRun(infra, held);
+    // The restore cover's fact: the snapshot finished on this device.
+    await infra.db.runInTransaction(tx =>
+      noteRestoreSnapshot(tx, userId, { atMs: Date.now(), error: null }),
+    );
+    if (opts.persist) {
+      try {
+        await AsyncStorage.removeItem(tipsKey(userId));
+      } catch {
+        /* a stale report is replaced by the next run's first page */
+      }
+    }
+  }
+  return { cursor, pages, interrupted };
+}
+
+/**
+ * Whether this account's initial snapshot has been applied in full on this
+ * device (the done-marker `performInitialBackfill` writes after its last page).
+ * Rejects when the mark cannot be read: "not read" is not "not done".
+ */
+export async function isInitialBackfillDone(userId: string): Promise<boolean> {
+  return (await AsyncStorage.getItem(doneKey(userId))) !== null;
+}
+
+/**
+ * True when a prior initial backfill for this account STARTED but did not finish
+ * — interrupted by a fast account-switch cancel, a crash, or a page-bound hit. The connect-time floor uses this to RESUME on the next connect
+ * instead of leaving the account under-synced until the next clean logout/login
+ * (the "missing group on a switched-away account" root cause).
+ */
+export async function isInitialBackfillIncomplete(userId: string): Promise<boolean> {
+  try {
+    const [done, incomplete] = await AsyncStorage.multiGet([
+      doneKey(userId),
+      incompleteKey(userId),
+    ]);
+    if (done[1]) return false; // already complete
+    return incomplete[1] === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Initial device backfill — now RESUMABLE + account-switch-safe. Runs once to completion per account, but survives
+ * interruption: it persists a per-account page cursor + an `incomplete` flag, so
+ * a run cancelled by a fast account-switch (or a crash) RESUMES from the last
+ * applied page rather than restarting at 0, and NEVER sets the done-marker on a
+ * partial run (which would present an under-synced account as complete). Safe to
+ * call repeatedly — the done-marker + module in-flight guard collapse duplicates.
+ */
+const initialBackfillRuns = new Map<string, Promise<void>>();
+export function runInitialBackfill(
+  infra: Infra,
+  userId: string,
+  shouldContinue: () => boolean = () => true,
+): Promise<void> {
+  // A second caller JOINS the run in flight and settles with it. It
+  // used to return at once, so a trigger that asked "is the snapshot in?" and
+  // got a return while another trigger was still reading it went on to pull
+  // every topic from 0 under the snapshot.
+  const running = initialBackfillRuns.get(userId);
+  if (running) return running;
+  const run = performInitialBackfill(infra, userId, shouldContinue).finally(() => {
+    initialBackfillRuns.delete(userId);
+  });
+  initialBackfillRuns.set(userId, run);
+  return run;
+}
+
+async function performInitialBackfill(
+  infra: Infra,
+  userId: string,
+  shouldContinue: () => boolean,
+): Promise<void> {
+  try {
+    if (await AsyncStorage.getItem(doneKey(userId))) return; // already complete
+  } catch {
+    /* fall through — attempt the backfill */
+  }
+  try {
+    // Resume from the persisted cursor if a prior run was interrupted, else 0.
+    let startCursor = 0;
+    try {
+      const saved = await AsyncStorage.getItem(cursorKey(userId));
+      const n = saved != null ? Number(saved) : 0;
+      if (Number.isFinite(n) && n > 0) startCursor = n;
+    } catch {
+      /* start at 0 */
+    }
+    try {
+      await AsyncStorage.setItem(incompleteKey(userId), "1");
+    } catch {
+      /* the run still proceeds; resume just can't detect an interruption */
+    }
+
+    const { cursor, pages, interrupted } = await backfillFrom(infra, userId, startCursor, {
+      shouldContinue,
+      persist: true,
+    });
+
+    if (interrupted) {
+      // Account-switch / cancel mid-flight. Persisted cursor + incomplete flag
+      // remain → the connect-time floor (or next login) resumes from here.
+      logger.info("backfill.interrupted", { pages, resumeCursor: cursor });
+      return;
+    }
+    if (cursor !== null) {
+      // Hit the page bound without draining (pathological account size). Leave it
+      // incomplete so the next connect resumes; NEVER set done on a partial run.
+      logger.warn("backfill.page_bound_hit_resumable", { pages, cursor });
+      return;
+    }
+    // Fully drained → mark done, clear resume state.
+    try {
+      await AsyncStorage.setItem(doneKey(userId), "1");
+      await AsyncStorage.multiRemove([cursorKey(userId), incompleteKey(userId)]);
+    } catch {
+      /* the done-marker is best-effort; a failed clear just re-runs, idempotent */
+    }
+    logger.info("backfill.complete", { pages });
+  } catch (err) {
+    // Non-fatal: leave incomplete + cursor so the next connect resumes. Live
+    // sync.deltas still fills the trailing window in the meantime.
+    logger.warn("backfill.failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    // The restore cover ends on it by name — only a failure the next connect will
+    // not cure; offline or a timeout keeps the cover waiting for the network.
+    // MUTATION: every throw recorded — an offline phone reads "not fully restored".
+    const named = snapshotFailureOf(err);
+    if (named === null) return;
+    await infra.db
+      .runInTransaction(tx => noteRestoreSnapshot(tx, userId, { atMs: Date.now(), error: named }))
+      .catch(noteErr =>
+        logger.warn("backfill.restore_note_failed", {
+          error: noteErr instanceof Error ? noteErr.message : String(noteErr),
+        }),
+      );
+  }
+}
+
+/**
+ * What a failed snapshot run says to the restore cover: null for a failure
+ * the next connect cures (offline, a timeout, the gateway starting: a retryable `RpcError`), so
+ * the cover keeps waiting for the network; otherwise the failure's name.
+ */
+export function snapshotFailureOf(err: unknown): string | null {
+  if (err instanceof RpcError) return err.retryable ? null : err.code;
+  return err instanceof Error && err.name !== "Error" ? err.name : "SNAPSHOT_FAILED";
+}
+
+/**
+ * Forced full re-backfill for GAP RECOVERY: when `sync.deltas`
+ * reports the cursor is behind the 7d retention window, re-fetch the durable
+ * current state from cursor 0 and re-seed every topic cursor at the lowest tip
+ * the pages' own reads saw (`topic_tips`), recovering the
+ * pruned events' effect without replaying them. Distinct from the initial backfill (marker-gated, resumable):
+ * this is a forced, on-demand re-sync that does NOT touch the initial-done
+ * marker. A module-level in-flight guard collapses a burst of per-topic gap
+ * reports (one foreground fullSync can raise several) into ONE backfill.
+ */
+let gapBackfillInFlight = false;
+export async function runBackfill(infra: Infra, userId: string): Promise<void> {
+  if (gapBackfillInFlight) return;
+  gapBackfillInFlight = true;
+  try {
+    await backfillFrom(infra, userId, 0, { persist: false });
+  } finally {
+    gapBackfillInFlight = false;
+  }
+}
+
+/**
+ * One answer of `messages.history`: the messages of a positional interval of
+ * the conversation, and the interval itself.
+ *
+ * `from_seq`/`to_seq` is the server's statement that EVERY message of the
+ * conversation in [from_seq, to_seq] that this member may read is in
+ * `messages`; `from_seq = 0` is the start. `to_seq = from_seq - 1` is an
+ * interval with nothing in it (asked for what lies past the newest message).
+ */
+export interface MessageHistoryPage {
+  messages?: Row[];
+  receipts?: Row[];
+  reactions?: Row[];
+  message_pins?: Row[];
+  pinned_messages?: Row[];
+  from_seq?: number;
+  to_seq?: number;
+}
+
+/**
+ * Run in a history page's transaction after its rows, with the interval the
+ * page covered (null for none) — see `fetchHistoryPage`.
+ */
+export type HistoryPageSettle = (tx: Tx, covered: SeqRange | null) => Promise<void>;
+
+/** The interval a page covers, or null for an empty one; a page without one is refused. */
+function pageInterval(conversationId: string, page: MessageHistoryPage): SeqRange | null {
+  const from = page.from_seq;
+  const to = page.to_seq;
+  if (typeof from !== "number" || typeof to !== "number") {
+    // Not "covers nothing": a page that does not say what it covers cannot be
+    // written as covering anything, and its rows would be drawn against
+    // neighbours nobody said they are next to.
+    throw new Error(
+      `messages.history for ${conversationId} answered without the interval it covers`,
+    );
+  }
+  if (to === from - 1) return null;
+  return { from, to };
+}
+
+/**
+ * Apply one `messages.history` page (scroll-back) into local
+ * SQLite. Reuses the EXACT row shapes + repo primitives as the initial backfill,
+ * so an older page is byte-identical to what a live re-query produces (zero
+ * drift, local-first: written locally, rendered from local). Returns the count
+ * of messages applied.
+ *
+ * The interval the server stated is claimed in the same transaction, FIRST, so
+ * each row lands inside it.
+ */
+export async function applyMessageHistoryPage(
+  infra: Infra,
+  conversationId: string,
+  page: MessageHistoryPage,
+  settle?: HistoryPageSettle,
+): Promise<number> {
+  const messages = page.messages ?? [];
+  const receipts = page.receipts ?? [];
+  const reactions = page.reactions ?? [];
+  const messagePins = page.message_pins ?? [];
+  const pinnedMessages = page.pinned_messages ?? [];
+  const interval = pageInterval(conversationId, page);
+  if (
+    !interval &&
+    !settle &&
+    messages.length === 0 &&
+    messagePins.length === 0 &&
+    pinnedMessages.length === 0
+  ) {
+    return 0;
+  }
+  // Raised after the commit, never inside it.
+  const historyAnchors: Array<() => Promise<void>> = [];
+  let closed = false;
+  await infra.db.runInTransaction(async tx => {
+    // Erased from this device: a history page writes nothing — and
+    // opens nothing first, which would spend a one-time prekey for a row the
+    // upsert refuses. A page carries no membership, so it cannot reopen one.
+    if (await isConversationClosed(tx, conversationId)) {
+      closed = true;
+      return;
+    }
+    if (interval) await claimMessageRange(tx, conversationId, interval.from, interval.to);
+    // Pinned MESSAGES first (banner needs the row even for an off-window
+    // pin), then the page, then chat-wide message_pins. All idempotent upserts.
+    for (const pm of pinnedMessages) {
+      const pmId = str(pm.message_id);
+      const pmSender = str(pm.sender_id);
+      if (!pmId || !pmSender) continue;
+      const pmRow: SyncedMessage = {
+        message_id: pmId,
+        conversation_id: conversationId,
+        sender_id: pmSender,
+        encrypted_content: str(pm.encrypted_content) ?? "",
+        content_type: str(pm.content_type) ?? "TEXT",
+        reply_to_message_id: str(pm.reply_to_message_id),
+        is_forwarded: bool(pm.is_forwarded),
+        forwarded_from_message_id: str(pm.forwarded_from_message_id),
+        metadata: str(pm.metadata),
+        encryption_version: num(pm.encryption_version) ?? 3,
+        sent_at: str(pm.sent_at) ?? new Date().toISOString(),
+        edited_at: str(pm.edited_at),
+        deleted_at: str(pm.deleted_at),
+        is_edited: bool(pm.is_edited),
+        server_seq: seqNum(pm.server_seq) ?? 0,
+        created_seq: seqNum(pm.created_seq),
+        server_timestamp: messageServerTimestamp(pm),
+        version_id: eventVersionOf(pm),
+        unpinned_attachments: unpinnedOf(pm),
+      };
+      // The third writer of a pinned row, through the same writer as the rest.
+      await writeSyncedMessage(infra, pmRow, tx, historyAnchors);
+    }
+    for (const m of messages) {
+      const messageId = str(m.message_id);
+      const senderId = str(m.sender_id);
+      if (!messageId || !senderId) continue;
+      const row = serverMessageInput(m, messageId, conversationId, senderId);
+      if (!(await writeSyncedMessage(infra, row, tx, historyAnchors))) continue;
+    }
+    for (const r of receipts) {
+      if (!str(r.receipt_id) || !str(r.message_id)) continue;
+      await infra.receiptRepo.upsertFromSync(
+        { ...r, server_seq: seqNum(r.server_seq) } as unknown as ReceiptRow,
+        tx,
+      );
+    }
+    for (const rx of reactions) {
+      await applySyncedReaction(infra, rx, conversationId, tx);
+    }
+    for (const mp of messagePins) {
+      if (!str(mp.pin_id)) continue;
+      await infra.messagePinRepo.upsertFromSync(mp as unknown as MessagePinRow, tx);
+    }
+    // What the page settles, with the rows it wrote.
+    if (settle) await settle(tx, interval);
+  });
+  if (closed) return 0;
+  for (const raise of historyAnchors) await raise();
+  return messages.length;
+}

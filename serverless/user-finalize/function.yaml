@@ -1,0 +1,7 @@
+name: user-finalize
+description: Activate a pending user row after mnemonic verification — flips is_active=0 to is_active=1.
+runtime: tinygo
+memory: 64
+timeout: 10
+invocation_log: minimal
+invocation_log_retention_days: 7

@@ -1,0 +1,129 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index 874da5f21603637c6e829c446368346819648098..0232f6e6c55a9249f1831de39d0096009c19d6f5 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -40,7 +40,17 @@ dependencies {
+   implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+ 
+   // release notes in https://firebase.google.com/support/release-notes/android - cmd + f "Cloud Messaging version"
+-  implementation 'com.google.firebase:firebase-messaging:25.0.1'
++  // AnChat patch (patches/expo-notifications@57.0.25.patch): compiled against,
++  // never packaged. This library is used for LOCAL notifications, the badge,
++  // permissions and channels; its remote-push half (ExpoFirebaseMessagingService,
++  // the push token) is not used on Android. With `implementation` every Android
++  // build carried Firebase Cloud Messaging, the APK included — the build for
++  // people who chose no Google code (push there is ntfy alone). The Play build
++  // gets firebase-messaging from its own module (modules-play/anchat-fcm), at
++  // this same version; the APK gets none. The classes here that name Firebase
++  // types stay in the APK and are never loaded: plugins/withPushChannel.js takes
++  // their manifest entries out, and nothing on Android asks for a push token.
++  compileOnly 'com.google.firebase:firebase-messaging:25.0.1'
+ 
+   implementation 'me.leolin:ShortcutBadger:1.1.22@aar'
+ 
+diff --git a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module
+index 6a991d00b3e5f9785d4d9c56d242842a562de365..1d1cd735be42ba4efcb891efbab4bde5c44d4fff 100644
+--- a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module
++++ b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module
+@@ -99,13 +99,6 @@
+             "requires": "1.10.2"
+           }
+         },
+-        {
+-          "group": "com.google.firebase",
+-          "module": "firebase-messaging",
+-          "version": {
+-            "requires": "25.0.1"
+-          }
+-        },
+         {
+           "group": "me.leolin",
+           "module": "ShortcutBadger",
+diff --git a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.md5 b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.md5
+index 71422eb3cda79574349db81d33a7d58b676be4e3..16a24fc1f7377b9d3552542b46348b71cc2140db 100644
+--- a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.md5
++++ b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.md5
+@@ -1 +1 @@
+-1da3af6c6c672d615de92eb5169a5c07
+\ No newline at end of file
++e21dae56b8cfaccfe927e721957f47d2
+\ No newline at end of file
+diff --git a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha1 b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha1
+index 69944ab7150ce42f90f6e707db6626d56ce3e82a..2792b1f4b72f8aae3cc645ad4899b8be20d888d4 100644
+--- a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha1
++++ b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha1
+@@ -1 +1 @@
+-8900ddf747c693932d1c9e599333b7def4637065
+\ No newline at end of file
++70ccf107a9626ab6f4c41f30854ae9e66a61e060
+\ No newline at end of file
+diff --git a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha256 b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha256
+index e82a70d2b4ab4aa8e3fe8ffa289bfa3d84dffee8..d0449fb88e02caaa2b09542054ba3c58e7334bd1 100644
+--- a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha256
++++ b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha256
+@@ -1 +1 @@
+-7f00b79c7deae6b789c889b6ef53db45b686d597a7a53e95a2a4ba4fdbe2c0df
+\ No newline at end of file
++2fbfd90ebc1d0a9f373439f5c73c8153f3088ac8d65aef17c0cde5acaac962a8
+\ No newline at end of file
+diff --git a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha512 b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha512
+index 228e49a8eebc9acd270bc910a560ecfab2acf29d..f80744c26f99bd3891c86a38bae712b2f4020327 100644
+--- a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha512
++++ b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.module.sha512
+@@ -1 +1 @@
+-3d09cc9c4800c2c92b52251afbdebd1fe8a74721a92c32f2bc1ebfd4044764c3d2cfcffc27936a51eb18c9c0614efb468d049ffb7509be3b2c2363217ae02dd2
+\ No newline at end of file
++d2b1bfa59e4fc5c8e47bbaf2649ace4b4ba2214f4d297c7f98c9a1f7b4a85bc3f33389ce2d008392a5898efa79db67f7ab71913393d9badcb0ba381cbddc6210
+\ No newline at end of file
+diff --git a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom
+index 36589c1ba04b80d7bb8d26ee41881da965f222d7..e4bd54d678b2c472990578759db51c7d23ac16d7 100644
+--- a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom
++++ b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom
+@@ -85,12 +85,6 @@
+       <version>1.10.2</version>
+       <scope>runtime</scope>
+     </dependency>
+-    <dependency>
+-      <groupId>com.google.firebase</groupId>
+-      <artifactId>firebase-messaging</artifactId>
+-      <version>25.0.1</version>
+-      <scope>runtime</scope>
+-    </dependency>
+     <dependency>
+       <groupId>me.leolin</groupId>
+       <artifactId>ShortcutBadger</artifactId>
+diff --git a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.md5 b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.md5
+index 4d58e42f3aaf1f88fdd89c94ec71e585bc525777..cbac1912b5f1a71ec512d928b46cb83a6cf54620 100644
+--- a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.md5
++++ b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.md5
+@@ -1 +1 @@
+-15b828904f925b5ed0d9cb6e2c3f9bf6
+\ No newline at end of file
++8fbc943d70e5d7426a9c54b365f97b05
+\ No newline at end of file
+diff --git a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha1 b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha1
+index 5eeb9c232a2acdfb31a5ebb84665ece748f522b2..da63376f9632be5d75f631b192359b4d19c17236 100644
+--- a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha1
++++ b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha1
+@@ -1 +1 @@
+-044ce6c075d00d5fc9fa161de7afd8ab896b2afa
+\ No newline at end of file
++3df7777963273334319f0849ae9a1c81b975b56b
+\ No newline at end of file
+diff --git a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha256 b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha256
+index 72d45f15112e1292e9cf11b343ab2849e8e00760..412cb701f8fffff5ca63ca84f4af070ed8226ddc 100644
+--- a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha256
++++ b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha256
+@@ -1 +1 @@
+-6a74874936675aa9dd9e8ad1ad7119097a6d0b037511ec5d09370c4c05c89e8f
+\ No newline at end of file
++d5284611ecd13a09d3bb20d1ab64e17a685e3b6c7686c6c06884dffd883546e9
+\ No newline at end of file
+diff --git a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha512 b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha512
+index 7d7b2d4991d92a1069e38927fcecc4d7ef6c1cc9..aeed5492186551d552c161fe059510d385e6ae8f 100644
+--- a/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha512
++++ b/local-maven-repo/host/exp/exponent/expo.modules.notifications/57.0.25/expo.modules.notifications-57.0.25.pom.sha512
+@@ -1 +1 @@
+-3e22f3d120ede313665bceda625887bb7234b3517e5c20957138e5b05bac33685e7939ff5ce745907708ad8fc19a39c0e6d90a252a755bbf5a0f717d4c6503f7
+\ No newline at end of file
++f43dbcd4308049f9cd486378af81812850d308d8a8c598dbfbf134749f57a2fc114e4c7a04274193165e38e8b3ac9c78abc4afc5729318b08ef6166718954ad5

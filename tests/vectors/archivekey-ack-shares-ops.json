@@ -1,0 +1,7 @@
+[
+  {
+    "kind": "exec",
+    "name": "wants answered",
+    "sql": "DELETE FROM archive_key_wants\n\t  WHERE conversation_id = ? AND requester_device_id = ?\n\t    AND key_id IN (SELECT key_id FROM archive_key_shares\n\t                    WHERE conversation_id = ? AND recipient_device_id = ?\n\t                      AND share_id IN (SELECT value FROM json_each(?)))"
+  }
+]

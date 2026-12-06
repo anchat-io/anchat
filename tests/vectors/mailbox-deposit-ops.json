@@ -1,0 +1,72 @@
+[
+  {
+    "name": "dedupe",
+    "kind": "query",
+    "sql": "SELECT 1 AS held FROM deposits WHERE mailbox_id = ? AND deposit_id = ?"
+  },
+  {
+    "name": "door",
+    "kind": "query",
+    "sql": "SELECT user_id, kind, cap_id, expires_min, revoked_min, vanished, shows_presence\n  FROM mailbox_doors WHERE door_id = ?"
+  },
+  {
+    "name": "mailbox owner",
+    "kind": "query",
+    "sql": "SELECT user_id FROM mailboxes WHERE mailbox_id = ?"
+  },
+  {
+    "name": "token spend",
+    "kind": "query",
+    "sql": "SELECT door_id, uses, first_spent_min FROM intro_spent WHERE token_hash = ?"
+  },
+  {
+    "name": "insert deposit",
+    "kind": "exec",
+    "sql": "INSERT INTO deposits (mailbox_id, seq, deposit_id, blob, size_class, deposited_min, door_kind, refund)\n\t SELECT ?, s.next_seq, ?, ?, ?, ?, ?, ? FROM mailbox_seq s\n\t  WHERE s.mailbox_id = ? AND EXISTS (SELECT 1 FROM mailbox_doors WHERE door_id = ? AND cap_id = ? AND kind = ?\n\t                  AND revoked_min IS NULL AND expires_min \u003e ?) AND EXISTS (SELECT 1 FROM mailboxes m JOIN mailbox_doors d ON d.user_id = m.user_id\n\t                  WHERE m.mailbox_id = ? AND d.door_id = ?)\n\t    AND (NOT EXISTS (SELECT 1 FROM intro_spent WHERE token_hash = ?)\n\t                  OR EXISTS (SELECT 1 FROM intro_spent WHERE token_hash = ? AND door_id = ?\n\t                             AND uses \u003c ? AND first_spent_min + ? \u003e ?))\n\t    AND (SELECT COUNT(*) \u003c ? AND COALESCE(SUM(size_class), 0) + ? \u003c= ?\n\t                      FROM deposits WHERE mailbox_id = ?)\n\t    AND NOT EXISTS (SELECT 1 FROM (SELECT SUM(stored) AS stored, SUM(classes) AS classes\n\t                  FROM mailbox_door_stored WHERE mailbox_id = ? AND door_tag IN (?, ?))\n\t                  WHERE stored \u003e= ? OR classes + ? \u003e ?)\n\t    AND (? = 'contact' OR (SELECT COUNT(*) \u003c ? AND COALESCE(SUM(size_class), 0) + ? \u003c= ?\n\t                    FROM deposits WHERE mailbox_id = ? AND door_kind IN ('intro', 'qr')))\n\t    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?"
+  },
+  {
+    "name": "move position",
+    "kind": "exec",
+    "sql": "UPDATE mailbox_seq SET next_seq = next_seq + 1\n\t WHERE mailbox_id = ? AND EXISTS (SELECT 1 FROM deposits d\n\t        WHERE d.mailbox_id = mailbox_seq.mailbox_id AND d.deposit_id = ? AND d.seq = mailbox_seq.next_seq)"
+  },
+  {
+    "name": "spend token",
+    "kind": "exec",
+    "sql": "INSERT INTO intro_spent (token_hash, key_epoch, door_id, uses, first_spent_min)\n\t SELECT ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM deposits d JOIN mailbox_seq s ON s.mailbox_id = d.mailbox_id\n\t                  WHERE d.mailbox_id = ? AND d.deposit_id = ? AND d.seq = s.next_seq)\n\t ON CONFLICT(token_hash) DO UPDATE SET uses = uses + 1"
+  },
+  {
+    "name": "landed position",
+    "kind": "query",
+    "sql": "SELECT seq FROM deposits WHERE mailbox_id = ? AND deposit_id = ?"
+  },
+  {
+    "name": "ring flags",
+    "kind": "query",
+    "sql": "SELECT d.rings AS rings, m.rings_off AS rings_off\n\t  FROM mailbox_doors d JOIN mailboxes m ON m.mailbox_id = ? WHERE d.door_id = ?"
+  },
+  {
+    "name": "insert ring",
+    "kind": "exec",
+    "sql": "INSERT INTO deposits (mailbox_id, seq, deposit_id, blob, size_class, deposited_min, door_kind, refund)\n\t SELECT ?, s.next_seq, ?, ?, ?, ?, ?, ? FROM mailbox_seq s\n\t  WHERE s.mailbox_id = ? AND EXISTS (SELECT 1 FROM mailbox_doors WHERE door_id = ? AND cap_id = ? AND kind = ?\n\t                  AND revoked_min IS NULL AND expires_min \u003e ?) AND EXISTS (SELECT 1 FROM mailboxes m JOIN mailbox_doors d ON d.user_id = m.user_id\n\t                  WHERE m.mailbox_id = ? AND d.door_id = ?)\n\t    AND (NOT EXISTS (SELECT 1 FROM intro_spent WHERE token_hash = ?)\n\t                  OR EXISTS (SELECT 1 FROM intro_spent WHERE token_hash = ? AND door_id = ?\n\t                             AND uses \u003c ? AND first_spent_min + ? \u003e ?))\n\t    AND (SELECT COUNT(*) \u003c ? AND COALESCE(SUM(size_class), 0) + ? \u003c= ?\n\t                      FROM deposits WHERE mailbox_id = ?)\n\t    AND NOT EXISTS (SELECT 1 FROM (SELECT SUM(stored) AS stored, SUM(classes) AS classes\n\t                  FROM mailbox_door_stored WHERE mailbox_id = ? AND door_tag IN (?, ?))\n\t                  WHERE stored \u003e= ? OR classes + ? \u003e ?)\n\t    AND (? = 'contact' OR (SELECT COUNT(*) \u003c ? AND COALESCE(SUM(size_class), 0) + ? \u003c= ?\n\t                    FROM deposits WHERE mailbox_id = ? AND door_kind IN ('intro', 'qr')))\n\t    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t    AND EXISTS (SELECT 1 FROM mailbox_doors WHERE door_id = ? AND rings = 1)\n\t    AND EXISTS (SELECT 1 FROM mailboxes WHERE mailbox_id = ? AND rings_off = 0)\n\t    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t\t  AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t    AND ((SELECT COUNT(*) \u003c ? AND COALESCE(SUM(size_class), 0) + ? \u003c= ?\n\t                      FROM deposits WHERE mailbox_id = ?)\n\t    OR NOT EXISTS (SELECT 1 FROM mailbox_door_stored WHERE mailbox_id = ? AND door_tag = ?\n\t                    AND (stored \u003e= ? OR classes + ? \u003e ?)))"
+  },
+  {
+    "name": "insert ring end",
+    "kind": "exec",
+    "sql": "INSERT INTO deposits (mailbox_id, seq, deposit_id, blob, size_class, deposited_min, door_kind, refund)\n\t SELECT ?, s.next_seq, ?, ?, ?, ?, ?, ? FROM mailbox_seq s\n\t  WHERE s.mailbox_id = ? AND EXISTS (SELECT 1 FROM mailbox_doors WHERE door_id = ? AND cap_id = ? AND kind = ?\n\t                  AND revoked_min IS NULL AND expires_min \u003e ?) AND EXISTS (SELECT 1 FROM mailboxes m JOIN mailbox_doors d ON d.user_id = m.user_id\n\t                  WHERE m.mailbox_id = ? AND d.door_id = ?)\n\t    AND (NOT EXISTS (SELECT 1 FROM intro_spent WHERE token_hash = ?)\n\t                  OR EXISTS (SELECT 1 FROM intro_spent WHERE token_hash = ? AND door_id = ?\n\t                             AND uses \u003c ? AND first_spent_min + ? \u003e ?))\n\t    AND (SELECT COUNT(*) \u003c ? AND COALESCE(SUM(size_class), 0) + ? \u003c= ?\n\t                      FROM deposits WHERE mailbox_id = ?)\n\t    AND NOT EXISTS (SELECT 1 FROM (SELECT SUM(stored) AS stored, SUM(classes) AS classes\n\t                  FROM mailbox_door_stored WHERE mailbox_id = ? AND door_tag IN (?, ?))\n\t                  WHERE stored \u003e= ? OR classes + ? \u003e ?)\n\t    AND (? = 'contact' OR (SELECT COUNT(*) \u003c ? AND COALESCE(SUM(size_class), 0) + ? \u003c= ?\n\t                    FROM deposits WHERE mailbox_id = ? AND door_kind IN ('intro', 'qr')))\n\t    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t    AND EXISTS (SELECT 1 FROM mailbox_doors WHERE door_id = ? AND rings = 1)\n\t    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t\t  AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t    AND ((SELECT COUNT(*) \u003c ? AND COALESCE(SUM(size_class), 0) + ? \u003c= ?\n\t                      FROM deposits WHERE mailbox_id = ?)\n\t    OR NOT EXISTS (SELECT 1 FROM mailbox_door_stored WHERE mailbox_id = ? AND door_tag = ?\n\t                    AND (stored \u003e= ? OR classes + ? \u003e ?)))"
+  },
+  {
+    "name": "retry stamp",
+    "kind": "exec",
+    "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n\t SELECT ?, ? WHERE EXISTS (SELECT 1 FROM deposits WHERE mailbox_id = ? AND deposit_id = ?) AND EXISTS (SELECT 1 FROM mailbox_doors WHERE door_id = ? AND cap_id = ? AND kind = ?\n\t                  AND revoked_min IS NULL AND expires_min \u003e ?) AND EXISTS (SELECT 1 FROM mailboxes m JOIN mailbox_doors d ON d.user_id = m.user_id\n\t                  WHERE m.mailbox_id = ? AND d.door_id = ?)\n\t    AND (NOT EXISTS (SELECT 1 FROM intro_spent WHERE token_hash = ?)\n\t                  OR EXISTS (SELECT 1 FROM intro_spent WHERE token_hash = ? AND door_id = ?\n\t                             AND uses \u003c ? AND first_spent_min + ? \u003e ?)) AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?"
+  },
+  {
+    "name": "retry spend",
+    "kind": "exec",
+    "sql": "INSERT INTO intro_spent (token_hash, key_epoch, door_id, uses, first_spent_min)\n\t SELECT ?, ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM deposits WHERE mailbox_id = ? AND deposit_id = ?) AND EXISTS (SELECT 1 FROM mailbox_doors WHERE door_id = ? AND cap_id = ? AND kind = ?\n\t                  AND revoked_min IS NULL AND expires_min \u003e ?) AND EXISTS (SELECT 1 FROM mailboxes m JOIN mailbox_doors d ON d.user_id = m.user_id\n\t                  WHERE m.mailbox_id = ? AND d.door_id = ?)\n\t    AND (NOT EXISTS (SELECT 1 FROM intro_spent WHERE token_hash = ?)\n\t                  OR EXISTS (SELECT 1 FROM intro_spent WHERE token_hash = ? AND door_id = ?\n\t                             AND uses \u003c ? AND first_spent_min + ? \u003e ?))\n\t ON CONFLICT(token_hash) DO UPDATE SET uses = uses + 1"
+  },
+  {
+    "name": "charge door",
+    "kind": "exec",
+    "sql": "INSERT INTO mailbox_door_stored (mailbox_id, door_tag, stored, classes)\n\t SELECT ?, ?, 1, ? WHERE EXISTS (SELECT 1 FROM deposits d JOIN mailbox_seq s ON s.mailbox_id = d.mailbox_id\n\t                  WHERE d.mailbox_id = ? AND d.deposit_id = ? AND d.seq = s.next_seq)\n\t ON CONFLICT(mailbox_id, door_tag) DO UPDATE SET stored = stored + 1, classes = classes + excluded.classes"
+  }
+]

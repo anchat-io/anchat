@@ -1,0 +1,13 @@
+name: app-min-build
+public: false
+# The oldest build the namespace admits: read and set by an admin
+# only (`pnpm min-build:<env>`). No client reaches it — the rpc-router calls on
+# its caller's behalf, never as an admin.
+internal: true
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

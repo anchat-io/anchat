@@ -1,0 +1,2228 @@
+[
+  {
+    "name": "A blocks group conv-1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd",
+          "block.group",
+          "0a9e3aa10c7a892408bb00d5aca198c268314249199af8ead458fd747aac6238",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          0,
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          "V",
+          "dev-A",
+          "",
+          "",
+          "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"block_target_gone\",\"retryable\":false,\"details\":{\"reason\":\"block_target_gone\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_blocks (user_id, conversation_id, blocked_at, server_seq)\n\t\t SELECT ?, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(user_id, conversation_id) DO UPDATE SET\n\t\t   blocked_at = excluded.blocked_at,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "V",
+          "conv-1",
+          "2026-10-08T10:00:00.000Z",
+          "user/V/blocks",
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "[\"\"]",
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "group.blocked",
+          "{\"v\":3}",
+          "user/V/blocks",
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd",
+          "",
+          "wake",
+          "group.blocked",
+          "null",
+          "null",
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd",
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd",
+          "user/V/blocks",
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd",
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd",
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'active',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/V/blocks",
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group:d742630225335f9a6ef59f39ea71f3c67ca406b9c4b06cb9b7dc660eb4d495bd"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "A unblocks group conv-1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb",
+          "block.group-remove",
+          "0a9e3aa10c7a892408bb00d5aca198c268314249199af8ead458fd747aac6238",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/V/blocks",
+          "user/V/blocks",
+          1,
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          "V",
+          "dev-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_blocks WHERE user_id = ? AND conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "V",
+          "conv-1",
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "[\"\"]",
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "group.unblocked",
+          "{\"v\":3}",
+          "user/V/blocks",
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb",
+          "",
+          "wake",
+          "group.unblocked",
+          "null",
+          "null",
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb",
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb",
+          "user/V/blocks",
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb",
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb",
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'ended',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/V/blocks",
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group-remove:e752b64b1cf56fe0af1c6e966bd67390944e0f1b280119a3b42dc398f472debb"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "A unblocks group conv-1 before reading its own block",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d",
+          "block.group-remove",
+          "0a9e3aa10c7a892408bb00d5aca198c268314249199af8ead458fd747aac6238",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/V/blocks",
+          "user/V/blocks",
+          0,
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          "V",
+          "dev-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_blocks WHERE user_id = ? AND conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "V",
+          "conv-1",
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "[\"\"]",
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "group.unblocked",
+          "{\"v\":3}",
+          "user/V/blocks",
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d",
+          "",
+          "wake",
+          "group.unblocked",
+          "null",
+          "null",
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d",
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d",
+          "user/V/blocks",
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d",
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d",
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'ended',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/V/blocks",
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group-remove:194813d4ceaa0de178e98d247eb6dbab769a98eb3dbd16d7fc418c1de62e902d"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "A blocks group conv-1 again, knowing the unblock",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          2,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          2,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf",
+          "block.group",
+          "0a9e3aa10c7a892408bb00d5aca198c268314249199af8ead458fd747aac6238",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          2,
+          "V",
+          "dev-A",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          2,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          2,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          2,
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          "V",
+          "dev-A",
+          "",
+          "",
+          "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"block_target_gone\",\"retryable\":false,\"details\":{\"reason\":\"block_target_gone\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_blocks (user_id, conversation_id, blocked_at, server_seq)\n\t\t SELECT ?, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(user_id, conversation_id) DO UPDATE SET\n\t\t   blocked_at = excluded.blocked_at,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "V",
+          "conv-1",
+          "2026-10-08T10:00:00.000Z",
+          "user/V/blocks",
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "[\"\"]",
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "group.blocked",
+          "{\"v\":3}",
+          "user/V/blocks",
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf",
+          "",
+          "wake",
+          "group.blocked",
+          "null",
+          "null",
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf",
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf",
+          "user/V/blocks",
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf",
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf",
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'active',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/V/blocks",
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group:aaabec15b1e6c26047d158bd41e403e9b7dc3ad76dff4eb21d0f69e3d16facbf"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "device 2 blocks group conv-1, offline since before the unblock",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc",
+          "block.group",
+          "0a9e3aa10c7a892408bb00d5aca198c268314249199af8ead458fd747aac6238",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-B",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          0,
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          "V",
+          "dev-B",
+          "",
+          "",
+          "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"block_target_gone\",\"retryable\":false,\"details\":{\"reason\":\"block_target_gone\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_blocks (user_id, conversation_id, blocked_at, server_seq)\n\t\t SELECT ?, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(user_id, conversation_id) DO UPDATE SET\n\t\t   blocked_at = excluded.blocked_at,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "V",
+          "conv-1",
+          "2026-10-08T10:00:00.000Z",
+          "user/V/blocks",
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "[\"\"]",
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "group.blocked",
+          "{\"v\":3}",
+          "user/V/blocks",
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc",
+          "",
+          "wake",
+          "group.blocked",
+          "null",
+          "null",
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc",
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc",
+          "user/V/blocks",
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc",
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc",
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'active',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/V/blocks",
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group:d1a9f3060b593f212fb6d0f206cfb448a574c2e130996fb0c888de19f4286adc"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "device 2 blocks group conv-1, having read the unblock",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          2,
+          "V",
+          "dev-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          2,
+          "V",
+          "dev-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88",
+          "block.group",
+          "0a9e3aa10c7a892408bb00d5aca198c268314249199af8ead458fd747aac6238",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          2,
+          "V",
+          "dev-B",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          2,
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          2,
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/V/blocks",
+          "conv-1",
+          "user/V/blocks",
+          2,
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          "V",
+          "dev-B",
+          "",
+          "",
+          "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"block_target_gone\",\"retryable\":false,\"details\":{\"reason\":\"block_target_gone\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_blocks (user_id, conversation_id, blocked_at, server_seq)\n\t\t SELECT ?, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(user_id, conversation_id) DO UPDATE SET\n\t\t   blocked_at = excluded.blocked_at,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "V",
+          "conv-1",
+          "2026-10-08T10:00:00.000Z",
+          "user/V/blocks",
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "[\"\"]",
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "group.blocked",
+          "{\"v\":3}",
+          "user/V/blocks",
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88",
+          "",
+          "wake",
+          "group.blocked",
+          "null",
+          "null",
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88",
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88",
+          "user/V/blocks",
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88",
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88",
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'active',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/V/blocks",
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group:be7eff75d5d6132be2def4537ed17f02cfae49e238bdb35311d8a94687d84c88"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "device 2 unblocks group conv-1, having read the block",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          3,
+          "V",
+          "dev-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          3,
+          "V",
+          "dev-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8",
+          "block.group-remove",
+          "0a9e3aa10c7a892408bb00d5aca198c268314249199af8ead458fd747aac6238",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          3,
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          3,
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          3,
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/V/blocks",
+          "user/V/blocks",
+          3,
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          "V",
+          "dev-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_blocks WHERE user_id = ? AND conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "V",
+          "conv-1",
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "[\"\"]",
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "group.unblocked",
+          "{\"v\":3}",
+          "user/V/blocks",
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8",
+          "",
+          "wake",
+          "group.unblocked",
+          "null",
+          "null",
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8",
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8",
+          "user/V/blocks",
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8",
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8",
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'ended',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/V/blocks",
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group-remove:11ae80b8dbc57ff9c95e26da0d6fa9ae6bd2caff7b7a9e9c9392d4c948be7ea8"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "device 2 unblocks group conv-1, offline since before the re-block",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "V",
+          "dev-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "V",
+          "dev-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd",
+          "block.group-remove",
+          "0a9e3aa10c7a892408bb00d5aca198c268314249199af8ead458fd747aac6238",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/V/blocks",
+          "user/V/blocks",
+          1,
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          "V",
+          "dev-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_blocks WHERE user_id = ? AND conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "V",
+          "conv-1",
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/V/blocks",
+          "block-group",
+          "conv-1",
+          "V",
+          "dev-B",
+          "user/V/blocks",
+          "[\"\"]",
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "group.unblocked",
+          "{\"v\":3}",
+          "user/V/blocks",
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd",
+          "",
+          "wake",
+          "group.unblocked",
+          "null",
+          "null",
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd",
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd",
+          "user/V/blocks",
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd",
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd",
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'ended',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/V/blocks",
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group-remove:e8ec6cef1375eaaace74cad1fdb3eda31022a4c7db1df7b3d0b469005a6bc1dd"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "X blocks group conv-1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/X/blocks",
+          "conv-1",
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "X",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/X/blocks",
+          "conv-1",
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "X",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8",
+          "block.group",
+          "83a9da88009cbfc67f3efd59d8b776bdddf681d79d08c448c3a26daa7a901e1f",
+          "conv-1",
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "X",
+          "dev-A",
+          "conv-1",
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "X",
+          "dev-A",
+          "user/X/blocks",
+          "conv-1",
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "X",
+          "dev-A",
+          "user/X/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/X/blocks",
+          "conv-1",
+          "user/X/blocks",
+          0,
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          "X",
+          "dev-A",
+          "",
+          "",
+          "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"block_target_gone\",\"retryable\":false,\"details\":{\"reason\":\"block_target_gone\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_blocks (user_id, conversation_id, blocked_at, server_seq)\n\t\t SELECT ?, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(user_id, conversation_id) DO UPDATE SET\n\t\t   blocked_at = excluded.blocked_at,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "X",
+          "conv-1",
+          "2026-10-08T10:00:00.000Z",
+          "user/X/blocks",
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "X",
+          "dev-A",
+          "user/X/blocks",
+          "[\"\"]",
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/X/blocks",
+          "user/X/blocks",
+          "group.blocked",
+          "{\"v\":3}",
+          "user/X/blocks",
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8",
+          "",
+          "wake",
+          "group.blocked",
+          "null",
+          "null",
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8",
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8",
+          "user/X/blocks",
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8",
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8",
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'active',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/X/blocks",
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group:da1d0d6be9c073df3b6255488db10789a063d2502fbc3c28677573bee646f1a8"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "X unblocks group conv-1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/X/blocks",
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "X",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/X/blocks",
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "X",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6",
+          "block.group-remove",
+          "83a9da88009cbfc67f3efd59d8b776bdddf681d79d08c448c3a26daa7a901e1f",
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "X",
+          "dev-A",
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "X",
+          "dev-A",
+          "user/X/blocks",
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "X",
+          "dev-A",
+          "user/X/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/X/blocks",
+          "user/X/blocks",
+          1,
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "[\"\"]",
+          "X",
+          "dev-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_blocks WHERE user_id = ? AND conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "X",
+          "conv-1",
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/X/blocks",
+          "block-group",
+          "conv-1",
+          "X",
+          "dev-A",
+          "user/X/blocks",
+          "[\"\"]",
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/X/blocks",
+          "user/X/blocks",
+          "group.unblocked",
+          "{\"v\":3}",
+          "user/X/blocks",
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6",
+          "",
+          "wake",
+          "group.unblocked",
+          "null",
+          "null",
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6",
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6",
+          "user/X/blocks",
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6",
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6",
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'ended',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/X/blocks",
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group-remove:af751c914bf78d0e478ca0fa3a6f72ddb0b48df810e703f8d14459619b1d6fa6"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "V blocks deleted group conv-dead",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "conv-dead",
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/V/blocks",
+          "conv-dead",
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t          AND conversation_type = 'GROUP'\n\t\t          AND (status IS NULL OR status != 'DELETED'))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221",
+          "block.group",
+          "17bae013c87463a40162d0f8eb468571f05bee3f16865cab08f4cec68e14a21f",
+          "conv-dead",
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "conv-dead",
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "conv-dead",
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/V/blocks",
+          "conv-dead",
+          "user/V/blocks",
+          0,
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          "V",
+          "dev-A",
+          "",
+          "",
+          "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"block_target_gone\",\"retryable\":false,\"details\":{\"reason\":\"block_target_gone\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_blocks (user_id, conversation_id, blocked_at, server_seq)\n\t\t SELECT ?, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(user_id, conversation_id) DO UPDATE SET\n\t\t   blocked_at = excluded.blocked_at,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "V",
+          "conv-dead",
+          "2026-10-08T10:00:00.000Z",
+          "user/V/blocks",
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "[\"\"]",
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "group.blocked",
+          "{\"v\":3}",
+          "user/V/blocks",
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221",
+          "",
+          "wake",
+          "group.blocked",
+          "null",
+          "null",
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221",
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221",
+          "user/V/blocks",
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221",
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221",
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'active',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/V/blocks",
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group:816b1fba30058a0cfd8a720eb7ff6f9214986402e51d7db75abf28e05b51c221"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "V unblocks deleted group conv-dead",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5",
+          "block.group-remove",
+          "17bae013c87463a40162d0f8eb468571f05bee3f16865cab08f4cec68e14a21f",
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          0,
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/V/blocks",
+          "user/V/blocks",
+          0,
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "[\"\"]",
+          "V",
+          "dev-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_blocks WHERE user_id = ? AND conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "V",
+          "conv-dead",
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/V/blocks",
+          "block-group",
+          "conv-dead",
+          "V",
+          "dev-A",
+          "user/V/blocks",
+          "[\"\"]",
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/V/blocks",
+          "user/V/blocks",
+          "group.unblocked",
+          "{\"v\":3}",
+          "user/V/blocks",
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS topic WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5",
+          "",
+          "wake",
+          "group.unblocked",
+          "null",
+          "null",
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5",
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5",
+          "user/V/blocks",
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5",
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5",
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE idempotency_log SET answer = json_object('result', json_patch(json_object('state', 'ended',\n\t          'server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), json_object())) WHERE key = ? AND applied = 1",
+        "args": [
+          "user/V/blocks",
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "block.group-remove:8af8bf7b83425b54c0de00fcfb0d97b797b79e39033d9562dfb5fe2bc7c834e5"
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,10 @@
+name: group-call-reap
+public: false
+internal: true
+memory: 64
+timeout: 60
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

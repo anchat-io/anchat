@@ -1,0 +1,36 @@
+[
+  {
+    "name": "spend_unattested",
+    "op": {
+      "kind": "exec",
+      "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n SELECT ?, ?\n  WHERE (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?",
+      "args": [
+        "signup:unattested",
+        1790000000000,
+        "signup:unattested",
+        1789996400000,
+        100,
+        "signup:unattested",
+        1789913600000,
+        1000
+      ]
+    }
+  },
+  {
+    "name": "spend_admitted",
+    "op": {
+      "kind": "exec",
+      "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n SELECT ?, ?\n  WHERE (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?",
+      "args": [
+        "signup:admitted",
+        1790000000000,
+        "signup:admitted",
+        1789996400000,
+        1000,
+        "signup:admitted",
+        1789913600000,
+        10000
+      ]
+    }
+  }
+]

@@ -1,0 +1,4 @@
+# Written by scripts/third-party-notices.mjs (pnpm notices --native <key>=<file>); do not edit.
+# The native dependencies a build resolved; legal/THIRD_PARTY_NOTICES.md is generated from them.
+hermes-engine 250829098.0.17 npm:react-native
+JitsiWebRTC 124.0.2 trunk

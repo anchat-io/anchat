@@ -1,0 +1,49 @@
+[
+  {
+    "name": "the budget",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "caller",
+          1790294400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n SELECT ?, ?\n  WHERE (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?",
+        "args": [
+          "caller",
+          1790380800000,
+          "caller",
+          1790377200000,
+          30,
+          "caller",
+          1790294400000,
+          200
+        ]
+      }
+    ]
+  },
+  {
+    "name": "the refusal reads",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT looked_up_at FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ? ORDER BY looked_up_at ASC",
+        "args": [
+          "caller",
+          1790294400000
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT ? AS hour_limit",
+        "args": [
+          30
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,8 @@
+> Task :app:dependencies
+
+releaseRuntimeClasspath - Runtime classpath of /release.
++--- androidx.core:core:1.17.0
++--- org.example.unknown:mystery-lib:2.0.0
+\--- com.squareup.okhttp3:okhttp:4.12.0
+
+BUILD SUCCESSFUL in 2s

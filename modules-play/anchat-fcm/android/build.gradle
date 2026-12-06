@@ -1,0 +1,31 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.anchat.fcm'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.anchatfcm"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // The one dispatch every wake goes through, whatever carried it (WakeDispatch):
+  // this module is a transport and decides nothing about what a wake becomes.
+  implementation project(':anchat-ntfy')
+  // The ONLY Firebase artifact of the app, and only in the Google Play build:
+  // this module is on the autolinking search path of the Play build alone
+  // (plugins/withPushChannel.js writes `../modules-play` into settings.gradle
+  // for it, and a build prebuilt for any other channel has none), and
+  // expo-notifications' own dependency on firebase-messaging is removed by
+  // patches/expo-notifications@57.0.25.patch, so the APK holds no Firebase
+  // library. No BoM, no
+  // analytics, no installations API of our own. The version is the one
+  // expo-notifications already resolves, so the Play build holds one copy.
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+}

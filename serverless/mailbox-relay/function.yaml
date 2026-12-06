@@ -1,0 +1,14 @@
+name: mailbox-relay
+# Public: the router calls it from a door socket,
+# which carries no account; `invocable_by` keeps every other caller out, and
+# the router hands it the door's grant (`__cap`) from the gateway.
+public: true
+invocable_by: [rpc-router]
+description: Relays a sealed 1:1 call frame through a contact's door to the mailbox's device, storing nothing.
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

@@ -1,0 +1,1444 @@
+[
+  {
+    "name": "A turns notifications off at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"notifications_enabled\"]",
+          0,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"notifications_enabled\"]",
+          0,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4",
+          "user-settings.update",
+          "5f3c37d543680c42b8a1c803487f915652f92a515fb65a16aefa8fc6c3404e66",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"notifications_enabled\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"notifications_enabled\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"notifications_enabled\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          0,
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"notifications_enabled\"]",
+          "user-1",
+          "did-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_settings (user_id) SELECT ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1) ON CONFLICT(user_id) DO NOTHING",
+        "args": [
+          "user-1",
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE user_settings SET notifications_enabled = CASE WHEN ? THEN ? ELSE notifications_enabled END, invite_only_enabled = CASE WHEN ? THEN ? ELSE invite_only_enabled END, invite_code_tag = CASE WHEN ? THEN ? ELSE invite_code_tag END, ghost_trail_enabled = CASE WHEN ? THEN ? ELSE ghost_trail_enabled END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, touch_reveal_enabled = CASE WHEN ? THEN ? ELSE touch_reveal_enabled END, voice_mask_enabled = CASE WHEN ? THEN ? ELSE voice_mask_enabled END, message_preview = CASE WHEN ? THEN ? ELSE message_preview END, typing_indicators_enabled = CASE WHEN ? THEN ? ELSE typing_indicators_enabled END, privacy_level = CASE WHEN ? THEN ? ELSE privacy_level END, allow_group_invites = CASE WHEN ? THEN ? ELSE allow_group_invites END, theme = CASE WHEN ? THEN ? ELSE theme END, dm_background_id = CASE WHEN ? THEN ? ELSE dm_background_id END, wallet_cloak_enabled = CASE WHEN ? THEN ? ELSE wallet_cloak_enabled END, updated_at = ? WHERE user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          1,
+          0,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-10-31T10:00:00.000Z",
+          "user-1",
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/settings",
+          "settings",
+          "",
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "[\"notifications_enabled\"]",
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('user_id', s.user_id, 'notifications_enabled', s.notifications_enabled, 'invite_only_enabled', s.invite_only_enabled, 'ghost_trail_enabled', s.ghost_trail_enabled, 'screenshot_block_enabled', s.screenshot_block_enabled, 'touch_reveal_enabled', s.touch_reveal_enabled, 'voice_mask_enabled', s.voice_mask_enabled, 'message_preview', s.message_preview, 'typing_indicators_enabled', s.typing_indicators_enabled, 'privacy_level', s.privacy_level, 'allow_group_invites', s.allow_group_invites, 'theme', s.theme, 'dm_background_id', s.dm_background_id, 'wallet_cloak_enabled', s.wallet_cloak_enabled, 'read_receipts_enabled', CASE WHEN s.ghost_trail_enabled = 1 THEN 0 ELSE 1 END, 'invite_code_set', CASE WHEN s.invite_code_tag IS NULL THEN 0 ELSE 1 END, 'updated_at', s.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM user_settings s WHERE s.user_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "user/user-1/settings",
+          "user-1",
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4",
+          "#home",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "{\"user_id\":\"user-1\"}",
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4",
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4",
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4",
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "user-settings.update:b52f1234b167c9539436a2254c318aa83c3741326059ff8b142604e11c7621e4"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "A picks DARK at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f",
+          "user-settings.update",
+          "36871ed8932bb05de9473e29d74cdc461ec1a811cce369f7fc2449b3b277972d",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          0,
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          "user-1",
+          "did-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_settings (user_id) SELECT ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1) ON CONFLICT(user_id) DO NOTHING",
+        "args": [
+          "user-1",
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE user_settings SET notifications_enabled = CASE WHEN ? THEN ? ELSE notifications_enabled END, invite_only_enabled = CASE WHEN ? THEN ? ELSE invite_only_enabled END, invite_code_tag = CASE WHEN ? THEN ? ELSE invite_code_tag END, ghost_trail_enabled = CASE WHEN ? THEN ? ELSE ghost_trail_enabled END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, touch_reveal_enabled = CASE WHEN ? THEN ? ELSE touch_reveal_enabled END, voice_mask_enabled = CASE WHEN ? THEN ? ELSE voice_mask_enabled END, message_preview = CASE WHEN ? THEN ? ELSE message_preview END, typing_indicators_enabled = CASE WHEN ? THEN ? ELSE typing_indicators_enabled END, privacy_level = CASE WHEN ? THEN ? ELSE privacy_level END, allow_group_invites = CASE WHEN ? THEN ? ELSE allow_group_invites END, theme = CASE WHEN ? THEN ? ELSE theme END, dm_background_id = CASE WHEN ? THEN ? ELSE dm_background_id END, wallet_cloak_enabled = CASE WHEN ? THEN ? ELSE wallet_cloak_enabled END, updated_at = ? WHERE user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          1,
+          "DARK",
+          0,
+          null,
+          0,
+          null,
+          "2026-10-31T10:00:00.000Z",
+          "user-1",
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/settings",
+          "settings",
+          "",
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "[\"theme\"]",
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('user_id', s.user_id, 'notifications_enabled', s.notifications_enabled, 'invite_only_enabled', s.invite_only_enabled, 'ghost_trail_enabled', s.ghost_trail_enabled, 'screenshot_block_enabled', s.screenshot_block_enabled, 'touch_reveal_enabled', s.touch_reveal_enabled, 'voice_mask_enabled', s.voice_mask_enabled, 'message_preview', s.message_preview, 'typing_indicators_enabled', s.typing_indicators_enabled, 'privacy_level', s.privacy_level, 'allow_group_invites', s.allow_group_invites, 'theme', s.theme, 'dm_background_id', s.dm_background_id, 'wallet_cloak_enabled', s.wallet_cloak_enabled, 'read_receipts_enabled', CASE WHEN s.ghost_trail_enabled = 1 THEN 0 ELSE 1 END, 'invite_code_set', CASE WHEN s.invite_code_tag IS NULL THEN 0 ELSE 1 END, 'updated_at', s.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM user_settings s WHERE s.user_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "user/user-1/settings",
+          "user-1",
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f",
+          "#home",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "{\"user_id\":\"user-1\"}",
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f",
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f",
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f",
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "user-settings.update:7808eaa291584117b87648bf8a8e6efae44ae0c1bfc66d75d55446b9c3e4ab8f"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "A picks SYSTEM at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91",
+          "user-settings.update",
+          "0e2d661bcdc8cd76e065d36a1f87cb4405a520d70f399d625e40ccedd1af4a3e",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          0,
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          "user-1",
+          "did-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_settings (user_id) SELECT ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1) ON CONFLICT(user_id) DO NOTHING",
+        "args": [
+          "user-1",
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE user_settings SET notifications_enabled = CASE WHEN ? THEN ? ELSE notifications_enabled END, invite_only_enabled = CASE WHEN ? THEN ? ELSE invite_only_enabled END, invite_code_tag = CASE WHEN ? THEN ? ELSE invite_code_tag END, ghost_trail_enabled = CASE WHEN ? THEN ? ELSE ghost_trail_enabled END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, touch_reveal_enabled = CASE WHEN ? THEN ? ELSE touch_reveal_enabled END, voice_mask_enabled = CASE WHEN ? THEN ? ELSE voice_mask_enabled END, message_preview = CASE WHEN ? THEN ? ELSE message_preview END, typing_indicators_enabled = CASE WHEN ? THEN ? ELSE typing_indicators_enabled END, privacy_level = CASE WHEN ? THEN ? ELSE privacy_level END, allow_group_invites = CASE WHEN ? THEN ? ELSE allow_group_invites END, theme = CASE WHEN ? THEN ? ELSE theme END, dm_background_id = CASE WHEN ? THEN ? ELSE dm_background_id END, wallet_cloak_enabled = CASE WHEN ? THEN ? ELSE wallet_cloak_enabled END, updated_at = ? WHERE user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          1,
+          "SYSTEM",
+          0,
+          null,
+          0,
+          null,
+          "2026-10-31T10:00:00.000Z",
+          "user-1",
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/settings",
+          "settings",
+          "",
+          "user-1",
+          "did-A",
+          "user/user-1/settings",
+          "[\"theme\"]",
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('user_id', s.user_id, 'notifications_enabled', s.notifications_enabled, 'invite_only_enabled', s.invite_only_enabled, 'ghost_trail_enabled', s.ghost_trail_enabled, 'screenshot_block_enabled', s.screenshot_block_enabled, 'touch_reveal_enabled', s.touch_reveal_enabled, 'voice_mask_enabled', s.voice_mask_enabled, 'message_preview', s.message_preview, 'typing_indicators_enabled', s.typing_indicators_enabled, 'privacy_level', s.privacy_level, 'allow_group_invites', s.allow_group_invites, 'theme', s.theme, 'dm_background_id', s.dm_background_id, 'wallet_cloak_enabled', s.wallet_cloak_enabled, 'read_receipts_enabled', CASE WHEN s.ghost_trail_enabled = 1 THEN 0 ELSE 1 END, 'invite_code_set', CASE WHEN s.invite_code_tag IS NULL THEN 0 ELSE 1 END, 'updated_at', s.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM user_settings s WHERE s.user_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "user/user-1/settings",
+          "user-1",
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91",
+          "#home",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "{\"user_id\":\"user-1\"}",
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91",
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91",
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91",
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "user-settings.update:a54a1471ebe55aa98b7baca6beebc4530aec589e7e632f1513dced9860ca6a91"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "B picks LIGHT at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170",
+          "user-settings.update",
+          "2928f07c22539caa385fcdf0d4e2e7de0cd2bbb7f4544d30edb5f118ee8d6c66",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          0,
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          "user-1",
+          "did-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_settings (user_id) SELECT ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1) ON CONFLICT(user_id) DO NOTHING",
+        "args": [
+          "user-1",
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE user_settings SET notifications_enabled = CASE WHEN ? THEN ? ELSE notifications_enabled END, invite_only_enabled = CASE WHEN ? THEN ? ELSE invite_only_enabled END, invite_code_tag = CASE WHEN ? THEN ? ELSE invite_code_tag END, ghost_trail_enabled = CASE WHEN ? THEN ? ELSE ghost_trail_enabled END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, touch_reveal_enabled = CASE WHEN ? THEN ? ELSE touch_reveal_enabled END, voice_mask_enabled = CASE WHEN ? THEN ? ELSE voice_mask_enabled END, message_preview = CASE WHEN ? THEN ? ELSE message_preview END, typing_indicators_enabled = CASE WHEN ? THEN ? ELSE typing_indicators_enabled END, privacy_level = CASE WHEN ? THEN ? ELSE privacy_level END, allow_group_invites = CASE WHEN ? THEN ? ELSE allow_group_invites END, theme = CASE WHEN ? THEN ? ELSE theme END, dm_background_id = CASE WHEN ? THEN ? ELSE dm_background_id END, wallet_cloak_enabled = CASE WHEN ? THEN ? ELSE wallet_cloak_enabled END, updated_at = ? WHERE user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          1,
+          "LIGHT",
+          0,
+          null,
+          0,
+          null,
+          "2026-10-31T10:00:00.000Z",
+          "user-1",
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/settings",
+          "settings",
+          "",
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "[\"theme\"]",
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('user_id', s.user_id, 'notifications_enabled', s.notifications_enabled, 'invite_only_enabled', s.invite_only_enabled, 'ghost_trail_enabled', s.ghost_trail_enabled, 'screenshot_block_enabled', s.screenshot_block_enabled, 'touch_reveal_enabled', s.touch_reveal_enabled, 'voice_mask_enabled', s.voice_mask_enabled, 'message_preview', s.message_preview, 'typing_indicators_enabled', s.typing_indicators_enabled, 'privacy_level', s.privacy_level, 'allow_group_invites', s.allow_group_invites, 'theme', s.theme, 'dm_background_id', s.dm_background_id, 'wallet_cloak_enabled', s.wallet_cloak_enabled, 'read_receipts_enabled', CASE WHEN s.ghost_trail_enabled = 1 THEN 0 ELSE 1 END, 'invite_code_set', CASE WHEN s.invite_code_tag IS NULL THEN 0 ELSE 1 END, 'updated_at', s.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM user_settings s WHERE s.user_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "user/user-1/settings",
+          "user-1",
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170",
+          "#home",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "{\"user_id\":\"user-1\"}",
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170",
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170",
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170",
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "user-settings.update:be02bd16653272d733f6390076d273dac49bb4fcda4b88cc095ee03b711c9170"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "B picks LIGHT at base 2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          2,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          2,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f",
+          "user-settings.update",
+          "208fdb7b1450c38c7f8b9d8f3f68b8b0c7001b9b3d0d59eecee4672f1db5bd9c",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          2,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          2,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          2,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          2,
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"theme\"]",
+          "user-1",
+          "did-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_settings (user_id) SELECT ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1) ON CONFLICT(user_id) DO NOTHING",
+        "args": [
+          "user-1",
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE user_settings SET notifications_enabled = CASE WHEN ? THEN ? ELSE notifications_enabled END, invite_only_enabled = CASE WHEN ? THEN ? ELSE invite_only_enabled END, invite_code_tag = CASE WHEN ? THEN ? ELSE invite_code_tag END, ghost_trail_enabled = CASE WHEN ? THEN ? ELSE ghost_trail_enabled END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, touch_reveal_enabled = CASE WHEN ? THEN ? ELSE touch_reveal_enabled END, voice_mask_enabled = CASE WHEN ? THEN ? ELSE voice_mask_enabled END, message_preview = CASE WHEN ? THEN ? ELSE message_preview END, typing_indicators_enabled = CASE WHEN ? THEN ? ELSE typing_indicators_enabled END, privacy_level = CASE WHEN ? THEN ? ELSE privacy_level END, allow_group_invites = CASE WHEN ? THEN ? ELSE allow_group_invites END, theme = CASE WHEN ? THEN ? ELSE theme END, dm_background_id = CASE WHEN ? THEN ? ELSE dm_background_id END, wallet_cloak_enabled = CASE WHEN ? THEN ? ELSE wallet_cloak_enabled END, updated_at = ? WHERE user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          1,
+          "LIGHT",
+          0,
+          null,
+          0,
+          null,
+          "2026-10-31T10:00:00.000Z",
+          "user-1",
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/settings",
+          "settings",
+          "",
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "[\"theme\"]",
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('user_id', s.user_id, 'notifications_enabled', s.notifications_enabled, 'invite_only_enabled', s.invite_only_enabled, 'ghost_trail_enabled', s.ghost_trail_enabled, 'screenshot_block_enabled', s.screenshot_block_enabled, 'touch_reveal_enabled', s.touch_reveal_enabled, 'voice_mask_enabled', s.voice_mask_enabled, 'message_preview', s.message_preview, 'typing_indicators_enabled', s.typing_indicators_enabled, 'privacy_level', s.privacy_level, 'allow_group_invites', s.allow_group_invites, 'theme', s.theme, 'dm_background_id', s.dm_background_id, 'wallet_cloak_enabled', s.wallet_cloak_enabled, 'read_receipts_enabled', CASE WHEN s.ghost_trail_enabled = 1 THEN 0 ELSE 1 END, 'invite_code_set', CASE WHEN s.invite_code_tag IS NULL THEN 0 ELSE 1 END, 'updated_at', s.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM user_settings s WHERE s.user_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "user/user-1/settings",
+          "user-1",
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f",
+          "#home",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "{\"user_id\":\"user-1\"}",
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f",
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f",
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f",
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "user-settings.update:65088551ebe1a29c6ed0d324986dcf054ed272d3c1d51dd32ba8e61d53131a9f"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "B sets a code at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"invite_code\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"invite_code\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c",
+          "user-settings.update",
+          "9a47382328706a502a13221c4fcd61aa7a0142591169f98bcc5225faa4de6262",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"invite_code\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"invite_code\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"invite_code\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          0,
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"invite_code\"]",
+          "user-1",
+          "did-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_settings (user_id) SELECT ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1) ON CONFLICT(user_id) DO NOTHING",
+        "args": [
+          "user-1",
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE user_settings SET notifications_enabled = CASE WHEN ? THEN ? ELSE notifications_enabled END, invite_only_enabled = CASE WHEN ? THEN ? ELSE invite_only_enabled END, invite_code_tag = CASE WHEN ? THEN ? ELSE invite_code_tag END, ghost_trail_enabled = CASE WHEN ? THEN ? ELSE ghost_trail_enabled END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, touch_reveal_enabled = CASE WHEN ? THEN ? ELSE touch_reveal_enabled END, voice_mask_enabled = CASE WHEN ? THEN ? ELSE voice_mask_enabled END, message_preview = CASE WHEN ? THEN ? ELSE message_preview END, typing_indicators_enabled = CASE WHEN ? THEN ? ELSE typing_indicators_enabled END, privacy_level = CASE WHEN ? THEN ? ELSE privacy_level END, allow_group_invites = CASE WHEN ? THEN ? ELSE allow_group_invites END, theme = CASE WHEN ? THEN ? ELSE theme END, dm_background_id = CASE WHEN ? THEN ? ELSE dm_background_id END, wallet_cloak_enabled = CASE WHEN ? THEN ? ELSE wallet_cloak_enabled END, updated_at = ? WHERE user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          0,
+          null,
+          1,
+          "84939a6bcbca99c0175242025c178b43b264d45622c7cdf91b1df6ea6e7c6eab",
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-10-31T10:00:00.000Z",
+          "user-1",
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/settings",
+          "settings",
+          "",
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "[\"invite_code\"]",
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('user_id', s.user_id, 'notifications_enabled', s.notifications_enabled, 'invite_only_enabled', s.invite_only_enabled, 'ghost_trail_enabled', s.ghost_trail_enabled, 'screenshot_block_enabled', s.screenshot_block_enabled, 'touch_reveal_enabled', s.touch_reveal_enabled, 'voice_mask_enabled', s.voice_mask_enabled, 'message_preview', s.message_preview, 'typing_indicators_enabled', s.typing_indicators_enabled, 'privacy_level', s.privacy_level, 'allow_group_invites', s.allow_group_invites, 'theme', s.theme, 'dm_background_id', s.dm_background_id, 'wallet_cloak_enabled', s.wallet_cloak_enabled, 'read_receipts_enabled', CASE WHEN s.ghost_trail_enabled = 1 THEN 0 ELSE 1 END, 'invite_code_set', CASE WHEN s.invite_code_tag IS NULL THEN 0 ELSE 1 END, 'updated_at', s.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM user_settings s WHERE s.user_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "user/user-1/settings",
+          "user-1",
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c",
+          "#home",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "{\"user_id\":\"user-1\"}",
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c",
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c",
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c",
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "user-settings.update:b058cc61905deed9a3de51921d6f112809837e0b128f40df1655d3c265eff50c"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "B turns Ghost Trail off at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"ghost_trail_enabled\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"ghost_trail_enabled\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874",
+          "user-settings.update",
+          "a7d9fea1abd8e6fd6526e55d1a3286310367501a096b49566b2292cd3e954068",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"ghost_trail_enabled\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"ghost_trail_enabled\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"ghost_trail_enabled\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/settings",
+          "user/user-1/settings",
+          0,
+          "user/user-1/settings",
+          "settings",
+          "",
+          "[\"ghost_trail_enabled\"]",
+          "user-1",
+          "did-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_settings (user_id) SELECT ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1) ON CONFLICT(user_id) DO NOTHING",
+        "args": [
+          "user-1",
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE user_settings SET notifications_enabled = CASE WHEN ? THEN ? ELSE notifications_enabled END, invite_only_enabled = CASE WHEN ? THEN ? ELSE invite_only_enabled END, invite_code_tag = CASE WHEN ? THEN ? ELSE invite_code_tag END, ghost_trail_enabled = CASE WHEN ? THEN ? ELSE ghost_trail_enabled END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, touch_reveal_enabled = CASE WHEN ? THEN ? ELSE touch_reveal_enabled END, voice_mask_enabled = CASE WHEN ? THEN ? ELSE voice_mask_enabled END, message_preview = CASE WHEN ? THEN ? ELSE message_preview END, typing_indicators_enabled = CASE WHEN ? THEN ? ELSE typing_indicators_enabled END, privacy_level = CASE WHEN ? THEN ? ELSE privacy_level END, allow_group_invites = CASE WHEN ? THEN ? ELSE allow_group_invites END, theme = CASE WHEN ? THEN ? ELSE theme END, dm_background_id = CASE WHEN ? THEN ? ELSE dm_background_id END, wallet_cloak_enabled = CASE WHEN ? THEN ? ELSE wallet_cloak_enabled END, updated_at = ? WHERE user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          1,
+          0,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-10-31T10:00:00.000Z",
+          "user-1",
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/settings",
+          "settings",
+          "",
+          "user-1",
+          "did-B",
+          "user/user-1/settings",
+          "[\"ghost_trail_enabled\"]",
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('user_id', s.user_id, 'notifications_enabled', s.notifications_enabled, 'invite_only_enabled', s.invite_only_enabled, 'ghost_trail_enabled', s.ghost_trail_enabled, 'screenshot_block_enabled', s.screenshot_block_enabled, 'touch_reveal_enabled', s.touch_reveal_enabled, 'voice_mask_enabled', s.voice_mask_enabled, 'message_preview', s.message_preview, 'typing_indicators_enabled', s.typing_indicators_enabled, 'privacy_level', s.privacy_level, 'allow_group_invites', s.allow_group_invites, 'theme', s.theme, 'dm_background_id', s.dm_background_id, 'wallet_cloak_enabled', s.wallet_cloak_enabled, 'read_receipts_enabled', CASE WHEN s.ghost_trail_enabled = 1 THEN 0 ELSE 1 END, 'invite_code_set', CASE WHEN s.invite_code_tag IS NULL THEN 0 ELSE 1 END, 'updated_at', s.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM user_settings s WHERE s.user_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/settings",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "user/user-1/settings",
+          "user-1",
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874",
+          "#home",
+          "user/user-1/settings",
+          "user-settings.updated",
+          "{\"user_id\":\"user-1\"}",
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874",
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874",
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874",
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "user-settings.update:2f107db72430dababba6c0598ed33ee70854e5f680ea40a784cb31c2e43d5874"
+        ]
+      }
+    ]
+  }
+]

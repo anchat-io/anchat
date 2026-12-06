@@ -1,0 +1,17 @@
+# Build configuration of the native crypto core.
+#
+# `chacha20_force_neon` selects chacha20 0.9's NEON backend on aarch64
+# (chacha20 docs, src/lib.rs "Configuration flags": "force NEON backend on ARM
+# targets. Requires enabled NEON target feature"; every aarch64 target has
+# NEON). Without it 0.9 uses its portable backend on ARM: STREAM's
+# XChaCha20-Poly1305 ran at ~580 MB/s on an M-series core instead of the NEON
+# backend's speed. The docs' "nightly-only" dates from the crate's MSRV (1.56);
+# the aarch64 NEON intrinsics it uses are stable since Rust 1.59.
+#
+# A `cfg(...)` table, not a triple's: uniffi-bindgen-react-native sets
+# CARGO_TARGET_<TRIPLE>_RUSTFLAGS for Android (16 KiB pages), which REPLACES a
+# triple table of this file; flags of a cfg table are joined with it. Cargo
+# reads this file when it runs in this directory or below — the build scripts
+# (crypto-core-build.mjs, ubrn) and `pnpm crypto-core:test` all do.
+[target.'cfg(target_arch = "aarch64")']
+rustflags = ["--cfg", "chacha20_force_neon"]

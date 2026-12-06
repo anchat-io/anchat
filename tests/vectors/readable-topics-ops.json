@@ -1,0 +1,18 @@
+[
+  {
+    "name": "participation",
+    "sql": "SELECT 1 AS c FROM conversation_participants\n\t\t WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t\t   AND (acceptance_status IS NULL OR acceptance_status = 'ACCEPTED')\n\t\t LIMIT 1"
+  },
+  {
+    "name": "member_set",
+    "sql": "SELECT conversation_id FROM conversation_participants\n\t\t WHERE user_id = ? AND left_at IS NULL\n\t\t   AND (acceptance_status IS NULL OR acceptance_status = 'ACCEPTED')"
+  },
+  {
+    "name": "is_admin",
+    "sql": "SELECT role FROM conversation_participants\n\t\t WHERE user_id = ? AND left_at IS NULL\n\t\t   AND role IN ('OWNER', 'ADMIN')\n\t\t   AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t   AND conversation_id = COALESCE(\n\t\t     (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?),\n\t\t     ?\n\t\t   )\n\t\t LIMIT 1"
+  },
+  {
+    "name": "admin_set",
+    "sql": "SELECT p.conversation_id AS conversation_id\n\t\t FROM conversation_participants p\n\t\t WHERE p.user_id = ? AND p.left_at IS NULL AND p.role IN ('OWNER', 'ADMIN')\n\t\t   AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t   AND NOT EXISTS (SELECT 1 FROM group_rooms r WHERE r.conversation_id = p.conversation_id)\n\t\tUNION\n\t\tSELECT r.conversation_id AS conversation_id\n\t\t FROM group_rooms r\n\t\t JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t WHERE p.user_id = ? AND p.left_at IS NULL AND p.role IN ('OWNER', 'ADMIN')\n\t\t   AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'"
+  }
+]

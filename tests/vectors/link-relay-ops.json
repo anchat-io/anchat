@@ -1,0 +1,52 @@
+[
+  {
+    "name": "open",
+    "kind": "exec",
+    "sql": "INSERT INTO link_rendezvous (rv_id, auth_hash, token_hash, key_epoch, expires_at_ms, gets)\n VALUES (?, ?, ?, ?, ?, 0)\n ON CONFLICT DO NOTHING"
+  },
+  {
+    "name": "open state",
+    "kind": "query",
+    "sql": "SELECT rv_id, auth_hash, token_hash, expires_at_ms FROM link_rendezvous\n WHERE rv_id = ? OR token_hash = ?"
+  },
+  {
+    "name": "auth",
+    "kind": "query",
+    "sql": "SELECT auth_hash FROM link_rendezvous WHERE rv_id = ?"
+  },
+  {
+    "name": "put",
+    "kind": "exec",
+    "sql": "INSERT INTO link_slots (rv_id, slot, blob, blob_hash)\n SELECT ?, ?, ?, ?\n  WHERE EXISTS (SELECT 1 FROM link_rendezvous r WHERE r.rv_id = ? AND r.expires_at_ms \u003e ?)\n    AND (? = 1 OR EXISTS (SELECT 1 FROM link_slots p WHERE p.rv_id = ? AND p.slot = ? - 1))\n ON CONFLICT(rv_id, slot) DO NOTHING"
+  },
+  {
+    "name": "erase",
+    "kind": "exec",
+    "sql": "UPDATE link_slots SET blob = ''\n WHERE rv_id = ? AND slot \u003c ? AND ? \u003e= 4 AND blob \u003c\u003e ''\n   AND EXISTS (SELECT 1 FROM link_slots h WHERE h.rv_id = ? AND h.slot = ? AND h.blob_hash = ?)"
+  },
+  {
+    "name": "extend",
+    "kind": "exec",
+    "sql": "UPDATE link_rendezvous SET expires_at_ms = MAX(expires_at_ms, ?)\n WHERE rv_id = ? AND expires_at_ms \u003e ?\n   AND EXISTS (SELECT 1 FROM link_slots h WHERE h.rv_id = ? AND h.slot = ? AND h.blob_hash = ?)"
+  },
+  {
+    "name": "put state",
+    "kind": "query",
+    "sql": "SELECT r.expires_at_ms AS expires_at_ms,\n        (SELECT h.blob_hash FROM link_slots h WHERE h.rv_id = r.rv_id AND h.slot = ?) AS held,\n        EXISTS (SELECT 1 FROM link_slots p WHERE p.rv_id = r.rv_id AND p.slot = ? - 1) AS prev\n   FROM link_rendezvous r WHERE r.rv_id = ?"
+  },
+  {
+    "name": "count get",
+    "kind": "exec",
+    "sql": "UPDATE link_rendezvous SET gets = gets + 1\n WHERE rv_id = ? AND expires_at_ms \u003e ? AND gets \u003c ?"
+  },
+  {
+    "name": "slots",
+    "kind": "query",
+    "sql": "SELECT slot, blob FROM link_slots\n WHERE rv_id = ? AND slot \u003e ? AND blob \u003c\u003e '' ORDER BY slot"
+  },
+  {
+    "name": "get state",
+    "kind": "query",
+    "sql": "SELECT expires_at_ms, gets FROM link_rendezvous WHERE rv_id = ?"
+  }
+]

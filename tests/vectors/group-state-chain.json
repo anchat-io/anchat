@@ -1,0 +1,806 @@
+{
+  "published": {
+    "alice": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=",
+    "bob": "oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=",
+    "carol": "F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=",
+    "mallory": "11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=",
+    "｡wide": "xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=",
+    "😀astral": "NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=",
+    "dave": "skkdlQKuKGMKK6yy4MdFEP/N0yjDNP8+E5PnWy0x59w="
+  },
+  "vanish_proofs": {
+    "bob": "eyJ2YW5pc2hlZCI6ImJvYiJ9",
+    "alice": "eyJ2YW5pc2hlZCI6ImFsaWNlIn0="
+  },
+  "links": [
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "alice",
+      "seq": 0,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":0,\"prev_state_hash\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:00.000Z\"}",
+      "author_sig": "x72ifhjk46trSB5l8TwSNjqwmSBmROrlyg19potKM/b9m4PF2IbyYUpbJYEkgcubocaH/dKqS7QkwWYpKM22Cw==",
+      "created_at": "2026-10-04T12:00:00.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f72730000000130000000200000000000000000000000000000000000000000000000000000000000000000000000013100000005616c69636500000020d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737000000054f574e455200000001300000000000000005616c69636500000018323032362d31302d30345431323a30303a30302e3030305a",
+      "hash_hex": "b7ac124b0dde5af53643d5ad5744ad4ebe847bc050f339d6c83aa56cc6d35c04",
+      "change": "genesis"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "alice",
+      "seq": 1,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+      "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+      "created_at": "2026-10-04T12:00:01.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f7273000000013100000020b7ac124b0dde5af53643d5ad5744ad4ebe847bc050f339d6c83aa56cc6d35c04000000013500000005616c69636500000020d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737000000054f574e455200000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0000000064d454d424552000000056361726f6c0000002017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce000000064d454d4245520000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000064d454d42455200000001300000000000000005616c69636500000018323032362d31302d30345431323a30303a30312e3030305a",
+      "hash_hex": "7e653910cfd0abbbf9efd74883fe0dc570ea6e427b51a953caa43b1c9eee2947",
+      "change": "add"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "alice",
+      "seq": 2,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:02.000Z\"}",
+      "author_sig": "Lj+/EgDMRPgiqmB448PoUs24NGvReNiqNfybcYUm5qOs7/thnwVf9Lbkxt6BRu/brbj0a9HreL6luD4tbDmhAQ==",
+      "created_at": "2026-10-04T12:00:02.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f72730000000132000000207e653910cfd0abbbf9efd74883fe0dc570ea6e427b51a953caa43b1c9eee2947000000013500000005616c69636500000020d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737000000054f574e455200000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f00000000541444d494e000000056361726f6c0000002017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce000000064d454d4245520000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000064d454d42455200000001300000000000000005616c69636500000018323032362d31302d30345431323a30303a30322e3030305a",
+      "hash_hex": "f62a4eed3dc248082c0ea0568fa811ffc66a0ec4e2946627f0a14a4597f63d9b",
+      "change": "role-change"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "bob",
+      "seq": 3,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":3,\"prev_state_hash\":\"9ipO7T3CSAgsDqBWj6gR/8ZqDsTilGYn8KFKRZf2PZs=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"},{\"user_id\":\"dave\",\"account_public_key\":\"skkdlQKuKGMKK6yy4MdFEP/N0yjDNP8+E5PnWy0x59w=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"bob\",\"created_at\":\"2026-10-04T12:00:03.000Z\"}",
+      "author_sig": "310BBe2fvOuQyG488qyO6pTHSWKxs0AOPyNievxcds7WrKSaA/lFCkRDJQ0ifeEjSJFSJBz6x4vfPS+gNHVHDw==",
+      "created_at": "2026-10-04T12:00:03.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f7273000000013300000020f62a4eed3dc248082c0ea0568fa811ffc66a0ec4e2946627f0a14a4597f63d9b000000013600000005616c69636500000020d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737000000054f574e455200000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f00000000541444d494e000000056361726f6c0000002017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce000000064d454d424552000000046461766500000020b2491d9502ae28630a2bacb2e0c74510ffcdd328c334ff3e1393e75b2d31e7dc000000064d454d4245520000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000064d454d42455200000001300000000000000003626f6200000018323032362d31302d30345431323a30303a30332e3030305a",
+      "hash_hex": "394d1c72af71a0ac428d76a948ec82634f58386a9db23c5dcf1f9f17b2b3e56b",
+      "change": "add"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "carol",
+      "seq": 4,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":4,\"prev_state_hash\":\"OU0ccq9xoKxCjXapSOyCY09YOGqdsjxdzx+fF7Kz5Ws=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"},{\"user_id\":\"dave\",\"account_public_key\":\"skkdlQKuKGMKK6yy4MdFEP/N0yjDNP8+E5PnWy0x59w=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"carol\",\"created_at\":\"2026-10-04T12:00:04.000Z\"}",
+      "author_sig": "SMU9spDD6sR3F0H2hrOzWVz9KJj+AkThuI2YEZIgTkaS/7EldIR9jMAPPw6DM2WvcMv1TBURhPhiIe20HcmVCQ==",
+      "created_at": "2026-10-04T12:00:04.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f7273000000013400000020394d1c72af71a0ac428d76a948ec82634f58386a9db23c5dcf1f9f17b2b3e56b000000013500000005616c69636500000020d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737000000054f574e455200000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f00000000541444d494e000000046461766500000020b2491d9502ae28630a2bacb2e0c74510ffcdd328c334ff3e1393e75b2d31e7dc000000064d454d4245520000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000064d454d424552000000013000000000000000056361726f6c00000018323032362d31302d30345431323a30303a30342e3030305a",
+      "hash_hex": "615653ace0db43389fec608236a71c68a4642b5d72df1e999ef6fad99b016762",
+      "change": "leave"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "bob",
+      "seq": 5,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":5,\"prev_state_hash\":\"YVZTrODbQzif7GCCNqccaKRkK11y3x6Znvb62ZsBZ2I=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"bob\",\"created_at\":\"2026-10-04T12:00:05.000Z\"}",
+      "author_sig": "NYG/jt4mW6WmZbzWDzfFCD7fI+wyfaaQrYVeGE+Tifz2H+fAcA8hwvWmODaFRO2dLMg5SwU//agDB7d9wLJvDQ==",
+      "created_at": "2026-10-04T12:00:05.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f7273000000013500000020615653ace0db43389fec608236a71c68a4642b5d72df1e999ef6fad99b016762000000013400000005616c69636500000020d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737000000054f574e455200000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f00000000541444d494e0000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000064d454d42455200000001300000000000000003626f6200000018323032362d31302d30345431323a30303a30352e3030305a",
+      "hash_hex": "ddd62e5339003d41f5f81908b62fcdcea42adfeedfb727c7ff26b7ed71a28c89",
+      "change": "removal"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "｡wide",
+      "seq": 6,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":6,\"prev_state_hash\":\"3dYuUzkAPUH1+BkIti/NzqQq3+7ftyfH/ya37XGijIk=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"｡wide\",\"created_at\":\"2026-10-04T12:00:06.000Z\"}",
+      "author_sig": "9AUZP7AxO+a4P1IoMBYYaJsJqfWvEJI4EzHxCoOuxEPkK5iMCiTz1c+s1MHFU98X0I/Qj60AwN5pGYx0zYYnDw==",
+      "created_at": "2026-10-04T12:00:06.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f7273000000013600000020ddd62e5339003d41f5f81908b62fcdcea42adfeedfb727c7ff26b7ed71a28c89000000013400000005616c69636500000020d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737000000054f574e455200000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f00000000541444d494e0000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000064d454d42455200000001300000000000000007efbda17769646500000018323032362d31302d30345431323a30303a30362e3030305a",
+      "hash_hex": "522de4e6a7240964a1aa827875ccf2c99e0f83afc3f30c05426d44b391040d40",
+      "change": "rekey"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "bob",
+      "seq": 7,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":7,\"prev_state_hash\":\"Ui3k5qckCWShqoJ4dczyyZ4Pg6/D8wwFQm1Es5EEDUA=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"bob\",\"created_at\":\"2026-10-04T12:00:07.000Z\"}",
+      "author_sig": "BvIrr2tn2+kR+ayBMvf2JEukspG9Ff8k042uPqYX7VhPQbxA5lNx4AEMKTQdHAQyCN0WbMxwEJy8qskWeKPBBQ==",
+      "created_at": "2026-10-04T12:00:07.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f7273000000013700000020522de4e6a7240964a1aa827875ccf2c99e0f83afc3f30c05426d44b391040d40000000013500000005616c69636500000020d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737000000054f574e455200000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f00000000541444d494e000000056361726f6c0000002017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce000000064d454d4245520000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000064d454d42455200000001300000000000000003626f6200000018323032362d31302d30345431323a30303a30372e3030305a",
+      "hash_hex": "d3e00649bfe165462a72b6bf75b2eb0bbba30928e825827e1bf393f94224fd20",
+      "change": "add"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "alice",
+      "seq": 8,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":8,\"prev_state_hash\":\"0+AGSb/hZUYqcra/dbLrC7ujCSjoJYJ+G/OT+UIk/SA=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"ADMIN\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:08.000Z\"}",
+      "author_sig": "zHfknJRDMyO4YFFYD6z5LZhUpBTlQipUw/vxaH6MAkle0D72Atz9SUaqIlnHHEQ51pSfFAIJCM8Pk5L195S0Ag==",
+      "created_at": "2026-10-04T12:00:08.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f7273000000013800000020d3e00649bfe165462a72b6bf75b2eb0bbba30928e825827e1bf393f94224fd20000000013500000005616c69636500000020d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737000000054f574e455200000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f00000000541444d494e000000056361726f6c0000002017cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce0000000541444d494e0000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000064d454d42455200000001300000000000000005616c69636500000018323032362d31302d30345431323a30303a30382e3030305a",
+      "hash_hex": "e3b2d25b741e98bdc8646ea8036b287c8aa7358c59e79fda3ef6bcc8c960e26a",
+      "change": "role-change"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "alice",
+      "seq": 9,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":9,\"prev_state_hash\":\"47LSW3QemL3IZG6oA2sofIqnNYxZ55/aPva8yMlg4mo=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:09.000Z\"}",
+      "author_sig": "Vbn/SVpdzQs/76S/HBjDSwQRDs8cArO/mRunICyoVzZGwOV1HA35yNCaPj1ymE1eBU6+hASokZ/SMS8fPPT5CQ==",
+      "created_at": "2026-10-04T12:00:09.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f7273000000013900000020e3b2d25b741e98bdc8646ea8036b287c8aa7358c59e79fda3ef6bcc8c960e26a000000013400000005616c69636500000020d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737000000054f574e455200000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f00000000541444d494e0000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000064d454d42455200000001300000000000000005616c69636500000018323032362d31302d30345431323a30303a30392e3030305a",
+      "hash_hex": "b9aadf636c975e94e0b7b0a985ecbd478228618e05367d602bef37acfff3e847",
+      "change": "removal"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "alice",
+      "seq": 10,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":10,\"prev_state_hash\":\"uarfY2yXXpTgt7Cphey9R4IoYY4FNn1gK+83rP/z6Ec=\",\"members\":[{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"OWNER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:10.000Z\"}",
+      "author_sig": "kLSApT37UkaE4xgx67E4IJUF47xQl6IhVhVSqegu2Z3zT4dUrZzGcCoKsKZTPtdu6IYqvHbcWVVW7wkIOrQADQ==",
+      "created_at": "2026-10-04T12:00:10.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f727300000002313000000020b9aadf636c975e94e0b7b0a985ecbd478228618e05367d602bef37acfff3e847000000013300000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0000000054f574e45520000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000064d454d42455200000001300000000000000005616c69636500000018323032362d31302d30345431323a30303a31302e3030305a",
+      "hash_hex": "0b74124f0f93eb392e07f5acf8fafd0b034e84146383262027abe9c91fbc5d65",
+      "change": "hand-over"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "bob",
+      "seq": 11,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":11,\"prev_state_hash\":\"C3QSTw+T6zkuB/Ws+Pr9CwNOhBRjgyYgJ6vpyR+8XWU=\",\"members\":[{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"OWNER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"ADMIN\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"bob\",\"created_at\":\"2026-10-04T12:00:11.000Z\"}",
+      "author_sig": "e4RtI5mdKiJVtdaU8wV7k85BO9r4junYwQsq0J4TNfG58Q8QYdRrb0eGDC3Mp9c7zMlQxlHkyRemFl3I7HNeBQ==",
+      "created_at": "2026-10-04T12:00:11.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f7273000000023131000000200b74124f0f93eb392e07f5acf8fafd0b034e84146383262027abe9c91fbc5d65000000013300000003626f6200000020a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0000000054f574e45520000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f732420000000541444d494e00000001300000000000000003626f6200000018323032362d31302d30345431323a30303a31312e3030305a",
+      "hash_hex": "5e6593ccdf87442fe3ffadaee5a04bd8af864de78a35a7b0ba044d8bf5a096a5",
+      "change": "role-change"
+    },
+    {
+      "conversation_id": "g-vectors",
+      "caller_user_id": "｡wide",
+      "seq": 12,
+      "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":12,\"prev_state_hash\":\"XmWTzN+HRC/j/62u5aBL2K+GTeeKNaewugRNi/WglqU=\",\"members\":[{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"OWNER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":\"eyJ2YW5pc2hlZCI6ImJvYiJ9\",\"author_user_id\":\"｡wide\",\"created_at\":\"2026-10-04T12:00:12.000Z\"}",
+      "author_sig": "dGn5JJIhn/BiZJl3ySI8sbJZmrwZP5iVIhYlKLJ+0BUOqenzx+MMKLtBX+MIMuBsS2kXeYPw+Q+7zRG20+hfAg==",
+      "created_at": "2026-10-04T12:00:12.000Z",
+      "canonical_hex": "00000015616e636861742d67726f75702d73746174652d7635000000013100000009672d766563746f7273000000023132000000205e6593ccdf87442fe3ffadaee5a04bd8af864de78a35a7b0ba044d8bf5a096a500000001320000000af09f988061737472616c0000002034b4d9043156cb6dcf0beb0a2949b7559c940d2bcb6dbe8c53a9b30278e3a746000000064d454d42455200000007efbda17769646500000020c6822637c7d310ec57627be00ba259d253749f4aaf644470cffbe53a35f73242000000054f574e45520000000131000000127b2276616e6973686564223a22626f62227d00000007efbda17769646500000018323032362d31302d30345431323a30303a31322e3030305a",
+      "hash_hex": "274444feedac60e4ad9ecd80298ad7e79cd5303dcff54c3aa3f0d0d5139ba5b6",
+      "change": "succession"
+    }
+  ],
+  "refused": [
+    {
+      "name": "signed by someone else",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "TbZQ/GZU2SHy/xg9BQ9Ptp+3oLcGQbkLutRwPeRA7N1P04PL9QA0uYaH1tM6BvDdwYMME0kv1DyI+r14ij/vCA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "bad_signature",
+      "client_refuses": true
+    },
+    {
+      "name": "signed over other content",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "0s6pqdVpHcOftLvUvThtyF2DplxoO4/H479SREKp0/DTGm6IWaNRe91R/kIiDGvOXXvbLr+zSLPwY1GKqh1AAg==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "bad_signature",
+      "client_refuses": true
+    },
+    {
+      "name": "does not extend the head",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:41.000Z\"}",
+        "author_sig": "pOob4RMakSaUExzMCUZCTL+F/XVvcrhPQtK3R+hUcOKDNeW5A/KfCGe9I6oBTCvRkcRNIQvG6DGudZMIrW2EAA==",
+        "created_at": "2026-10-04T12:00:41.000Z"
+      },
+      "reason": "link_does_not_extend_head",
+      "client_refuses": true
+    },
+    {
+      "name": "skips a position",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:41.000Z\"}",
+        "author_sig": "e2HSBarZIUH/K0ilNSvIIMQIN+XlfJu9Ykln++honMmKtfcFxLVD9W9I63BZOnI2wO4rIzitDIaBJh5fp42hBg==",
+        "created_at": "2026-10-04T12:00:41.000Z"
+      },
+      "reason": "link_not_next",
+      "client_refuses": true
+    },
+    {
+      "name": "signed in by an outsider",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "mallory",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"mallory\",\"account_public_key\":\"11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"mallory\",\"created_at\":\"2026-10-04T12:00:41.000Z\"}",
+        "author_sig": "wtm4q71oetq4tTk3Ipg+apET5SUGStKx/0yKjke0JAm7viRtA0Q7MjR/Wv8kXRyBHwS8gTkL0mxfay33W+s9Aw==",
+        "created_at": "2026-10-04T12:00:41.000Z"
+      },
+      "reason": "author_not_a_member",
+      "client_refuses": true
+    },
+    {
+      "name": "lists a member twice",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:41.000Z\"}",
+        "author_sig": "jdr9LJuuPAR1itPSftWRNtSm1CQGkgRWZ71fBxw4B2I51/3zPAzyQ8yMqh3y6739nobD4TOuuxivWj9TbpuVCg==",
+        "created_at": "2026-10-04T12:00:41.000Z"
+      },
+      "reason": "duplicate_member",
+      "client_refuses": true
+    },
+    {
+      "name": "relists a member under another key",
+      "prefix": 2,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:42.000Z\"}",
+        "author_sig": "1Ty6CW19rrs9KpnIaFwCBA7ftUEGaVIkLk9SQ6b3KRH8O84AsmnvDgtVAve9iAF+fIrRiUNO2kGPGI71bgqjAA==",
+        "created_at": "2026-10-04T12:00:42.000Z"
+      },
+      "reason": "member_key_mismatch",
+      "client_refuses": true
+    },
+    {
+      "name": "admits a member under a key not theirs",
+      "prefix": 3,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "bob",
+        "seq": 3,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":3,\"prev_state_hash\":\"9ipO7T3CSAgsDqBWj6gR/8ZqDsTilGYn8KFKRZf2PZs=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"},{\"user_id\":\"dave\",\"account_public_key\":\"11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"bob\",\"created_at\":\"2026-10-04T12:00:43.000Z\"}",
+        "author_sig": "VEpSi+jY9ABaMgeK2+RgGbzWaqalFEPQohv5l2pEOYt6n63+nyfR+RN0qA+SCCo/pH+m2VHmdamfiwfWRVkdCw==",
+        "created_at": "2026-10-04T12:00:43.000Z"
+      },
+      "reason": "member_key_mismatch",
+      "client_refuses": true
+    },
+    {
+      "name": "a genesis its author is not in",
+      "prefix": 0,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 0,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":0,\"prev_state_hash\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"members\":[{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"OWNER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:00.000Z\"}",
+        "author_sig": "uQkK1GhbQK6N1jmnob66aZOAhIHdA0beBGjtIIbpZdaXFccJE53lxRKnvMFuLetzkyyjoX13vTDOgXrCohJnBQ==",
+        "created_at": "2026-10-04T12:00:00.000Z"
+      },
+      "reason": "author_not_a_member",
+      "client_refuses": true
+    },
+    {
+      "name": "a genesis that extends something",
+      "prefix": 0,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 0,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":0,\"prev_state_hash\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:00.000Z\"}",
+        "author_sig": "21N0hucvlSBEORj9pGsES1AnjqpM7EPESEBLdy6J2AEeoUNm4QoNBNC3e+IFe4dEs/Vbo4o7R+h9GEMCAqzfBw==",
+        "created_at": "2026-10-04T12:00:00.000Z"
+      },
+      "reason": "link_does_not_extend_head",
+      "client_refuses": true
+    },
+    {
+      "name": "a genesis naming two members",
+      "prefix": 0,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 0,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":0,\"prev_state_hash\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:00.000Z\"}",
+        "author_sig": "YFZzV4DYxzJAdZ/Hx6fNHMdHJOrXtB7Bl/pdl9mZoxG2wU4hLmAEJu4zAriyL7zPXpNr2btWGgLNTxrhzw2kDA==",
+        "created_at": "2026-10-04T12:00:00.000Z"
+      },
+      "reason": "genesis_not_owner_alone",
+      "client_refuses": true
+    },
+    {
+      "name": "a genesis whose author is not the owner",
+      "prefix": 0,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 0,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":0,\"prev_state_hash\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"ADMIN\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:00.000Z\"}",
+        "author_sig": "5/ZDwBxqIgkApPzmw9puBTKBlvJTLKD/R5MU3yhI9w1oaQdKWx2xEp3azpZ0A8W3V24lyZaPhEHeTgpCxUnBCA==",
+        "created_at": "2026-10-04T12:00:00.000Z"
+      },
+      "reason": "owner_count",
+      "client_refuses": true
+    },
+    {
+      "name": "a genesis carrying a proof",
+      "prefix": 0,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 0,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":0,\"prev_state_hash\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"}],\"proof\":\"eyJ2YW5pc2hlZCI6ImJvYiJ9\",\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:00.000Z\"}",
+        "author_sig": "c7DxtuuKce83pq80WhFW6YhMUa3SLg9zWIdLFieIQh5bOEkhu7aUb6cLgbmZfu7wCSyelm8LkO6Pi6pLv3CxAw==",
+        "created_at": "2026-10-04T12:00:00.000Z"
+      },
+      "reason": "genesis_not_owner_alone",
+      "client_refuses": true
+    },
+    {
+      "name": "a state with no owner",
+      "prefix": 2,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"ADMIN\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:42.000Z\"}",
+        "author_sig": "SLqETZS8w/oad4FUb+D9pJ0oOL0qqI2S0WwFtCXavMJbsXcAqeBrqxiYMVg0O7+HIQ/e7mvQXC47tNWpI2+dDA==",
+        "created_at": "2026-10-04T12:00:42.000Z"
+      },
+      "reason": "owner_count",
+      "client_refuses": true
+    },
+    {
+      "name": "a state with two owners",
+      "prefix": 2,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"OWNER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:42.000Z\"}",
+        "author_sig": "s2YS58PQCIbGzWQ9CXEqmK2gObaicQR73tKMkoywZM/NaxKC7pctibdypgVd4fBrguR5MjoVt+HZu0iA0aabAw==",
+        "created_at": "2026-10-04T12:00:42.000Z"
+      },
+      "reason": "owner_count",
+      "client_refuses": true
+    },
+    {
+      "name": "a plain member adds someone",
+      "prefix": 2,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "carol",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"},{\"user_id\":\"mallory\",\"account_public_key\":\"11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"carol\",\"created_at\":\"2026-10-04T12:00:42.000Z\"}",
+        "author_sig": "oD8N7QpLy9qJ2hoZ5FOdd0eYg5L1SnELX5ty72Pb2vDCQSEPadtD+lkaO6um2PNrXNwu4LcKCz7zZvOZ0qZOAw==",
+        "created_at": "2026-10-04T12:00:42.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a newcomer listed as an admin",
+      "prefix": 2,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"},{\"user_id\":\"mallory\",\"account_public_key\":\"11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=\",\"role\":\"ADMIN\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:42.000Z\"}",
+        "author_sig": "34d0dTQwn0+l1KT1zGpza5pk+cvbZCV3ns07tWolVYa8bvad0iCZfEclzhrpCQVQsOASvw/pOeDMqg3MlUc6Ag==",
+        "created_at": "2026-10-04T12:00:42.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a plain member drops someone else",
+      "prefix": 2,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "carol",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"carol\",\"created_at\":\"2026-10-04T12:00:42.000Z\"}",
+        "author_sig": "EXzyn/p5f+6d53ucCnlBXzUP9aqquLe5uLVq4bveRYwbZ5vOu4jA2MMCrFF4fOOGhV8dg6tIGPv+AhGNfZ+HAQ==",
+        "created_at": "2026-10-04T12:00:42.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a leave that drops another beside its author",
+      "prefix": 2,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "carol",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"carol\",\"created_at\":\"2026-10-04T12:00:42.000Z\"}",
+        "author_sig": "XW8xWQ0zJsAdb9IJEJaz1aP+5op/iZ1hAs2p6IHaNaivIhNfQ/IVtAwCPU0o+E62w0owdmFYwd8NwgGz/Fy5CA==",
+        "created_at": "2026-10-04T12:00:42.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "an admin drops the owner",
+      "prefix": 3,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "bob",
+        "seq": 3,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":3,\"prev_state_hash\":\"9ipO7T3CSAgsDqBWj6gR/8ZqDsTilGYn8KFKRZf2PZs=\",\"members\":[{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"OWNER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"bob\",\"created_at\":\"2026-10-04T12:00:43.000Z\"}",
+        "author_sig": "+CPMy/ycOwnSkUGR0CPQ812SQzNM5Vf1eEOrMDap0u5RvjKv935lEFlxv8uacZwT6IMowtNGceMfJScItnhDDw==",
+        "created_at": "2026-10-04T12:00:43.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "an admin drops an admin",
+      "prefix": 9,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "bob",
+        "seq": 9,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":9,\"prev_state_hash\":\"47LSW3QemL3IZG6oA2sofIqnNYxZ55/aPva8yMlg4mo=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"bob\",\"created_at\":\"2026-10-04T12:00:49.000Z\"}",
+        "author_sig": "5N5DwY8uqepXEM6iHvHpcXZ3tx+NxO5+94+ULbukoNTAtxvXyOV6KjPlPH8J5IvoY/MSl9XiCsq/yjOIJTIgAA==",
+        "created_at": "2026-10-04T12:00:49.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "an admin moves a role",
+      "prefix": 3,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "bob",
+        "seq": 3,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":3,\"prev_state_hash\":\"9ipO7T3CSAgsDqBWj6gR/8ZqDsTilGYn8KFKRZf2PZs=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"ADMIN\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"bob\",\"created_at\":\"2026-10-04T12:00:43.000Z\"}",
+        "author_sig": "eNxBs5FVNIOIrB0W72XmWoR6e3TbzgAts6IIgzejVjlOggqHg/WmHBmadmUiZjXmNAwfgSn74/gyZzou/oYHBg==",
+        "created_at": "2026-10-04T12:00:43.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "an owner change that keeps the old owner",
+      "prefix": 3,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 3,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":3,\"prev_state_hash\":\"9ipO7T3CSAgsDqBWj6gR/8ZqDsTilGYn8KFKRZf2PZs=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"ADMIN\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"OWNER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:43.000Z\"}",
+        "author_sig": "rqbeq2yBGx3rRSqLVEvj26JLtzeP24dv9pJtF8wzd6gIsVHUUXXUlmqQR6EqqfQzQJcxkk3hHB2drGAhjs6+Bw==",
+        "created_at": "2026-10-04T12:00:43.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a hand-over crowning a member",
+      "prefix": 3,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 3,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":3,\"prev_state_hash\":\"9ipO7T3CSAgsDqBWj6gR/8ZqDsTilGYn8KFKRZf2PZs=\",\"members\":[{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"OWNER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:43.000Z\"}",
+        "author_sig": "74kaTr+ZgFoPQfDiOOmj4MqCANKgpDDMpTBXwVZu8dhDq9MLiDHL20LXbZsXPWQycoM7+0NEGwGLrjQWHG1NCg==",
+        "created_at": "2026-10-04T12:00:43.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a hand-over that also promotes",
+      "prefix": 3,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 3,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":3,\"prev_state_hash\":\"9ipO7T3CSAgsDqBWj6gR/8ZqDsTilGYn8KFKRZf2PZs=\",\"members\":[{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"OWNER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"ADMIN\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:43.000Z\"}",
+        "author_sig": "pVBmN+9D4LBHXoLs1EG1NAjdPQf6+jq4GCDHeYo8Bedmy/SsxX7IrL2L3TxNLheERm4RD3urOzmSGgDD/nN+DA==",
+        "created_at": "2026-10-04T12:00:43.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a succession without a proof",
+      "prefix": 12,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "｡wide",
+        "seq": 12,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":12,\"prev_state_hash\":\"XmWTzN+HRC/j/62u5aBL2K+GTeeKNaewugRNi/WglqU=\",\"members\":[{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"OWNER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"｡wide\",\"created_at\":\"2026-10-04T12:00:52.000Z\"}",
+        "author_sig": "3KCWL07vW+DytORHP8ZaNE++44MJBHTHGhfBCROx87l9uS9KtRPtYRSdP1YJlF+OYvD8VXkFEI1f/SldytsvAQ==",
+        "created_at": "2026-10-04T12:00:52.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a succession on another account's proof",
+      "prefix": 12,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "｡wide",
+        "seq": 12,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":12,\"prev_state_hash\":\"XmWTzN+HRC/j/62u5aBL2K+GTeeKNaewugRNi/WglqU=\",\"members\":[{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"OWNER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":\"eyJ2YW5pc2hlZCI6ImFsaWNlIn0=\",\"author_user_id\":\"｡wide\",\"created_at\":\"2026-10-04T12:00:52.000Z\"}",
+        "author_sig": "9xH1jZ/Jp9/kv300CtrnnbaYlLZdzIXRFCkV0gkDFswKTwko+brTqkMnRuCg/IpwsUFGO0YMeZ+oHr3t90BvCA==",
+        "created_at": "2026-10-04T12:00:52.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a succession by a plain member",
+      "prefix": 12,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "😀astral",
+        "seq": 12,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":12,\"prev_state_hash\":\"XmWTzN+HRC/j/62u5aBL2K+GTeeKNaewugRNi/WglqU=\",\"members\":[{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"ADMIN\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"OWNER\"}],\"proof\":\"eyJ2YW5pc2hlZCI6ImJvYiJ9\",\"author_user_id\":\"😀astral\",\"created_at\":\"2026-10-04T12:00:52.000Z\"}",
+        "author_sig": "oc/Ae+taW1O4zjqrVznQb9/7riCYBOeWvPS9NLdj83VeQWKk3JhCknVff7SeSiry6F2PUdbKTFxGiCUDsPQdDg==",
+        "created_at": "2026-10-04T12:00:52.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "an admin dropping the owner's listing without a proof, keeping its own role",
+      "prefix": 12,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "｡wide",
+        "seq": 12,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":12,\"prev_state_hash\":\"XmWTzN+HRC/j/62u5aBL2K+GTeeKNaewugRNi/WglqU=\",\"members\":[{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"ADMIN\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"｡wide\",\"created_at\":\"2026-10-04T12:00:52.000Z\"}",
+        "author_sig": "oR2FT7gWdrtAZ3sTVj/DrYNUUrWL/YRqe4NGAh3JT/hW5gn62lRSwgysQGmACWFB5oS49YkCIw/5CJf9y2chDA==",
+        "created_at": "2026-10-04T12:00:52.000Z"
+      },
+      "reason": "owner_count",
+      "client_refuses": true
+    },
+    {
+      "name": "an add together with a drop",
+      "prefix": 2,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"},{\"user_id\":\"mallory\",\"account_public_key\":\"11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:42.000Z\"}",
+        "author_sig": "/Pu0vL+ZatIjpFDff4xmUL8p+J5EvWDfT0FsVkj23FYiJglQNw6Gxb0SK+XRgtT8FnIrKMD4TfBRn0Hi71H0CQ==",
+        "created_at": "2026-10-04T12:00:42.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a rekey that moves a role",
+      "prefix": 7,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "｡wide",
+        "seq": 7,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":7,\"prev_state_hash\":\"Ui3k5qckCWShqoJ4dczyyZ4Pg6/D8wwFQm1Es5EEDUA=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"ADMIN\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"ADMIN\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"｡wide\",\"created_at\":\"2026-10-04T12:00:47.000Z\"}",
+        "author_sig": "wPFapURfbQZA5KluRk//bNmZrQetuxelxCkfKVJsxllVqHbo14Qc6Wk+HG6YSScX3SQlO+GZiWBd+kp1C7FNBQ==",
+        "created_at": "2026-10-04T12:00:47.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a proof on a link that is no succession",
+      "prefix": 2,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":\"eyJ2YW5pc2hlZCI6ImJvYiJ9\",\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:42.000Z\"}",
+        "author_sig": "az2aVXHqNeHcugwiwNR2fFl1FMHcyGYlVwB3U9tadO/b2yMXWSWUlPq26o+XAW/xT8lOkFKg9+oUHOW4+/DBAQ==",
+        "created_at": "2026-10-04T12:00:42.000Z"
+      },
+      "reason": "change_not_allowed",
+      "client_refuses": true
+    },
+    {
+      "name": "a suite swapped after signing",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":255,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "bad_signature",
+      "client_refuses": true
+    },
+    {
+      "name": "a link that names no suite",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "no_suite",
+      "client_refuses": false
+    },
+    {
+      "name": "a link whose suite is text",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":\"1\",\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "no_suite",
+      "client_refuses": false
+    },
+    {
+      "name": "a link under a suite nobody knows",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":9,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "unsupported_suite",
+      "client_refuses": false
+    },
+    {
+      "name": "a link without roles",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\"}],\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "link_without_roles",
+      "client_refuses": false
+    },
+    {
+      "name": "a member without a role",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "link_without_roles",
+      "client_refuses": false
+    },
+    {
+      "name": "a role nobody knows",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MODERATOR\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "link_unreadable",
+      "client_refuses": false
+    },
+    {
+      "name": "admits an account with no key",
+      "prefix": 2,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 2,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":2,\"prev_state_hash\":\"fmU5EM/Qq7v579dIg/4NxXDqbkJ7UalTyqQ7HJ7uKUc=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"},{\"user_id\":\"ghost\",\"account_public_key\":\"yFOtDwzSthmuqSzuxP1Wok1kmdWEznklfkXP2BObYKc=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:42.000Z\"}",
+        "author_sig": "T26F0iWsvL9BhB+xXKZp1VpHSFKdlmRwrxazLjRLEDQVFRoyR+W5JmQ0vIp94DOrVQNY1FI3cOM5FL4TB5K7Dg==",
+        "created_at": "2026-10-04T12:00:42.000Z"
+      },
+      "reason": "member_has_no_account_key",
+      "client_refuses": false
+    },
+    {
+      "name": "another caller sends it",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "bob",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "link_not_this_request",
+      "client_refuses": false
+    },
+    {
+      "name": "filed under another group",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-other",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "link_not_this_request",
+      "client_refuses": false
+    },
+    {
+      "name": "another time than the blob's",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:57.000Z"
+      },
+      "reason": "link_not_this_request",
+      "client_refuses": false
+    },
+    {
+      "name": "not JSON",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{not json",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "link_unreadable",
+      "client_refuses": false
+    },
+    {
+      "name": "a signature of the wrong length",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\"}",
+        "author_sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "link_unreadable",
+      "client_refuses": false
+    },
+    {
+      "name": "an unknown key in the blob",
+      "prefix": 1,
+      "candidate": {
+        "conversation_id": "g-vectors",
+        "caller_user_id": "alice",
+        "seq": 1,
+        "link_blob": "{\"suite\":1,\"conversation_id\":\"g-vectors\",\"seq\":1,\"prev_state_hash\":\"t6wSSw3eWvU2Q9WtV0StTr6Ee8BQ8znWyDqlbMbTXAQ=\",\"members\":[{\"user_id\":\"alice\",\"account_public_key\":\"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=\",\"role\":\"OWNER\"},{\"user_id\":\"bob\",\"account_public_key\":\"oJql9HpnWYAv+VX43C0qFKXJnSO+l/hkEn/5ODRVpPA=\",\"role\":\"MEMBER\"},{\"user_id\":\"carol\",\"account_public_key\":\"F8t5+ytBIPKx7GXkGY1uCLKOgT/rAeSkAIObheGAgM4=\",\"role\":\"MEMBER\"},{\"user_id\":\"｡wide\",\"account_public_key\":\"xoImN8fTEOxXYnvgC6JZ0lN0n0qvZERwz/vlOjX3MkI=\",\"role\":\"MEMBER\"},{\"user_id\":\"😀astral\",\"account_public_key\":\"NLTZBDFWy23PC+sKKUm3VZyUDSvLbb6MU6mzAnjjp0Y=\",\"role\":\"MEMBER\"}],\"proof\":null,\"author_user_id\":\"alice\",\"created_at\":\"2026-10-04T12:00:01.000Z\",\"kind\":\"x\"}",
+        "author_sig": "486Sp7B0Uu6CWXUidLBpN92RzgWvy+3uXxMA6mNhWFglY78EtoLPJLtq5qGNYhFZZYv30n49SVRAihKg0oL4BA==",
+        "created_at": "2026-10-04T12:00:01.000Z"
+      },
+      "reason": "link_unreadable",
+      "client_refuses": false
+    }
+  ]
+}

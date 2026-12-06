@@ -1,0 +1,8 @@
+name: attachment-upload-meta
+invocable_by: [rpc-router]
+description: Records message attachment metadata after client uploads the encrypted blob to IPFS.
+runtime: tinygo
+memory: 64
+timeout: 10
+invocation_log: minimal
+invocation_log_retention_days: 7

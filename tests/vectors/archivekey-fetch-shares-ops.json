@@ -1,0 +1,7 @@
+[
+  {
+    "kind": "query",
+    "name": "page",
+    "sql": "SELECT rowid AS row_id, share_id, key_id, sender_user_id, sealed_share, created_at\n\t   FROM archive_key_shares\n\t  WHERE conversation_id = ? AND recipient_device_id = ?\n\t    AND (created_at \u003e ? OR (created_at = ? AND rowid \u003e ?))\n\t  ORDER BY created_at ASC, rowid ASC\n\t  LIMIT ?"
+  }
+]

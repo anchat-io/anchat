@@ -1,0 +1,9 @@
+[
+  {
+    "args": [
+      "[\"a\",\"b\"]"
+    ],
+    "kind": "query",
+    "sql": "SELECT user_id, epoch, version, full_blob, card_blob\n  FROM profiles WHERE user_id IN (SELECT value FROM json_each(?))"
+  }
+]

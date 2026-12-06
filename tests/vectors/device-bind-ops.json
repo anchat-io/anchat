@@ -1,0 +1,226 @@
+[
+  {
+    "name": "pixel-carol binds did-p",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM revoked_device_keys\n\t\t\t  WHERE user_id = ? AND device_id IN (\n\t\t\t        SELECT device_id FROM device_session_bindings\n\t\t\t         WHERE user_id = ? AND session_device_id = ? AND device_id \u003c\u003e ?)\n\t\t\t    AND EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "carol",
+          "JyXQ4JwclbteX-R1CZgz7ABQN6Ig67rZ75a4S1UNv2M",
+          "pixel-carol",
+          "carol",
+          "pixel-carol",
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_session_bindings\n\t\t\t  WHERE user_id = ? AND session_device_id = ? AND device_id \u003c\u003e ? AND EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "JyXQ4JwclbteX-R1CZgz7ABQN6Ig67rZ75a4S1UNv2M",
+          "pixel-carol",
+          "carol",
+          "pixel-carol",
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_session_bindings\n\t\t\t   (user_id, device_id, session_device_id, binding_sig, session_key_sig, session_key_jwk, bound_at)\n\t\t\t SELECT ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)\n\t\t\t ON CONFLICT(user_id, device_id) DO UPDATE\n\t\t\t   SET session_device_id = excluded.session_device_id, binding_sig = excluded.binding_sig,\n\t\t\t       session_key_sig = excluded.session_key_sig, session_key_jwk = excluded.session_key_jwk,\n\t\t\t       bound_at = excluded.bound_at\n\t\t\t WHERE device_session_bindings.session_device_id \u003c\u003e excluded.session_device_id\n\t\t\t    OR device_session_bindings.binding_sig \u003c\u003e excluded.binding_sig\n\t\t\t    OR device_session_bindings.session_key_sig \u003c\u003e excluded.session_key_sig\n\t\t\t    OR device_session_bindings.session_key_jwk \u003c\u003e excluded.session_key_jwk",
+        "args": [
+          "carol",
+          "pixel-carol",
+          "JyXQ4JwclbteX-R1CZgz7ABQN6Ig67rZ75a4S1UNv2M",
+          "ksideRbzFYr/RtglcmxHdkTU70OdHryliBYPBE/br9/iOWBf323CUPvCcsb/pRFmvFU4WtDVnPzWd0KdnbzxBg==",
+          "qNu2ia7XFmsftYaub2g0wB1iwo-BBITs4k5fvzWhD70DDqLjGBteChPOYNLXL7jMW2bKy8RqVvDxm0eCN06PYA",
+          "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"pozGBsY_lIV8cm1fNSyo3ebGZaLhBI39SjwHHlt3GBM\",\"y\":\"O9p5qvMlHgmSra-E1OiQ-yspghg-xlk7T2FswUjC3EM\"}",
+          "carol",
+          "pixel-carol",
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT session_device_id FROM device_session_bindings\n\t\t\t  WHERE user_id = ? AND device_id = ? LIMIT 1",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ios-carol binds did-i",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM revoked_device_keys\n\t\t\t  WHERE user_id = ? AND device_id IN (\n\t\t\t        SELECT device_id FROM device_session_bindings\n\t\t\t         WHERE user_id = ? AND session_device_id = ? AND device_id \u003c\u003e ?)\n\t\t\t    AND EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "carol",
+          "lIMeguCyZnSRcc5xVShkbPrjitwUxM48NHzVHXdEvQY",
+          "ios-carol",
+          "carol",
+          "ios-carol",
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_session_bindings\n\t\t\t  WHERE user_id = ? AND session_device_id = ? AND device_id \u003c\u003e ? AND EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "lIMeguCyZnSRcc5xVShkbPrjitwUxM48NHzVHXdEvQY",
+          "ios-carol",
+          "carol",
+          "ios-carol",
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_session_bindings\n\t\t\t   (user_id, device_id, session_device_id, binding_sig, session_key_sig, session_key_jwk, bound_at)\n\t\t\t SELECT ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)\n\t\t\t ON CONFLICT(user_id, device_id) DO UPDATE\n\t\t\t   SET session_device_id = excluded.session_device_id, binding_sig = excluded.binding_sig,\n\t\t\t       session_key_sig = excluded.session_key_sig, session_key_jwk = excluded.session_key_jwk,\n\t\t\t       bound_at = excluded.bound_at\n\t\t\t WHERE device_session_bindings.session_device_id \u003c\u003e excluded.session_device_id\n\t\t\t    OR device_session_bindings.binding_sig \u003c\u003e excluded.binding_sig\n\t\t\t    OR device_session_bindings.session_key_sig \u003c\u003e excluded.session_key_sig\n\t\t\t    OR device_session_bindings.session_key_jwk \u003c\u003e excluded.session_key_jwk",
+        "args": [
+          "carol",
+          "ios-carol",
+          "lIMeguCyZnSRcc5xVShkbPrjitwUxM48NHzVHXdEvQY",
+          "ZRBnxX8RNfhMWIqqp4vcuLDepLQTGrU67fLDNkW0kP1DpLfn0t9J98Bd4d0JMN4GJGporDVhaykzGW32tlDADg==",
+          "UZ3Sck1MUX-AtExHJs_NpDubVTiNxR6frQ7cbAIHFzGxyK27CRSIY_HEGgAxdcrMivCzOVWE8th2_HxPZmUrOg",
+          "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"45qOJzjdzQ9nPweszPAlhAAyxW8opfHdhuDPUDfGnvY\",\"y\":\"nrQsqQMwW2Nd8DImDJJrnkhUr-qAIcm9mooWXr9t-Rc\"}",
+          "carol",
+          "ios-carol",
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT session_device_id FROM device_session_bindings\n\t\t\t  WHERE user_id = ? AND device_id = ? LIMIT 1",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "ios-carol binds did-p",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM revoked_device_keys\n\t\t\t  WHERE user_id = ? AND device_id IN (\n\t\t\t        SELECT device_id FROM device_session_bindings\n\t\t\t         WHERE user_id = ? AND session_device_id = ? AND device_id \u003c\u003e ?)\n\t\t\t    AND EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "carol",
+          "JyXQ4JwclbteX-R1CZgz7ABQN6Ig67rZ75a4S1UNv2M",
+          "ios-carol",
+          "carol",
+          "ios-carol",
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_session_bindings\n\t\t\t  WHERE user_id = ? AND session_device_id = ? AND device_id \u003c\u003e ? AND EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "JyXQ4JwclbteX-R1CZgz7ABQN6Ig67rZ75a4S1UNv2M",
+          "ios-carol",
+          "carol",
+          "ios-carol",
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_session_bindings\n\t\t\t   (user_id, device_id, session_device_id, binding_sig, session_key_sig, session_key_jwk, bound_at)\n\t\t\t SELECT ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)\n\t\t\t ON CONFLICT(user_id, device_id) DO UPDATE\n\t\t\t   SET session_device_id = excluded.session_device_id, binding_sig = excluded.binding_sig,\n\t\t\t       session_key_sig = excluded.session_key_sig, session_key_jwk = excluded.session_key_jwk,\n\t\t\t       bound_at = excluded.bound_at\n\t\t\t WHERE device_session_bindings.session_device_id \u003c\u003e excluded.session_device_id\n\t\t\t    OR device_session_bindings.binding_sig \u003c\u003e excluded.binding_sig\n\t\t\t    OR device_session_bindings.session_key_sig \u003c\u003e excluded.session_key_sig\n\t\t\t    OR device_session_bindings.session_key_jwk \u003c\u003e excluded.session_key_jwk",
+        "args": [
+          "carol",
+          "ios-carol",
+          "JyXQ4JwclbteX-R1CZgz7ABQN6Ig67rZ75a4S1UNv2M",
+          "ycNRQx5DfpywjW1BPo6N92F94a1Fi5io1bqdBnY4HC9gVRqfwFzgGI8QNYiYqiH42Ktjm/7KtFFy2YuakUk/CQ==",
+          "G4uaaJebQMzk3G6kD3av2scp8Xsd34K_ap9mZldwMBRWuKp8vE0uUmjuHK1pc38dj3V6BBhewzXQkv8srPI9cA",
+          "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"pozGBsY_lIV8cm1fNSyo3ebGZaLhBI39SjwHHlt3GBM\",\"y\":\"O9p5qvMlHgmSra-E1OiQ-yspghg-xlk7T2FswUjC3EM\"}",
+          "carol",
+          "ios-carol",
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT session_device_id FROM device_session_bindings\n\t\t\t  WHERE user_id = ? AND device_id = ? LIMIT 1",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "pixel-carol binds did-p2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM revoked_device_keys\n\t\t\t  WHERE user_id = ? AND device_id IN (\n\t\t\t        SELECT device_id FROM device_session_bindings\n\t\t\t         WHERE user_id = ? AND session_device_id = ? AND device_id \u003c\u003e ?)\n\t\t\t    AND EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "carol",
+          "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+          "pixel-carol",
+          "carol",
+          "pixel-carol",
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_session_bindings\n\t\t\t  WHERE user_id = ? AND session_device_id = ? AND device_id \u003c\u003e ? AND EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+          "pixel-carol",
+          "carol",
+          "pixel-carol",
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_session_bindings\n\t\t\t   (user_id, device_id, session_device_id, binding_sig, session_key_sig, session_key_jwk, bound_at)\n\t\t\t SELECT ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE EXISTS (SELECT 1 FROM device_credentials WHERE user_id = ? AND device_id = ?)\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)\n\t\t\t ON CONFLICT(user_id, device_id) DO UPDATE\n\t\t\t   SET session_device_id = excluded.session_device_id, binding_sig = excluded.binding_sig,\n\t\t\t       session_key_sig = excluded.session_key_sig, session_key_jwk = excluded.session_key_jwk,\n\t\t\t       bound_at = excluded.bound_at\n\t\t\t WHERE device_session_bindings.session_device_id \u003c\u003e excluded.session_device_id\n\t\t\t    OR device_session_bindings.binding_sig \u003c\u003e excluded.binding_sig\n\t\t\t    OR device_session_bindings.session_key_sig \u003c\u003e excluded.session_key_sig\n\t\t\t    OR device_session_bindings.session_key_jwk \u003c\u003e excluded.session_key_jwk",
+        "args": [
+          "carol",
+          "pixel-carol",
+          "JZ1S6l5Ev5VeEZWo1NFu8WthB6miRhimcEd0Twx5KLg",
+          "0ezNK890QHwrVrdj/rvsXAoS0epN7N+CR3N6Piu0Hr1HYKEJBiIbDtL75csNKlcFW7XKVPSvwGEgiFMtetKJAQ==",
+          "xwdmQrj8Robbhm6GsVvQazYy_SO1PGz2n675ZdK2ctDJWnrZmRZNpztxqqneoRsjJD_bYR3aSW-Khzk98Y-cfw",
+          "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"bs8O_VPJmMnIUxVzOHm_0iOnqY1C7oQBbS-P2Bq_Yt0\",\"y\":\"oSIly3FjX9NDNJ1UtpPjPBlS9sCpcdzm1r_F8SHsGB8\"}",
+          "carol",
+          "pixel-carol",
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT session_device_id FROM device_session_bindings\n\t\t\t  WHERE user_id = ? AND device_id = ? LIMIT 1",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      }
+    ]
+  }
+]

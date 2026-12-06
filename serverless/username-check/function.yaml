@@ -1,0 +1,8 @@
+name: username-check
+description: Public endpoint — checks whether a username is currently taken.
+runtime: tinygo
+public: true
+memory: 64
+timeout: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

@@ -1,0 +1,11 @@
+name: mailbox-prune
+public: false
+internal: true
+description: The delivery plane's retention, hourly (serverless/triggers.json) — deposits after 30 days, doors a day past their expiry, intro spends and issuance counts past their windows.
+memory: 64
+timeout: 60
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

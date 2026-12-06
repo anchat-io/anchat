@@ -1,0 +1,22 @@
+[
+  {
+    "name": "door",
+    "kind": "query",
+    "sql": "SELECT user_id, kind, cap_id, expires_min, revoked_min, vanished, shows_presence\n  FROM mailbox_doors WHERE door_id = ?"
+  },
+  {
+    "name": "intro bind",
+    "kind": "exec",
+    "sql": "INSERT INTO intro_spent (token_hash, key_epoch, door_id, uses, first_spent_min)\n\t VALUES (?, ?, ?, 0, ?) ON CONFLICT(token_hash) DO NOTHING"
+  },
+  {
+    "name": "profile",
+    "kind": "query",
+    "sql": "SELECT epoch, version, full_blob, card_blob FROM profiles WHERE user_id = ?"
+  },
+  {
+    "name": "username tag",
+    "kind": "query",
+    "sql": "SELECT username_tag FROM users WHERE user_id = ?"
+  }
+]

@@ -1,0 +1,49 @@
+[
+  {
+    "name": "select",
+    "ops": [
+      {
+        "args": [
+          50
+        ],
+        "kind": "query",
+        "sql": "SELECT s.space_id FROM spaces s\n WHERE s.ended_at IS NOT NULL\n   AND (EXISTS (SELECT 1 FROM space_participants p WHERE p.space_id = s.space_id)\n        OR EXISTS (SELECT 1 FROM space_mutes m WHERE m.space_id = s.space_id)\n        OR EXISTS (SELECT 1 FROM space_video_mutes v WHERE v.space_id = s.space_id))\n   AND NOT EXISTS (SELECT 1 FROM space_participants q\n                    WHERE q.space_id = s.space_id\n                      AND (q.left_at IS NULL OR q.released_at IS NULL))\n ORDER BY s.ended_at, s.space_id\n LIMIT ?"
+      }
+    ]
+  },
+  {
+    "name": "prune",
+    "ops": [
+      {
+        "args": [
+          "[\"space-1\"]"
+        ],
+        "kind": "exec",
+        "sql": "DELETE FROM space_mutes\n WHERE space_id IN (SELECT value FROM json_each(?))\n   AND EXISTS (SELECT 1 FROM spaces s\n                WHERE s.space_id = space_mutes.space_id AND s.ended_at IS NOT NULL)\n   AND NOT EXISTS (SELECT 1 FROM space_participants q\n                    WHERE q.space_id = space_mutes.space_id\n                      AND (q.left_at IS NULL OR q.released_at IS NULL))"
+      },
+      {
+        "args": [
+          "[\"space-1\"]"
+        ],
+        "kind": "exec",
+        "sql": "DELETE FROM space_video_mutes\n WHERE space_id IN (SELECT value FROM json_each(?))\n   AND EXISTS (SELECT 1 FROM spaces s\n                WHERE s.space_id = space_video_mutes.space_id AND s.ended_at IS NOT NULL)\n   AND NOT EXISTS (SELECT 1 FROM space_participants q\n                    WHERE q.space_id = space_video_mutes.space_id\n                      AND (q.left_at IS NULL OR q.released_at IS NULL))"
+      },
+      {
+        "args": [
+          "[\"space-1\"]"
+        ],
+        "kind": "exec",
+        "sql": "DELETE FROM space_participants\n WHERE space_id IN (SELECT value FROM json_each(?))\n   AND EXISTS (SELECT 1 FROM spaces s\n                WHERE s.space_id = space_participants.space_id AND s.ended_at IS NOT NULL)\n   AND NOT EXISTS (SELECT 1 FROM space_participants q\n                    WHERE q.space_id = space_participants.space_id\n                      AND (q.left_at IS NULL OR q.released_at IS NULL))"
+      }
+    ]
+  },
+  {
+    "name": "kept",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT COUNT(DISTINCT CASE WHEN q.left_at IS NOT NULL AND q.released_at IS NULL THEN q.space_id END) AS owed,\n        COUNT(DISTINCT CASE WHEN q.left_at IS NULL THEN q.space_id END) AS held\n FROM spaces s JOIN space_participants q ON q.space_id = s.space_id\n WHERE s.ended_at IS NOT NULL"
+      }
+    ]
+  }
+]

@@ -1,0 +1,7 @@
+[
+  {
+    "kind": "query",
+    "name": "parties",
+    "sql": "WITH\n room AS (\n   SELECT s.space_id, s.conversation_id,\n          CASE WHEN s.ended_at IS NULL\n                AND (s.ends_at IS NULL OR s.ends_at \u003e strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n               THEN 1 ELSE 0 END AS live\n     FROM spaces s JOIN conversations c ON c.conversation_id = s.conversation_id\n    WHERE s.space_id = ? AND c.conversation_type = 'GROUP'),\n seated AS (\n   SELECT p.user_id FROM space_participants p JOIN room r ON r.space_id = p.space_id\n    WHERE r.live = 1 AND p.left_at IS NULL\n      AND EXISTS (SELECT 1 FROM conversation_participants m\n                   WHERE m.conversation_id = r.conversation_id AND m.user_id = p.user_id\n                     AND m.left_at IS NULL\n                     AND (m.acceptance_status IS NULL OR m.acceptance_status = 'ACCEPTED'))),\n parties AS (\n   SELECT DISTINCT user_id FROM seated),\n former AS (\n   SELECT DISTINCT p.user_id FROM space_participants p JOIN room r ON r.space_id = p.space_id)\nSELECT user_id, 1 AS current FROM parties\nUNION ALL\nSELECT user_id, 0 AS current FROM former\n WHERE user_id = ? AND user_id NOT IN (SELECT user_id FROM parties)"
+  }
+]

@@ -1,0 +1,37 @@
+[
+  {
+    "name": "prune",
+    "kind": "exec",
+    "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?"
+  },
+  {
+    "name": "audible",
+    "kind": "exec",
+    "sql": "UPDATE mailbox_seq SET audible_push_min = ?\n\t WHERE mailbox_id = ? AND pushed_seq \u003c ?\n\t   AND (audible_push_min IS NULL OR audible_push_min \u003c= ?)\n\t   AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t   AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?"
+  },
+  {
+    "name": "stamp",
+    "kind": "exec",
+    "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n\t SELECT ?, ? WHERE EXISTS (SELECT 1 FROM mailbox_seq WHERE mailbox_id = ? AND pushed_seq \u003c ?) AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n\t   AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?"
+  },
+  {
+    "name": "claim",
+    "kind": "exec",
+    "sql": "UPDATE mailbox_seq SET pushed_seq = ? WHERE mailbox_id = ? AND pushed_seq \u003c ?"
+  },
+  {
+    "name": "owner",
+    "kind": "query",
+    "sql": "SELECT m.user_id AS user_id, m.push_topic_id AS push_topic_id,\n\t m.push_provider AS push_provider, m.push_tag AS push_tag, EXISTS (SELECT 1 FROM user_settings us_n\n\t                WHERE us_n.user_id = m.user_id\n\t                  AND COALESCE(us_n.notifications_enabled, 1) = 0) AS off\n\t FROM mailboxes m WHERE m.mailbox_id = ?"
+  },
+  {
+    "name": "ring claim",
+    "kind": "exec",
+    "sql": "INSERT INTO mailbox_rings (mailbox_id, seq, rung_min)\n  SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM mailbox_seq WHERE mailbox_id = ?)\n  ON CONFLICT(mailbox_id, seq) DO NOTHING"
+  },
+  {
+    "name": "ring owner",
+    "kind": "query",
+    "sql": "SELECT m.user_id AS user_id, m.push_topic_id AS push_topic_id,\n\t m.push_provider AS push_provider, m.voip_topic_id AS voip_topic_id, m.push_tag AS push_tag\n\t FROM mailboxes m WHERE m.mailbox_id = ?"
+  }
+]

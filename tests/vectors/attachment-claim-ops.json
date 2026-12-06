@@ -1,0 +1,27 @@
+[
+  {
+    "name": "reserved",
+    "kind": "guard",
+    "sql": "EXISTS (SELECT 1 FROM attachment_reservations\n\t     WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)"
+  },
+  {
+    "name": "not a group file",
+    "kind": "guard",
+    "sql": "NOT EXISTS (SELECT 1 FROM attachment_files WHERE file_id = ?)"
+  },
+  {
+    "name": "refusal",
+    "kind": "answer",
+    "sql": "CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_files WHERE file_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_taken',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_taken')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END"
+  },
+  {
+    "name": "claim",
+    "kind": "exec",
+    "sql": "INSERT INTO file_claims\n\t    (file_id, user_id, attachment_id, size_bytes, claimed_min, expires_min)\n\t  SELECT ?, ?, ?, ?, ?, ? WHERE "
+  },
+  {
+    "name": "consume",
+    "kind": "exec",
+    "sql": "DELETE FROM attachment_reservations WHERE attachment_id = ? AND user_id = ? AND "
+  }
+]

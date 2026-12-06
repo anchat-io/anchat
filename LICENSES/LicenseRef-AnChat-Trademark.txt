@@ -1,0 +1,5 @@
+Copyright (C) 2026 ICXCNIKA OÜ. All rights reserved.
+
+The name "AnChat", its logos, icons and the visual identity covered by this
+identifier are trademarks of ICXCNIKA OÜ. They are not licensed under any of the
+licences of this repository. See legal/TRADEMARKS.md.

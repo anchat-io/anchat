@@ -1,0 +1,11 @@
+[
+  {
+    "name": "participants",
+    "sql": "SELECT p.participant_id, p.user_id, p.role, p.acceptance_status, p.joined_at,\n\t\t\t\t        p.left_at, p.invited_by, p.requested_by, p.ghost_trail_exempt, p.server_seq\n\t\t\t\t FROM conversation_participants p\n\t\t\t\t WHERE p.conversation_id = ?\n\t\t\t\t   AND (NOT ((COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) AND p.user_id != ?)\n\t\t\t\t        OR EXISTS (SELECT 1 FROM conversation_participants me\n\t\t\t\t                   WHERE me.conversation_id = p.conversation_id AND me.user_id = ?\n\t\t\t\t                     AND me.left_at IS NULL AND me.role IN ('OWNER', 'ADMIN')\n\t\t\t\t                     AND COALESCE(me.acceptance_status, 'ACCEPTED') = 'ACCEPTED'))",
+    "args": [
+      "g1",
+      "me",
+      "me"
+    ]
+  }
+]

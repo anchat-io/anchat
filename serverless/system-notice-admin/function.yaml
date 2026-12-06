@@ -1,0 +1,13 @@
+name: system-notice-admin
+public: false
+# The system notices: published to one account, a tier, the accounts
+# in a trial or everyone, listed and withdrawn by an admin only
+# (`pnpm notice:<env>`). No client can reach it.
+internal: true
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

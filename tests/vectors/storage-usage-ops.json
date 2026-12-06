@@ -1,0 +1,50 @@
+[
+  {
+    "name": "used",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT (SELECT\n\t   (SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0)\n\t      FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id\n\t     WHERE m.sender_id = q.u AND ma.unpinned_at IS NULL)\n\t + (SELECT COALESCE(SUM(af.size_bytes), 0) FROM avatar_files af\n\t     WHERE af.charged_to = q.u AND af.owner LIKE 'conversation:%'\n\t       AND NOT EXISTS (SELECT 1 FROM avatar_files o\n\t                        WHERE o.cid = af.cid AND o.charged_to = af.charged_to\n\t                          AND o.owner LIKE 'conversation:%' AND o.owner \u003c af.owner))\n\t  FROM (SELECT ? AS u) q) AS s",
+        "args": [
+          "user-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "releasing",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)),0) AS s FROM message_attachments ma\n\t\t JOIN messages m ON m.message_id = ma.message_id\n\t\t WHERE m.sender_id = ? AND ma.unpinned_at IS NULL AND ma.clearing_key IS NOT NULL\n\t\t   AND EXISTS (SELECT 1 FROM fanout_owed o WHERE o.change_key = ma.clearing_key AND o.kind = 'job')",
+        "args": [
+          "user-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "claimed",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT (SELECT COALESCE(SUM(fc.size_bytes), 0) FROM file_claims fc\n\t  WHERE fc.user_id = ? AND fc.released_min IS NULL) AS s",
+        "args": [
+          "user-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "claims released",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT COALESCE(SUM(fc.size_bytes), 0) AS released,\n\t        COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM fanout_owed o\n\t   WHERE o.kind = 'job' AND o.event_type = 'storage.clear-attachments'\n\t     AND CASE WHEN json_valid(o.data) THEN json_extract(o.data, '$.owner') END = fc.user_id\n\t     AND CASE WHEN json_valid(o.data) THEN json_extract(o.data, '$.released_min') END = fc.released_min) THEN fc.size_bytes ELSE 0 END), 0) AS releasing\n\t FROM file_claims fc\n\t WHERE fc.user_id = ? AND fc.released_min IS NOT NULL",
+        "args": [
+          "user-1"
+        ]
+      }
+    ]
+  }
+]

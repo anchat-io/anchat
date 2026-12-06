@@ -1,0 +1,13 @@
+name: link-relay
+# Public: a device link's relay. The new phone has no
+# session and the existing one must not name its account, so it is called with
+# no session and no capability; the rendezvous secret from the QR is the
+# credential, and opening a rendezvous is paid with a blind link token.
+public: true
+internal: false
+description: Relays a device link's five sealed slots between two phones, keyed by the QR's secret, naming no account.
+runtime: tinygo
+memory: 64
+timeout: 20
+invocation_log: minimal
+invocation_log_retention_days: 7

@@ -1,0 +1,236 @@
+[
+  {
+    "name": "mark",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, 1,\n\t\t         CASE WHEN 1 THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN 1 THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE NULL END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "storage.clear-attachments",
+          "6944f8d94b341f7380b518c06d645ddc94874177bf37677570dbec2ac030c59a",
+          "",
+          "",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE message_attachments SET clearing_key = ?\n\t\t\t WHERE attachment_id IN (\n\t\t\t   SELECT ma.attachment_id FROM message_attachments ma\n\t\t\t   JOIN messages m ON m.message_id = ma.message_id\n\t\t\t   WHERE m.sender_id = ? AND ma.unpinned_at IS NULL\n\t\t\t     AND (ma.pinned_at IS NULL OR ma.pinned_at \u003c= MIN(?, unixepoch('now') * 1000)))",
+        "args": [
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "user-1",
+          1792749600000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE file_claims SET released_min = ?\n WHERE user_id = ? AND released_min IS NULL\n   AND claimed_min \u003c CAST(MIN(?, unixepoch('now') * 1000) / 60000 AS INTEGER)",
+        "args": [
+          29879165,
+          "user-1",
+          1792749600000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "",
+          "job",
+          "storage.clear-attachments",
+          "{\"owner\":\"user-1\",\"released_min\":29879165}",
+          "null",
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "job",
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "read what is pinned",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT ma.attachment_id, ma.file_id, ma.thumbnail_file_id, ma.thumbnail_unpinned_at,\n\t\t\t        (EXISTS (SELECT 1 FROM message_attachments o\n\t                 WHERE (o.file_id = ma.file_id OR o.thumbnail_file_id = ma.file_id)\n\t                   AND o.unpinned_at IS NULL AND NOT (o.clearing_key IS NOT NULL AND o.clearing_key = ma.clearing_key))\n\t      OR EXISTS (SELECT 1 FROM file_claims fc\n\t                WHERE fc.file_id = ma.file_id\n\t                  AND fc.released_min IS NULL AND NOT (0))) AS shared,\n\t\t\t        (EXISTS (SELECT 1 FROM message_attachments o\n\t                 WHERE (o.file_id = ma.thumbnail_file_id OR o.thumbnail_file_id = ma.thumbnail_file_id)\n\t                   AND o.unpinned_at IS NULL AND NOT (o.clearing_key IS NOT NULL AND o.clearing_key = ma.clearing_key))\n\t      OR EXISTS (SELECT 1 FROM file_claims fc\n\t                WHERE fc.file_id = ma.thumbnail_file_id\n\t                  AND fc.released_min IS NULL AND NOT (0))) AS thumb_shared\n\t\t\t FROM message_attachments ma\n\t\t\t WHERE ma.clearing_key = ? AND ma.file_id IS NOT NULL AND ma.unpinned_at IS NULL\n\t\t\t ORDER BY ma.unpin_failures, ma.attachment_id\n\t\t\t LIMIT ?",
+        "args": [
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          20
+        ]
+      }
+    ]
+  },
+  {
+    "name": "record a1 thumbnail unpinned",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE message_attachments SET thumbnail_unpinned_at = (unixepoch('now') * 1000)\n\t\t\t WHERE attachment_id = ? AND thumbnail_unpinned_at IS NULL",
+        "args": [
+          "a1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "record a1 unpinned",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE message_attachments SET unpinned_at = (unixepoch('now') * 1000)\n\t\t WHERE attachment_id = ? AND unpinned_at IS NULL",
+        "args": [
+          "a1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "release a1 and a0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE EXISTS (SELECT 1 FROM message_attachments\n\tWHERE attachment_id = ? AND clearing_key = ? AND (unpinned_at IS NOT NULL OR file_id IS NULL))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/c1",
+          "a1",
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND EXISTS (SELECT 1 FROM message_attachments\n\tWHERE attachment_id = ? AND clearing_key = ? AND (unpinned_at IS NOT NULL OR file_id IS NULL))",
+        "args": [
+          "conversation/c1",
+          "a1",
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t\t\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), 'attachment.freed', ?, (unixepoch('now') * 1000)\n\t\t\t\t\t WHERE EXISTS (SELECT 1 FROM message_attachments\n\tWHERE attachment_id = ? AND clearing_key = ? AND (unpinned_at IS NOT NULL OR file_id IS NULL))",
+        "args": [
+          "conversation/c1",
+          "conversation/c1",
+          "{\"attachment_id\":\"a1\",\"conversation_id\":\"c1\",\"message_id\":\"m1\"}",
+          "a1",
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT next_seq FROM event_seq WHERE topic = ?",
+        "args": [
+          "conversation/c1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE message_attachments\n\t\t\t\t SET unpinned_at = COALESCE(unpinned_at, (unixepoch('now') * 1000)), clearing_key = NULL\n\t\t\t\t WHERE attachment_id = ? AND clearing_key = ? AND (unpinned_at IS NOT NULL OR file_id IS NULL)",
+        "args": [
+          "a1",
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE message_attachments\n\t\t\t\t SET unpinned_at = COALESCE(unpinned_at, (unixepoch('now') * 1000)), clearing_key = NULL\n\t\t\t\t WHERE attachment_id = ? AND clearing_key = ? AND (unpinned_at IS NOT NULL OR file_id IS NULL)",
+        "args": [
+          "a0",
+          "storage.clear-attachments:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "read the claims released",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT file_id, attachment_id FROM file_claims\n\t WHERE user_id = ? AND released_min = ? AND file_id \u003e ?\n\t ORDER BY file_id LIMIT ?",
+        "args": [
+          "user-1",
+          29879165,
+          "",
+          20
+        ]
+      }
+    ]
+  },
+  {
+    "name": "is c1's file held elsewhere",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT (EXISTS (SELECT 1 FROM message_attachments o\n\t                 WHERE (o.file_id = ? OR o.thumbnail_file_id = ?)\n\t                   AND o.unpinned_at IS NULL AND NOT (o.attachment_id = ?))\n\t      OR EXISTS (SELECT 1 FROM file_claims fc\n\t                WHERE fc.file_id = ?\n\t                  AND fc.released_min IS NULL AND NOT (fc.attachment_id = ?))) AS n",
+        "args": [
+          "0123456789abcdef0123456789abcdef",
+          "0123456789abcdef0123456789abcdef",
+          "c1",
+          "0123456789abcdef0123456789abcdef",
+          "c1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "delete claim c1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_claims WHERE file_id = ? AND attachment_id = ? AND released_min IS NOT NULL",
+        "args": [
+          "0123456789abcdef0123456789abcdef",
+          "c1"
+        ]
+      }
+    ]
+  }
+]

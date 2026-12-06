@@ -1,0 +1,518 @@
+[
+  {
+    "name": "A picks waves for conv-1 at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e",
+          "conversation.background-set",
+          "9f897718a2584848eb5536c5f038306cbb0ed78474133fbf0641c4f8f519e72c",
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          0,
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          "user-1",
+          "did-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_backgrounds\n\t\t\t\t   (conversation_id, user_id, background_id, updated_at)\n\t\t\t\t SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t\t ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n\t\t\t\t   background_id = excluded.background_id,\n\t\t\t\t   updated_at = excluded.updated_at",
+        "args": [
+          "conv-1",
+          "user-1",
+          "waves",
+          "2026-10-23T09:00:00.000Z",
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "[\"\"]",
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.background-set",
+          "{\"background_id\":\"waves\",\"conversation_id\":\"conv-1\",\"server_timestamp\":1761213600000,\"updated_at\":\"2026-10-23T09:00:00.000Z\",\"user_id\":\"user-1\"}",
+          "user/user-1/feed",
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e",
+          "#home",
+          "user/user-1/feed",
+          "conversation.background-set",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e",
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e",
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e",
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.background-set:a1dc6ca5f074317390ed0f24e34f3545ed3716b3248b1f69632513adec636e7e"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "A picks dunes for conv-2 at base 1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "background",
+          "conv-2",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "background",
+          "conv-2",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf",
+          "conversation.background-set",
+          "1af7e6713acd14ef23f92c7e88e8dce8028e492283521c1f740f6b7939b6ac82",
+          "user/user-1/feed",
+          "background",
+          "conv-2",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "background",
+          "conv-2",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "background",
+          "conv-2",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-2\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-2\"}}",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          1,
+          "user/user-1/feed",
+          "background",
+          "conv-2",
+          "[\"\"]",
+          "user-1",
+          "did-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_backgrounds\n\t\t\t\t   (conversation_id, user_id, background_id, updated_at)\n\t\t\t\t SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t\t ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n\t\t\t\t   background_id = excluded.background_id,\n\t\t\t\t   updated_at = excluded.updated_at",
+        "args": [
+          "conv-2",
+          "user-1",
+          "dunes",
+          "2026-10-23T09:30:00.000Z",
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/feed",
+          "background",
+          "conv-2",
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "[\"\"]",
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.background-set",
+          "{\"background_id\":\"dunes\",\"conversation_id\":\"conv-2\",\"server_timestamp\":1761213600000,\"updated_at\":\"2026-10-23T09:30:00.000Z\",\"user_id\":\"user-1\"}",
+          "user/user-1/feed",
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf",
+          "#home",
+          "user/user-1/feed",
+          "conversation.background-set",
+          "{\"conversation_id\":\"conv-2\"}",
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf",
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf",
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf",
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.background-set:70b488a2b9d1ae6877413c1f881dd1a50fca91e7968d919d83f783302af9dcbf"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "B picks stars for conv-1 at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770",
+          "conversation.background-set",
+          "9808a448e314c57e72c3cee3bb4229c925070b1adc7848e1d836cfb0c68142c8",
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          0,
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "[\"\"]",
+          "user-1",
+          "did-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_backgrounds\n\t\t\t\t   (conversation_id, user_id, background_id, updated_at)\n\t\t\t\t SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t\t ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n\t\t\t\t   background_id = excluded.background_id,\n\t\t\t\t   updated_at = excluded.updated_at",
+        "args": [
+          "conv-1",
+          "user-1",
+          "stars",
+          "2026-10-23T09:45:00.000Z",
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/feed",
+          "background",
+          "conv-1",
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "[\"\"]",
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.background-set",
+          "{\"background_id\":\"stars\",\"conversation_id\":\"conv-1\",\"server_timestamp\":1761213600000,\"updated_at\":\"2026-10-23T09:45:00.000Z\",\"user_id\":\"user-1\"}",
+          "user/user-1/feed",
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770",
+          "#home",
+          "user/user-1/feed",
+          "conversation.background-set",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770",
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770",
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770",
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.background-set:32daf3d122ca8d2b555f217d61f99590c34bfac703d9842cc58e95e008d91770"
+        ]
+      }
+    ]
+  }
+]

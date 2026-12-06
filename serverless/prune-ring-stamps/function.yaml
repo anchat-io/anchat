@@ -1,0 +1,11 @@
+name: prune-ring-stamps
+public: false
+internal: true
+description: Deletes the ring budget's stamps once past their hour, so a 1:1 call's ring leaves no log at rest.
+memory: 64
+timeout: 60
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

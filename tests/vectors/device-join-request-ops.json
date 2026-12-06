@@ -1,0 +1,100 @@
+[
+  {
+    "name": "join-request",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_join_requests\n\t\t\t   (user_id, device_id, credential, request_sig, platform, display_name, commit_value,\n\t\t\t    nonce_a, nonce_d, status, created_at, expires_at_ms, answered_at,\n\t\t\t    session_subject, session_device_id, session_device_pending,\n\t\t\t    binding_sig, session_key_sig, session_key_jwk,\n\t\t\t    delivery_x25519_pub, delivery_mlkem_pub)\n\t\t\t SELECT ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'pending', ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?\n\t\t\t  WHERE NOT EXISTS (SELECT 1 FROM device_join_requests\n\t\t\t                     WHERE user_id = ? AND device_id != ? AND status = 'pending' AND expires_at_ms \u003e ?)\n\t\t\t    AND (SELECT COUNT(*) FROM device_join_request_log\n\t\t\t          WHERE user_id = ? AND requested_at_ms \u003e ?) \u003c ?\n\t\t\t    AND NOT EXISTS (SELECT 1 FROM pending_recoveries\n\t\t\t                     WHERE user_id = ? AND device_id = ?\n\t\t\t                       AND cancelled_at_ms IS NULL AND completed_at_ms IS NULL)\n\t\t\t ON CONFLICT(user_id, device_id) DO UPDATE SET\n\t\t\t   credential = excluded.credential, request_sig = excluded.request_sig,\n\t\t\t   platform = excluded.platform, display_name = excluded.display_name,\n\t\t\t   commit_value = excluded.commit_value, nonce_a = NULL, nonce_d = NULL,\n\t\t\t   status = 'pending', created_at = excluded.created_at,\n\t\t\t   expires_at_ms = excluded.expires_at_ms, answered_at = NULL,\n\t\t\t   session_subject = excluded.session_subject, session_device_id = excluded.session_device_id,\n\t\t\t   session_device_pending = excluded.session_device_pending,\n\t\t\t   binding_sig = excluded.binding_sig, session_key_sig = excluded.session_key_sig,\n\t\t\t   session_key_jwk = excluded.session_key_jwk,\n\t\t\t   delivery_x25519_pub = excluded.delivery_x25519_pub,\n\t\t\t   delivery_mlkem_pub = excluded.delivery_mlkem_pub\n\t\t\t WHERE device_join_requests.status IN ('expired', 'withdrawn')\n\t\t\t    OR (device_join_requests.status = 'pending' AND device_join_requests.expires_at_ms \u003c= ?)",
+        "args": [
+          "user-1",
+          "ios-new",
+          "AwEAAAAGdXNlci0xAAAAB2lvcy1uZXcAAAAgdPhc2jTRwnxGIUhHMekVecPZxs/A2UsoGqEekWIFiqkAAAAgJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQAAASgJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUAAAAgv3OgvlXhEOFeF9FPVhu1FWzumSS+jZcF/gh1Q1mPcAEAAAAYMjAyNi0wOS0yNVQxMDowMDowMC4wMDBaAAAAGDIwMjYtMTItMjRUMTA6MDA6MDAuMDAwWgAAAEAilRo6FNSoIJTo9hoHPqOsaUmFSDWfZpPTIw65WLQg6T4Tf0fEZS6/a0MqCpoxOyue5mOp2C2PISffTl7cNdEJ",
+          "8eCRhO/2YAex9OEtU4lIgKp9s1BiC2Fspn1xToLHYjnxxjhTalJxgty+iWOBXcqglvW78c71FvVgoUMw+DejCw==",
+          "ios",
+          "iPhone 15",
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "2026-09-25T10:00:00.000Z",
+          1790381400000,
+          "wallet-1",
+          "4DBRrqrJDBmbYWhXpB1M6u_AuZhxClqf2xBLMMx0GQo",
+          1,
+          "oljXa2MGD1ve/aDPxPypObcEzRT59pj64PJtmxiZacxn+Rm8tSrL0aBHU1OYp0SgOqGge75qUOPrUNhL6FJlBQ==",
+          "Kws310fAkVmzdCvn35sotmvBWxuwyaAGIdc5j8cAvePpSCmnNGCEmlkZUmb-w0T3fVFu6a7j7aJ7PD6ZNkmXtQ",
+          "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"Of8OJAthaQYBWKwrUDNFuHnEwdB9JqAJpHbv-NKUGoI\",\"y\":\"VJpeeCG6SMSj3kDakTlS9a2XInZTArSpKIPAQQHI_9k\"}",
+          "kguGfLlHEhW3VCEGdRflqb1Gd+HhzhOkw7fULTOGuGQ=",
+          "jZW6IKMpEZphn0xwKnSm+TalKouveRDChxh/D9B2wFpTxwZedsB23GZGZIi68HkRX2VIBdGHsntenKx8LFS8WsGqsIQrJEyVASoZIahQHzmIHqmXaNQipNpdZnSi84huBaZuCLGmVeCGWJWSzVog7qHEsniDuYq+CJomCRalVKC7+7wSn0ceH6sCmXwxw+QG8LeQ/dgoZDKInvAPZ2tPTNuXWIlKgdMJxztthUAFtaFDFzQ4o+AP70EO8qGDBtssQ9QHsThn/5g9zJWk9OizaDObGRaLNJJtkatESsQeYyycJ3d4vhRhBCtth5yUE7WSOtiY5itJ4snOO2ltV2yS55NtlTFzYmCTCMAFs3y9xdKr1cXJDca/o+ZWU+chGnRpBWZxAqdkXvJskjhxUpeddDKJvsIn8gVS8kB0M4p61UkHIoAA3uqg3Fg0MkM0iOBVerCc43QiS9ONxAgXAKaKOLu2ucS0iOY6GBdVDXiUaaNK79Sij5BBNvKpiHWOCJLDCzKTSWd7jeFmGvOJLXuT0HpsfEPKaNECzWGTaJZjh+JB3WBnq2hDILWJvFdkrxdkv3NkdVhvEhVeF5punZXK51cvZoqNvVcciMRYZCOmYqt15WChCoG7aJoaSSXOmEqgabULONgoA2I1aEJ9ffwnzXWIiKmKlEBVv6V1KvpVloK3ewc4erJ/jtOW/NjBVuVrqyF/qWgN4ZonhWpd2ww9yWqJGAmpFaZdQCVToGdRd4B4itaPAmtm5ntmO8VMDyRdhqFFHIDGUGKr2wgX6iUYh0oBGZMgYQRtSYhzDbxT0vyasnS3S0QDOIdBgsMlMnUMvTo4DZkIiVyTr1WabqzKJiU5vMx8djSwF9XGPIBlNGDI0mQWRjQoYVN1UQmj3BUgbraz5EJoaJx6vEiKRMZMQBMMezINECgtWNK2ayS4vedlCAuTsENzYAqqkpiukyRPjoS9hdhT1gwrhBdLoaoiYnY9mgDOIegzVEUJ93i1ICJZYIlebOaM3eW0raO9/6ouDxd80fifQjwk+UpwJQtCxNUC8JQZYmO6l7mEsct1dSm185sM1qEcC9InX1wbQ6GcxqIKVEJlgKZfgYQsnQsQ76RExzcsiXCq7eARDhSdqxUt2TEndHdao4MKcchFLoVY6ZUqyitfTiGEZeFbIGqW81Wg0xYe5JySv7trFqXLykBuyqscQHUGzJBboLXH/Gdam2aSvPewWXyJ6cR2X2xxOQYUnrNPVaW1EadRXSuRB2YcoUJrGeTJdrxiCySFj5ewn/k4F7UHgxAYKFJJBhInysAVqraSTaqXHLu2aiWXOnWn+NKXWJig2XDLY0OPY8eysfrDN3FdajxA6TCTyByCQJqP3sx4+1FpiStTaZl/OkpsglIyMOakKHI2tgEbWVyPBUA5IHlnWcRlJFgyoCKE2wWAJ1ZniIORyMYJ1oV8+wJWSYWnMqXDUulnPLIky2FqAstet9eWHGcDbNBmxkUG8Nlq3PpbNfoMiSwKUIOjnwU708J/btZy8EUz86umRzurPTbXCMVu5JCI5H1IDTiuxKc70YXFT8HNBgEdfSXTAvQ=",
+          "user-1",
+          "ios-new",
+          1790380800000,
+          "user-1",
+          1790294400000,
+          3,
+          "user-1",
+          "ios-new",
+          1790380800000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT OR IGNORE INTO device_join_request_log (user_id, device_id, requested_at_ms)\n\t\t\t SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM device_join_requests\n\t                  WHERE user_id = ? AND device_id = ? AND status = 'pending'\n\t                    AND request_sig = ? AND expires_at_ms = ?)",
+        "args": [
+          "user-1",
+          "ios-new",
+          1790380800000,
+          "user-1",
+          "ios-new",
+          "8eCRhO/2YAex9OEtU4lIgKp9s1BiC2Fspn1xToLHYjnxxjhTalJxgty+iWOBXcqglvW78c71FvVgoUMw+DejCw==",
+          1790381400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE device_join_requests SET status = 'expired', delivery_x25519_pub = '', delivery_mlkem_pub = ''\n\t\t\t  WHERE user_id = ? AND device_id != ? AND status = 'pending' AND expires_at_ms \u003c= ?",
+        "args": [
+          "user-1",
+          "ios-new",
+          1790380800000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) VALUES (?, 0) ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/account"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND EXISTS (SELECT 1 FROM device_join_requests\n\t                  WHERE user_id = ? AND device_id = ? AND status = 'pending'\n\t                    AND request_sig = ? AND expires_at_ms = ?)",
+        "args": [
+          "user/user-1/account",
+          "user-1",
+          "ios-new",
+          "8eCRhO/2YAex9OEtU4lIgKp9s1BiC2Fspn1xToLHYjnxxjhTalJxgty+iWOBXcqglvW78c71FvVgoUMw+DejCw==",
+          1790381400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000) WHERE EXISTS (SELECT 1 FROM device_join_requests\n\t                  WHERE user_id = ? AND device_id = ? AND status = 'pending'\n\t                    AND request_sig = ? AND expires_at_ms = ?)\n\t\t\t\t ON CONFLICT(topic, seq) DO NOTHING",
+        "args": [
+          "user/user-1/account",
+          "user/user-1/account",
+          "device.join_requested",
+          "{\"commit\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"created_at\":\"2026-09-25T10:00:00.000Z\",\"device_id\":\"ios-new\",\"display_name\":\"iPhone 15\",\"expires_at_ms\":1790381400000,\"platform\":\"ios\"}",
+          "user-1",
+          "ios-new",
+          "8eCRhO/2YAex9OEtU4lIgKp9s1BiC2Fspn1xToLHYjnxxjhTalJxgty+iWOBXcqglvW78c71FvVgoUMw+DejCw==",
+          1790381400000
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT next_seq FROM event_seq WHERE topic = ?",
+        "args": [
+          "user/user-1/account"
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,11 @@
+name: report-create
+description: Keeps one report a person made about a user or a public group, sealed on the phone to the operator's report key.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

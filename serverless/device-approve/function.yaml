@@ -1,0 +1,8 @@
+name: device-approve
+invocable_by: [rpc-router]
+description: Approve a join request - store roster N+1 with the device in and register it.
+runtime: tinygo
+memory: 96
+timeout: 20
+invocation_log: minimal
+invocation_log_retention_days: 7

@@ -1,0 +1,11 @@
+name: store-refresh
+description: Re-reads the caller's App Store and Google Play subscriptions from Apple and Google.
+public: false
+invocable_by: [rpc-router]
+memory: 96
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

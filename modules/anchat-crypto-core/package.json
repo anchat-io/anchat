@@ -1,0 +1,41 @@
+{
+  "name": "anchat-crypto-core",
+  "version": "0.12.2",
+  "description": "The one native crypto core of AnChat: a Rust crate exposed to React Native through uniffi-bindgen-react-native.",
+  "main": "src/index.tsx",
+  "types": "src/index.tsx",
+  "react-native": "src/index.tsx",
+  "source": "src/index.tsx",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/anchat-io/anchat",
+  "author": "AnChat",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/anchat-io/anchat.git"
+  },
+  "files": [
+    "src",
+    "cpp",
+    "android",
+    "ios",
+    "*.podspec",
+    "ubrn.config.yaml"
+  ],
+  "peerDependencies": {
+    "react": "*",
+    "react-native": "*"
+  },
+  "dependencies": {
+    "@ubjs/core": "0.31.0-6",
+    "uniffi-bindgen-react-native": "0.31.0-6"
+  },
+  "codegenConfig": {
+    "name": "AnchatCryptoCoreSpec",
+    "type": "modules",
+    "jsSrcsDir": "src",
+    "android": {
+      "javaPackageName": "io.anchat.cryptocore"
+    }
+  }
+}

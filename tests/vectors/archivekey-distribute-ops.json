@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "exec",
+    "name": "share insert",
+    "sql": "INSERT INTO archive_key_shares (conversation_id, share_id, key_id, recipient_device_id, sender_user_id, sender_device_id, sealed_share, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM conversation_participants WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') AND EXISTS (SELECT 1 FROM device_credentials rdc JOIN conversation_participants rp ON rp.user_id = rdc.user_id WHERE rdc.device_id = ? AND rp.conversation_id = ? AND rp.left_at IS NULL AND (COALESCE(rp.requested_by, '') != rp.user_id OR COALESCE(rp.acceptance_status, 'ACCEPTED') NOT IN ('PENDING', 'DECLINED')) AND NOT EXISTS (SELECT 1 FROM revoked_devices rv WHERE rv.user_id = rdc.user_id AND rv.device_id = rdc.device_id)) ON CONFLICT(conversation_id, recipient_device_id, share_id) DO NOTHING"
+  },
+  {
+    "kind": "query",
+    "name": "not stored",
+    "sql": "SELECT EXISTS (SELECT 1 FROM conversation_participants WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') AS member,\n\t        EXISTS (SELECT 1 FROM device_credentials rdc JOIN conversation_participants rp ON rp.user_id = rdc.user_id WHERE rdc.device_id = ? AND rp.conversation_id = ? AND rp.left_at IS NULL AND (COALESCE(rp.requested_by, '') != rp.user_id OR COALESCE(rp.acceptance_status, 'ACCEPTED') NOT IN ('PENDING', 'DECLINED')) AND NOT EXISTS (SELECT 1 FROM revoked_devices rv WHERE rv.user_id = rdc.user_id AND rv.device_id = rdc.device_id)) AS stands,\n\t        EXISTS (SELECT 1 FROM archive_key_shares\n\t                 WHERE conversation_id = ? AND recipient_device_id = ? AND share_id = ?) AS held"
+  }
+]

@@ -1,0 +1,35 @@
+{
+  "development": {
+    "ios": {
+      "team_id": "EXAMPLE000",
+      "bundle_id": "com.example.anchat.dev",
+      "allow_development": true
+    },
+    "android": {
+      "package": "com.example.anchat.dev",
+      "signing_cert_digests": [
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "allow_grapheneos": true,
+      "max_patch_age_months": 0
+    },
+    "reattest_interval": "168h"
+  },
+  "production": {
+    "ios": {
+      "team_id": "EXAMPLE000",
+      "bundle_id": "com.example.anchat",
+      "allow_development": false
+    },
+    "android": {
+      "package": "com.example.anchat",
+      "signing_cert_digests": [
+        "1111111111111111111111111111111111111111111111111111111111111111",
+        "2222222222222222222222222222222222222222222222222222222222222222"
+      ],
+      "allow_grapheneos": true,
+      "max_patch_age_months": 0
+    },
+    "reattest_interval": "168h"
+  }
+}

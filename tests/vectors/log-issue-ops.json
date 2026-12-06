@@ -1,0 +1,17 @@
+[
+  {
+    "name": "this device's key day",
+    "kind": "query",
+    "sql": "SELECT COALESCE(SUM(tokens), 0) AS tokens FROM group_log_issued\n\t WHERE user_id = ? AND device_id = ? AND key_day = ? AND label = ?"
+  },
+  {
+    "name": "guard",
+    "kind": "term",
+    "sql": "COALESCE((SELECT SUM(tokens) FROM group_log_issued\n\t WHERE user_id = ? AND device_id = ? AND key_day = ? AND label = ?), 0) = ?"
+  },
+  {
+    "name": "count issued",
+    "kind": "exec",
+    "sql": "INSERT INTO group_log_issued (user_id, device_id, key_day, label, tokens) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t ON CONFLICT(user_id, device_id, key_day, label) DO UPDATE SET tokens = tokens + excluded.tokens"
+  }
+]

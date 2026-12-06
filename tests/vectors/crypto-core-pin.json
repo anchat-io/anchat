@@ -1,0 +1,71 @@
+{
+ "_about": "The App Lock PIN's hardware binding (pinHardware.ts, crypto-core pin.rs). Written by tests/scripts/crypto-core-pin-vectors.mjs from OpenSSL (Argon2id), @noble/curves (RFC 9380 hash_to_field over the P-256 order, the point, ECDH) and node:crypto (HKDF, HMAC); never from the core.",
+ "dst": "anchat-pin-scalar-v1",
+ "tag_info_label": "anchat-pin-tag-v1",
+ "scalar": [
+  {
+   "name": "one",
+   "pin_key": "dfca41974827416d0d9e7c3594610dd825dbd2e134eb6bbee793af049b2d307f",
+   "scalar": "a146fbd3505422df9b6c2a3d72257ad8dae68609dec624f776d9f9835fd98efe",
+   "point": "0498fdac8e3e855637248b26d03074db57b9a54a7719d7bd94a6d90ce011f3451dfb9ed917742a6ddfb6e670fdf31ac9ff3b83dffac23deca1e0ff9e14f1114869"
+  },
+  {
+   "name": "two",
+   "pin_key": "2831b1544ea4563eff986d5ad2a40048571ab62a7cef33f0be43a8dbdb00a02f",
+   "scalar": "f729e00d6e03fdf744dee6236de2cb92d793077e3d545e4ee90518c2c363f749",
+   "point": "04a331d75e7c24e9ec9f56efcdbb17b62e50e39020e9d6a3e5e48b05e73f5deda5c854ca40c6c8f4dc4433a680f3b9d5ee0e66d31530fba6414b47f9d5afddd4f7"
+  },
+  {
+   "name": "three",
+   "pin_key": "b4396d60533a4a7156667cbebf1955924e98cf6a3aba4b9718e5ef10a156120c",
+   "scalar": "33a5effc6896cf64aa52ab87accd33b5188da817b0d6bb5ed909520f8c0f0654",
+   "point": "044323f65944fab531fdd1270467ce41b14657bf2af219925460e4b742093f99354497154fa9b70adfe3217e30ba377c6255915f03a47fb5de067d37f8eae88d4c"
+  },
+  {
+   "name": "four",
+   "pin_key": "d1e998ec5b2adb5e14de299cb920d828c0a0f66fb2055bce0144a8813984b514",
+   "scalar": "7115dd9c9e1c27825623a546a36306f4fa9aceced13160fedd8450bb4c300398",
+   "point": "04b7af8ebe88d51a9c8d6de0d1a74ae36ce965faac4949fe1248fea14cec97edc2b0b9afa889ee0514587492eeda8801ed26f38119f691e53aa2e59052e23ecbe3"
+  }
+ ],
+ "chain": [
+  {
+   "name": "a 4-digit unlock PIN",
+   "pin": "1234",
+   "kind": "unlock",
+   "root_id": "root-vector-a",
+   "salt": "b848bc5ce3fdb4206cbaba2d946ea130",
+   "m": 65536,
+   "t": 3,
+   "p": 1,
+   "pin_key": "df5d4be453cacb0e7b1197d478a8125bbc375d0304c733cd5554ff1a68754096",
+   "scalar": "f3299deb0e3899625e412f7bbe676c155c05953a15bf8e115192687c368be232",
+   "point": "043650f9a7ae584cb95250f0fecf13d76ef78f02e9682ecc3d6f22154f94e67bef78c0904f3153d56ed7417b518abae731a9d59413a523958ea84706ef27e7e290",
+   "enclave_private_key": "937265c664b9ef1fb7892af7508527f6195e63cb3d303d98860a1b3b20d48d68",
+   "ecdh_shared": "ee204d0701544ce5291d9b48ca983fdfd4f1a3fbe4e4fc8658b6aa5eca54d9f4",
+   "tag_info": "616e636861742d70696e2d7461672d7631726f6f742d766563746f722d61756e6c6f636b",
+   "ios_tag": "627608a9a57a27bb33ccbb491608b394a8938ce8b8eb7bc0500742b8979cf949",
+   "keystore_hmac_key": "9afd2bb646061d61b8a13c336382e27d84b8e795d4ecde79e100312d96b663f1",
+   "android_tag": "01e603f35c6d557c5397f5d3319901b7318057e164b7dedaafeb7b2f4183aa92"
+  },
+  {
+   "name": "a 6-digit duress PIN",
+   "pin": "908172",
+   "kind": "duress",
+   "root_id": "root-vector-b",
+   "salt": "06850d802f299be474a8cc1d66da5e24",
+   "m": 65536,
+   "t": 3,
+   "p": 1,
+   "pin_key": "acd09d159b89f4413119357d15355b4f56a40e6ac75701bb5ecef0c639d4c95f",
+   "scalar": "15e405f1fd83059d566e5784c4b80b103b5c8a56950483245fe7381c986d8e5c",
+   "point": "0400c522c056808507dbff779c9274b08239841c5f7ee22fcbe83432d6c51f5ff5d15de9ea95c23edcf6a64065b65e306ba3c07fec14d908e143b484f0834a818d",
+   "enclave_private_key": "0d4f590adeabe1736e1a8dc3b79c62ee8844c3699f51b4336083dceb2f033a5f",
+   "ecdh_shared": "15abe87bdd11061ab846bbbd63f39ce5ce2cdb635e9314c95c1140f5842c4c6a",
+   "tag_info": "616e636861742d70696e2d7461672d7631726f6f742d766563746f722d62647572657373",
+   "ios_tag": "274f8591843e8b5ab4239d2380d9c1ad87a8bb430ed9d765d0f861f50123c318",
+   "keystore_hmac_key": "12ba410605d32ae064faa299a81515cd63a39b893619c40140b52e72c24e3fc9",
+   "android_tag": "246b215e3a4ae50d59596a456e8dcfa3dc631095e6b9203a32826d382e556d3a"
+  }
+ ]
+}

@@ -1,0 +1,1972 @@
+[
+  {
+    "name": "a first publish",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          0,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          0,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                THEN 'profile_roster_version_not_head'\n\t                WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                THEN 'profile_epoch' ELSE 'profile_version' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                 THEN 'profile_roster_version_not_head'\n\t                 WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                 THEN 'profile_epoch' ELSE 'profile_version' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t  'current_roster_version', (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "profile.publish",
+          "6526fea7d2679f655425baf652d4e88f77666049866001c12f5636641a60a090",
+          "user-1",
+          0,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          0,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":1}}",
+          "{\"result\":{\"version\":1}}",
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          0,
+          "user-1",
+          1,
+          "user-1",
+          0,
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profiles (user_id, epoch, version, full_blob, card_blob)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    full_blob = excluded.full_blob, card_blob = excluded.card_blob",
+        "args": [
+          "user-1",
+          1,
+          1,
+          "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",
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_signer_keys (user_id, device_id, suite, ed25519_pub, x25519_pub, mlkem_pub)\n  SELECT c.user_id, c.device_id, c.suite, c.ed25519_pub, c.x25519_pub, c.mlkem_pub\n    FROM device_credentials c\n   WHERE c.user_id = ? AND c.device_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    device_id = excluded.device_id, suite = excluded.suite, ed25519_pub = excluded.ed25519_pub,\n    x25519_pub = excluded.x25519_pub, mlkem_pub = excluded.mlkem_pub",
+        "args": [
+          "user-1",
+          "ios-phone",
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_escrows (user_id, epoch, suite, sealed)\n  SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, suite = excluded.suite, sealed = excluded.sealed",
+        "args": [
+          "user-1",
+          1,
+          1,
+          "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",
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"epoch\":1,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":1}",
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "#home",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"user_id\":\"user-1\"}",
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "profile.publish:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a second publish at version 1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          1,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          1,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                THEN 'profile_roster_version_not_head'\n\t                WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                THEN 'profile_epoch' ELSE 'profile_version' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                 THEN 'profile_roster_version_not_head'\n\t                 WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                 THEN 'profile_epoch' ELSE 'profile_version' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t  'current_roster_version', (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2",
+          "profile.publish",
+          "ca77c14eccab2b4dc73c3534259fbc541febf6a335a7d8ca7c26e69b9cc7ec6e",
+          "user-1",
+          1,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          1,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":2}}",
+          "{\"result\":{\"version\":2}}",
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profiles (user_id, epoch, version, full_blob, card_blob)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    full_blob = excluded.full_blob, card_blob = excluded.card_blob",
+        "args": [
+          "user-1",
+          1,
+          2,
+          "AgEBAAAAAQAAAAAAAAACAAAAAAAAAAEACWlvcy1waG9uZQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3+bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ+mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusHIz9bd5Ovy+QAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpEdxP5rPjpdQ6JdEJC1J49vSNuisV5iIeCQfBx/P+fX6RxJSewdQK4Ei0APghBe8glR73fC/sbPFY520eAOVUAg==",
+          "AgECAAAAAQAAAAAAAAACAAAAAAAAAAEACWlvcy1waG9uZQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3+bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ+mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusHIz9bd5Ovy+QAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpdpqpRkBmufFmTLQypHFqCIfD4S/2Kz9xw6YH02SNBatzR+Rdl5Bn3yIPBLM8NwOtrUUaSDGPyNYlJVfFSaxdAQ==",
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_signer_keys (user_id, device_id, suite, ed25519_pub, x25519_pub, mlkem_pub)\n  SELECT c.user_id, c.device_id, c.suite, c.ed25519_pub, c.x25519_pub, c.mlkem_pub\n    FROM device_credentials c\n   WHERE c.user_id = ? AND c.device_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    device_id = excluded.device_id, suite = excluded.suite, ed25519_pub = excluded.ed25519_pub,\n    x25519_pub = excluded.x25519_pub, mlkem_pub = excluded.mlkem_pub",
+        "args": [
+          "user-1",
+          "ios-phone",
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"epoch\":1,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":2}",
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2",
+          "#home",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"user_id\":\"user-1\"}",
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2",
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2",
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2",
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "profile.publish:c689a05d40522d11447dcc34d8e77f4cf384be4d43e56b69c446f7a786565ca2"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a writer that read version 1 after it moved to 2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          1,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          1,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                THEN 'profile_roster_version_not_head'\n\t                WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                THEN 'profile_epoch' ELSE 'profile_version' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                 THEN 'profile_roster_version_not_head'\n\t                 WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                 THEN 'profile_epoch' ELSE 'profile_version' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t  'current_roster_version', (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec",
+          "profile.publish",
+          "5d6684254f022a4127e2b8d1e9da9d817bc74853519a0a3d38bfcca0838e4a18",
+          "user-1",
+          1,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          1,
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":2}}",
+          "{\"result\":{\"version\":2}}",
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profiles (user_id, epoch, version, full_blob, card_blob)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    full_blob = excluded.full_blob, card_blob = excluded.card_blob",
+        "args": [
+          "user-1",
+          1,
+          2,
+          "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",
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_signer_keys (user_id, device_id, suite, ed25519_pub, x25519_pub, mlkem_pub)\n  SELECT c.user_id, c.device_id, c.suite, c.ed25519_pub, c.x25519_pub, c.mlkem_pub\n    FROM device_credentials c\n   WHERE c.user_id = ? AND c.device_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    device_id = excluded.device_id, suite = excluded.suite, ed25519_pub = excluded.ed25519_pub,\n    x25519_pub = excluded.x25519_pub, mlkem_pub = excluded.mlkem_pub",
+        "args": [
+          "user-1",
+          "ios-phone",
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"epoch\":1,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":2}",
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec",
+          "#home",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"user_id\":\"user-1\"}",
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec",
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec",
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec",
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "profile.publish:f5754ea598b93ab9972fed08eecd80ee1452d5da1fd7a3d93c4227e98949d8ec"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a rotation to epoch 2 at version 2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) != ? THEN 'profile_version'\n\t                WHEN NOT (? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t                                (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)) THEN 'profile_epoch'\n\t                WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                THEN 'profile_roster_version_not_head'\n\t                ELSE 'keyring_version' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) != ? THEN 'profile_version'\n\t                 WHEN NOT (? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t                                 (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)) THEN 'profile_epoch'\n\t                 WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                 THEN 'profile_roster_version_not_head'\n\t                 ELSE 'keyring_version' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t  'current_roster_version', (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?),\n\t  'current_keyring_version', (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0",
+          "profile.publish",
+          "00f3509e57fd9ccc9918ae2a305670aa856fbd5829cca2f325251cb93c603152",
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0,
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0,
+          "user/user-1/profile",
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":3}}",
+          "{\"result\":{\"version\":3}}",
+          "user/user-1/profile",
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profiles (user_id, epoch, version, full_blob, card_blob)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    full_blob = excluded.full_blob, card_blob = excluded.card_blob",
+        "args": [
+          "user-1",
+          2,
+          3,
+          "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",
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_signer_keys (user_id, device_id, suite, ed25519_pub, x25519_pub, mlkem_pub)\n  SELECT c.user_id, c.device_id, c.suite, c.ed25519_pub, c.x25519_pub, c.mlkem_pub\n    FROM device_credentials c\n   WHERE c.user_id = ? AND c.device_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    device_id = excluded.device_id, suite = excluded.suite, ed25519_pub = excluded.ed25519_pub,\n    x25519_pub = excluded.x25519_pub, mlkem_pub = excluded.mlkem_pub",
+        "args": [
+          "user-1",
+          "ios-phone",
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_keyrings (user_id, epoch, version, suite, ciphertext)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    suite = excluded.suite, ciphertext = excluded.ciphertext",
+        "args": [
+          "user-1",
+          2,
+          1,
+          1,
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_escrows (user_id, epoch, suite, sealed)\n  SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, suite = excluded.suite, sealed = excluded.sealed",
+        "args": [
+          "user-1",
+          2,
+          1,
+          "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",
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"epoch\":2,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":3}",
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0",
+          "#home",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"user_id\":\"user-1\"}",
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0",
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0",
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0",
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "profile.publish:c2fe0cbebb1c85fda68556e73a306e0f3b4efe9c750f4aa3b2128ab0b63d55d0"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a rotation that read the keyring at version 0 after it moved to 1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) != ? THEN 'profile_version'\n\t                WHEN NOT (? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t                                (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)) THEN 'profile_epoch'\n\t                WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                THEN 'profile_roster_version_not_head'\n\t                ELSE 'keyring_version' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) != ? THEN 'profile_version'\n\t                 WHEN NOT (? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t                                 (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)) THEN 'profile_epoch'\n\t                 WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                 THEN 'profile_roster_version_not_head'\n\t                 ELSE 'keyring_version' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t  'current_roster_version', (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?),\n\t  'current_keyring_version', (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38",
+          "profile.publish",
+          "97f38dc7120516bb199fddf27ca1497ad535110ba0b97a74000798f11f9f0949",
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0,
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0,
+          "user/user-1/profile",
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          0,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":3}}",
+          "{\"result\":{\"version\":3}}",
+          "user/user-1/profile",
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          2,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profiles (user_id, epoch, version, full_blob, card_blob)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    full_blob = excluded.full_blob, card_blob = excluded.card_blob",
+        "args": [
+          "user-1",
+          2,
+          3,
+          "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",
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_signer_keys (user_id, device_id, suite, ed25519_pub, x25519_pub, mlkem_pub)\n  SELECT c.user_id, c.device_id, c.suite, c.ed25519_pub, c.x25519_pub, c.mlkem_pub\n    FROM device_credentials c\n   WHERE c.user_id = ? AND c.device_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    device_id = excluded.device_id, suite = excluded.suite, ed25519_pub = excluded.ed25519_pub,\n    x25519_pub = excluded.x25519_pub, mlkem_pub = excluded.mlkem_pub",
+        "args": [
+          "user-1",
+          "ios-phone",
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_keyrings (user_id, epoch, version, suite, ciphertext)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    suite = excluded.suite, ciphertext = excluded.ciphertext",
+        "args": [
+          "user-1",
+          2,
+          1,
+          1,
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_escrows (user_id, epoch, suite, sealed)\n  SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, suite = excluded.suite, sealed = excluded.sealed",
+        "args": [
+          "user-1",
+          2,
+          1,
+          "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",
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"epoch\":2,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":3}",
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38",
+          "#home",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"user_id\":\"user-1\"}",
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38",
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38",
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38",
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "profile.publish:675d5b42de8aff69a0b6606c3dd11f5f9911a1479d01d66000d7b944fabdff38"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a second rotation over the first keyring",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          3,
+          3,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          3,
+          3,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) != ? THEN 'profile_version'\n\t                WHEN NOT (? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t                                (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)) THEN 'profile_epoch'\n\t                WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                THEN 'profile_roster_version_not_head'\n\t                ELSE 'keyring_version' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) != ? THEN 'profile_version'\n\t                 WHEN NOT (? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t                                 (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)) THEN 'profile_epoch'\n\t                 WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                 THEN 'profile_roster_version_not_head'\n\t                 ELSE 'keyring_version' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t  'current_roster_version', (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?),\n\t  'current_keyring_version', (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0",
+          "profile.publish",
+          "9256c777837734fd0f5571238ea13ed7c111e6fae0166c4f5634d264f627c277",
+          "user-1",
+          3,
+          3,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          3,
+          3,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          3,
+          3,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":4}}",
+          "{\"result\":{\"version\":4}}",
+          "user/user-1/profile",
+          "user-1",
+          3,
+          3,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          3,
+          3,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profiles (user_id, epoch, version, full_blob, card_blob)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    full_blob = excluded.full_blob, card_blob = excluded.card_blob",
+        "args": [
+          "user-1",
+          3,
+          4,
+          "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",
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_signer_keys (user_id, device_id, suite, ed25519_pub, x25519_pub, mlkem_pub)\n  SELECT c.user_id, c.device_id, c.suite, c.ed25519_pub, c.x25519_pub, c.mlkem_pub\n    FROM device_credentials c\n   WHERE c.user_id = ? AND c.device_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    device_id = excluded.device_id, suite = excluded.suite, ed25519_pub = excluded.ed25519_pub,\n    x25519_pub = excluded.x25519_pub, mlkem_pub = excluded.mlkem_pub",
+        "args": [
+          "user-1",
+          "ios-phone",
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_keyrings (user_id, epoch, version, suite, ciphertext)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    suite = excluded.suite, ciphertext = excluded.ciphertext",
+        "args": [
+          "user-1",
+          3,
+          2,
+          1,
+          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_escrows (user_id, epoch, suite, sealed)\n  SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, suite = excluded.suite, sealed = excluded.sealed",
+        "args": [
+          "user-1",
+          3,
+          1,
+          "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",
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"epoch\":3,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":4}",
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0",
+          "#home",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"user_id\":\"user-1\"}",
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0",
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0",
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0",
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "profile.publish:4b2e3dffadcddff2726a5f49f7d770cb15d6b9849e0c30ec2babb34142fe9ba0"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an avatar set",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          3,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          3,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                THEN 'profile_roster_version_not_head'\n\t                WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                THEN 'profile_epoch' ELSE 'profile_version' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                 THEN 'profile_roster_version_not_head'\n\t                 WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                 THEN 'profile_epoch' ELSE 'profile_version' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t  'current_roster_version', (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a",
+          "profile.publish",
+          "ab6dce294e2dab3a95f978458ebb0f7ad1f9b8324d3c8acbcfd67f6120fc1212",
+          "user-1",
+          3,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          3,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          3,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":4}}",
+          "{\"result\":{\"version\":4}}",
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          3,
+          "user-1",
+          1,
+          "user-1",
+          3,
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profiles (user_id, epoch, version, full_blob, card_blob)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    full_blob = excluded.full_blob, card_blob = excluded.card_blob",
+        "args": [
+          "user-1",
+          2,
+          4,
+          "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",
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM avatar_files WHERE cid = ? AND owner = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "release:user:user-1",
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner != ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_signer_keys (user_id, device_id, suite, ed25519_pub, x25519_pub, mlkem_pub)\n  SELECT c.user_id, c.device_id, c.suite, c.ed25519_pub, c.x25519_pub, c.mlkem_pub\n    FROM device_credentials c\n   WHERE c.user_id = ? AND c.device_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    device_id = excluded.device_id, suite = excluded.suite, ed25519_pub = excluded.ed25519_pub,\n    x25519_pub = excluded.x25519_pub, mlkem_pub = excluded.mlkem_pub",
+        "args": [
+          "user-1",
+          "ios-phone",
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"epoch\":2,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":4}",
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a",
+          "#home",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"user_id\":\"user-1\"}",
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a",
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a",
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a",
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "profile.publish:32a650717937e6eff92c3de463233531b9d742e93bfd40843f785ef67cba785a"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an avatar replaced",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          4,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          4,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                THEN 'profile_roster_version_not_head'\n\t                WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                THEN 'profile_epoch' ELSE 'profile_version' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                 THEN 'profile_roster_version_not_head'\n\t                 WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                 THEN 'profile_epoch' ELSE 'profile_version' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t  'current_roster_version', (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b",
+          "profile.publish",
+          "cb78cc2426f1d2f032f4bacd9baa93126e666c28a8b4b3daadd485a5d4bad9a7",
+          "user-1",
+          4,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          4,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          4,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":5}}",
+          "{\"result\":{\"version\":5}}",
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          4,
+          "user-1",
+          1,
+          "user-1",
+          4,
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profiles (user_id, epoch, version, full_blob, card_blob)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    full_blob = excluded.full_blob, card_blob = excluded.card_blob",
+        "args": [
+          "user-1",
+          2,
+          5,
+          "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",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE OR REPLACE avatar_files SET owner = ?\n\t\tWHERE cid = ? AND owner = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "release:user:user-1",
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM avatar_files WHERE cid = ? AND owner = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "QmSnuWmxptJZdLJpKRarxBMS2Ju2oANVrgbr2xWbie9b2D",
+          "release:user:user-1",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmSnuWmxptJZdLJpKRarxBMS2Ju2oANVrgbr2xWbie9b2D",
+          "user:user-1",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner != ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "QmSnuWmxptJZdLJpKRarxBMS2Ju2oANVrgbr2xWbie9b2D",
+          "user:user-1",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_signer_keys (user_id, device_id, suite, ed25519_pub, x25519_pub, mlkem_pub)\n  SELECT c.user_id, c.device_id, c.suite, c.ed25519_pub, c.x25519_pub, c.mlkem_pub\n    FROM device_credentials c\n   WHERE c.user_id = ? AND c.device_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    device_id = excluded.device_id, suite = excluded.suite, ed25519_pub = excluded.ed25519_pub,\n    x25519_pub = excluded.x25519_pub, mlkem_pub = excluded.mlkem_pub",
+        "args": [
+          "user-1",
+          "ios-phone",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"epoch\":2,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":5}",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b",
+          "user:user-1",
+          "job",
+          "storage.unpin-superseded",
+          "{\"owner\":\"user:user-1\"}",
+          "null",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b",
+          "job",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b",
+          "#home",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"user_id\":\"user-1\"}",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b",
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "profile.publish:d5a9a910f8af8021fbd87f430e43f7aec020e73d9117529473affc682a696f0b"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "the first avatar back",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          5,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          5,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                THEN 'profile_roster_version_not_head'\n\t                WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                THEN 'profile_epoch' ELSE 'profile_version' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                 THEN 'profile_roster_version_not_head'\n\t                 WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                 THEN 'profile_epoch' ELSE 'profile_version' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t  'current_roster_version', (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544",
+          "profile.publish",
+          "b6966e78e58ca22033508f55415ab80e5d0dc72d28f4beaf8a3320633d4d13ce",
+          "user-1",
+          5,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          5,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          5,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":6}}",
+          "{\"result\":{\"version\":6}}",
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          5,
+          "user-1",
+          1,
+          "user-1",
+          5,
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profiles (user_id, epoch, version, full_blob, card_blob)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    full_blob = excluded.full_blob, card_blob = excluded.card_blob",
+        "args": [
+          "user-1",
+          2,
+          6,
+          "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",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE OR REPLACE avatar_files SET owner = ?\n\t\tWHERE cid = ? AND owner = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "release:user:user-1",
+          "QmSnuWmxptJZdLJpKRarxBMS2Ju2oANVrgbr2xWbie9b2D",
+          "user:user-1",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM avatar_files WHERE cid = ? AND owner = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "release:user:user-1",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner != ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_signer_keys (user_id, device_id, suite, ed25519_pub, x25519_pub, mlkem_pub)\n  SELECT c.user_id, c.device_id, c.suite, c.ed25519_pub, c.x25519_pub, c.mlkem_pub\n    FROM device_credentials c\n   WHERE c.user_id = ? AND c.device_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    device_id = excluded.device_id, suite = excluded.suite, ed25519_pub = excluded.ed25519_pub,\n    x25519_pub = excluded.x25519_pub, mlkem_pub = excluded.mlkem_pub",
+        "args": [
+          "user-1",
+          "ios-phone",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"epoch\":2,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":6}",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544",
+          "user:user-1",
+          "job",
+          "storage.unpin-superseded",
+          "{\"owner\":\"user:user-1\"}",
+          "null",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544",
+          "job",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544",
+          "#home",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"user_id\":\"user-1\"}",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544",
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "profile.publish:e6dad8ad68e1594918e3b0c383b23c7e5d89403c1a864ce445b1b56ddc965544"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "the avatar removed",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          6,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          6,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n  AND ? IN ((SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n            (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) + 1)\n  AND (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                THEN 'profile_roster_version_not_head'\n\t                WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                THEN 'profile_epoch' ELSE 'profile_version' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?) != ?\n\t                 THEN 'profile_roster_version_not_head'\n\t                 WHEN (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?) = ?\n\t                 THEN 'profile_epoch' ELSE 'profile_version' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profiles WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?),\n\t  'current_roster_version', (SELECT COALESCE(MAX(roster_version), 0) FROM device_rosters WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc",
+          "profile.publish",
+          "c8e20a24a218d5b4100817a3d2bc48767a07f94c45570d3f6fd63c3d250a03f3",
+          "user-1",
+          6,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user-1",
+          6,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          6,
+          2,
+          "user-1",
+          "user-1",
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":7}}",
+          "{\"result\":{\"version\":7}}",
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          6,
+          "user-1",
+          1,
+          "user-1",
+          6,
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profiles (user_id, epoch, version, full_blob, card_blob)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    full_blob = excluded.full_blob, card_blob = excluded.card_blob",
+        "args": [
+          "user-1",
+          2,
+          7,
+          "AgEBAAAAAgAAAAAAAAAHAAAAAAAAAAEACWlvcy1waG9uZQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3+bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ+mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusHIz9bd5Ovy+QAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpXkGgXMt9DBBQXTv4i393b6gxgmBdgJ81wedUauspk5x0dYlaBg2/CIa3Mm+/B7K98YirF8OT6N9egUEHyuMlAw==",
+          "AgECAAAAAgAAAAAAAAAHAAAAAAAAAAEACWlvcy1waG9uZQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3+bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ+mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusHIz9bd5Ovy+QAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JphcaWezglsH0SOstF5yaYfYH+nfdgOm+MGxAnfelJjp5y6Kknh5hLBtfDpstSL3CEPLxd3bQ4BviVb5Ry/UxnDg==",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE OR REPLACE avatar_files SET owner = ?\n\t\tWHERE cid = ? AND owner = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "release:user:user-1",
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_signer_keys (user_id, device_id, suite, ed25519_pub, x25519_pub, mlkem_pub)\n  SELECT c.user_id, c.device_id, c.suite, c.ed25519_pub, c.x25519_pub, c.mlkem_pub\n    FROM device_credentials c\n   WHERE c.user_id = ? AND c.device_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    device_id = excluded.device_id, suite = excluded.suite, ed25519_pub = excluded.ed25519_pub,\n    x25519_pub = excluded.x25519_pub, mlkem_pub = excluded.mlkem_pub",
+        "args": [
+          "user-1",
+          "ios-phone",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"epoch\":2,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":7}",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc",
+          "user:user-1",
+          "job",
+          "storage.unpin-superseded",
+          "{\"owner\":\"user:user-1\"}",
+          "null",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc",
+          "job",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc",
+          "#home",
+          "user/user-1/profile",
+          "profile.updated",
+          "{\"user_id\":\"user-1\"}",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc",
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "profile.publish:24d9063304f6bb73d8bb64772a9358f4453b4d14afe0298cd95c5bf42d00e5fc"
+        ]
+      }
+    ]
+  }
+]

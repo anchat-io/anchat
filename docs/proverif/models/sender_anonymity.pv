@@ -1,0 +1,145 @@
+(* AnChat ProVerif model: the server does not learn who deposits through a
+   door (sealed sender + recipient-issued doors): in flight, the server is
+   not told the sender.
+
+   The adversary IS the server and the network: it mints the doors with B
+   (door-mint), so it knows every door id; it carries every deposit and sees
+   the door each one comes through. What it must not learn is WHICH contact
+   holds a door. In the app B hands a door to a contact in a sealed deposit
+   (doorKeeper.ts, queueHandover: the door.handover event). The model sends
+   no hand-over message: each contact holds its door from the start, and
+   HANDOVER_IN_CLEAR adds what a hand-over outside any seal would show. Then
+   each contact deposits through its own door.
+
+   Diff-equivalence: on the left A holds door d1 and C holds d2; on the right
+   the other way round. Every deposit through d1 is written by choice[A, C].
+   Equivalence = the server cannot tell who wrote what came through d1.
+
+   This is identity-hiding per door, not unlinkability: every deposit through
+   one door is linkable to the others through it (the door id is on the
+   wire), which is the design: a door stands for one contact.
+   Timing, IP, sizes and the push wake are outside the model (README). *)
+
+free c: channel.
+
+type exponent.
+type G.
+const g: G [data].
+fun exp(G, exponent): G.
+equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+type kemsk.
+type kempk.
+type coins.
+type key.
+fun kempub(kemsk): kempk.
+fun kemct(kempk, coins): bitstring.
+fun kemss(kempk, coins): key.
+reduc forall sk: kemsk, r: coins; kemdec(sk, kemct(kempub(sk), r)) = kemss(kempub(sk), r).
+
+type sigsk.
+type sigpk.
+fun spk(sigsk): sigpk.
+fun sign(sigsk, bitstring): bitstring.
+reduc forall k: sigsk, m: bitstring; checksig(sign(k, m), spk(k)) = m.
+
+fun sha(bitstring): bitstring.
+fun hkdf(bitstring, bitstring, bitstring): key.
+fun senc(key, bitstring): bitstring.
+reduc forall k: key, m: bitstring; sdec(k, senc(k, m)) = m.
+
+const L_deposit: bitstring.   (*@label L_deposit "anchat-deposit-v1" src/data/crypto/v2/deposit.ts *)
+const L_cert: bitstring.      (*@label L_cert "anchat-sender-cert-v1" src/data/crypto/v2/senderCert.ts *)
+const L_binding: bitstring.   (*@label L_binding "anchat-sender-cert-binding-v1" src/data/crypto/v2/senderCert.ts *)
+const salt0: bitstring.
+const suite2: bitstring.
+const kindMsg: bitstring.
+const ack: bitstring.
+
+free A, B, C: bitstring.
+free devA, devB, devC: bitstring.
+free mbB: bitstring.
+
+(* Each contact's credential key and its session with B, as functions of the
+   contact's name that only the honest parties can apply: B reaches the
+   session and the roster entry the hint names without branching on who it
+   is (a branch on the choice would be a test ProVerif's diff-equivalence
+   cannot match, i.e. a false attack). *)
+fun credOf(bitstring): sigsk [private].
+fun sessOf(bitstring): key [private].
+
+event Accepted(bitstring, bitstring).
+
+(*#if REACH*)
+(*#id R_accept_A*)
+query m: bitstring; event(Accepted(A, m)).
+(*#id R_accept_C*)
+query m: bitstring; event(Accepted(C, m)).
+(*#endif*)
+
+(* a deposit through `door` by user u: sealDepositWith around the session's
+   envelope, the certificate inside the session *)
+let Deposit(u: bitstring, ud: bitstring, door: bitstring,
+            dkx: G, dkm: kempk, ep: bitstring) =
+  new body: bitstring;
+  let sk = credOf(u) in
+  let ks = sessOf(u) in
+  let cb = (L_cert, u, ud, ep, sha((L_binding, B, devB, ep))) in
+  (*#if HINT_IN_CLEAR*)
+  let d = (kindMsg, senc(ks, (body, (cb, sign(sk, cb))))) in
+  (*#else*)
+  let d = (kindMsg, u, ud, senc(ks, (body, (cb, sign(sk, cb))))) in
+  (*#endif*)
+  new e: exponent;
+  new r: coins;
+  (*#if PQ_ADVERSARY*) out(c, e); (*#endif*)
+  let epub = exp(g, e) in
+  let ct = kemct(dkm, r) in
+  let k = hkdf(salt0, (exp(dkx, e), kemss(dkm, r)), (L_deposit, suite2, epub, ct, mbB, dkx, dkm)) in
+  (*#if HINT_IN_CLEAR*)
+  out(c, (door, u, ud, epub, ct, senc(k, d))).
+  (*#else*)
+  out(c, (door, epub, ct, senc(k, d))).
+  (*#endif*)
+
+let Contact(u: bitstring, ud: bitstring, door: bitstring, dkx: G, dkm: kempk) =
+  !in(c, ep: bitstring); Deposit(u, ud, door, dkx, dkm, ep).
+
+(* B opens what the server hands it; it answers every deposit the same way *)
+let Recipient(dkx: exponent, dkm: kemsk) =
+  !in(c, (door: bitstring, epub: G, ct: bitstring, box: bitstring));
+  let k = hkdf(salt0, (exp(epub, dkx), kemdec(dkm, ct)),
+               (L_deposit, suite2, epub, ct, mbB, exp(g, dkx), kempub(dkm))) in
+  (*#if HINT_IN_CLEAR*)
+  out(c, ack).
+  (*#else*)
+  let (=kindMsg, hu: bitstring, hd: bitstring, ibox: bitstring) = sdec(k, box) in
+  let (body: bitstring, (cb: bitstring, sg: bitstring)) = sdec(sessOf(hu), ibox) in
+  let (=L_cert, =hu, =hd, ep: bitstring, bnd: bitstring) = cb in
+  if checksig(sg, spk(credOf(hu))) = cb then
+  if bnd = sha((L_binding, B, devB, ep)) then
+  event Accepted(hu, body);
+  out(c, ack).
+  (*#endif*)
+
+process
+  new dkxB: exponent;
+  new dkmB: kemsk;
+  out(c, (spk(credOf(A)), spk(credOf(C)), exp(g, dkxB), kempub(dkmB)));
+  (*#if LEAK_DELIVERY_KEY*) out(c, (dkxB, dkmB)); (*#endif*)
+  (* a quantum adversary holds every discrete-log secret, not ML-KEM's *)
+  (*#if PQ_ADVERSARY*) out(c, (dkxB, credOf(A), credOf(C))); (*#endif*)
+  (*#if PQ_LEAK_MLKEM*) out(c, dkmB); (*#endif*)
+  (* door-mint: the server knows every door it minted *)
+  new d1: bitstring;
+  new d2: bitstring;
+  out(c, (d1, d2));
+  (*#if HANDOVER_IN_CLEAR*)
+  (* the hand-over names its holder outside any seal *)
+  out(c, (choice[A, C], d1));
+  (*#endif*)
+  (
+    Contact(choice[A, C], choice[devA, devC], d1, exp(g, dkxB), kempub(dkmB))
+  | Contact(choice[C, A], choice[devC, devA], d2, exp(g, dkxB), kempub(dkmB))
+  | Recipient(dkxB, dkmB)
+  )

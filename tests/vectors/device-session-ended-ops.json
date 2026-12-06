@@ -1,0 +1,28 @@
+[
+  {
+    "name": "ios-carol ended pixel-carol's did-p",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE device_session_bindings SET session_ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')\n\t\t\t  WHERE user_id = ? AND device_id = ? AND session_device_id = ? AND session_ended_at IS NULL\n\t\t\t    AND EXISTS (SELECT 1 FROM revoked_devices WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "pixel-carol",
+          "JyXQ4JwclbteX-R1CZgz7ABQN6Ig67rZ75a4S1UNv2M",
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM revoked_device_keys\n\t\t\t  WHERE user_id = ? AND device_id = ?\n\t\t\t    AND NOT EXISTS (SELECT 1 FROM device_session_bindings\n\t\t\t                     WHERE user_id = ? AND device_id = ? AND session_ended_at IS NULL)",
+        "args": [
+          "carol",
+          "pixel-carol",
+          "carol",
+          "pixel-carol"
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,7 @@
+[
+  {
+    "name": "set rings_off",
+    "kind": "exec",
+    "sql": "UPDATE mailboxes SET rings_off = ? WHERE user_id = ? AND rings_off \u003c\u003e ?"
+  }
+]

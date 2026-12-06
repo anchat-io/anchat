@@ -1,0 +1,42 @@
+PODS:
+  - AnchatCallAudio (0.1.0):
+    - ExpoModulesCore
+    - JitsiWebRTC (~> 124.0.0)
+  - ExpoModulesCore (57.0.26):
+    - hermes-engine
+  - hermes-engine (250829098.0.17):
+    - hermes-engine/Pre-built (= 250829098.0.17)
+  - hermes-engine/Pre-built (250829098.0.17)
+  - JitsiWebRTC (124.0.2)
+  - React-Core/Default (0.86.3):
+    - hermes-engine
+  - SomeTrunkPod (1.2.3)
+
+DEPENDENCIES:
+  - AnchatCallAudio (from `../modules/anchat-call-audio/ios`)
+  - ExpoModulesCore (from `../node_modules/.pnpm/expo-modules-core@57.0.26/node_modules/expo-modules-core`)
+  - hermes-engine (from `../node_modules/.pnpm/react-native@0.86.3/node_modules/react-native/sdks/hermes-engine/hermes-engine.podspec`)
+  - React-Core (from `../node_modules/.pnpm/react-native@0.86.3/node_modules/react-native/`)
+
+SPEC REPOS:
+  trunk:
+    - JitsiWebRTC
+    - SomeTrunkPod
+
+EXTERNAL SOURCES:
+  AnchatCallAudio:
+    :path: "../modules/anchat-call-audio/ios"
+  ExpoModulesCore:
+    :path: "../node_modules/.pnpm/expo-modules-core@57.0.26/node_modules/expo-modules-core"
+  hermes-engine:
+    :podspec: "../node_modules/.pnpm/react-native@0.86.3/node_modules/react-native/sdks/hermes-engine/hermes-engine.podspec"
+  React-Core:
+    :path: "../node_modules/.pnpm/react-native@0.86.3/node_modules/react-native/"
+
+SPEC CHECKSUMS:
+  AnchatCallAudio: 0000000000000000000000000000000000000000
+  JitsiWebRTC: 0000000000000000000000000000000000000000
+
+PODFILE CHECKSUM: 0000000000000000000000000000000000000000
+
+COCOAPODS: 1.16.2

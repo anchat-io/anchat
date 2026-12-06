@@ -1,0 +1,16 @@
+name: migrate
+public: false
+# The bundled app-runtime api-key is extractable from any build, and `public:
+# false` alone does not stop it. `internal: true` is the barrier: Orama invokes
+# an internal function for the namespace's admin (its admin key, from the
+# operator's vault) and for a gateway-started trigger only, and migrate has no
+# trigger. So apply, status and reset are the admin's alone, and schema changes
+# cannot be driven from a decompiled client.
+internal: true
+memory: 96
+timeout: 60
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

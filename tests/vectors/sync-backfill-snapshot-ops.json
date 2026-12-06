@@ -1,0 +1,41 @@
+[
+  {
+    "name": "conversations",
+    "sql": "SELECT c.*, CASE WHEN (COALESCE(cp.requested_by, '') = cp.user_id\n\t         AND COALESCE(cp.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) THEN NULL\n\t\t\t                 ELSE (SELECT MAX(e.seq) FROM events e\n\t\t\t                        WHERE e.topic = 'conversation/' || c.conversation_id) END AS backfill_topic_tip,\n\t\t\t        (COALESCE(cp.requested_by, '') = cp.user_id\n\t         AND COALESCE(cp.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) AS backfill_caller_requests\n\t\t\t FROM conversations c\n\t\t\t INNER JOIN conversation_participants cp ON cp.conversation_id = c.conversation_id\n\t\t\t WHERE cp.user_id = ? AND cp.left_at IS NULL\n\t\t\t   AND (c.status IS NULL OR c.status IN ('ACTIVE', 'PENDING_ACCEPTANCE'))\n\t\t\t   AND (cp.acceptance_status IS NULL OR cp.acceptance_status IN ('ACCEPTED', 'PENDING'))\n\t\t\t ORDER BY c.last_message_at DESC\n\t\t\t LIMIT ? OFFSET ?",
+    "args": [
+      "user-1",
+      50,
+      0
+    ]
+  },
+  {
+    "name": "participants",
+    "sql": "SELECT p.conversation_id, p.user_id, p.participant_id, p.role,\n\t       p.acceptance_status, p.joined_at, p.left_at, p.invited_by,\n\t       p.requested_by, p.join_seq, p.ghost_trail_exempt, p.server_seq,\n\t       CASE WHEN p.user_id = ? THEN p.last_read_message_id\n\t            ELSE p.published_read_message_id END AS last_read_message_id,\n\t       CASE WHEN p.user_id = ? THEN p.last_read_seq\n\t            ELSE p.published_read_seq END AS last_read_seq,\n\t       CASE WHEN p.user_id = ? THEN p.last_seen_reaction_at END AS last_seen_reaction_at,\n\t       CASE WHEN p.user_id = ? THEN p.last_seen_mention_at END AS last_seen_mention_at\n\t\t\t   FROM conversation_participants p\n\t\t\t  WHERE p.conversation_id IN (?,?) AND p.left_at IS NULL\n\t\t\t    AND NOT ((COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) AND p.user_id != ?)\n\t\t\t    AND (p.user_id = ? OR NOT EXISTS (\n\t\t\t          SELECT 1 FROM conversation_participants me\n\t\t\t           WHERE me.conversation_id = p.conversation_id AND me.user_id = ?\n\t\t\t             AND me.left_at IS NULL AND (COALESCE(me.requested_by, '') = me.user_id\n\t         AND COALESCE(me.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))))",
+    "args": [
+      "user-1",
+      "user-1",
+      "user-1",
+      "user-1",
+      "c1",
+      "c2",
+      "user-1",
+      "user-1",
+      "user-1"
+    ]
+  },
+  {
+    "name": "settings",
+    "sql": "SELECT user_id, notifications_enabled, invite_only_enabled, ghost_trail_enabled,\n\t\t\t\t        screenshot_block_enabled, touch_reveal_enabled, voice_mask_enabled,\n\t\t\t\t        message_preview, typing_indicators_enabled, privacy_level,\n\t\t\t\t        allow_group_invites, theme, dm_background_id, wallet_cloak_enabled,\n\t\t\t\t        updated_at, server_seq,\n\t\t\t\t        CASE WHEN ghost_trail_enabled = 1 THEN 0 ELSE 1 END AS read_receipts_enabled,\n\t\t\t\t        CASE WHEN invite_code_tag IS NULL THEN 0 ELSE 1 END AS invite_code_set\n\t\t\t\t FROM user_settings WHERE user_id = ?",
+    "args": [
+      "user-1"
+    ]
+  },
+  {
+    "name": "join requests",
+    "sql": "SELECT p.participant_id, p.conversation_id, p.user_id, p.role, p.acceptance_status,\n\t\t\t\t\t        p.joined_at, p.left_at, p.invited_by, p.requested_by, p.server_seq\n\t\t\t\t\t FROM conversation_participants p\n\t\t\t\t\t JOIN conversation_participants me\n\t\t\t\t\t   ON me.conversation_id = p.conversation_id AND me.user_id = ?\n\t\t\t\t\t  AND me.left_at IS NULL AND me.role IN ('OWNER', 'ADMIN') AND COALESCE(me.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t\t WHERE p.conversation_id IN (?)\n\t\t\t\t\t   AND p.left_at IS NULL AND p.user_id != me.user_id AND (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))",
+    "args": [
+      "user-1",
+      "c1"
+    ]
+  }
+]

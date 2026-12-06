@@ -1,0 +1,10 @@
+name: device-register
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 15
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

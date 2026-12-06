@@ -1,0 +1,956 @@
+[
+  {
+    "name": "notice-1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.changed",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "notice-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "notice-1",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.changed",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "notice-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "notice-2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.changed",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "notice-2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "notice-2",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.changed",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "notice-2"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "notice-3",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.changed",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "notice-3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "notice-3",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.changed",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "notice-3"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "notice-4",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.changed",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "notice-4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "notice-4",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.changed",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "notice-4"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "notice-5",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.changed",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "notice-5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "notice-5",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.changed",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "notice-5"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "notice-6",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.changed",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "notice-6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "notice-6",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.changed",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "notice-6"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "notice-7",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.changed",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "notice-7"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "notice-7",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.changed",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "notice-7"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "notice-8",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.changed",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "notice-8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "notice-8",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.changed",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "notice-8"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "notice-9",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.changed",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "notice-9"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "notice-9",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.changed",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "notice-9"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant-1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.grant",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "grant-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "grant-1",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.grant",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "grant-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant-2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.grant",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "grant-2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "grant-2",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.grant",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "grant-2"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant-3",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.grant",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "grant-3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "grant-3",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.grant",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "grant-3"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant-4",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.grant",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "grant-4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "grant-4",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.grant",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "grant-4"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant-5",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.grant",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "grant-5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "grant-5",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.grant",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "grant-5"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant-6",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.grant",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "grant-6"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "grant-6",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.grant",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "grant-6"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant-7",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.grant",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "grant-7"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "grant-7",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.grant",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "grant-7"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant-8",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.grant",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "grant-8"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "grant-8",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.grant",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "grant-8"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant-9",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_mail\n\t\t          WHERE kind = ? AND sender_user_id = ? AND sender_device_id = ?\n\t\t            AND recipient_device_id = ? AND mail_id \u003c\u003e ?",
+        "args": [
+          "profile.grant",
+          "user-a",
+          "ios-a",
+          "pixel-b",
+          "grant-9"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "grant-9",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.grant",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "grant-9"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "want-1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "want-1",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.want",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "want-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "want-2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "want-2",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.want",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "want-2"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "want-3",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "want-3",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.want",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "want-3"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "want-4",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "want-4",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.want",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "want-4"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "want-5",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "want-5",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.want",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "want-5"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "want-6",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "want-6",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.want",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "want-6"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "want-7",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "want-7",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.want",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "want-7"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "want-8",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "want-8",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.want",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "want-8"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "want-9",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO device_mail\n\t\t           (mail_id, recipient_user_id, recipient_device_id, sender_user_id,\n\t\t            sender_device_id, kind, envelope, created_at)\n\t\t         SELECT ?, ?, ?, ?, ?, ?, ?, (unixepoch('now') * 1000)\n\t\t          WHERE (SELECT COUNT(*) FROM device_mail\n\t\t                  WHERE sender_device_id = ? AND recipient_device_id = ?) \u003c ?\n\t\t         ON CONFLICT(mail_id) DO NOTHING",
+        "args": [
+          "want-9",
+          "user-b",
+          "pixel-b",
+          "user-a",
+          "ios-a",
+          "profile.want",
+          "AAAA",
+          "ios-a",
+          "pixel-b",
+          8
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT sender_user_id FROM device_mail WHERE mail_id = ?",
+        "args": [
+          "want-9"
+        ]
+      }
+    ]
+  }
+]

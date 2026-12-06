@@ -1,0 +1,35 @@
+[
+  {
+    "args": [
+      "S"
+    ],
+    "kind": "query",
+    "sql": "SELECT user_id, muted, changed_at, by_user_id FROM space_mutes\n\t\t WHERE space_id = ? ORDER BY changed_at"
+  },
+  {
+    "args": [
+      "S"
+    ],
+    "kind": "query",
+    "sql": "SELECT user_id, muted, changed_at, by_user_id FROM space_video_mutes\n\t\t WHERE space_id = ? ORDER BY changed_at"
+  },
+  {
+    "args": [
+      "S",
+      "U"
+    ],
+    "kind": "query",
+    "sql": "SELECT muted FROM space_video_mutes WHERE space_id = ? AND user_id = ?"
+  },
+  {
+    "args": [
+      "S",
+      "U",
+      1,
+      "2026-10-28T10:00:00.000Z",
+      "host"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO space_video_mutes (space_id, user_id, muted, changed_at, by_user_id)\n\t\t VALUES (?, ?, ?, ?, ?)\n\t\t ON CONFLICT(space_id, user_id) DO UPDATE\n\t\t   SET muted = excluded.muted, changed_at = excluded.changed_at, by_user_id = excluded.by_user_id\n\t\t   WHERE excluded.changed_at \u003e space_video_mutes.changed_at\n\t\t     AND space_video_mutes.changed_at \u003c strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 seconds')"
+  }
+]

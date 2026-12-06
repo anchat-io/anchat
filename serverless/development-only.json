@@ -1,0 +1,5 @@
+{
+  "functions": {
+    "subscription-tier-switch": "sets the caller's own tier (Free, Premium or VIP for up to 30 days) so the tier gates can be tested from the development build: a self-grant, the class of the deleted subscription-create, so it exists on the development namespace only and is never deployed to any other (owner's order)"
+  }
+}

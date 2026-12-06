@@ -1,0 +1,42 @@
+[
+  {
+    "name": "the match",
+    "ops": [
+      {
+        "args": [
+          "peer",
+          "da6191741dac3fdc1dec29718a35361504aed383a3f96649a1880c964afccacf"
+        ],
+        "kind": "query",
+        "sql": "SELECT 1 AS c FROM users WHERE user_id = ? AND username_tag = ? AND deleted_at IS NULL"
+      }
+    ]
+  },
+  {
+    "name": "the budget",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "verify:me",
+          1790294400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n SELECT ?, ?\n  WHERE (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?",
+        "args": [
+          "verify:me",
+          1790380800000,
+          "verify:me",
+          1790377200000,
+          200,
+          "verify:me",
+          1790294400000,
+          4800
+        ]
+      }
+    ]
+  }
+]

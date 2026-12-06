@@ -1,0 +1,43 @@
+# Build artifacts in function directories.
+#
+# `go build` without `-o` writes a binary named after the directory, and a
+# hand-run `tinygo build -o <name>` does the same. Neither has an extension, so
+# no pattern can name them generically. The root .gitignore used to carry one
+# hand-written line per function — a list that only ever grew, and only ever
+# after an artifact had already been committed. That is how
+# serverless/turn-credentials/turn-credentials (3 MB of wasm) got into git
+# history: its line was simply missing.
+#
+# Allowlist instead of denylist. Everything in a function directory is ignored
+# and the sources are re-included by extension, so a new build artifact is
+# ignored by default and a genuinely new KIND of source file has to be added
+# here once, deliberately. Nothing needs touching when a function is added.
+*
+!*/
+!*.go
+!*.yaml
+!*.mod
+!*.sum
+!.gitignore
+# The namespace's triggers: one file, at this level only.
+!/triggers.json
+# The WebRTC policy of the namespace's rooms (require_admission, Orama 0.3.8):
+# `pnpm webrtc:policy` sets it, and the deploy guard holds it.
+!/webrtc-policy.json
+# The functions called over the gateway's own routes, each with its reason: the deploy guard and tests/specs/invocable-by.test.ts read it.
+!/direct-invocable.json
+# The functions that exist on the development namespace only (the tier switch):
+# the deploy scripts and the guard read it, so it is never deployed elsewhere.
+# The namespace itself is the config overlay's (scripts/deployment-config.cjs).
+!/development-only.json
+# The server's licence (BSL 1.1), at this level only.
+!/LICENSE
+# The system-notice actions' case table: read by the Go test AND by
+# tests/specs/system-notices.test.ts, so the server, the admin script and the
+# device accept the same actions. Test data, never deployed.
+!/oramahost/testdata/system_notice_actions.json
+
+# Staged copy of db/migrations, embedded into the migrate WASM at build time.
+# It has to be re-stated here: `!*/` above un-ignores directories, which
+# overrides the root .gitignore's entry for this path (the deeper file wins).
+migrate/migrations/

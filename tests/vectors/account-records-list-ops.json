@@ -1,0 +1,7 @@
+[
+  {
+    "name": "page",
+    "kind": "query",
+    "sql": "SELECT record_id, version, blob FROM account_records\n WHERE user_id = ? AND record_id \u003e ? ORDER BY record_id LIMIT ?"
+  }
+]

@@ -1,0 +1,542 @@
+[
+  {
+    "name": "carol redeems A",
+    "hash": "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/carol/account",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?))",
+        "args": [
+          "user/carol/account",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_UNKNOWN', 'message', 'unknown',\n\t          'retryable', json('false'), 'details', json_object('reason', 'unknown')))\n\t    WHEN EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NOT NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_REVOKED', 'message', 'revoked',\n\t          'retryable', json('false'), 'details', json_object('reason', 'revoked')))\n\t    WHEN EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_EXPIRED', 'message', 'expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'expired')))\n\t    WHEN EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_ALREADY_REDEEMED', 'message', 'already_redeemed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'already_redeemed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_EXHAUSTED', 'message', 'exhausted',\n\t          'retryable', json('false'), 'details', json_object('reason', 'exhausted'))) END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733",
+          "subscription.gift-redeem",
+          "9db0b0fe75dc242b3ea9cf7520c8e76f8bac9a0e8b38818db4eb3f720b41eebd",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "carol",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "carol",
+          "user/carol/account",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "carol",
+          "user/carol/account",
+          "{\"result\":{\"days\":180,\"period\":\"6mo\",\"source\":\"GIFT\",\"subscription_id\":\"sub_gift_carol_d3dfe9f3dfb756c4cbd1555d975bce6d\",\"tier\":\"VIP\"}}",
+          "{\"result\":{\"days\":180,\"period\":\"6mo\",\"source\":\"GIFT\",\"subscription_id\":\"sub_gift_carol_d3dfe9f3dfb756c4cbd1555d975bce6d\",\"tier\":\"VIP\"}}",
+          "user/carol/account",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO gift_redemptions (code_hash, user_id, redeemed_at)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "carol",
+          1761213600000,
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE gift_codes SET redeemed_count = redeemed_count + 1\n\t\t\t\t WHERE code_hash = ? AND redeemed_count \u003c max_redemptions AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t\t\t\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until, created_at, updated_at)\n\t\t\t\t SELECT ?, ?, ?, 'GIFT', ?, e.at, e.at, ?, ?\n\t\t\t\t FROM (SELECT datetime(MAX(datetime('now'), datetime(COALESCE((SELECT MAX(expires_at) FROM subscriptions\n\t\t WHERE user_id = ? AND tier = ? AND source NOT IN ('APPLE', 'GOOGLE')\n\t\t   AND expires_at IS NOT NULL AND (access_until IS NULL OR access_until \u003e datetime('now'))), datetime('now')))), '+' || ? || ' days') AS at) e\n\t\t\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "sub_gift_carol_d3dfe9f3dfb756c4cbd1555d975bce6d",
+          "carol",
+          "VIP",
+          "2025-10-23T10:00:00.000Z",
+          "2025-10-23T10:00:00.000Z",
+          "2025-10-23T10:00:00.000Z",
+          "carol",
+          "VIP",
+          180,
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data FROM subscriptions s WHERE s.subscription_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/carol/account",
+          "user/carol/account",
+          "subscription.created",
+          "user/carol/account",
+          "sub_gift_carol_d3dfe9f3dfb756c4cbd1555d975bce6d",
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733",
+          "carol",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"carol\"}",
+          "{\"user_id\":\"carol\"}",
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733",
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733",
+          "carol",
+          "carol",
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733",
+          "#home",
+          "user/carol/account",
+          "subscription.created",
+          "{\"source\":\"GIFT\",\"subscription_id\":\"sub_gift_carol_d3dfe9f3dfb756c4cbd1555d975bce6d\",\"tier\":\"VIP\",\"user_id\":\"carol\"}",
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733",
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733",
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733",
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "subscription.gift-redeem:5a59637e910fc8addea0318fe34a970a885ce587fccaf8b9ac4ce14496e1c733"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "dave redeems A",
+    "hash": "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/dave/account",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "dave"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?))",
+        "args": [
+          "user/dave/account",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "dave"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_UNKNOWN', 'message', 'unknown',\n\t          'retryable', json('false'), 'details', json_object('reason', 'unknown')))\n\t    WHEN EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NOT NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_REVOKED', 'message', 'revoked',\n\t          'retryable', json('false'), 'details', json_object('reason', 'revoked')))\n\t    WHEN EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_EXPIRED', 'message', 'expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'expired')))\n\t    WHEN EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_ALREADY_REDEEMED', 'message', 'already_redeemed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'already_redeemed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_EXHAUSTED', 'message', 'exhausted',\n\t          'retryable', json('false'), 'details', json_object('reason', 'exhausted'))) END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0",
+          "subscription.gift-redeem",
+          "9db0b0fe75dc242b3ea9cf7520c8e76f8bac9a0e8b38818db4eb3f720b41eebd",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "dave",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "dave",
+          "user/dave/account",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "dave",
+          "user/dave/account",
+          "{\"result\":{\"days\":180,\"period\":\"6mo\",\"source\":\"GIFT\",\"subscription_id\":\"sub_gift_dave_d3dfe9f3dfb756c4cbd1555d975bce6d\",\"tier\":\"VIP\"}}",
+          "{\"result\":{\"days\":180,\"period\":\"6mo\",\"source\":\"GIFT\",\"subscription_id\":\"sub_gift_dave_d3dfe9f3dfb756c4cbd1555d975bce6d\",\"tier\":\"VIP\"}}",
+          "user/dave/account",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          1761213600000,
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "dave"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO gift_redemptions (code_hash, user_id, redeemed_at)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "dave",
+          1761213600000,
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE gift_codes SET redeemed_count = redeemed_count + 1\n\t\t\t\t WHERE code_hash = ? AND redeemed_count \u003c max_redemptions AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "d3dfe9f3dfb756c4cbd1555d975bce6d30b19a20f31ed4ae27874db28b9b2158",
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t\t\t\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until, created_at, updated_at)\n\t\t\t\t SELECT ?, ?, ?, 'GIFT', ?, e.at, e.at, ?, ?\n\t\t\t\t FROM (SELECT datetime(MAX(datetime('now'), datetime(COALESCE((SELECT MAX(expires_at) FROM subscriptions\n\t\t WHERE user_id = ? AND tier = ? AND source NOT IN ('APPLE', 'GOOGLE')\n\t\t   AND expires_at IS NOT NULL AND (access_until IS NULL OR access_until \u003e datetime('now'))), datetime('now')))), '+' || ? || ' days') AS at) e\n\t\t\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "sub_gift_dave_d3dfe9f3dfb756c4cbd1555d975bce6d",
+          "dave",
+          "VIP",
+          "2025-10-23T10:00:00.000Z",
+          "2025-10-23T10:00:00.000Z",
+          "2025-10-23T10:00:00.000Z",
+          "dave",
+          "VIP",
+          180,
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data FROM subscriptions s WHERE s.subscription_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/dave/account",
+          "user/dave/account",
+          "subscription.created",
+          "user/dave/account",
+          "sub_gift_dave_d3dfe9f3dfb756c4cbd1555d975bce6d",
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0",
+          "dave",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"dave\"}",
+          "{\"user_id\":\"dave\"}",
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0",
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0",
+          "dave",
+          "dave",
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0",
+          "#home",
+          "user/dave/account",
+          "subscription.created",
+          "{\"source\":\"GIFT\",\"subscription_id\":\"sub_gift_dave_d3dfe9f3dfb756c4cbd1555d975bce6d\",\"tier\":\"VIP\",\"user_id\":\"dave\"}",
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0",
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0",
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0",
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "subscription.gift-redeem:431b6f8739c9255bb7876d11e90e7344e6efb0ab7edd5d9f99fc87e8e17f69b0"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "carol redeems B",
+    "hash": "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/carol/account",
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          1761213600000,
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          "carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?))",
+        "args": [
+          "user/carol/account",
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          1761213600000,
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          "carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NULL\n\t\t\t               AND expires_at \u003e ? AND redeemed_count \u003c max_redemptions)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_UNKNOWN', 'message', 'unknown',\n\t          'retryable', json('false'), 'details', json_object('reason', 'unknown')))\n\t    WHEN EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND revoked_at IS NOT NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_REVOKED', 'message', 'revoked',\n\t          'retryable', json('false'), 'details', json_object('reason', 'revoked')))\n\t    WHEN EXISTS (SELECT 1 FROM gift_codes WHERE code_hash = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_EXPIRED', 'message', 'expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'expired')))\n\t    WHEN EXISTS (SELECT 1 FROM gift_redemptions WHERE code_hash = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_ALREADY_REDEEMED', 'message', 'already_redeemed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'already_redeemed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'GIFT_CODE_EXHAUSTED', 'message', 'exhausted',\n\t          'retryable', json('false'), 'details', json_object('reason', 'exhausted'))) END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da",
+          "subscription.gift-redeem",
+          "7bbfbc824e6f0e2d1693691dd74fd5b01901da337dd68417c361f393fa24d6db",
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          1761213600000,
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          "carol",
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          1761213600000,
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          "carol",
+          "user/carol/account",
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          1761213600000,
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          "carol",
+          "user/carol/account",
+          "{\"result\":{\"days\":30,\"period\":\"1mo\",\"source\":\"GIFT\",\"subscription_id\":\"sub_gift_carol_f598056127fcd4387651a49b3a4235d8\",\"tier\":\"PREMIUM\"}}",
+          "{\"result\":{\"days\":30,\"period\":\"1mo\",\"source\":\"GIFT\",\"subscription_id\":\"sub_gift_carol_f598056127fcd4387651a49b3a4235d8\",\"tier\":\"PREMIUM\"}}",
+          "user/carol/account",
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          1761213600000,
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          "carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO gift_redemptions (code_hash, user_id, redeemed_at)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          "carol",
+          1761213600000,
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE gift_codes SET redeemed_count = redeemed_count + 1\n\t\t\t\t WHERE code_hash = ? AND redeemed_count \u003c max_redemptions AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "f598056127fcd4387651a49b3a4235d8ce50d71f4091068df51511cfc10f388f",
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t\t\t\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until, created_at, updated_at)\n\t\t\t\t SELECT ?, ?, ?, 'GIFT', ?, e.at, e.at, ?, ?\n\t\t\t\t FROM (SELECT datetime(MAX(datetime('now'), datetime(COALESCE((SELECT MAX(expires_at) FROM subscriptions\n\t\t WHERE user_id = ? AND tier = ? AND source NOT IN ('APPLE', 'GOOGLE')\n\t\t   AND expires_at IS NOT NULL AND (access_until IS NULL OR access_until \u003e datetime('now'))), datetime('now')))), '+' || ? || ' days') AS at) e\n\t\t\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "sub_gift_carol_f598056127fcd4387651a49b3a4235d8",
+          "carol",
+          "PREMIUM",
+          "2025-10-23T10:00:00.000Z",
+          "2025-10-23T10:00:00.000Z",
+          "2025-10-23T10:00:00.000Z",
+          "carol",
+          "PREMIUM",
+          30,
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data FROM subscriptions s WHERE s.subscription_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/carol/account",
+          "user/carol/account",
+          "subscription.created",
+          "user/carol/account",
+          "sub_gift_carol_f598056127fcd4387651a49b3a4235d8",
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da",
+          "carol",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"carol\"}",
+          "{\"user_id\":\"carol\"}",
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da",
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da",
+          "carol",
+          "carol",
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da",
+          "#home",
+          "user/carol/account",
+          "subscription.created",
+          "{\"source\":\"GIFT\",\"subscription_id\":\"sub_gift_carol_f598056127fcd4387651a49b3a4235d8\",\"tier\":\"PREMIUM\",\"user_id\":\"carol\"}",
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da",
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da",
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da",
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "subscription.gift-redeem:cddd379cbb5f7226b5431c65e8bb45782e386af30f0123148748e43023e6a5da"
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,12 @@
+name: subscription-gift-admin
+public: false
+# The gift codes: created, listed, revoked and read back by an admin
+# only (`pnpm gift:<env>`). The server holds the hash of a code and never the code.
+internal: true
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

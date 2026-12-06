@@ -1,0 +1,12 @@
+name: group-index-prune
+# Public: an index entry leaves only by the index
+# key, derived from the recovery words, never by a session; a phone that lost
+# every device prunes with the words before it is active. The signature of the
+# index key over the entry ids and the minute is the whole credential.
+public: true
+description: Deletes named entries of an account's group index, to a signature by the index key from its recovery words.
+runtime: tinygo
+memory: 64
+timeout: 20
+invocation_log: minimal
+invocation_log_retention_days: 7

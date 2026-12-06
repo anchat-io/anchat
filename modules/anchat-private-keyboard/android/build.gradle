@@ -1,0 +1,23 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.anchat.privatekeyboard'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.anchatprivatekeyboard"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // The text input this module replaces (ReactTextInputManager, ReactEditText)
+  // and the package interfaces it registers through. React is provided by the
+  // app at runtime; compile against it only, the version resolved from the app
+  // classpath (the same arrangement as modules/anchat-ntfy).
+  compileOnly "com.facebook.react:react-android:+"
+}

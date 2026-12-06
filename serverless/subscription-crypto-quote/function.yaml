@@ -1,0 +1,11 @@
+name: subscription-crypto-quote
+description: The price of a Premium or VIP plan in USDC, SOL or ANCHAT for the APK's in-app crypto payment; fixes the exact amount a payment must be.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

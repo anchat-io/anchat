@@ -1,0 +1,117 @@
+[
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "open-requests",
+      "user-1",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      SELECT DISTINCT ?, ?, r.ref, 'conversation/' || r.ref FROM (SELECT p.conversation_id AS ref FROM conversation_participants p\n\t\t      WHERE p.user_id = ? AND p.left_at IS NULL AND (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))) r\n\t\t      WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "open-requests"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO event_seq (topic, next_seq)\n\t\t      SELECT topic, 0 FROM commit_marks WHERE key = ? AND name = ?\n\t\t      ON CONFLICT(topic) DO NOTHING"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "open-requests"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE event_seq SET next_seq = next_seq + 1\n\t\t      WHERE topic IN (SELECT topic FROM commit_marks WHERE key = ? AND name = ?)"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "",
+      "event",
+      "account.purged",
+      "{\"purged_at\":\"2026-09-16T10:00:00.000Z\",\"server_timestamp\":1790380800000,\"user_id\":\"user-1\"}",
+      "{\"user_id\":\"user-1\"}",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "user-1",
+      "user-1",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT DISTINCT 'user/' || p2.user_id || '/feed' AS topic\n\t                 FROM conversation_participants p1\n\t                 JOIN conversation_participants p2 ON p2.conversation_id = p1.conversation_id\n\t                 WHERE p1.user_id = ? AND p2.user_id != ? AND p2.left_at IS NULL\n\t                   AND (p1.ever_member = 1 OR NOT (COALESCE(p1.requested_by, '') = p1.user_id\n\t         AND COALESCE(p1.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))\n\t                   AND NOT (COALESCE(p2.requested_by, '') = p2.user_id\n\t         AND COALESCE(p2.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)"
+  },
+  {
+    "args": [
+      "2026-09-16T10:00:00.000Z",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "open-requests",
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE conversation_participants SET left_at = ?,\n\t\t\t        server_seq = CASE WHEN conversation_participants.conversation_id IN (SELECT ref FROM commit_marks WHERE key = ? AND name = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = 'conversation/' || conversation_participants.conversation_id)\n\t\t\t                          ELSE server_seq END\n\t\t\t WHERE user_id = ? AND left_at IS NULL"
+  },
+  {
+    "args": [
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "DELETE FROM state_decisions WHERE kind IN ('block-call', 'group-ban') AND entity = ?"
+  },
+  {
+    "args": [
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "DELETE FROM state_decisions WHERE user_id = ?"
+  },
+  {
+    "args": [
+      "user-1",
+      "self-revoke:user-1",
+      "block:user-1",
+      "gift:user-1",
+      "group-invite:user-1",
+      "join-request:user-1",
+      "archivekeymail:user-1",
+      "fetchcaps:user-1",
+      "pushtopic:user-1",
+      "pair-code:user-1",
+      "archive-want:user-1",
+      "escrowfetch:user-1",
+      "nft-reconcile:user-1"
+    ],
+    "kind": "exec",
+    "sql": "DELETE FROM user_lookups WHERE caller_user_id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  },
+  {
+    "args": [
+      "[\"solana-relay:user-1\",\"relay-alchemy:user-1\",\"relay-esplora:user-1\",\"relay-prices:user-1\"]"
+    ],
+    "kind": "exec",
+    "sql": "DELETE FROM user_lookups WHERE caller_user_id IN (SELECT value FROM json_each(?))"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "event",
+      "join-request.closed",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "user-1",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "open-requests",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, t.data, t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'open-requests/' || m.ref || '/0' AS part, 'group/' || p.conversation_id || '/admins' AS topic, json_object('conversation_id', p.conversation_id, 'user_id', p.user_id, 'participant_id', COALESCE(p.participant_id, ''), 'role', COALESCE(p.role, ''), 'acceptance_status', COALESCE(p.acceptance_status, ''), 'joined_at', COALESCE(p.joined_at, ''), 'left_at', p.left_at, 'invited_by', p.invited_by, 'requested_by', p.requested_by, 'last_read_message_id', p.published_read_message_id, 'last_read_seq', p.published_read_seq, 'join_seq', COALESCE(p.join_seq, 0), 'ghost_trail_exempt', COALESCE(p.ghost_trail_exempt, 0), 'server_seq', p.server_seq, 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              json_object('conversation_id', p.conversation_id, 'user_id', p.user_id) AS ids FROM commit_marks m JOIN event_seq s ON s.topic = m.topic JOIN conversation_participants p ON p.conversation_id = m.ref AND p.user_id = ?\n\t        WHERE m.key = ? AND m.name = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab"
+    ],
+    "kind": "exec",
+    "sql": "DELETE FROM commit_marks WHERE key = ?"
+  }
+]

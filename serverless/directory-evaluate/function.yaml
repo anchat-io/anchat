@@ -1,0 +1,12 @@
+name: directory-evaluate
+# Public: a private lookup names no searcher. It is
+# called with no session and no capability (a capability is minted from a
+# device session and would carry its device); the lookup token it spends is the
+# whole credential.
+public: true
+description: Evaluates a blinded username or pair code under the directory key, paid with a lookup token, for a lookup that names no searcher.
+runtime: tinygo
+memory: 64
+timeout: 20
+invocation_log: minimal
+invocation_log_retention_days: 7

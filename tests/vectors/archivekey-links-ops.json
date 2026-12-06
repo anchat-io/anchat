@@ -1,0 +1,22 @@
+[
+  {
+    "args": [
+      "g-1",
+      "[\"AAMRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=\",\"AAIQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Ns=\"]",
+      0,
+      401
+    ],
+    "kind": "query",
+    "name": "the links",
+    "sql": "SELECT seq, key_id, prev_key_id, sealed\n  FROM archive_key_links\n WHERE conversation_id = ?\n   AND key_id IN (SELECT value FROM json_each(?))\n   AND seq \u003e ?\n ORDER BY seq\n LIMIT ?"
+  },
+  {
+    "args": [
+      "g-1",
+      "me"
+    ],
+    "kind": "query",
+    "name": "the gate",
+    "sql": "SELECT 1 AS c FROM conversation_participants\n\t\t WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t\t   AND (acceptance_status IS NULL OR acceptance_status = 'ACCEPTED')\n\t\t LIMIT 1"
+  }
+]

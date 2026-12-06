@@ -1,0 +1,120 @@
+diff --git a/android/src/main/cpp/NativeDatabaseBinding.cpp b/android/src/main/cpp/NativeDatabaseBinding.cpp
+index fe13df877279d12ec57d40b93ca46b712bf6a818..7eb590943b520f625a22ba7b64238fde1af3b4ad 100644
+--- a/android/src/main/cpp/NativeDatabaseBinding.cpp
++++ b/android/src/main/cpp/NativeDatabaseBinding.cpp
+@@ -49,6 +49,24 @@ void NativeDatabaseBinding::registerNatives() {
+   });
+ }
+ 
++// PATCHED (AnChat): the JS-runtime teardown path (sharedObjectDidRelease ->
++// close() -> resetNative()) destroys this object without sqlite3_close —
++// leaking the native connection (and any open transaction's WAL write lock)
++// on every dev JS reload. Finalize outstanding statements, then close. `db`
++// is nullptr when the explicit sqlite3_close() already succeeded (proper
++// Kotlin closeDatabase path), so there is no double-close.
++NativeDatabaseBinding::~NativeDatabaseBinding() {
++  if (db != nullptr) {
++    sqlite3_finalize_all_statement();
++    int ret = ::exsqlite3_close_v2(db);
++    if (ret != SQLITE_OK) {
++      __android_log_print(ANDROID_LOG_WARN, TAG,
++                          "exsqlite3_close_v2 in destructor returned %d", ret);
++    }
++    db = nullptr;
++  }
++}
++
+ int NativeDatabaseBinding::sqlite3_changes() { return ::exsqlite3_changes(db); }
+ 
+ void NativeDatabaseBinding::sqlite3_finalize_all_statement() {
+@@ -66,9 +84,15 @@ void NativeDatabaseBinding::sqlite3_finalize_all_statement() {
+ }
+ 
+ int NativeDatabaseBinding::sqlite3_close() {
+-  // Not setting `db = nullptr` here because we may need the db pointer to get
+-  // error messages if exsqlite3_close has errors.
+-  return ::exsqlite3_close(db);
++  int ret = ::exsqlite3_close(db);
++  // PATCHED (AnChat): null only on SUCCESS — on failure the pointer is still
++  // needed for convertSqlLiteErrorToString (the original behavior), and the
++  // destructor will retry the close. On success, nulling prevents the
++  // destructor from double-closing a freed handle.
++  if (ret == SQLITE_OK) {
++    db = nullptr;
++  }
++  return ret;
+ }
+ 
+ std::string
+diff --git a/android/src/main/cpp/NativeDatabaseBinding.h b/android/src/main/cpp/NativeDatabaseBinding.h
+index 34ece65480abd64a51771d6dea1fcef574e5b259..98f60ee80eaf682376976004f270a81aaa6e6927 100644
+--- a/android/src/main/cpp/NativeDatabaseBinding.h
++++ b/android/src/main/cpp/NativeDatabaseBinding.h
+@@ -52,6 +52,17 @@ public:
+ 
+   sqlite3 *rawdb() { return db; }
+ 
++  // PATCHED (AnChat): close the connection when the hybrid object is destroyed.
++  // The JS-runtime teardown path (NativeDatabase.sharedObjectDidRelease ->
++  // NativeDatabaseBinding.close() -> mHybridData.resetNative()) destroys this
++  // object WITHOUT ever calling sqlite3_close, leaking one native connection per
++  // open handle per dev JS reload; a connection that dies mid-transaction holds
++  // the WAL write lock for the rest of the process ("database is locked" on
++  // every subsequent boot). The destructor finalizes outstanding statements and
++  // closes; `db` is nulled by a successful explicit sqlite3_close(), so the
++  // proper Kotlin closeDatabase path never double-closes.
++  ~NativeDatabaseBinding();
++
+ private:
+   explicit NativeDatabaseBinding(
+       jni::alias_ref<NativeDatabaseBinding::jhybridobject> jThis)
+@@ -70,7 +81,9 @@ private:
+   friend HybridBase;
+ 
+   jni::global_ref<NativeDatabaseBinding::javaobject> javaPart_;
+-  sqlite3 *db;
++  // PATCHED (AnChat): default-initialize — a binding constructed but never
++  // opened must not let the destructor close a garbage pointer.
++  sqlite3 *db = nullptr;
+ };
+ 
+ } // namespace expo
+diff --git a/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt b/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
+index fe93808b46155658e11836bc00171d7c59b8e20f..59bd2781006246f364b72d6fde0822393f631650 100644
+--- a/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
++++ b/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
+@@ -61,11 +61,15 @@ class SQLiteModule : Module() {
+     }
+ 
+     OnDestroy {
+-      try {
+-        removeAllCachedDatabases().forEach {
++      // PATCHED (AnChat): per-database try so one failed close (e.g. a statement
++      // mid-step on Dispatchers.IO) cannot abort closing the REST of the cached
++      // connections. closeDatabase finalizes statements + sqlite3_close, which
++      // auto-rolls-back any open transaction — releasing the WAL write lock.
++      removeAllCachedDatabases().forEach {
++        try {
+           closeDatabase(it)
+-        }
+-      } catch (_: Throwable) {}
++        } catch (_: Throwable) {}
++      }
+     }
+ 
+     AsyncFunction("deleteDatabaseAsync") { databasePath: String ->
+@@ -620,7 +624,13 @@ class SQLiteModule : Module() {
+ 
+   @Synchronized
+   private fun removeAllCachedDatabases(): List<NativeDatabase> {
+-    val databases = cachedDatabases
++    // PATCHED (AnChat): defensive copy BEFORE clear. The original assigned the
++    // SAME MutableList reference, cleared it, and returned the now-empty list —
++    // so OnDestroy closed ZERO databases on every JS reload, leaking one native
++    // SQLite connection per open handle per reload. A leaked connection that
++    // died mid-transaction holds the WAL write lock for the rest of the process
++    // lifetime → "database is locked" on every subsequent boot.
++    val databases = cachedDatabases.toList()
+     cachedDatabases.clear()
+     return databases
+   }

@@ -1,0 +1,11 @@
+name: recovery-complete
+invocable_by: [rpc-router]
+# Open to a device the namespace has yet to admit (device policy
+# `function`): the calls oh.OpOpenToPendingDevice names, and no other.
+open_to_pending_devices: true
+description: Store a pending recovery roster after its 24 hours.
+runtime: tinygo
+memory: 96
+timeout: 20
+invocation_log: minimal
+invocation_log_retention_days: 7

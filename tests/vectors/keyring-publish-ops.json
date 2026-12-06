@@ -1,0 +1,697 @@
+[
+  {
+    "name": "a first keyring at epoch 1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          0,
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          0,
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) != ?\n\t                THEN 'keyring_version' ELSE 'keyring_epoch' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) != ?\n\t                 THEN 'keyring_version' ELSE 'keyring_epoch' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5",
+          "keyring.publish",
+          "5b64cb3c3da6a07dd1ca8d9f3cf53c3018551f797b9cb7ea1371c9c8fa49bf4e",
+          "user-1",
+          0,
+          "user-1",
+          1,
+          "user-1",
+          0,
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          0,
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":1}}",
+          "{\"result\":{\"version\":1}}",
+          "user/user-1/profile",
+          "user-1",
+          0,
+          "user-1",
+          0,
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_keyrings (user_id, epoch, version, suite, ciphertext)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    suite = excluded.suite, ciphertext = excluded.ciphertext",
+        "args": [
+          "user-1",
+          1,
+          1,
+          1,
+          "AAMGCQwPEhUYGx4hJCcqLTAzNjk8P0JFSEtOUVRXWl1gY2ZpbG9ydXh7foGEh4qNkJOWmZyfoqWoq66xtLe6vQ==",
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "keyring.updated",
+          "{\"epoch\":1,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":1}",
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5",
+          "#home",
+          "user/user-1/profile",
+          "keyring.updated",
+          "{\"user_id\":\"user-1\"}",
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5",
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5",
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5",
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "keyring.publish:bc58402016fabe86d38caf3c578a3774cba67cfe149bdf8485200a07f74f22a5"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a second keyring over the first",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) != ?\n\t                THEN 'keyring_version' ELSE 'keyring_epoch' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) != ?\n\t                 THEN 'keyring_version' ELSE 'keyring_epoch' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4",
+          "keyring.publish",
+          "186cc97702bc5660c57e3063a2c266d4aee6da3278c9d244e168dc7df7cea075",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":2}}",
+          "{\"result\":{\"version\":2}}",
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_keyrings (user_id, epoch, version, suite, ciphertext)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    suite = excluded.suite, ciphertext = excluded.ciphertext",
+        "args": [
+          "user-1",
+          1,
+          2,
+          1,
+          "AAMGCQwPEhUYGx4hJCcqLTAzNjk8P0JFSEtOUVRXWl1gY2ZpbG9ydXh7foGEh4qNkJOWmZyfoqWoq66xtLe6vQ==",
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "keyring.updated",
+          "{\"epoch\":1,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":2}",
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4",
+          "#home",
+          "user/user-1/profile",
+          "keyring.updated",
+          "{\"user_id\":\"user-1\"}",
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4",
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4",
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4",
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "keyring.publish:36ad29c4bab8afc4df5660858b386dde5a43ba37f979c1864cd7360a6cff7bd4"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a writer that read the keyring at version 1 after it moved to 2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) != ?\n\t                THEN 'keyring_version' ELSE 'keyring_epoch' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) != ?\n\t                 THEN 'keyring_version' ELSE 'keyring_epoch' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9",
+          "keyring.publish",
+          "97478dedd20a78df17b0906a2a328cb8c0e27a9f6232abb8cce70edb3f1f3e7f",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":2}}",
+          "{\"result\":{\"version\":2}}",
+          "user/user-1/profile",
+          "user-1",
+          1,
+          "user-1",
+          1,
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_keyrings (user_id, epoch, version, suite, ciphertext)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    suite = excluded.suite, ciphertext = excluded.ciphertext",
+        "args": [
+          "user-1",
+          1,
+          2,
+          1,
+          "AAMGCQwPEhUYGx4hJCcqLTAzNjk8P0JFSEtOUVRXWl1gY2ZpbG9ydXh7foGEh4qNkJOWmZyfoqWoq66xtLe6vQ==",
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "keyring.updated",
+          "{\"epoch\":1,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":2}",
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9",
+          "#home",
+          "user/user-1/profile",
+          "keyring.updated",
+          "{\"user_id\":\"user-1\"}",
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9",
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9",
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9",
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "keyring.publish:a45b31e11ea3060bffa80628d3e11e112e4903e5a3555aa02d7e166550394bb9"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a writer sealed under epoch 1 after the profile rotated to 2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          2,
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          2,
+          "user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) != ?\n\t                THEN 'keyring_version' ELSE 'keyring_epoch' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) != ?\n\t                 THEN 'keyring_version' ELSE 'keyring_epoch' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92",
+          "keyring.publish",
+          "788d35b4690bf73cee2f1929804e94200a440942eba5a9c7006b9759930d89d9",
+          "user-1",
+          2,
+          "user-1",
+          1,
+          "user-1",
+          2,
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "user-1",
+          2,
+          "user-1",
+          1,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":3}}",
+          "{\"result\":{\"version\":3}}",
+          "user/user-1/profile",
+          "user-1",
+          2,
+          "user-1",
+          2,
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_keyrings (user_id, epoch, version, suite, ciphertext)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    suite = excluded.suite, ciphertext = excluded.ciphertext",
+        "args": [
+          "user-1",
+          1,
+          3,
+          1,
+          "AAMGCQwPEhUYGx4hJCcqLTAzNjk8P0JFSEtOUVRXWl1gY2ZpbG9ydXh7foGEh4qNkJOWmZyfoqWoq66xtLe6vQ==",
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "keyring.updated",
+          "{\"epoch\":1,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":3}",
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92",
+          "#home",
+          "user/user-1/profile",
+          "keyring.updated",
+          "{\"user_id\":\"user-1\"}",
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92",
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92",
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92",
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "keyring.publish:02dc1b7172ecba3e998baffc4c9ae23cda18a82e2a8f3337b5646bc2293cce92"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a keyring sealed under the new epoch",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          2,
+          "user-1",
+          2
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?)",
+        "args": [
+          "user/user-1/profile",
+          "user-1",
+          2,
+          "user-1",
+          2
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?),\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) = ?\n  AND (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?) = ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT',\n\t'message', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) != ?\n\t                THEN 'keyring_version' ELSE 'keyring_epoch' END,\n\t'retryable', json('false'),\n\t'details', json_object(\n\t  'reason', CASE WHEN (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?) != ?\n\t                 THEN 'keyring_version' ELSE 'keyring_epoch' END,\n\t  'current_version', (SELECT COALESCE(MAX(version), 0) FROM profile_keyrings WHERE user_id = ?),\n\t  'current_epoch', (SELECT COALESCE(MAX(epoch), 0) FROM profiles WHERE user_id = ?)))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc",
+          "keyring.publish",
+          "08273db2a758c1a25dca74ad705161c2b5d9404448cf264ebb5543426a65efb3",
+          "user-1",
+          2,
+          "user-1",
+          2,
+          "user-1",
+          2,
+          "user-1",
+          2,
+          "user/user-1/profile",
+          "user-1",
+          2,
+          "user-1",
+          2,
+          "user/user-1/profile",
+          "{\"result\":{\"version\":3}}",
+          "{\"result\":{\"version\":3}}",
+          "user/user-1/profile",
+          "user-1",
+          2,
+          "user-1",
+          2,
+          "user-1",
+          "user-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO profile_keyrings (user_id, epoch, version, suite, ciphertext)\n  SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n  ON CONFLICT(user_id) DO UPDATE SET\n    epoch = excluded.epoch, version = excluded.version,\n    suite = excluded.suite, ciphertext = excluded.ciphertext",
+        "args": [
+          "user-1",
+          2,
+          3,
+          1,
+          "AAMGCQwPEhUYGx4hJCcqLTAzNjk8P0JFSEtOUVRXWl1gY2ZpbG9ydXh7foGEh4qNkJOWmZyfoqWoq66xtLe6vQ==",
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/profile",
+          "user/user-1/profile",
+          "keyring.updated",
+          "{\"epoch\":2,\"server_timestamp\":1790380800000,\"user_id\":\"user-1\",\"version\":3}",
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc",
+          "#home",
+          "user/user-1/profile",
+          "keyring.updated",
+          "{\"user_id\":\"user-1\"}",
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc",
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc",
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc",
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "keyring.publish:4db273b54f30bf10e9aac9ddaf99331447b3beb30ada7fea7c14d46aea4173fc"
+        ]
+      }
+    ]
+  }
+]

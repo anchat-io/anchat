@@ -1,0 +1,16 @@
+{
+  "name": "anchat-qr",
+  "version": "0.1.0",
+  "description": "The APK's QR scanner (the `direct` channel, GrapheneOS and direct download): a CameraX preview whose frames ZXing decodes on the phone. Holds no Google Play Services or ML Kit code; the Google Play and App Store builds scan with expo-camera instead and never import this (src/channels/direct/qr.tsx)",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "author": "AnChat",
+  "authors": ["AnChat"],
+  "license": "AGPL-3.0-only",
+  "scripts": {},
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+}

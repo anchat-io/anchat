@@ -1,0 +1,169 @@
+[
+  {
+    "name": "delete m1 m2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM messages WHERE conversation_id = ? AND deleted_at IS NULL\n\t\t                      AND message_id IN (SELECT value FROM json_each(?))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/c-1",
+          "c-1",
+          "[\"m1\",\"m2\"]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM messages WHERE conversation_id = ? AND deleted_at IS NULL\n\t\t                      AND message_id IN (SELECT value FROM json_each(?))))",
+        "args": [
+          "conversation/c-1",
+          "c-1",
+          "[\"m1\",\"m2\"]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM messages WHERE conversation_id = ? AND deleted_at IS NULL\n\t\t                      AND message_id IN (SELECT value FROM json_each(?)))),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM messages WHERE conversation_id = ? AND deleted_at IS NULL\n\t\t                      AND message_id IN (SELECT value FROM json_each(?)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM messages WHERE conversation_id = ? AND deleted_at IS NULL\n\t\t                      AND message_id IN (SELECT value FROM json_each(?)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE ? END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "message.delete-bulk",
+          "24faf88c2f6f55b989e26d18157048e03abaa5cc5fd2b041efe0c81a29a064d5",
+          "c-1",
+          "[\"m1\",\"m2\"]",
+          "c-1",
+          "[\"m1\",\"m2\"]",
+          "conversation/c-1",
+          "c-1",
+          "[\"m1\",\"m2\"]",
+          "conversation/c-1",
+          "{\"result\":{\"already_deleted\":[\"m3\"],\"deleted\":[\"m1\",\"m2\"],\"server_timestamp\":1790000000000}}",
+          "{\"result\":{\"already_deleted\":[\"m3\"],\"deleted\":[\"m1\",\"m2\"],\"server_timestamp\":1790000000000}}",
+          "conversation/c-1",
+          "{\"result\":{\"already_deleted\":[\"m3\",\"m1\",\"m2\"],\"deleted\":[],\"server_timestamp\":1790000000000}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE messages\n\t\t\t\t SET deleted_at = ?, encrypted_content = '',\n\t\t\t\t     server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?), server_timestamp = (unixepoch('now') * 1000)\n\t\t\t\t WHERE conversation_id = ? AND deleted_at IS NULL\n\t\t\t\t   AND message_id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "2026-10-20T12:00:00.000Z",
+          "conversation/c-1",
+          "c-1",
+          "[\"m1\",\"m2\"]",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE events SET data = json_object(\n\t'message_id', json_extract(data, '$.message_id'),\n\t'conversation_id', json_extract(data, '$.conversation_id'),\n\t'sender_id', json_extract(data, '$.sender_id'),\n\t'created_seq', json_extract(data, '$.created_seq'),\n\t'sent_at', json_extract(data, '$.sent_at'),\n\t'content_type', json_extract(data, '$.content_type'),\n\t'encryption_version', json_extract(data, '$.encryption_version'),\n\t'server_seq', json_extract(data, '$.server_seq'),\n\t'server_timestamp', json_extract(data, '$.server_timestamp'),\n\t'encrypted_content', '',\n\t'metadata', NULL,\n\t'deleted_at', ?)\n\t\t WHERE type IN ('message.new', 'message.edited') AND (topic = ? AND seq \u003e= (SELECT COALESCE(MIN(COALESCE(created_seq, 0)), 0) FROM messages WHERE message_id IN (SELECT value FROM json_each(?))) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1))\n\t\t   AND CASE WHEN json_valid(data)\n\t\t            THEN json_extract(data, '$.deleted_at') IS NULL AND (json_extract(data, '$.message_id') IN (SELECT value FROM json_each(?)))\n\t\t            ELSE 0 END",
+        "args": [
+          "2026-10-20T12:00:00.000Z",
+          "conversation/c-1",
+          "[\"m1\",\"m2\"]",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "[\"m1\",\"m2\"]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM message_pins\n\t\t\t\t WHERE conversation_id = ? AND message_id IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "c-1",
+          "[\"m1\",\"m2\"]",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', d.conversation_id, 'message_ids', json(d.message_ids),\n\t                   'deleted_at', d.deleted_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM (SELECT ? AS conversation_id, ? AS deleted_at,\n\t\t\t              json((SELECT json_group_array(x.message_id) FROM (\n\t          SELECT sm.message_id FROM messages sm\n\t           WHERE sm.conversation_id = ? AND sm.message_id IN (SELECT value FROM json_each(?))\n\t             AND sm.server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t           ORDER BY sm.message_id) x)) AS message_ids) d) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/c-1",
+          "conversation/c-1",
+          "messages.deleted",
+          "conversation/c-1",
+          "c-1",
+          "2026-10-20T12:00:00.000Z",
+          "c-1",
+          "[\"m1\",\"m2\"]",
+          "conversation/c-1",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || e.key || '/feed' AS topic, json_object('conversation_id', k.conversation_id,\n\t\t\t\t                   'message_ids', json((SELECT json_group_array(x.message_id) FROM (\n\t          SELECT sm.message_id FROM messages sm\n\t           WHERE sm.conversation_id = k.conversation_id AND sm.message_id IN (SELECT value FROM json_each(e.value))\n\t             AND sm.server_seq = (SELECT next_seq FROM event_seq WHERE topic = k.topic)\n\t           ORDER BY sm.message_id) x)),\n\t\t\t\t                   'deleted_at', k.deleted_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM json_each(?) e\n\t\t\t\t       JOIN (SELECT ? AS conversation_id, ? AS deleted_at, ? AS topic) k\n\t\t\t\t       WHERE json_array_length(json((SELECT json_group_array(x.message_id) FROM (\n\t          SELECT sm.message_id FROM messages sm\n\t           WHERE sm.conversation_id = k.conversation_id AND sm.message_id IN (SELECT value FROM json_each(e.value))\n\t             AND sm.server_seq = (SELECT next_seq FROM event_seq WHERE topic = k.topic)\n\t           ORDER BY sm.message_id) x))) \u003e 0) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "event",
+          "messages.deleted",
+          "conversation/c-1",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "",
+          "{\"conversation_id\":\"c-1\"}",
+          "{\"alice\":[\"m1\",\"m2\"],\"bob\":[\"m1\",\"m2\"]}",
+          "c-1",
+          "2026-10-20T12:00:00.000Z",
+          "conversation/c-1",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "#home",
+          "conversation/c-1",
+          "messages.deleted",
+          "{\"conversation_id\":\"c-1\"}",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      }
+    ]
+  }
+]

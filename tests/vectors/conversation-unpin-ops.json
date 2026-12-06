@@ -1,0 +1,682 @@
+[
+  {
+    "name": "A unpins at base 1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31",
+          "conversation.unpin",
+          "9935af43892ed6ab8c800fd6b3efe8a78cb7b7b8da13fa3b3696374a9650f620",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          1,
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          "user-1",
+          "did-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_pins WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "[\"\"]",
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.unpinned",
+          "{\"conversation_id\":\"conv-1\",\"server_timestamp\":1761904800000,\"user_id\":\"user-1\"}",
+          "user/user-1/feed",
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31",
+          "#home",
+          "user/user-1/feed",
+          "conversation.unpinned",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31",
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31",
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31",
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.unpin:f3a9102bc4ec19f5a5f0e08aaa97961707b5cf016c2df0a52b01b92922b17c31"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "B unpins at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c",
+          "conversation.unpin",
+          "7f2c5e83213f3787bc854a1d6b6e1db7b8cfad9736e8588ea99163dd5010cdad",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          0,
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          "user-1",
+          "did-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_pins WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "[\"\"]",
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.unpinned",
+          "{\"conversation_id\":\"conv-1\",\"server_timestamp\":1761904800000,\"user_id\":\"user-1\"}",
+          "user/user-1/feed",
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c",
+          "#home",
+          "user/user-1/feed",
+          "conversation.unpinned",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c",
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c",
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c",
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.unpin:a0db9358dad3ca249845a0d92cd1b71b93268177e5dbf565d406b07c93b3f67c"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "iPhone unpins at base 1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840",
+          "conversation.unpin",
+          "834887b7547265d5468a24f9d74a13a1bd295da371650a41d87f112f9244ed1e",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          1,
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          "user-1",
+          "did-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_pins WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "[\"\"]",
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.unpinned",
+          "{\"conversation_id\":\"conv-1\",\"server_timestamp\":1761904800000,\"user_id\":\"user-1\"}",
+          "user/user-1/feed",
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840",
+          "#home",
+          "user/user-1/feed",
+          "conversation.unpinned",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840",
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840",
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840",
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.unpin:9e02c58db985b5321b2fb96dc4197d96b9619a625cfac35cb872c7e8132f8840"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Pixel unpins at base 1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505",
+          "conversation.unpin",
+          "ae40c5818d7f64a26062ea434bd3f880bdff031256021d4ddefe363ce3822383",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          1,
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "[\"\"]",
+          "user-1",
+          "did-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_pins WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/feed",
+          "pin",
+          "conv-1",
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "[\"\"]",
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.unpinned",
+          "{\"conversation_id\":\"conv-1\",\"server_timestamp\":1761904800000,\"user_id\":\"user-1\"}",
+          "user/user-1/feed",
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505",
+          "#home",
+          "user/user-1/feed",
+          "conversation.unpinned",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505",
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505",
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505",
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.unpin:138a93d2eafde2a3b0bfbe65ec8328719525b357e636f0f087df89253a36d505"
+        ]
+      }
+    ]
+  }
+]

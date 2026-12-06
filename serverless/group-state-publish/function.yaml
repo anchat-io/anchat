@@ -1,0 +1,8 @@
+name: group-state-publish
+invocable_by: [rpc-router]
+description: Append a member-signed link to a group's state chain.
+runtime: tinygo
+memory: 64
+timeout: 10
+invocation_log: minimal
+invocation_log_retention_days: 7

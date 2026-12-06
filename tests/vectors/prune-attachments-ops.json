@@ -1,0 +1,10 @@
+[
+  {
+    "name": "due_claims",
+    "sql": "SELECT file_id, attachment_id, released_min FROM file_claims\n\t\t WHERE (released_min IS NOT NULL OR expires_min \u003c= ?) AND file_id \u003e ?\n\t\t ORDER BY file_id\n\t\t LIMIT ?"
+  },
+  {
+    "name": "delete_claim",
+    "sql": "DELETE FROM file_claims WHERE file_id = ? AND attachment_id = ?"
+  }
+]

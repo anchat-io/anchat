@@ -1,0 +1,14 @@
+# The Rust the crypto core is built with, everywhere: the phone builds, the Node
+# binding, `cargo test` and CI (docs/VERIFY_BUILD.md §2). A
+# different compiler is a different library, so the published source rebuilds
+# the core byte for byte only under this one. The phone targets are listed so
+# rustup installs them with the toolchain.
+[toolchain]
+channel = "1.94.0"
+targets = [
+  "aarch64-apple-ios",
+  "aarch64-apple-ios-sim",
+  "aarch64-linux-android",
+  "x86_64-linux-android",
+]
+profile = "minimal"

@@ -1,0 +1,6 @@
+[
+  {
+    "kind": "query",
+    "sql": "SELECT k.user_id, k.device_id, k.suite, k.ed25519_pub, k.x25519_pub, k.mlkem_pub\n  FROM profile_signer_keys k\n WHERE k.user_id IN (SELECT value FROM json_each(?))\n   AND (EXISTS (SELECT 1 FROM revoked_devices r WHERE r.user_id = k.user_id AND r.device_id = k.device_id)\n        OR NOT EXISTS (SELECT 1 FROM device_credentials c\n                        WHERE c.user_id = k.user_id AND c.device_id = k.device_id\n                          AND c.expires_at \u003e strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))"
+  }
+]

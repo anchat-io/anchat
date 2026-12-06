@@ -1,0 +1,14 @@
+name: account-suspend-admin
+public: false
+# An account the operator suspends, and lifts: found by its
+# username's directory tag or its id, suspended with a notice from AnChat and an
+# event on its own account topic. A suspension deletes nothing. An admin only
+# (`pnpm suspend`, `pnpm reports ui`); no client can reach it.
+internal: true
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

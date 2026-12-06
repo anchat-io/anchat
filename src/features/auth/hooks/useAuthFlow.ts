@@ -1,0 +1,1988 @@
+/**
+ * useAuthFlow Hook
+ * Manages all authentication flow logic, state, and handlers
+ *
+ * E2EE v3 with embedded Root Wallet:
+ * - Uses wallet-derived keys from the recovery phrase (the only way in)
+ * - No external wallet connections (MetaMask, Phantom)
+ * - Single mnemonic for both wallet and E2EE
+ */
+
+import type { AvatarChoice } from "@/features/auth/components/AvatarForm";
+import { SeedStorage, keyStore } from "@/data/crypto";
+import { getLocalFirstInfra, type LocalFirstInfra } from "@/infrastructure/CompositionRoot";
+import { logger } from "@/infrastructure/logger";
+import { farewellPresence } from "@/shared/presenceSender";
+import { autoUnlockTarget } from "@/features/auth/services/autoUnlockTarget";
+import type { User } from "@/domain/user";
+import { useEncryptionSetup } from "@/providers/EncryptionSetupContext";
+import { authStore } from "@/state/stores/authStore";
+import { waitForSignInHandoff } from "../services/signInHandoff";
+import { setAuthOrigin } from "@/features/auth/appLock/authOrigin";
+import { settleLockClearBeforeImport } from "@/features/auth/appLock/clearAppLockState";
+import { settleOwedPurgeBeforeAdd } from "@/features/settings/services/walletArtifacts";
+import { authRpcInvoke } from "@/auth/authRpc";
+import { subscriptionService } from "@/features/subscription";
+import type { Tier } from "@/features/subscription";
+import { ownAvatarOf } from "@/shared/ownAvatar";
+import { pickerAccountsOf, type PickerAccount } from "../services/pickerAccounts";
+import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
+import { navigateAfterTeardown } from "@/providers/navigateAfterTeardown";
+import {
+  formatUserError,
+  humanizeDeviceKeyError,
+  misbehavingGatewayRemovalMessage,
+  unprovenRemovalMessage,
+  isWrongWalletPassword,
+} from "@/shared/errorMessages";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform } from "react-native";
+import { stopNtfySubscription } from "anchat-ntfy";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+// Root Wallet SDK
+import {
+  useWallet,
+  useAccount,
+  useMessageSigning,
+  useWalletContext,
+} from "@rootwallet-io/root/react";
+import { computeIdentityHash } from "@rootwallet-io/root";
+import { MnemonicManager } from "@/data/crypto";
+import { toHex } from "@/data/crypto/utils/encoding";
+import { walletStorage, PrefixedWalletStorage } from "@/infrastructure/sdk/PrefixedWalletStorage";
+import { getConnectionLayer } from "@/infrastructure/sync/connection/ConnectionLayer";
+import { sessionRecoveryController } from "@/infrastructure/auth/SessionRecoveryController";
+import { clearCallStoreForAccountChange } from "@/calling/state/callStore";
+
+// Services
+import {
+  requestSignInMessage,
+  signatureForGateway,
+  verifySignIn,
+  getUserByWallet,
+  getInternalPassword,
+  siweReauth,
+} from "../services/WalletAuthService";
+import { seedLoads } from "../services/EncryptionSetupService";
+import { reportingStep, type SignupStep } from "../services/signupSteps";
+import {
+  wordsArrivalEnded,
+  wordsArrivalLookedUp,
+  wordsArrivalStarted,
+} from "@/features/deviceLink/linkArrival";
+import { eraseAccountRefusedAsRemoved } from "../services/refusedSignIn";
+import { outcomeOfSignupNotice, type SignupNoticeChoice } from "../services/signupNotice";
+import { DeviceLinkError } from "@/data/crypto/v2/deviceLink";
+import { holdLinkedDeviceKeys, type LinkedDeviceKeys } from "@/data/crypto/v2/linkedDeviceKeys";
+import { holdLiveImport } from "@/shared/liveImports";
+
+const REGISTRATION_PENDING_KEY = "@anchat_registration_pending";
+
+// Session-scoped flag set when handleUsernameSubmit (or the existing-user
+// resume branch) flips authStore to `pending_encryption`. The auth-cleanup
+// effect in this hook (`checkAuthOnMount`) reads it to distinguish:
+//   - true  → we're mid-signup right now; do NOT delete the user
+//   - false → app cold-started into pending_encryption, that's a stale
+//             half-formed account from a prior crash; safe to clean up
+//
+// The flag lives at module scope so it survives useAuthFlow remounts
+// (AuthProvider gates children render on `infraReady`, so useAuthFlow's
+// FIRST mount happens after bootstrap completes — exactly when an in-flight
+// signup is at the name step. Without this flag the cleanup nukes the user
+// the moment they get past UsernameForm). Reset on logout.
+let registrationFlowSeenThisSession = false;
+
+/**
+ * The infra of the account being set up, once its build finished (the bootstrap fires when
+ * authStore.userId is set). Waits on the build's own outcome — ready or its named failure —
+ * never on a timer (a 10 s poll failed a signup whose first build took 9.5 s).
+ */
+async function awaitInfraReady(): Promise<LocalFirstInfra> {
+  const userId = authStore.getState().userId;
+  if (!userId) throw new Error("No account is being set up on this phone.");
+  const { infraWhenReady } = await import("@/infrastructure/infraLifecycle");
+  return infraWhenReady(userId);
+}
+
+type LoginStep =
+  | "welcome"
+  | "signup-notice"
+  | "mnemonic-show"
+  | "mnemonic-verify"
+  | "restore-mnemonic"
+  /** "I already have an account": scan a code from another device, or type the phrase. */
+  | "import-choice"
+  /** Scanning and running a device link. */
+  | "link-scan"
+  | "account-picker"
+  | "username"
+  | "name"
+  | "avatar"
+  | "bio"
+  | "mnemonic"
+  | "verify-recovery"
+  | "complete";
+
+import { mintOwnProfileRoot, queueProfilePublish } from "@/core/use-cases/profile/publishProfile";
+
+interface UseAuthFlowReturn {
+  step: LoginStep;
+  connectedAddress: string | null;
+  walletType: "solana" | "ethereum" | null;
+  error: string | null;
+  isSigning: boolean;
+  isVerifying: boolean;
+  /** The signup step running now (`SIGNUP_STEP_LABEL`), or none. */
+  signupStepNow: SignupStep | null;
+  tempUserId: string | null;
+  walletSignature: string | null;
+  generatedMnemonic: string | null;
+  /** The seed of `generatedMnemonic`, derived once at create. */
+  generatedSeed: Uint8Array | null;
+
+  existingAccount: PickerAccount[] | null;
+  handleCreateWallet: () => Promise<void>;
+  handleBeginSignUp: () => void;
+  handleSignupNotice: (choice: SignupNoticeChoice) => Promise<void>;
+  handleSignIn: () => void;
+  handleAccountTap: (rootId?: string) => void;
+  handleImportAccount: () => void;
+  handleRestoreMnemonic: (mnemonic: string) => Promise<void>;
+  /** "Type your recovery phrase": the typed restore, unchanged. */
+  handleChooseTypedPhrase: () => void;
+  /** "Scan a code from your other device". */
+  handleChooseLinkScan: () => void;
+  /** A link's grant imported and signed in; throws for the link to name. */
+  handleLinkedImport: (input: {
+    phrase: string;
+    userId: string;
+    device: LinkedDeviceKeys;
+  }) => Promise<void>;
+  handleUsernameSubmit: (user: User) => Promise<boolean>;
+  handleNameSubmit: (displayName: string) => Promise<void>;
+  handleAvatarSubmit: (choice: AvatarChoice) => void;
+  isUploadingAvatar: boolean;
+  handleBioSubmit: (bio: string) => Promise<void>;
+  registeredUsername: string | null;
+  handleError: (error: string) => void;
+  handleReset: () => void;
+  handleMnemonicConfirmed: () => Promise<void>;
+  handleRecoveryConfirmed: () => Promise<void>;
+  handleBackPress: () => boolean;
+  handleLogout: () => Promise<void>;
+}
+
+// ============================================================================
+// Internal password management (user never sees this)
+// ============================================================================
+
+/**
+ * Save last account info for returning user detection (survives logout).
+ *
+ * Takes the resolved account fields directly instead of re-querying rqlite: the login path already holds the full `User` from
+ * `user.find-by-wallet`, and the signup-finalize path holds the pending
+ * profile. The raw `/v1/rqlite` SELECT it used before is admin-gated and fails
+ * on the scoped app-runtime key.
+ */
+async function saveLastAccount(user: {
+  user_id?: string;
+  username?: string;
+  display_name?: string;
+  profile_picture_url?: string;
+  avatar_encryption_key?: string | null;
+}): Promise<void> {
+  try {
+    const userId = user.user_id;
+    // REGISTERED BY ITS IDS, NOT ITS NAME. `user.find-by-wallet` answers no
+    // username since the profile is encrypted, so a sign-in to an existing account
+    // returned here and the account never reached this phone's registry (nor became the
+    // active wallet). The name is not needed to register: the picker's name and avatar fill
+    // from the account's own decrypted profile once it applies (useDeviceAccountAvatarSync).
+    if (!userId) return;
+
+    const rootId = authStore.getState().rootId;
+    // Its ids only, what the launch sweep reads (`readAccountsOnDevice`): the
+    // names are the registry's, in the Keychain.
+    await AsyncStorage.setItem(
+      "@anchat:last_account",
+      JSON.stringify({
+        userId,
+        rootId: rootId || undefined,
+      }),
+    );
+
+    // The avatar's url and key, read as everything that records it reads them.
+    // The url only: the key stays in the encrypted database.
+    const { avatarUrl } = ownAvatarOf(user);
+
+    // Resolve tier so the account picker can show a Premium/VIP badge.
+    let tier: Tier | undefined;
+    try {
+      const resolved = await subscriptionService.resolveTier(userId);
+      tier = resolved.tier;
+    } catch {
+      /* non-critical — falls back to cached/undefined */
+    }
+
+    // Register in device account registry for multi-wallet support — only
+    // under its root id. An entry written with "" while the root id was still
+    // unknown was an orphan: no seed to open, and nothing removed it on its own
+    // (the picker's Forget existed for those, and is gone).
+    if (!rootId) {
+      logger.error("auth.device_account_without_root_id");
+      return;
+    }
+    await SeedStorage.addDeviceAccount({
+      rootId,
+      userId,
+      username: user.username || undefined,
+      displayName: user.display_name || undefined,
+      solAddress: authStore.getState().walletAddress || undefined,
+      avatarUrl,
+      tier,
+    });
+
+    // Set as active wallet so auto-unlock knows which prefix to use
+    await SeedStorage.setActiveWallet(rootId);
+  } catch {
+    // Non-critical
+  }
+}
+
+/**
+ * Can this device open `rootId` entirely on its own?
+ *
+ * True when the local account registry knows the user_id AND the seed is
+ * present and confirmed — i.e. every input needed to open the per-account
+ * database and derive the E2EE keys is already here. Nothing the gateway could
+ * tell us would change the answer: the data is on the device, encrypted under
+ * keys derived from that seed, and possession is proved by unlocking the
+ * Keychain (plus the App Lock gate on top). Asking the server first only made
+ * an answer we already had depend on a network that may not be there.
+ *
+ * Returns the identity to resume with, or null when the account is NOT
+ * self-sufficient — a registry entry with no user_id, or a seed that was never
+ * confirmed. Those genuinely need the server, because the device does not know
+ * who this wallet is; that is a different question, not a degraded version of
+ * this one.
+ */
+async function resolveSelfSufficientAccount(
+  rootId: string,
+): Promise<{ rootId: string; userId: string } | null> {
+  const accounts = await SeedStorage.listDeviceAccounts();
+  const known = accounts.find(a => a.rootId === rootId);
+  if (!known?.userId) return null;
+  const [seedPresent, seedConfirmed] = await Promise.all([
+    SeedStorage.hasSeed(rootId),
+    SeedStorage.isSeedConfirmed(rootId),
+  ]);
+  if (!seedPresent || !seedConfirmed) return null;
+  return { rootId, userId: known.userId };
+}
+
+/**
+ * Translate technical errors into user-friendly messages.
+ * Falls back to a generic message for anything we don't recognise.
+ */
+function humanizeError(err: unknown, fallback = "Something went wrong. Please try again."): string {
+  if (isWrongWalletPassword(err)) {
+    return "Wrong password. Please try again.";
+  }
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  const m = raw.toLowerCase();
+
+  if (!m) return fallback;
+
+  if (
+    m.includes("network") ||
+    m.includes("fetch") ||
+    m.includes("timeout") ||
+    m.includes("econn")
+  ) {
+    // Covers BOTH the user being offline AND our gateway being unreachable
+    // (devnet flakiness). Don't solely blame the user's internet — often it's
+    // our side.
+    return "Couldn't reach AnChat right now. Check your connection or try again in a moment.";
+  }
+  if (m.includes("invalid mnemonic") || m.includes("invalid seed") || m.includes("checksum")) {
+    return "That recovery phrase doesn't look right. Please double-check the words.";
+  }
+  if (m.includes("invalid private key") || m.includes("invalid key")) {
+    return "That private key isn't valid. Please check and try again.";
+  }
+  if (
+    m.includes("username") &&
+    (m.includes("taken") || m.includes("exists") || m.includes("unique"))
+  ) {
+    return "That username is already taken. Try a different one.";
+  }
+  if (m.includes("wallet locked") || m.includes("not unlocked")) {
+    return "Wallet is locked. Please try again.";
+  }
+  if (m.includes("wrong password") || m.includes("invalid password") || m.includes("decrypt")) {
+    return "Wrong password. Please try again.";
+  }
+  if (m.includes("signature") || m.includes("verification failed")) {
+    return "Sign-in failed. Please try again.";
+  }
+  if (m.includes("no such table") || m.includes("database")) {
+    return "Setup problem. Please restart the app.";
+  }
+
+  // For anything else, return a clean generic — never expose raw technical text
+  return fallback;
+}
+
+export const useAuthFlow = (): UseAuthFlowReturn => {
+  const router = useGuardedRouter();
+  const [tempUserId, setTempUserId] = useState<string | null>(null);
+  const [registeredUsername, setRegisteredUsername] = useState<string | null>(null);
+
+  const [step, setStep] = useState<LoginStep>("welcome");
+  const [connectedAddress, setConnectedAddress] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isSigning, setIsSigning] = useState(false);
+  const [isVerifying, setIsVerifying] = useState(false);
+  // The signup step running now, for the screen's line; none
+  // once nothing is being verified.
+  const [signupStepNow, setSignupStepNow] = useState<SignupStep | null>(null);
+  const timedStep = useMemo(() => reportingStep(setSignupStepNow), []);
+  useEffect(() => {
+    if (!isVerifying) setSignupStepNow(null);
+  }, [isVerifying]);
+  const [walletType, setWalletType] = useState<"solana" | "ethereum" | null>(null);
+  const [generatedMnemonic, setGeneratedMnemonic] = useState<string | null>(null);
+  // The seed of `generatedMnemonic`, derived once at create; the words step
+  // saves it. Zeroed and dropped with the phrase.
+  const [generatedSeed, setGeneratedSeed] = useState<Uint8Array | null>(null);
+
+  const [walletSignature, setWalletSignature] = useState<string | null>(null);
+  const [existingAccount, setExistingAccount] = useState<PickerAccount[] | null>(null);
+
+  // Root Wallet SDK hooks
+  const {
+    isInitialized,
+    isUnlocked,
+    create,
+    import: importWallet,
+    unlock,
+    lock: lockWallet,
+    delete: deleteWallet,
+  } = useWallet();
+  const { activeAccount } = useAccount();
+  const { signMessage } = useMessageSigning();
+  const { wallet: walletInstance } = useWalletContext();
+
+  // Refs that track latest SDK state — used inside async closures to avoid
+  // stale values when SDK initializes after a callback was created.
+  const isInitializedRef = useRef(isInitialized);
+  const isUnlockedRef = useRef(isUnlocked);
+  const activeAccountRef = useRef(activeAccount);
+  useEffect(() => {
+    isInitializedRef.current = isInitialized;
+  }, [isInitialized]);
+  useEffect(() => {
+    isUnlockedRef.current = isUnlocked;
+  }, [isUnlocked]);
+  useEffect(() => {
+    activeAccountRef.current = activeAccount;
+  }, [activeAccount]);
+
+  // Get encryption setup context to detect when recovery is needed
+  const { needsRecovery, clearRecovery } = useEncryptionSetup();
+
+  // ============================================================================
+  // Effects
+  // ============================================================================
+
+  // Guard: On mount, check auth state
+  useEffect(() => {
+    const checkAuthOnMount = async () => {
+      const authState = authStore.getState();
+
+      // Server-side schema is provisioned out-of-band via `pnpm db:migrate:*`
+      // (see db/migrations/README.md). If the namespace hasn't been migrated,
+      // subsequent queries will surface the error to the user.
+
+      // If fully authenticated → redirect to chat
+      if (authState.status === "authenticated" && !needsRecovery) {
+        router.replace("/(tabs)");
+        return;
+      }
+
+      // If pending_encryption → incomplete registration, clean it up
+      if (authState.status === "pending_encryption") {
+        // BUT: don't fire the cleanup if the user is actively in the signup
+        // flow right now. AuthProvider gates children render on infraReady,
+        // which means useAuthFlow mounts for the FIRST time only after
+        // bootstrap completes — exactly when an in-flight signup is at the
+        // name/bio/avatar/mnemonic step. Without this guard, the cleanup
+        // wipes the user the moment they finish UsernameForm.
+        if (registrationFlowSeenThisSession) {
+          console.log(
+            "[Auth] checkAuthOnMount: pending_encryption + active signup — skipping cleanup",
+          );
+          return;
+        }
+        // An onboarding this run did not start (a reload mid-signup): it
+        // cannot continue — the steps' state is gone — so it starts over. The
+        // half-made account is not removed from here: its vanish needs a
+        // device signature an unfinished account cannot give, and the server
+        // removes an abandoned signup itself (prune-pending-users).
+        console.log("[Auth] Discarding an onboarding this run did not start");
+        // Clear auth state
+        authStore.setState({
+          status: "unauthenticated",
+          userId: null,
+          rootId: null,
+          walletAddress: null,
+          chainType: null,
+        });
+        await AsyncStorage.removeItem("@anchat:auth_state");
+        await AsyncStorage.removeItem(REGISTRATION_PENDING_KEY);
+        registrationFlowSeenThisSession = false;
+        console.log("[Auth] Onboarding discarded");
+      }
+    };
+    checkAuthOnMount();
+  }, [router]);
+
+  // Detect existing accounts on device — check device account registry first,
+  // fall back to last_account for backward compatibility
+  useEffect(() => {
+    const detectExistingAccounts = async () => {
+      try {
+        const deviceAccounts = await SeedStorage.listDeviceAccounts();
+        if (deviceAccounts.length > 0) {
+          setExistingAccount(await pickerAccountsOf(deviceAccounts));
+          return;
+        }
+
+        // No device accounts — clean slate
+        // Also clear any legacy last_account data
+        await AsyncStorage.removeItem("@anchat:last_account");
+        setExistingAccount(null);
+      } catch (e) {
+        console.warn("[Auth] detectExistingAccounts error:", e);
+      }
+    };
+    detectExistingAccounts();
+  }, []);
+
+  // Recovery detection
+  useEffect(() => {
+    if (needsRecovery) {
+      const authState = authStore.getState();
+      if (authState.status === "authenticated" || authState.status === "pending_encryption") {
+        setStep("verify-recovery");
+      }
+    }
+  }, [needsRecovery]);
+
+  // Auto-unlock on mount ONLY — not on every isUnlocked change.
+  // Uses a ref to run only once, preventing race conditions with handleAccountTap.
+  const autoUnlockDone = useRef(false);
+
+  // Idempotency guard for handleMnemonicConfirmed. See call site for context.
+  const mnemonicConfirmInFlightRef = useRef(false);
+  // Forward-reference to the signup finalize (handleMnemonicConfirmed is defined
+  // later). The imported-wallet branch in handleBioSubmit calls it via this ref
+  // so both paths run the SAME finalize (user.finalize → server is_active=1).
+  // A ref avoids the TDZ/dep trap of referencing a later const in deps.
+  const finalizeSignupRef = useRef<(() => Promise<void>) | null>(null);
+  // Idempotency guard for handleUsernameSubmit (#305-followup). Without this,
+  // a double-tap on the username submit button created TWO separate users
+  // (af904039 + 0b9edfde in observed runtime), each tried to bootstrap LocalDb
+  // and got "database is locked" cascade + ghost-row stomp on wallets.
+  const usernameSubmitInFlightRef = useRef(false);
+  useEffect(() => {
+    const autoUnlock = async () => {
+      if (autoUnlockDone.current || isUnlocked) return;
+      // Only an account this device still lists AND that is signed in here
+      // (the active-wallet pointer, cleared by every sign-out) is unlocked: a
+      // logged-out or erased account is never asked of the SDK.
+      autoUnlockDone.current = true;
+      try {
+        const lastRootId = await autoUnlockTarget();
+        if (!lastRootId) return;
+
+        const allKeys = await AsyncStorage.getAllKeys();
+        const hasWalletData = allKeys.some(k => k.startsWith("wallet:") || k.startsWith("wallet_"));
+        if (!hasWalletData) return;
+
+        const pwd = await getInternalPassword();
+        // setPrefix + unlock as one serialized critical section so
+        // this LoginScreen auto-unlock cannot interleave its prefix with the
+        // SessionRecoveryController's runExclusive and cross-contaminate
+        // namespaces. getInternalPassword reads the global password slot
+        // (prefix-independent), so it stays outside the mutex.
+        await walletStorage.runExclusive(async () => {
+          walletStorage.setPrefix(lastRootId);
+          await unlock(pwd);
+        });
+        console.log("[Auth] ✅ Auto-unlocked wallet from storage");
+      } catch (err) {
+        console.warn("[Auth] Auto-unlock failed:", err);
+      }
+    };
+    autoUnlock();
+  }, [isUnlocked, unlock]);
+
+  // NOTE: No auto-authenticate effect. Returning users are handled by
+  // the guard effect above (redirect if already authenticated).
+  // New sign-up flow: handleCreateWallet → handleAuthenticate(rootId, account).
+
+  // Completion redirect
+  useEffect(() => {
+    if (step === "complete" && !needsRecovery) {
+      router.replace("/(tabs)");
+    }
+  }, [router, step, needsRecovery]);
+
+  // Auto-dismiss error messages after 5 seconds
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), 5000);
+    return () => clearTimeout(timer);
+  }, [error]);
+
+  // ============================================================================
+  // Authenticate with backend (shared for all paths)
+  // ============================================================================
+
+  const handleAuthenticate = useCallback(
+    async (
+      /** The account being signed in to — a refusal as a revoked device erases this one. */
+      rootId: string,
+      accountOverride?: {
+        id?: string;
+        addresses: { solana: string; evm: string; bitcoin: string };
+      },
+      /**
+       * A phone linked by QR: the account the wallet signs in to must
+       * be the one the link's grant named, and every failure is THROWN for the
+       * link to name and erase, never set as this screen's error.
+       */
+      linked?: { expectUserId: string },
+    ) => {
+      const acct = accountOverride || activeAccount;
+      if (!acct) {
+        console.warn("[Auth] No active account for authentication");
+        if (linked) throw new Error("no account to sign in with after the linked import");
+        return;
+      }
+
+      // NOTE: the SDK owns the active-account selection. Wallet.unlock() re-selects
+      // listAccounts()[0] whenever nothing is active, which is the exact value every
+      // sign-in path here resolves, so declaring it again from the app would be a
+      // no-op. The "No active wallet" failure this used to paper over was never a
+      // missing selection — WalletProvider lived inside the session gate, so signing
+      // in unmounted the unlocked wallet and built a fresh locked one. Fixed by
+      // hoisting the provider above AuthProvider.
+
+      setIsSigning(true);
+      try {
+        console.log("[Auth] handleAuthenticate START");
+        const pwd = await getInternalPassword();
+        console.log("[Auth] Got password, asking for the sign-in message...");
+
+        // An account signs in with its Solana address: it is the account. Its EVM and Bitcoin addresses are receive addresses, and
+        // the server finds no account by them.
+        const address = acct.addresses.solana;
+        if (!address) {
+          throw new Error("This account has no Solana address to sign in with");
+        }
+
+        setConnectedAddress(address);
+
+        // The gateway's sign-in message for this address: it names the
+        // address, this host, the namespace and a nonce, and is signed verbatim.
+        const message = await timedStep("sign_in_message", () =>
+          requestSignInMessage(address, "SOL"),
+        );
+
+        // Sign with SDK (pass explicit accountId to avoid "no active account" after lock/unlock)
+        console.log("[Auth] Calling signMessage...");
+        const result = await timedStep("sign_in_signature", () =>
+          signMessage({
+            message,
+            chain: "solana",
+            password: pwd,
+            accountId: acct.id,
+          }),
+        );
+
+        if (!result?.signature) {
+          throw new Error("Failed to sign authentication message");
+        }
+
+        // The message names `address`, so only that account's signature over
+        // it signs in. Another account signing it (an account deleted and
+        // recreated under the SDK) is said, not followed: the gateway would
+        // refuse it, as a signature over bytes that account never approved.
+        const signerAddress = result.address;
+        if (signerAddress !== address) {
+          throw new Error(
+            "The sign-in message was signed by another account than the one it names",
+          );
+        }
+
+        const signatureForBackend = signatureForGateway("solana", result.signature);
+        setWalletSignature(signatureForBackend);
+
+        await verifySignIn({ message, signature: signatureForBackend, address }, timedStep);
+
+        // The account behind the address that signed — the only one the server
+        // answers for. An account is registered with the address its
+        // seed signs with (private-key import is gone), so there is no other
+        // address of the seed to try.
+        console.log("[Auth] 🔍 Looking up user by wallet");
+        const existingUser = await timedStep("account_lookup", () =>
+          getUserByWallet(signerAddress, "SOL"),
+        );
+        // A typed phrase's arrival screen learns whether it is adding a phone (an account) or a
+        // new account's signup follows (none). Nothing for a create or a link.
+        wordsArrivalLookedUp(existingUser !== null && existingUser !== undefined);
+
+        // A linked phone opens exactly the account the grant named: another one,
+        // or none (never onboarding), is the link's mismatch.
+        if (linked && existingUser?.user_id !== linked.expectUserId) {
+          throw new DeviceLinkError("link-account-mismatch", null, "user.find-by-wallet");
+        }
+
+        if (!existingUser) {
+          console.log("[Auth] ❌ No user for this wallet — going to onboarding");
+        }
+
+        if (existingUser) {
+          if (!existingUser.user_id) {
+            throw new Error("User data incomplete - missing id");
+          }
+
+          // Check seed for E2EE — look up rootId from authStore or device accounts
+          const authRootId = authStore.getState().rootId;
+          let existingRootId = authRootId;
+          if (!existingRootId) {
+            // Try device account registry (by matching SOL address)
+            try {
+              const deviceAccounts = await SeedStorage.listDeviceAccounts();
+              const match = deviceAccounts.find(
+                a => a.solAddress === signerAddress || a.userId === existingUser.user_id,
+              );
+              if (match?.rootId) existingRootId = match.rootId;
+            } catch {
+              /* ignore */
+            }
+          }
+
+          const hasSeed = existingRootId ? await SeedStorage.hasSeed(existingRootId) : false;
+          const isConfirmed = existingRootId
+            ? await SeedStorage.isSeedConfirmed(existingRootId)
+            : false;
+
+          if (!hasSeed || !isConfirmed) {
+            // Need recovery phrase
+            registrationFlowSeenThisSession = true;
+            authStore.setState({
+              status: "pending_encryption",
+              userId: existingUser.user_id,
+              rootId: existingRootId || null,
+              walletAddress: signerAddress,
+              chainType: "solana",
+            });
+            setStep("verify-recovery");
+            return;
+          }
+
+          // Seed exists and confirmed. A signup whose finalize never landed (the
+          // RPC failed, the app was killed on the words screen) is finished
+          // here, before the app opens: the server takes no write from an
+          // account that has not. Errors propagate to the outer
+          // catch, as on the mnemonic step.
+          if (Number(existingUser.is_active) !== 1) {
+            await authRpcInvoke<{ user_id: string }, { activated: boolean }>("user.finalize", {
+              user_id: existingUser.user_id,
+            });
+            logger.info("account.activation.finalized_on_sign_in", {
+              userId: existingUser.user_id,
+            });
+          }
+
+          authStore.setState({
+            status: "authenticated",
+            userId: existingUser.user_id,
+            rootId: existingRootId,
+            walletAddress: address,
+            chainType: "solana",
+          });
+
+          // Save account info for returning user detection. Thread the full
+          // User we already fetched from `user.find-by-wallet` — no raw rqlite
+          // read.
+          await saveLastAccount(existingUser);
+
+          // NOTE: the old direct `UPDATE wallets SET signature` write was
+          // removed here. It hit the admin-gated `/v1/rqlite` path
+          // (fails on the scoped app-runtime key) AND was redundant: the wallet
+          // signature is persisted server-side by user-create at registration,
+          // and the local `wallets.signature` column is never read back (auth
+          // re-signs SIWE fresh each login).
+
+          if (!(await seedLoads(existingRootId!))) {
+            console.warn("[Auth] The seed does not load");
+          }
+
+          // NFT tier (nft_collection_type) is the server's (`nft-reconcile`),
+          // asked on the serving boot by `useNftTierReconciliation`. The old
+          // per-login persist here was a divergent, swallowing copy and has
+          // been removed.
+
+          // Device registration (the device's row in user_devices) is handled
+          // once on authenticated boot by `useDeviceRegistration`. Push DELIVERY
+          // registration (APNs / ntfy) is handled by `useOramaPushRegistration`.
+          // The old Expo-token registration here was a dead dual-path (the expo
+          // token landed in user_devices.push_token, which no push sender reads)
+          // and has been removed.
+
+          clearRecovery();
+          await AsyncStorage.removeItem(REGISTRATION_PENDING_KEY);
+          await waitForSignInHandoff();
+          router.replace("/(tabs)");
+        } else {
+          // New user → onboarding. Nothing is read of the wallet's NFTs here: the
+          // avatar step offers a picker of them, and the tier is the
+          // server's (`nft-reconcile`, on the first authenticated boot).
+          setTempUserId("pending_new_user");
+          setStep("username");
+        }
+      } catch (err) {
+        console.error("[Auth] Authenticate error:", err);
+        // The gateway refused this DEVICE: the account removed it. Not an error
+        // to read out — the account is erased from this phone and the login
+        // screen says so. Only when that erase could not run does the
+        // refusal's own text (AUTH-042) follow.
+        const removal = await eraseAccountRefusedAsRemoved(err, rootId, {
+          address: acct.addresses.solana,
+          userId: authStore.getState().userId,
+        });
+        if (removal === "erased") return;
+        // A linked import names and erases its own failure.
+        if (linked) throw err;
+        // The refusal did not hold: said as that, never as a removal —
+        // and told apart by whose fault it is: a proof that is false (the gateway),
+        // or no proof at all (a revoke no device of the account made).
+        const deviceKey =
+          removal === "gateway_misbehaving"
+            ? misbehavingGatewayRemovalMessage()
+            : removal === "unproven"
+              ? unprovenRemovalMessage()
+              : humanizeDeviceKeyError(err);
+        setError(
+          deviceKey
+            ? formatUserError(deviceKey)
+            : humanizeError(err, "Sign-in failed. Please try again."),
+        );
+      } finally {
+        setIsSigning(false);
+      }
+    },
+    [activeAccount, signMessage, router, clearRecovery],
+  );
+
+  // ============================================================================
+  // Sign Up: Create wallet
+  // ============================================================================
+
+  const handleCreateWallet = useCallback(async () => {
+    // Zeroed here unless it was handed to the words step (`generatedSeed`).
+    let seed: Uint8Array | null = null;
+    try {
+      setError(null);
+      setIsVerifying(true);
+
+      // Set temp prefix for new wallet creation
+      walletStorage.setPrefix("temp");
+      // Clear any stale temp data
+      await PrefixedWalletStorage.clearForRootId("temp");
+
+      console.log("[Auth] Creating wallet...");
+      // The SDK draws the recovery phrase's entropy itself, so the gate runs
+      // here, before it: a phrase from a defective source is the one failure
+      // that no later check can undo. Fail closed — no account is
+      // better than an account every other signup might share.
+      const { runRngHealthCheck } = await import("@/data/crypto/rng/healthCheck");
+      runRngHealthCheck();
+      const pwd = await getInternalPassword();
+      const result = await timedStep("wallet_create", () =>
+        create({ password: pwd, mnemonicLength: 12 }),
+      );
+      const { mnemonic, account } = result;
+      console.log(
+        "[Auth] 🆕 Wallet created. Addresses → " +
+          `SOL: ${account.addresses.solana || "(missing)"} | ` +
+          `EVM: ${account.addresses.evm || "(missing)"} | ` +
+          `BTC: ${account.addresses.bitcoin || "(missing)"}`,
+      );
+
+      // Compute rootId from mnemonic (normalize first to match SDK)
+      const normalizedMnemonic = MnemonicManager.normalizeMnemonic(mnemonic);
+      const words = normalizedMnemonic.split(" ");
+      console.log(`[Auth] 📋 Create: ${words.length} words`);
+      // The seed, ONCE for this signup, in the native core off the JS thread:
+      // the rootId now, and the words step saves these same bytes
+      // (`generatedSeed`) instead of deriving them again.
+      seed = await timedStep("seed", () => MnemonicManager.mnemonicToSeed(normalizedMnemonic));
+      const rootId = toHex(computeIdentityHash(seed)).substring(0, 16);
+      // FIRST, before this flow writes anything for the rootId (its auth origin is
+      // the first thing it writes): a lock clear still owed by an earlier erase of
+      // this same account must not run over what is written now.
+      await settleLockClearBeforeImport(rootId);
+      // And the wipe an earlier Forget of it left owed, for the same reason and
+      // in the same place: nothing of the new account is written over a debt.
+      await settleOwedPurgeBeforeAdd(rootId);
+      console.log(`[Auth] 🔑 Create rootId: ${rootId}`);
+
+      // Move from temp to rootId namespace
+      await PrefixedWalletStorage.renamePrefix("wallet_temp:", `wallet_${rootId}:`);
+      walletStorage.setPrefix(rootId);
+      // The session the sign-in below makes is this account's, so its tokens
+      // and its device id go to this account's slot — as an
+      // account switch does. With no account named they went to the device-wide
+      // slot, where the boot migration finds the device id but not a refresh
+      // token kept in the Keychain: the first refresh after a restart had no
+      // refresh token and fell to a wallet sign-in.
+      getConnectionLayer().setSessionAccount(rootId);
+
+      // Store rootId in authStore immediately so downstream steps can use it
+      authStore.setState({ ...authStore.getState(), rootId });
+
+      // Record how this account was set up (drives the Forgot-PIN
+      // hint). New account = created from a generated recovery phrase.
+      void setAuthOrigin(rootId, "mnemonic");
+
+      setGeneratedMnemonic(mnemonic);
+      setGeneratedSeed(seed);
+      seed = null; // the words step's now
+      setConnectedAddress(account.addresses.solana);
+      setWalletType("solana");
+
+      // Authenticate with backend, then go to onboarding (mnemonic is last step)
+      await handleAuthenticate(rootId, account);
+    } catch (err) {
+      console.error("[Auth] handleCreateWallet error:", err);
+      setError(humanizeError(err, "Couldn't create your account. Please try again."));
+      setStep("welcome");
+    } finally {
+      seed?.fill(0);
+      setIsVerifying(false);
+    }
+  }, [create, unlock, deleteWallet, handleAuthenticate]);
+
+  // ============================================================================
+  // Sign In: Restore via mnemonic
+  // ============================================================================
+
+  /**
+   * The import of a phrase: the typed restore's writes, then the sign-in. Shared
+   * by the typed phrase (`handleRestoreMnemonic`) and a link's grant
+   * (`handleLinkedImport`), so a linked phone holds the account by
+   * exactly the writes a typed one does. Throws; the callers say it.
+   */
+  const restoreFromPhrase = useCallback(
+    async (mnemonic: string, linked?: { userId: string; device: LinkedDeviceKeys }) => {
+      let seed: Uint8Array | null = null;
+      let releaseLive: (() => void) | null = null;
+      try {
+        // Compute rootId from mnemonic BEFORE import
+        // The seed, ONCE for this import, in the native core: the rootId
+        // now, and the same bytes are what is saved below. It is validated by
+        // the derivation (an invalid phrase throws before anything is written).
+        const normalizedForRootId = MnemonicManager.normalizeMnemonic(mnemonic);
+        seed = await timedStep("seed", () => MnemonicManager.mnemonicToSeed(normalizedForRootId));
+        const rootId = toHex(computeIdentityHash(seed)).substring(0, 16);
+        // Running from here until it returns: the launch sweep of orphan seeds
+        // never clears the seed an import here is writing.
+        releaseLive = holdLiveImport(rootId);
+        // FIRST, before anything is written for the rootId (see Create above).
+        await settleLockClearBeforeImport(rootId);
+        // And the wipe an earlier Forget of it left owed: paid before
+        // the import writes anything, not cancelled by the seed's save.
+        await settleOwedPurgeBeforeAdd(rootId);
+        // A linked phone's keys, for the first bootstrap of this account to take
+        // (the ones the link's code covered: `linkedDeviceKeys.ts`).
+        if (linked) {
+          holdLinkedDeviceKeys(rootId, linked.device);
+        }
+        const importWords = normalizedForRootId.split(" ");
+        console.log(`[Auth] 📋 Import rootId computation: ${importWords.length} words`);
+        console.log("[Auth] 🔑 Import rootId computed");
+
+        // Set prefix for this rootId
+        walletStorage.setPrefix(rootId);
+        // This account's session slot, before the sign-in writes to it (as in
+        // handleCreateWallet).
+        getConnectionLayer().setSessionAccount(rootId);
+        // Persist as the active rootId BEFORE the actual import, so any
+        // observer (WalletAutoUnlockAgent cold-boot probe, AuthProvider
+        // mid-flight effects) reads the correct value. Mirrors the same
+        // fix at handleAccountTap — ACTIVE_WALLET_KEY must always reflect
+        // the rootId we're currently working with.
+        await SeedStorage.setActiveWallet(rootId);
+        // Origin = recovery phrase (restore path).
+        void setAuthOrigin(rootId, "mnemonic");
+        // Clear any existing data for this rootId (re-import case)
+        await PrefixedWalletStorage.clearForRootId(rootId);
+
+        // Import wallet
+        const pwd = await getInternalPassword();
+        const account = await timedStep("wallet_import", () =>
+          importWallet({ password: pwd, mnemonic }),
+        );
+
+        const words = mnemonic.trim().split(/\s+/);
+        console.log(`[Auth] 📋 Imported wallet (${words.length} words)`);
+
+        setConnectedAddress(account.addresses.solana);
+        setWalletType("solana");
+
+        // The seed every v2 key is derived from: the bytes derived above (an
+        // invalid phrase threw there, so it never becomes a stored seed).
+        await SeedStorage.saveSeed(rootId, seed);
+
+        // Mark seed as confirmed — user just typed the full BIP39 phrase (checksum-validated).
+        // No need for a redundant verify step.
+        await SeedStorage.markSeedConfirmed(rootId);
+
+        // Store rootId in authStore so handleAuthenticate can use it
+        authStore.setState({ ...authStore.getState(), rootId });
+
+        // Authenticate with backend
+        await handleAuthenticate(
+          rootId,
+          account,
+          linked ? { expectUserId: linked.userId } : undefined,
+        );
+      } finally {
+        // A linked import's keys are NOT dropped on a failure here: they are the
+        // link session's (its erase, or its end without one), since an import
+        // kept after an outage is tried again with them.
+        releaseLive?.();
+        seed?.fill(0);
+      }
+    },
+    [importWallet, handleAuthenticate],
+  );
+
+  const handleRestoreMnemonic = useCallback(
+    async (mnemonic: string) => {
+      // The arrival screen from here: the typed phrase's step draws it, and the gate
+      // keeps it over the standing not read yet once signed in.
+      wordsArrivalStarted();
+      let signedIn: string | null = null;
+      try {
+        setError(null);
+        setIsVerifying(true);
+        await restoreFromPhrase(mnemonic);
+        signedIn =
+          authStore.getState().status === "authenticated" ? authStore.getState().userId : null;
+      } catch (err) {
+        console.error("[Auth] handleRestoreMnemonic error:", err);
+        setError(
+          humanizeError(err, "Couldn't restore your wallet. Please check your recovery phrase."),
+        );
+      } finally {
+        wordsArrivalEnded(signedIn);
+        setIsVerifying(false);
+      }
+    },
+    [restoreFromPhrase],
+  );
+
+  /**
+   * A link's grant: the phrase imported by the typed
+   * restore's own writes, signed in, and the account found must be the grant's.
+   * Throws for the link to name (and erase); sets no error of this screen.
+   */
+  const handleLinkedImport = useCallback(
+    async (input: { phrase: string; userId: string; device: LinkedDeviceKeys }) => {
+      setIsVerifying(true);
+      try {
+        await restoreFromPhrase(input.phrase, { userId: input.userId, device: input.device });
+      } finally {
+        setIsVerifying(false);
+      }
+    },
+    [restoreFromPhrase],
+  );
+
+  // ============================================================================
+  // Onboarding handlers (preserved from original)
+  // ============================================================================
+
+  /** True once the flow moved past the username step; false when it did not (said on screen). */
+  const handleUsernameSubmit = useCallback(
+    async (user: User): Promise<boolean> => {
+      // Idempotency guard (#305-followup). Without this, a double-tap on the
+      // username submit button or a re-fire from a parent component creates
+      // TWO distinct users (server-side user.create is NOT idempotent on
+      // wallet — it generates new user_id per call). Observed runtime:
+      // user 1 = af904039, user 2 = 0b9edfde from a SINGLE submit screen.
+      // The second bootstrap then fights the first for the same SQLite
+      // file handle → "database is locked" cascade → KeyManager 10s
+      // timeout → wallet links rejected with "caller wallet is not linked".
+      if (usernameSubmitInFlightRef.current) {
+        console.warn("[Auth] handleUsernameSubmit already in flight — skipping duplicate");
+        return false;
+      }
+      usernameSubmitInFlightRef.current = true;
+      try {
+        const userId = user.user_id || "";
+        registrationFlowSeenThisSession = true;
+        authStore.setState({
+          status: "pending_encryption",
+          userId,
+          rootId: authStore.getState().rootId,
+          walletAddress: connectedAddress || "",
+          chainType: "solana",
+        });
+
+        // Persist registration progress
+        await AsyncStorage.setItem(
+          REGISTRATION_PENDING_KEY,
+          JSON.stringify({
+            walletAddress: connectedAddress,
+            userId,
+            registrationStep: "name",
+            registeredUsername: user.username,
+          }),
+        );
+
+        // Seed the local user row so the subsequent name/bio/avatar updateProfile
+        // calls find an existing row to UPDATE. AWAITED on purpose: a UPDATE
+        // against a row that doesn't yet exist no-ops (rowsAffected=0) and the
+        // user's name/bio/avatar silently disappear. Bootstrap is usually
+        // already complete by this point so the wait is ~50ms.
+        //
+        // Why we need this: the `user.created` wake-up published on
+        // `user/<uid>/account` by user.create raced our SyncEngine subscribe
+        // (HTTP transport does no replay), so applyUserCreated never fires
+        // for this user's first row.
+        //
+        // Single transaction. Failures
+        // propagate to the outer catch which surfaces a toast and stops
+        // the flow — no silent advance to the name step with a half-seeded
+        // local DB.
+        const infra = await awaitInfraReady();
+        {
+          // The account's time is the server's, as user.create
+          // answered it — never this device's clock: one account, one time.
+          const createdAt = user.created_at;
+          const updatedAt = user.updated_at;
+          if (!createdAt || !updatedAt) {
+            throw new Error("user.create answered without the account's time");
+          }
+          await timedStep("keys", () =>
+            infra.db.runInTransaction(async tx => {
+              // Another local row naming this username stays: uniqueness is
+              // the server's (migration 0132).
+              //
+              // What the server no longer holds of a person is seeded HERE, from what this device knows: the display
+              // name starts as the username and there is no avatar yet (the
+              // avatar step chooses one, through the own-avatar path). A resumed
+              // signup on this device keeps the name its row already holds.
+              await tx.execute(
+                `INSERT INTO users
+                (user_id, username, display_name, is_active,
+                 ghost_trail_enabled, status, created_at, updated_at)
+               VALUES (?, ?, ?, 0, 0, 'OFFLINE', ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET
+                 username = COALESCE(users.username, excluded.username),
+                 updated_at = excluded.updated_at`,
+                [userId, user.username, user.username, createdAt, updatedAt],
+              );
+              // The profile key and the first publish, in the signup's own
+              // transaction: the account has a profile the moment it has
+              // a row, and the publish reaches the server when the network and the
+              // account's finalize do (an unfinished account's write waits).
+              await mintOwnProfileRoot(userId, { keys: infra.profileKeyRepo }, tx);
+              await queueProfilePublish(
+                { userId, fields: ["username", "display_name", "avatar"] },
+                { outbox: infra.outboxRepo },
+                tx,
+              );
+              tx.emit(`user_changed:${userId}`);
+            }),
+          );
+        }
+
+        // Silent login-grade re-mint. The signup JWT was minted at
+        // SIWE-verify BEFORE user.create committed the wallets row, so it carries
+        // no custom.account_id → a push register would land WALLET-keyed +
+        // invisible to rootId dispatch, and every refresh replays the empty claims
+        // forever (only a fresh login mint heals). user.create has now committed
+        // the wallets row (this fires during pending_encryption, wallet freshly
+        // unlocked), so re-mint a LOGIN-GRADE token now → the next JWT carries
+        // account_id and the push claim-gate passes.
+        //
+        // Fire-and-forget + best-effort: NEVER block or fail the signup on a
+        // re-mint error (the claim-gate defers registration until a good JWT
+        // lands; boot heal is the eventual backstop). NOT via
+        // JwtSessionManager.requestRefresh — tier-1 replays the empty claims
+        // (inert) and its tier-2 failure policy clearSession()s, which would log
+        // out a brand-new user. Direct siweReauth = a real login mint.
+        // Immediate claim acquisition + gateway-heal backstop. This re-mint gives a brand-new signup its custom.account_id
+        // claim RIGHT AWAY, so push registration works from second one instead of
+        // waiting ~14 min for the first tier-1 refresh. The platform's empty-claims
+        // re-resolve on refresh is the backstop that heals the
+        // session even if this re-mint fails — VERIFIED on a test network: a
+        // fresh signup with this suppressed started empty-claims and the claim
+        // appeared after exactly one tier-1 rotation, no re-login. We keep BOTH:
+        // re-mint for the instant UX, gateway-heal as the durable safety net.
+        const remintAcct = activeAccountRef.current;
+        if (remintAcct) {
+          const remintAddr = remintAcct.addresses.solana;
+          if (remintAddr) {
+            void siweReauth({
+              signMessage,
+              accountId: remintAcct.id,
+              address: remintAddr,
+              chain: "solana",
+            })
+              .then(async () => {
+                console.log("[Auth] silent re-mint ok — JWT now carries account_id");
+                // Nudge the push registration to re-drive BOTH legs immediately
+                // with the now-claim-bearing JWT. A DIRECT siweReauth bypasses the
+                // JwtSessionManager's own refresh_succeeded emit (that fires only
+                // on tier-1/tier-2 refresh via the manager), so without this the
+                // claim-gated registration would wait for the next natural refresh
+                // (~14 min). The push hook's refresh_succeeded listener re-drives
+                // tryRegister + tryRegisterVoip; WsRpcClient swaps the JWT in place.
+                try {
+                  const { getConnectionLayer } = await import("@/infrastructure/sync/connection");
+                  const { getJwtSessionManager } = await import("@/infrastructure/auth");
+                  const freshJwt = getConnectionLayer().getJwt();
+                  if (freshJwt) {
+                    getJwtSessionManager().emit("refresh_succeeded", { jwt: freshJwt, tier: 2 });
+                  }
+                } catch {
+                  // Manager unavailable — the authenticated flip / next refresh
+                  // still re-drives registration; not fatal.
+                }
+              })
+              .catch(err =>
+                console.warn(
+                  "[Auth] silent re-mint failed (claim-gate + boot heal cover it):",
+                  err,
+                ),
+              );
+          }
+        }
+
+        setRegisteredUsername(user.username);
+        setStep("name");
+        return true;
+      } catch (err) {
+        console.error("[Auth] handleUsernameSubmit error:", err);
+        setError(humanizeError(err, "Couldn't create your profile. Please try again."));
+        return false;
+      } finally {
+        usernameSubmitInFlightRef.current = false;
+      }
+    },
+    [connectedAddress, signMessage],
+  );
+
+  const handleNameSubmit = useCallback(async (displayName: string) => {
+    setError(null);
+    try {
+      const authState = authStore.getState();
+      const userId = authState.userId;
+      const trimmed = displayName.trim();
+      if (userId && trimmed) {
+        const infra = await awaitInfraReady();
+        const { updateProfile } = await import("@/core/use-cases/settings");
+        await updateProfile(
+          { userId, changes: { display_name: trimmed } },
+          { db: infra.db, userRepo: infra.userRepo, outbox: infra.outboxRepo },
+        );
+      }
+      // Update registration progress
+      const pendingData = await AsyncStorage.getItem(REGISTRATION_PENDING_KEY);
+      if (pendingData) {
+        const parsed = JSON.parse(pendingData);
+        parsed.registrationStep = "avatar";
+        await AsyncStorage.setItem(REGISTRATION_PENDING_KEY, JSON.stringify(parsed));
+      }
+      setStep("avatar");
+    } catch (err) {
+      // Step-completion guarantee: don't advance past a failed step. The user
+      // sees the error and can retry. Without this, the name silently
+      // disappears and the user lands in chat with a half-saved profile.
+      console.error("[Auth] Error saving display name:", err);
+      setError(humanizeError(err, "Couldn't save your name. Please try again."));
+    }
+  }, []);
+
+  const handleAvatarSubmit = useCallback(async (choice: AvatarChoice) => {
+    setError(null);
+    try {
+      const userId = authStore.getState().userId;
+
+      if (userId && choice.kind !== "none") {
+        // Through the one own-avatar path: a picture is sealed on the
+        // phone and queued — no network at this step, so a gateway that is down or a
+        // phone offline costs the person nothing; an NFT the person chose in the picker is its image's url, written as it is. The step still does not
+        // advance past a failure of what IS local (a full disk, no database).
+        await awaitInfraReady();
+        const { chooseOwnAvatarPicture, chooseOwnAvatarUrl } = await import(
+          "@/features/settings/services/ownAvatarActions"
+        );
+        if (choice.kind === "picture") await chooseOwnAvatarPicture(userId, choice.uri);
+        else await chooseOwnAvatarUrl(userId, choice.url);
+      }
+
+      // Update registration progress + advance step only after the work is done.
+      const data = await AsyncStorage.getItem(REGISTRATION_PENDING_KEY);
+      if (data) {
+        const parsed = JSON.parse(data);
+        parsed.registrationStep = "bio";
+        await AsyncStorage.setItem(REGISTRATION_PENDING_KEY, JSON.stringify(parsed));
+      }
+      setStep("bio");
+    } catch (err) {
+      // Step-completion guarantee: don't advance with a half-saved avatar.
+      console.error("[Auth] Error saving avatar:", err);
+      setError(
+        humanizeError(
+          err,
+          "Couldn't save your avatar. Please try again or pick a different image.",
+        ),
+      );
+    }
+  }, []);
+
+  const handleBioSubmit = useCallback(
+    async (bio: string) => {
+      setError(null);
+      try {
+        const authState = authStore.getState();
+        const userId = authState.userId;
+        const trimmed = bio.trim();
+        if (userId && trimmed) {
+          const infra = await awaitInfraReady();
+          const { updateProfile } = await import("@/core/use-cases/settings");
+          await updateProfile(
+            { userId, changes: { bio: trimmed } },
+            { db: infra.db, userRepo: infra.userRepo, outbox: infra.outboxRepo },
+          );
+        }
+        // Update registration progress to mnemonic
+        const pendingData = await AsyncStorage.getItem(REGISTRATION_PENDING_KEY);
+        if (pendingData) {
+          const parsed = JSON.parse(pendingData);
+          parsed.registrationStep = "mnemonic";
+          await AsyncStorage.setItem(REGISTRATION_PENDING_KEY, JSON.stringify(parsed));
+        }
+        // If wallet was created (has generatedMnemonic) → show mnemonic quiz
+        // If wallet was imported → skip mnemonic, finalize directly
+        if (generatedMnemonic) {
+          setStep("mnemonic");
+        } else {
+          // Imported wallet: no mnemonic quiz, but we MUST run the SAME finalize
+          // as the mnemonic path. user.finalize flips the server users.is_active
+          // 0 → 1; without it the imported account stays is_active=0 and is
+          // invisible to user-search — both the discovery list AND the stealth
+          // pair-code lookup require is_active=1. (This was the root cause of
+          // "imported account never appears / can't be found by code".) Reuse
+          // the one finalize path, not a divergent copy.
+          await finalizeSignupRef.current?.();
+        }
+      } catch (err) {
+        // Step-completion guarantee: don't advance past a failed bio save.
+        console.error("[Auth] Error saving bio:", err);
+        setError(humanizeError(err, "Couldn't save your bio. Please try again."));
+      }
+    },
+    [generatedMnemonic, clearRecovery, router],
+  );
+
+  // ============================================================================
+  // Recovery & Mnemonic handlers
+  // ============================================================================
+
+  const handleRecoveryConfirmed = useCallback(async () => {
+    try {
+      setIsVerifying(true);
+      const authState = authStore.getState();
+      const userId = authState.userId;
+      const walletAddress = authState.walletAddress;
+      const chainTypeStr = authState.chainType;
+
+      const rootId = authState.rootId;
+      if (!userId || !walletAddress || !chainTypeStr) {
+        throw new Error("User ID or wallet address not found in auth state");
+      }
+      if (!rootId) {
+        throw new Error("Root ID not found in auth state");
+      }
+
+      console.log(`[Auth] Recovery confirmed for user ${userId} with rootId:${rootId}`);
+
+      if (!(await seedLoads(rootId))) {
+        console.warn("[Auth] The seed does not load after recovery");
+      }
+
+      // Reactivate user after recovery (same rule as handleMnemonicConfirmed —
+      // recovery proves the account is this device's). Uses the canonical
+      // `user.finalize` RPC instead of a raw admin-gated
+      // `UPDATE users` over `/v1/rqlite` (fails on the scoped app-runtime key).
+      // Identical semantics to the signup-finalize path below: the server flips
+      // is_active 0→1, caller-scoped and replicated to every device via RQLite.
+      await authRpcInvoke<{ user_id: string }, { activated: boolean }>("user.finalize", {
+        user_id: userId,
+      });
+
+      const authStateToSave = {
+        status: "authenticated" as const,
+        userId,
+        rootId,
+        walletAddress,
+        chainType: chainTypeStr,
+      };
+      authStore.setState(authStateToSave);
+      await AsyncStorage.setItem("@anchat:auth_state", JSON.stringify(authStateToSave));
+
+      await AsyncStorage.removeItem(REGISTRATION_PENDING_KEY);
+
+      setStep("complete");
+      clearRecovery();
+      await waitForSignInHandoff();
+      router.replace("/(tabs)");
+    } catch (err) {
+      console.error("[Auth] Error in handleRecoveryConfirmed:", err);
+      setError(humanizeError(err, "Couldn't restore your account. Please try again."));
+    } finally {
+      setIsVerifying(false);
+    }
+  }, [router, clearRecovery]);
+
+  const handleMnemonicConfirmed = useCallback(async () => {
+    // Idempotency guard. The mnemonic confirm path is long-running
+    // (~3-5s: encryption init + user.finalize RPC + awaitInfraReady poll +
+    // local UPSERT + AsyncStorage writes) and the UI button doesn't disable
+    // until setIsVerifying(true) flushes a render. A double-tap during the
+    // poll window would otherwise fire the whole flow twice — landing two
+    // user.finalize RPC calls + two AsyncStorage writes, racing on the same
+    // local users row.
+    if (mnemonicConfirmInFlightRef.current) {
+      console.warn("[Auth] handleMnemonicConfirmed already in flight — skipping duplicate");
+      return;
+    }
+    mnemonicConfirmInFlightRef.current = true;
+    setError(null);
+    try {
+      setIsVerifying(true);
+
+      const authState = authStore.getState();
+      const userId = authState.userId;
+      const walletAddress = authState.walletAddress;
+      const chainTypeStr = authState.chainType;
+      const rootId = authState.rootId;
+
+      if (!userId || !walletAddress || !chainTypeStr) {
+        throw new Error("User ID or wallet address not found in auth state");
+      }
+      if (!rootId) {
+        throw new Error("Root ID not found in auth state");
+      }
+
+      if (!(await seedLoads(rootId))) {
+        console.warn("[Auth] The seed does not load after the mnemonic step");
+      }
+
+      // Finalize the pending signup: flips users.is_active from 0 → 1 so the
+      // username is now permanently bound to this user and the account can be
+      // found. Until this call succeeds, the username remains free for
+      // re-claim by another fresh signup.
+      await timedStep("words", () =>
+        authRpcInvoke<{ user_id: string }, { activated: boolean }>("user.finalize", {
+          user_id: userId,
+        }),
+      );
+
+      // Mirror the activation locally. user.finalize doesn't emit a sync
+      // event yet, so this is the only path that flips the originating
+      // device's row from is_active=0 → 1. Without it, ProfileHero on this
+      // device renders with stale PENDING data and search filters us out.
+      // UPSERT (not UPDATE) because the seed insert in handleUsernameSubmit
+      // can fail silently if infra wasn't ready in time, leaving us with no
+      // local row at all — which renders the Profile screen blank.
+      //
+      // Errors propagate to the outer catch (which calls setError and stays
+      // on the mnemonic step). No silent swallow — landing the user in chat
+      // without a local row is the "no name" bug we are explicitly fixing.
+      const infra = await awaitInfraReady();
+      const nowIso = new Date().toISOString();
+      let pendingProfile: {
+        username?: string;
+        display_name?: string;
+        bio?: string;
+        profile_picture_url?: string;
+        avatar_encryption_key?: string;
+      } = {};
+      try {
+        const raw = await AsyncStorage.getItem(REGISTRATION_PENDING_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          pendingProfile = {
+            username: parsed.registeredUsername,
+            display_name: parsed.pendingProfileUpdate?.display_name,
+            bio: parsed.pendingProfileUpdate?.bio,
+            profile_picture_url: parsed.pendingProfileUpdate?.profile_picture_url,
+            avatar_encryption_key: parsed.pendingProfileUpdate?.avatar_encryption_key,
+          };
+        }
+      } catch {
+        /* AsyncStorage read failures are non-fatal — fall back to empty pending */
+      }
+      const finalizeUsername = pendingProfile.username || "";
+      await infra.db.runInTransaction(async tx => {
+        await tx.execute(
+          `INSERT INTO users
+            (user_id, username, display_name, bio,
+             is_active, ghost_trail_enabled, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 1, 0, 'ONLINE', ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             is_active = 1,
+             updated_at = excluded.updated_at`,
+          [
+            userId,
+            finalizeUsername,
+            pendingProfile.display_name || finalizeUsername,
+            pendingProfile.bio || null,
+            nowIso,
+            nowIso,
+          ],
+        );
+        tx.emit(`user_changed:${userId}`);
+      });
+
+      // Clear cached group keys. Nothing to un-latch alongside it any more: the
+      // boot sweep that needed re-arming after a recovery-phrase change is gone,
+      // and the share reconcile it stood in for is event-driven (KeyReconcileQueue,
+      // drained from settled sync state) — so it re-runs from the events that
+      // matter rather than from a flag someone has to remember to reset.
+      await keyStore.clearPersisted();
+
+      const mnemonicAuthState = {
+        status: "authenticated" as const,
+        userId,
+        rootId,
+        walletAddress,
+        chainType: chainTypeStr,
+      };
+      authStore.setState(mnemonicAuthState);
+      await AsyncStorage.setItem("@anchat:auth_state", JSON.stringify(mnemonicAuthState));
+
+      // Save account info for returning user detection (survives logout).
+      // Thread the just-finalized profile — no raw rqlite read.
+      await saveLastAccount({
+        user_id: userId,
+        username: finalizeUsername,
+        display_name: pendingProfile.display_name,
+        profile_picture_url: pendingProfile.profile_picture_url,
+        avatar_encryption_key: pendingProfile.avatar_encryption_key,
+      });
+
+      await AsyncStorage.removeItem(REGISTRATION_PENDING_KEY);
+
+      setStep("complete");
+      clearRecovery();
+      await waitForSignInHandoff();
+      router.replace("/(tabs)");
+    } catch (err) {
+      console.error("[Auth] Error in handleMnemonicConfirmed:", err);
+      setError(humanizeError(err, "Couldn't finish setup. Please try again."));
+    } finally {
+      setIsVerifying(false);
+      mnemonicConfirmInFlightRef.current = false;
+    }
+  }, [router, clearRecovery]);
+
+  // Keep the forward-reference current so the imported-wallet branch in
+  // handleBioSubmit runs this exact finalize (single path, no divergent copy).
+  finalizeSignupRef.current = handleMnemonicConfirmed;
+
+  // ============================================================================
+  // Utility handlers
+  // ============================================================================
+
+  /**
+   * Resume an account this device can already open by itself.
+   *
+   * Signing in and holding a gateway token are two different questions, and
+   * this app had implemented the first as a side effect of the second: the
+   * picker tap could not finish without a nonce round-trip, a SIWE verify and a
+   * wallet lookup — three requests whose only outputs (the JWT, and the
+   * user_id/profile) are respectively owned by JwtSessionManager and already
+   * resident in the device account registry.
+   *
+   * So this does not skip authentication; it stops asking the server a question
+   * that was never the server's to answer. Token acquisition stays exactly
+   * where it already lives: JwtSessionManager models "authenticated, no token
+   * yet" as `expired_wait` and mints one via tier-1 (refresh_token) or tier-2
+   * (silent SIWE). Online that lands in a couple hundred ms; offline it lands
+   * when the network returns, and every boot-time consumer already tolerates
+   * the gap (useDeviceRegistration and useOramaPushRegistration both defer and
+   * retry on `refresh_succeeded` — that state happens on ordinary cold boots
+   * too, we are only making it last longer).
+   */
+  const resumeKnownAccount = useCallback(
+    async (
+      known: { rootId: string; userId: string },
+      acct: { addresses: { solana: string; evm: string; bitcoin: string } },
+    ) => {
+      // The account is its Solana address.
+      const address = acct.addresses.solana;
+      if (!address) throw new Error("This account has no Solana address to sign in with");
+
+      setConnectedAddress(address);
+      // The SDK's session slot is this account's before anything asks for a
+      // token: the refresh below reads its refresh token from there, and the
+      // slot still named the account this device opened before (or none) —
+      // "no refresh token in storage", a wallet sign-in on every resume, and
+      // on iOS a new App Attest key each time.
+      getConnectionLayer().setSessionAccount(known.rootId);
+
+      authStore.setState({
+        status: "authenticated",
+        userId: known.userId,
+        rootId: known.rootId,
+        walletAddress: address,
+        chainType: "solana",
+      });
+
+      // Local only: the stored seed must load for this account to open anything.
+      if (!(await seedLoads(known.rootId))) {
+        console.warn("[Auth] The seed does not load");
+      }
+
+      // Hand the token off, without waiting for it. Failure here is not a
+      // sign-in failure: the manager parks in expired_wait and the first RPC
+      // after connectivity returns drives the mint (authRpc / proxyClient both
+      // call requestRefresh on a missing-or-401 token).
+      void (async () => {
+        try {
+          const { getJwtSessionManager } = await import("@/infrastructure/auth");
+          await getJwtSessionManager().requestRefresh();
+        } catch {
+          /* offline — retried the moment the network is back */
+        }
+      })();
+
+      clearRecovery();
+      await AsyncStorage.removeItem(REGISTRATION_PENDING_KEY);
+      console.log(`[Auth] ✅ Resumed local account ${known.userId} (no network required)`);
+      await waitForSignInHandoff();
+      router.replace("/(tabs)");
+    },
+    [clearRecovery, router],
+  );
+
+  const handleAccountTap = useCallback(
+    async (rootId?: string) => {
+      setError(null);
+      setIsVerifying(true);
+      try {
+        // The sign-in tap does NOT prompt biometric anymore. The App
+        // Lock GATE (BiometricAuthGate → BiometricLockScreen) is the single
+        // authoritative gate: on login the account-switch subscription in
+        // BiometricAuthContext sets isAuthenticated=false, so the gate fires its
+        // OWN biometric/PIN prompt right after this tap. Prompting here too was the
+        // double-Face-ID (two prompts: "Sign in to AnChat" then "Authenticate to
+        // access AnChat"). "off" accounts aren't gated; PIN accounts hit the PIN
+        // screen; biometric accounts hit the gate's Face ID — exactly once.
+
+        // Check if wallet data exists in AsyncStorage directly.
+        // This avoids a race condition: on hot reload, `isInitialized` from the
+        // SDK hook may still be false while the SDK is initializing, even though
+        // the wallet data is present on the device.
+        const allKeys = await AsyncStorage.getAllKeys();
+        const hasWalletData = allKeys.some(k => k.startsWith("wallet:") || k.startsWith("wallet_"));
+
+        if (!hasWalletData) {
+          // Truly no wallet on device — clear stale last_account info AND purge
+          // the device account registry, otherwise zombie entries keep appearing
+          // in the picker forever (observed after partial vanish flows).
+          await AsyncStorage.removeItem("@anchat:last_account");
+          try {
+            // Each through the same purge every Forget uses: an entry
+            // whose wallet data is gone may still have its seed and v2 keys.
+            const { purgeWalletArtifactsDurable } = await import(
+              "@/features/settings/services/walletArtifacts"
+            );
+            const zombies = await SeedStorage.listDeviceAccounts();
+            for (const z of zombies) {
+              if (z.rootId) await purgeWalletArtifactsDurable(z.rootId, Date.now());
+            }
+            await AsyncStorage.removeItem("anchat-device-accounts-v5");
+          } catch (err) {
+            logger.error("auth.stale_accounts_purge_failed", err);
+          }
+          setExistingAccount(null);
+          setError("No account found on this device. Use Import to restore it.");
+          setIsVerifying(false);
+          setStep("welcome");
+          return;
+        }
+
+        // Determine target rootId
+        let targetRootId = rootId;
+        if (!targetRootId) {
+          const deviceAccounts = await SeedStorage.listDeviceAccounts();
+          if (deviceAccounts.length > 0) {
+            targetRootId = deviceAccounts[0].rootId;
+          }
+        }
+
+        if (!targetRootId) {
+          setError("No account found on this device.");
+          setIsVerifying(false);
+          return;
+        }
+
+        // Check if wallet data exists for this specific rootId
+        const hasDataForRoot = await PrefixedWalletStorage.hasWalletData(targetRootId);
+        if (!hasDataForRoot) {
+          // Stuck account — wallet_<rootId>:* keys were cleared but the registry
+          // entry still points to it. Self-heal: forget it so the user isn't
+          // trapped with an unusable card.
+          try {
+            // The same purge every Forget uses, not a registry entry
+            // and a seed: the v2 wrap key and anchors are left otherwise.
+            const { purgeWalletArtifactsDurable } = await import(
+              "@/features/settings/services/walletArtifacts"
+            );
+            await purgeWalletArtifactsDurable(targetRootId, Date.now());
+            const remaining = await SeedStorage.listDeviceAccounts();
+            if (remaining.length > 0) {
+              setExistingAccount(await pickerAccountsOf(remaining));
+            } else {
+              setExistingAccount(null);
+              setStep("welcome");
+            }
+          } catch (err) {
+            logger.error("auth.stale_account_purge_failed", err);
+          }
+          setError("That account's data is missing — the stale entry was removed. Try Import.");
+          setIsVerifying(false);
+          return;
+        }
+
+        // Stand the recovery controller down for the duration of the switch:
+        // the lockWallet() below drops isUnlocked, which would otherwise make
+        // the controller fire recover() with the stale (pre-flip) rootId and
+        // race this path. Cleared in the finally.
+        sessionRecoveryController.beginAccountSwitch();
+
+        // MULTI-ACCOUNT CALL ISOLATION: an in-place switch keeps the
+        // same JS runtime, so the incoming account would otherwise inherit the
+        // outgoing account's in-memory call state (currentCall + metadata). Wipe
+        // it here, while still on the outgoing account, so account B never sees
+        // account A's calls. Best-effort — a failure must not block the switch.
+        try {
+          await clearCallStoreForAccountChange();
+        } catch (err) {
+          console.warn("[Auth] switch call-store clear failed (non-fatal):", err);
+        }
+
+        // MULTI-ACCOUNT PUSH ISOLATION ("active-account only"
+        // model): an account switch is structurally logout-of-OUTGOING then
+        // login-of-INCOMING, so it must run logout's push leave too. A switch is
+        // authenticated→authenticated and hits neither the logout flow nor the
+        // unauthenticated listener, so without this the outgoing account's mailbox row
+        // kept naming THIS phone's topic and its wakes reached this screen while the
+        // incoming account was active (seen on a phone, switching
+        // between two accounts).
+        // Here, while its session is valid: the row is cleared and its topic pair is
+        // deleted (nothing is registered under the account any more, so
+        // there is no device row to delete). On Android the outgoing account's ntfy
+        // subscriber stops too (the unauthenticated listener that normally does it
+        // never fires on a switch); the incoming account starts its own
+        // (`useOramaPushRegistration`) and its serving run names its own topics.
+        // Only when this is a TRUE in-place switch (still authenticated): the common
+        // path (Settings-logout, then an account on the login screen) already left
+        // while its session was valid, and nothing here could clear without one.
+        if (authStore.getState().status === "authenticated") {
+          // A FRESH session before the clear: the outgoing account's 15-min JWT is
+          // often expired by switch time (proactive refresh timers suspend in
+          // background), and a clear refused for it leaves the row naming this phone's
+          // topic until its deletion lands. Mirrors useSettingsFlow.performLogout.
+          try {
+            const { getJwtSessionManager } = await import("@/infrastructure/auth");
+            await getJwtSessionManager().requestRefresh();
+          } catch (err) {
+            console.warn("[Auth] pre-switch JWT refresh failed (non-fatal):", err);
+          }
+          // The outgoing account says OFFLINE now: its session is
+          // still valid and its socket still carries it. After the next lines
+          // point the session at the incoming account and blank the JWT, the
+          // update would go out unauthenticated, or not at all.
+          const outgoingUserId = authStore.getState().userId;
+          if (outgoingUserId) await farewellPresence(outgoingUserId);
+          // Its mailbox row stops naming this phone's push topic while its session
+          // still works, and its topic pair is deleted.
+          if (outgoingUserId) {
+            const { leavePushTopics } = await import("@/infrastructure/notify/pushTopicRuntime");
+            await leavePushTopics(outgoingUserId, { clear: true });
+          }
+          if (Platform.OS === "android") {
+            try {
+              await stopNtfySubscription();
+            } catch (err) {
+              console.warn("[Auth] switch ntfy stop failed (non-fatal):", err);
+            }
+          }
+        }
+
+        // Lock current wallet first (clears SDK in-memory state)
+        if (isUnlockedRef.current) {
+          lockWallet();
+        }
+
+        // MULTI-ACCOUNT: point the SDK session storage at the incoming
+        // account BEFORE unlock/verify, so the SDK reads/writes the incoming
+        // account's jwt+refreshToken slot — never the outgoing account's. Blank
+        // any in-memory JWT so a stale reactive refresh during the switch window
+        // cannot transmit the previous account's token. The runRefresh sub-guard
+        // is the second line of defense; this makes the slot correct up front.
+        getConnectionLayer().setSessionAccount(targetRootId);
+        await getConnectionLayer().clearJwt();
+
+        // Persist as the active rootId BEFORE unlock so concurrent observers
+        // (WalletAutoUnlockAgent / SessionRecoveryController) read the correct
+        // value. Previously this was only written inside saveLastAccount AFTER
+        // auth completed, which meant the agent would race-fire with a stale
+        // pointer mid-unlock and call setPrefix() on the singleton walletStorage
+        // with the wrong rootId → SDK threw "No wallet found" → clearSession
+        // cascade. Multi-account switching (logout A → login B → …) depended on this.
+        await SeedStorage.setActiveWallet(targetRootId);
+        console.log(`[Auth] 🔄 Switched to rootId: ${targetRootId}`);
+
+        // Unlock wallet from the new prefix. setPrefix + unlock run as one
+        // serialized critical section so no background read interleaves
+        // across two account namespaces. getInternalPassword reads the global
+        // password slot (prefix-independent), so it stays outside the mutex.
+        const pwd = await getInternalPassword();
+        console.log("[Auth] 🔓 Unlocking wallet...");
+        try {
+          await walletStorage.runExclusive(async () => {
+            walletStorage.setPrefix(targetRootId);
+            await unlock(pwd);
+          });
+          console.log("[Auth] ✅ Wallet unlocked");
+        } catch (unlockErr: any) {
+          console.error(
+            "[Auth] ❌ Unlock after prefix switch failed:",
+            unlockErr?.message || unlockErr,
+          );
+          setError("Couldn't load this account. Try Import.");
+          setIsVerifying(false);
+          return;
+        }
+
+        // Get account directly from SDK instance (don't wait for React state)
+        const account =
+          walletInstance.getActiveAccount() || walletInstance.listAccounts()[0] || null;
+        console.log(`[Auth] activeAccount after unlock: ${account ? "ready" : "NULL"}`);
+        if (account) {
+          // The SDK owns the active-account selection; unlock() above has already
+          // made this account active. What is left is a real dichotomy, not a
+          // fallback: either this device already knows who this wallet is and can
+          // open it unaided (resume locally — works with no network at all), or it
+          // does not, and only the gateway can tell us.
+          const known = await resolveSelfSufficientAccount(targetRootId);
+          if (known) {
+            await resumeKnownAccount(known, account);
+          } else {
+            await handleAuthenticate(targetRootId, account);
+          }
+        } else {
+          console.error("[Auth] ❌ activeAccount is null after unlock + wait");
+          setError("Sign-in failed. Please try again.");
+        }
+      } catch (err) {
+        console.error("[Auth] Account tap login failed:", err);
+        setError("Sign-in failed. Please try again.");
+      } finally {
+        sessionRecoveryController.endAccountSwitch();
+        setIsVerifying(false);
+      }
+    },
+    [unlock, handleAuthenticate, resumeKnownAccount],
+  );
+
+  // "Create account" opens the notice and does nothing else: no seed,
+  // no key, no infra, no picker entry exists until Continue.
+  const handleBeginSignUp = useCallback(() => {
+    setError(null);
+    setStep("signup-notice");
+  }, []);
+
+  const handleSignupNotice = useCallback(
+    async (choice: SignupNoticeChoice) => {
+      const outcome = outcomeOfSignupNotice(choice);
+      // Back on the welcome step in the same batch as the loading flag
+      // `handleCreateWallet` sets first, so signup shows what it always showed.
+      setStep(outcome.step);
+      if (outcome.startSignup) await handleCreateWallet();
+    },
+    [handleCreateWallet],
+  );
+
+  // "I already have an account": two ways in, the scan listed first.
+  const handleImportAccount = useCallback(() => {
+    setError(null);
+    setStep("import-choice");
+  }, []);
+
+  const handleChooseTypedPhrase = useCallback(() => {
+    setError(null);
+    setStep("restore-mnemonic");
+  }, []);
+
+  const handleChooseLinkScan = useCallback(() => {
+    setError(null);
+    setStep("link-scan");
+  }, []);
+
+  const handleSignIn = useCallback(() => {
+    setError(null);
+    setStep("account-picker");
+  }, []);
+
+  const handleError = useCallback((errorMsg: string) => {
+    setError(errorMsg);
+  }, []);
+
+  const handleReset = useCallback(() => {
+    const authState = authStore.getState();
+    if (authState.status === "pending_encryption") {
+      authStore.setState({
+        status: "unauthenticated",
+        userId: null,
+        rootId: null,
+        walletAddress: null,
+        chainType: null,
+      });
+    }
+
+    setStep("welcome");
+    setConnectedAddress(null);
+    setError(null);
+    setWalletType(null);
+    setTempUserId(null);
+    setWalletSignature(null);
+    setGeneratedMnemonic(null);
+    setGeneratedSeed(prev => {
+      prev?.fill(0);
+      return null;
+    });
+    AsyncStorage.removeItem(REGISTRATION_PENDING_KEY).catch(() => {});
+  }, []);
+
+  /** One step back; false when this step has none (Android's back then goes to the system). */
+  const handleBackPress = useCallback((): boolean => {
+    // The recovery phrase on screen (signup's "mnemonic" step, and "mnemonic-show"): the
+    // account and its wallet are already made, so Android's back stays here instead of
+    // throwing them away. The quiz's own back returns to the words.
+    if (step === "mnemonic" || step === "mnemonic-show") return true;
+    if (step === "username") {
+      const authState = authStore.getState();
+      if (authState.status === "pending_encryption") {
+        authStore.setState({
+          status: "unauthenticated",
+          userId: null,
+          rootId: null,
+          walletAddress: null,
+          chainType: null,
+        });
+      }
+      setStep("welcome");
+      return true;
+    }
+    // The two ways in are reached only from "I already have an
+    // account", so back goes there, where the other way is offered.
+    if (step === "restore-mnemonic" || step === "link-scan") {
+      setError(null);
+      setStep("import-choice");
+      return true;
+    }
+    if (
+      step === "mnemonic-verify" ||
+      // Same as Cancel: nothing was made yet.
+      step === "signup-notice" ||
+      step === "import-choice" ||
+      step === "account-picker"
+    ) {
+      setStep("welcome");
+      return true;
+    }
+    return false;
+  }, [step]);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await authStore.clearSession();
+      handleReset();
+      navigateAfterTeardown("/login");
+    } catch (err) {
+      console.error("[Auth] Logout error:", err);
+      handleReset();
+      navigateAfterTeardown("/login");
+    }
+  }, [handleReset]);
+
+  // ============================================================================
+  // Return
+  // ============================================================================
+
+  return {
+    step,
+    connectedAddress,
+    walletType,
+    error,
+    isSigning,
+    isVerifying,
+    signupStepNow,
+    tempUserId,
+    walletSignature,
+    generatedMnemonic,
+    generatedSeed,
+    existingAccount,
+
+    handleCreateWallet,
+    handleBeginSignUp,
+    handleSignupNotice,
+    handleSignIn,
+    handleAccountTap,
+    handleImportAccount,
+    handleRestoreMnemonic,
+    handleChooseTypedPhrase,
+    handleChooseLinkScan,
+    handleLinkedImport,
+    handleUsernameSubmit,
+    handleNameSubmit,
+    handleAvatarSubmit,
+    isUploadingAvatar: false,
+    handleBioSubmit,
+    registeredUsername,
+    handleError,
+    handleReset,
+    handleMnemonicConfirmed,
+    handleRecoveryConfirmed,
+    handleBackPress,
+    handleLogout,
+  };
+};

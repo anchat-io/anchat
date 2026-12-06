@@ -1,0 +1,30 @@
+{
+  "_comment": "The CallKit UUID of one ring of a group call. Computed with Python's hashlib/uuid (independent of the crypto core and of CryptoKit). input = UTF-8(label) || 0x00 || UTF-8(lowercase call_id) || 0x00 || UTF-8(ring_id); uuid = the first 16 bytes of SHA-256(input), version nibble set to 8 and variant bits to 10 (RFC 9562 §5.8, the name-based SHA-256 layout of Appendix B.2), printed lower case. ring_id is the invitation's invited_at exactly as the server writes it (group_call_parties.invited_at = the push's startedAt = the state's parties[].invited_at). A 1:1 call's CallKit UUID is its call id, unchanged. Read by tests/specs/callkit-ring-uuid.test.ts; mirrored natively in the AppDelegate's meshRingCallUUID (plugins/withPushKitAppDelegate.js). Never regenerate to make a test pass: a change here makes the app and the AppDelegate name one ring two ways.",
+  "label": "anchat-callkit-mesh-ring-v1",
+  "cases": [
+    {
+      "name": "first ring",
+      "call_id": "53179d38-91f7-4714-8242-b02ceb97b3e6",
+      "ring_id": "2026-11-08T14:03:21.517Z",
+      "uuid": "0c9b321a-9c6b-8814-93de-37791d1362fc"
+    },
+    {
+      "name": "the same call rung again",
+      "call_id": "53179d38-91f7-4714-8242-b02ceb97b3e6",
+      "ring_id": "2026-11-08T14:04:02.090Z",
+      "uuid": "8065aec0-ee44-87a4-ae38-34949c021329"
+    },
+    {
+      "name": "an upper-case call id names the same ring",
+      "call_id": "53179D38-91F7-4714-8242-B02CEB97B3E6",
+      "ring_id": "2026-11-08T14:03:21.517Z",
+      "uuid": "0c9b321a-9c6b-8814-93de-37791d1362fc"
+    },
+    {
+      "name": "another call, same invitation time",
+      "call_id": "0a0a0a0a-1111-4222-8333-444455556666",
+      "ring_id": "2026-11-08T14:03:21.517Z",
+      "uuid": "0efb581a-0924-8c83-84b2-81e75f49fa78"
+    }
+  ]
+}

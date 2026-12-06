@@ -1,0 +1,11 @@
+name: group-log-prune
+public: false
+internal: true
+description: The private group log's housekeeping, hourly (serverless/triggers.json) — entries below a 30-day-old rekey, spent tokens, issued counts, taken signatures, counts and index puts past their windows; it deletes no log, live or ended.
+memory: 64
+timeout: 60
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

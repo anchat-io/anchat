@@ -1,0 +1,52 @@
+{
+  "_comment": "A friend invite's derived values. Computed with Python's hmac/hashlib (an implementation independent of the crypto core): invite_id = HKDF-SHA256(token, salt empty, info 'anchat-friend-invite-id-v1', 32); mac_key = HKDF-SHA256(token, salt empty, info 'anchat-friend-invite-mac-v1', 32); invite_hash = hex SHA-256(invite_id bytes), what friend_invitations.token_hash holds; scanner_proof = HMAC-SHA256(mac_key, 'anchat-friend-invite-proof-v1' || invite_id || scanner_fp). Every text value is unpadded base64url. Never regenerate to make a test pass: a change here breaks every code in flight.",
+  "labels": {
+    "invite_id": "anchat-friend-invite-id-v1",
+    "mac_key": "anchat-friend-invite-mac-v1",
+    "proof": "anchat-friend-invite-proof-v1"
+  },
+  "cases": [
+    {
+      "name": "sequential bytes",
+      "token_hex": "000102030405060708090a0b0c0d0e0f",
+      "token": "AAECAwQFBgcICQoLDA0ODw",
+      "inviter_fp_hex": "6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f8081",
+      "inviter_fp": "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CB",
+      "uri": "anchat://friend/AAECAwQFBgcICQoLDA0ODw.ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CB",
+      "invite_id": "CsAxP01-8eggg8jwTPgNL9gXnFRKnL3rWSwPIn3Iyhg",
+      "mac_key_hex": "7a97933adcebbba9ed494131db2eb072c7b16f790be3d7b2d2d56cb1077b7af3",
+      "invite_hash": "c8cc6824894ed307fdb16a05e61400b8a4d224a7e9b51a5003f9a194f96ca224",
+      "scanner_fp_hex": "c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5",
+      "scanner_fp": "yMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl",
+      "scanner_proof": "ixclRsqpyB6HqmkRVgUGOcUsQyEmVho22Modp-swDVs"
+    },
+    {
+      "name": "all 0xff token, zero fingerprints",
+      "token_hex": "ffffffffffffffffffffffffffffffff",
+      "token": "_____________________w",
+      "inviter_fp_hex": "000000000000000000000000000000000000000000000000000000000000",
+      "inviter_fp": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "uri": "anchat://friend/_____________________w.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "invite_id": "UEeuKrrlvTtU482e3pG2Ir8q3A-eoygXaErc99tFdKI",
+      "mac_key_hex": "b1467cae60f81448f5e91aff4c603ff23cb1d48b22048183f45f3e74b3523ca6",
+      "invite_hash": "5aaab240ea30ee6be31710d6b8df4afead8362188aeffc3c1ccae879c1a1b7a1",
+      "scanner_fp_hex": "000000000000000000000000000000000000000000000000000000000000",
+      "scanner_fp": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "scanner_proof": "m2Lc6uOHYYSIVdml6Y_pDtSd3-nb5Uvm2W_JLZF1Xuo"
+    },
+    {
+      "name": "a code from the device test shape",
+      "token_hex": "5c1e8a0b3f7d2e9146a0c3b8d5e7f201",
+      "token": "XB6KCz99LpFGoMO41efyAQ",
+      "inviter_fp_hex": "9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f",
+      "inviter_fp": "n5-fn5-fn5-fn5-fn5-fn5-fn5-fn5-fn5-fn5-f",
+      "uri": "anchat://friend/XB6KCz99LpFGoMO41efyAQ.n5-fn5-fn5-fn5-fn5-fn5-fn5-fn5-fn5-fn5-f",
+      "invite_id": "FoB6Ms01jvMOzpVb9cboOftEF1iCXSL4lh-axLeMb_Y",
+      "mac_key_hex": "85bf814c5c1fb5f67b3c8efaa1cc842632aaf4c3c807bf43e4d83ad52438e44f",
+      "invite_hash": "e6ccf0606ba40036d364e178582742ee520fe79a404ebddab3de806a1c29e729",
+      "scanner_fp_hex": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3ca5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+      "scanner_fp": "PDw8PDw8PDw8PDw8PDw8paWlpaWlpaWlpaWlpaWl",
+      "scanner_proof": "kqNdyB6qdcHr0WuC471QX8ESA1CXpBsne3F-Ks0jC2g"
+    }
+  ]
+}

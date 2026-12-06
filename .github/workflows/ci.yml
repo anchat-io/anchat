@@ -1,0 +1,540 @@
+name: CI
+
+# The checks of `pnpm verify`, as six blocking jobs side by side, plus
+# `crypto-node`, which builds the crypto core's Node binding once for the Jest
+# shards. Each command runs in exactly one job:
+#
+#   jest       — the Jest suite (tests/specs) in four shards, after crypto-node
+#   static     — type-check (app, tests), db:lint, ESLint, codegen and schema
+#                snapshot drift, the CI-fix guard; then the advisory steps
+#   rust       — the crypto core's own tests (crypto-core:test)
+#   serverless — go vet, the serverless Go tests and the server SQL lint
+#   channels   — channel:check, one job per release channel
+#   licences   — reuse lint (a copyright and licence for every file)
+#
+# Blocking steps must pass, and only commands that are green on main belong in
+# them. The advisory steps (Prettier, emit/subscribe orphans) report and never
+# block; one is promoted to blocking the day it reaches zero findings. A job's
+# limit is a measurement, not a target: past it, find what grew.
+#
+# Runners. Every job runs on `vars.CI_RUNNER`, or `ubuntu-latest` when the
+# repository sets no such variable (GitHub's hosted runner).
+# Steps state their Node heap and Jest worker count instead of relying on the
+# machine, so a smaller runner behaves like a larger one.
+#
+# When it runs. A push runs CI on main alone; a branch is checked by its pull
+# request. A change of documents alone runs nothing (`paths` below), except the
+# documents a spec reads, which are test input:
+#   docs/proverif/**                 tests/specs/proverif-models.test.ts
+#   modules/anchat-notify/FORMAT.md  tests/specs/deposit-telling-source.test.ts
+# A new spec that reads a .md file or a file under docs/ adds it here. A change
+# of the CI files alone (this workflow, scripts/test_ci_guard.py) runs nothing.
+#
+# Pull requests: a draft (title starting `WIP:` or `[WIP]`) runs nothing. A pull
+# request runs the fast jobs (`static`, `rust`, `serverless`); `jest` and
+# `channels` run on the merge to main, so every commit of main gets every check.
+# A pull request titled `ci:` or `ci(` (after an optional `[next]` or `[x.y.z]`)
+# is a CI fix and starts no job: the guard is in every pull-request job's `if:`.
+# scripts/test_ci_guard.py (run by `static`) evaluates that expression from this
+# file and holds it to its regex.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "!.claude/**"
+      - "!.github/workflows/**"
+      - "!scripts/test_ci_guard.py"
+      - "docs/proverif/**"
+      - "modules/anchat-notify/FORMAT.md"
+  pull_request:
+    # No `edited`: not every forge sends `changes` with it, so removing a draft's
+    # `WIP:` cannot be told from a body edit, and every edit would run CI again.
+    # A draft's CI starts with its first push after the prefix is removed.
+    types: [opened, synchronize, reopened]
+    # The same list as `push` (no YAML anchor: not every runner reads one).
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**/*.md"
+      - "!.claude/**"
+      - "!.github/workflows/**"
+      - "!scripts/test_ci_guard.py"
+      - "docs/proverif/**"
+      - "modules/anchat-notify/FORMAT.md"
+
+# Least privilege: every job only reads the repository. No job
+# pushes, comments, uploads a release or writes a package.
+permissions:
+  contents: read
+
+concurrency:
+  # A pull request: a new push cancels the previous run, the last commit is the
+  # only one whose result matters. A push to main: one group per commit, so a
+  # merge right after another never cancels the first one's jest and channels
+  # (every commit of main gets its verdict).
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  crypto-node:
+    name: Crypto core Node binding (for Jest)
+    # On the push to main only (see "Pull requests" above).
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Built ONCE and handed to the four Jest shards as an artifact, instead of
+    # each shard building it from a possibly cold cargo cache. ~4 (warm) to ~13
+    # (cold) minutes; past 20, find why.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Nothing in this workflow pushes: the token stays out of .git/config.
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        # Version comes from package.json "packageManager", so it can never
+        # drift from what developers run locally.
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          # The one pin developers use too.
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        # --frozen-lockfile: CI must fail rather than silently resolve a
+        # different tree than the committed lockfile. The repo carries
+        # patchedDependencies (expo-sqlite, react-native-webrtc) that are
+        # reapplied on install; a drifting lockfile would change what is patched.
+        run: pnpm install --frozen-lockfile
+
+      - name: Rust toolchain
+        # A runner image may ship no Rust, so rustup is installed when missing.
+        # The pin is native/crypto-core/rust-toolchain.toml (one Rust for the
+        # phone builds, the Node binding, cargo test and CI; it lists the four
+        # phone targets, so rustup installs them with it). This installs that
+        # same version up front; tests/specs/repro-lib.test.ts fails when
+        # RUST_TOOLCHAIN here and the toml's channel differ.
+        id: rust
+        env:
+          RUST_TOOLCHAIN: "1.94.0"
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null; then
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
+          fi
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "toolchain=$RUST_TOOLCHAIN" >> "$GITHUB_OUTPUT"
+
+      - name: Cargo registry and build cache
+        # Keyed on the lock file: a dependency change rebuilds what changed and
+        # restores the rest; a toolchain change starts the cache over.
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/crypto-core/target
+          key: cargo-${{ github.job }}-${{ steps.rust.outputs.toolchain }}-${{ hashFiles('native/crypto-core/Cargo.lock') }}
+          restore-keys: cargo-${{ github.job }}-${{ steps.rust.outputs.toolchain }}-
+
+      - name: Crypto core (Node binding for Jest)
+        # Jest maps `anchat-crypto-core` to THIS build of the same crate
+        # (tests/jest.config.cjs), so the specs run the Rust the phone runs.
+        # Jest stops with this command's name if it was not run. The first run
+        # also builds the uniffi-bindgen-react-native generator from source, in
+        # cargo's dev profile; without its debug info (only the generator's: the
+        # crate is a release build) it compiles faster and in less memory, where
+        # it can otherwise be killed for memory on a small runner.
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: pnpm crypto-core:build:node
+
+      - name: Hand the binding to the shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: crypto-core-node
+          path: tests/native/crypto-core
+          if-no-files-found: error
+          retention-days: 1
+
+  jest:
+    name: Tests (Jest ${{ matrix.shard }}/4, blocking)
+    # On the push to main only (see "Pull requests" above).
+    if: github.event_name != 'pull_request'
+    needs: crypto-node
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Four shards side by side, two workers each. The suite is ~1,200 files
+    # whose times add up to ~23 minutes on a developer machine with two
+    # workers; a small runner is several times slower, hence the shards. The
+    # largest file is group-log-fuzz (300 seeds), so a shard holding it is the
+    # longest. Past 30, find what grew; do not raise this.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Nothing in this workflow pushes: the token stays out of .git/config.
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        # Version comes from package.json "packageManager", so it can never
+        # drift from what developers run locally.
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          # The one pin developers use too.
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        # --frozen-lockfile: CI must fail rather than silently resolve a
+        # different tree than the committed lockfile. The repo carries
+        # patchedDependencies (expo-sqlite, react-native-webrtc) that are
+        # reapplied on install; a drifting lockfile would change what is patched.
+        run: pnpm install --frozen-lockfile
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        # tests/specs/migrate-sql runs `go test` in serverless/migrate to read the
+        # runner's sequence, so the suite needs Go and the staged
+        # migrations below.
+        with:
+          # The toolchain developers use; every serverless/*/go.mod
+          # and scripts/*/go.mod says `go 1.27`.
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Stage server migrations
+        # serverless/migrate/function.go does `//go:embed migrations/*.sql`, but
+        # serverless/migrate/migrations/ is a BUILD ARTIFACT — gitignored
+        # (serverless/.gitignore), copied from db/migrations/ by this script.
+        # Without it the module cannot even be parsed ("pattern migrations/*.sql:
+        # no matching files found"). Pure file copy: no network, no credentials,
+        # no Orama CLI. It runs BEFORE the tests: migrate-sql needs it.
+        run: pnpm db:stage:server
+
+      - name: The binding the build job made
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: crypto-core-node
+          path: tests/native/crypto-core
+
+      - name: Tests
+        # Jest, in the isolated `tests` workspace package. It cannot move a
+        # single version in the app's dependency graph — see pnpm-workspace.yaml
+        # and .npmrc for the measurements behind that isolation.
+        #
+        # Blocking because it is green on main AND catches real regressions:
+        # reverting the fix in OutboxFlusher.ts fails exactly the test
+        # that names it.
+        #
+        # The flags go straight after the script name: pnpm 10 hands a `--`
+        # on to Jest, which reads `--` and the flag as test path patterns and
+        # matches nothing.
+        #
+        # Stated for the runner, never left to the machine: two workers (Jest's default is the cores it sees less one,
+        # more than the sandbox's CPU quota and memory hold), a 30 s test
+        # timeout instead of Jest's 5 s (the specs that hit 5 s on a starved
+        # runner), and a failing test
+        # run once more (JEST_RETRY_TIMES, tests/setup.ts), its first failure
+        # still printed. A spec that fails twice fails the job. Every test that
+        # needed its retry is a `::warning` annotation, a `retried tests: N` line
+        # and a list in the job summary (tests/helpers/retryReporter.cjs): a
+        # flake is counted, not hidden in a green run.
+        env:
+          JEST_RETRY_TIMES: "1"
+        run: pnpm test --shard=${{ matrix.shard }}/4 --maxWorkers=2 --testTimeout=30000
+
+  static:
+    name: Static checks (blocking)
+    if: ${{ !github.event.pull_request.draft && !(startsWith(github.event.pull_request.title, 'ci:') || startsWith(github.event.pull_request.title, 'ci(') || (startsWith(github.event.pull_request.title, '[') && (contains(github.event.pull_request.title, '] ci:') || contains(github.event.pull_request.title, '] ci(')))) }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Its blocking commands take ~3 minutes, the advisory steps a few more.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Nothing in this workflow pushes: the token stays out of .git/config.
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        # Version comes from package.json "packageManager".
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          # The one pin developers use too.
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        # --frozen-lockfile: see the `jest` job.
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript (app)
+        # The heap is stated, never left to the machine: Node sizes its default
+        # from the memory it sees, and on a 6 GiB runner that default ran out at
+        # ~1.1 GB. tsc peaks at ~1.6 GB here; 3 GB is twice that and fits a
+        # 6 GiB runner.
+        env:
+          NODE_OPTIONS: --max-old-space-size=3072
+        run: pnpm type-check
+
+      - name: TypeScript (tests)
+        # The tests package is excluded from the root tsconfig — @types/jest
+        # lives in that package, so including it at the root fails with
+        # "Cannot find name 'describe'" even though the suite runs. Checked
+        # separately against tests/tsconfig.json. Its heap is stated as above.
+        env:
+          NODE_OPTIONS: --max-old-space-size=3072
+        run: pnpm type-check:tests
+
+      - name: Schema/repo drift
+        # Promoted from `advisory` when it reached zero. The only
+        # automated check for repository-vs-schema drift.
+        run: pnpm db:lint
+
+      - name: ESLint
+        # Promoted from `advisory` when its error count reached zero. Errors block; the ~3.2k warnings do not.
+        run: pnpm lint
+
+      - name: Codegen drift (local migrations)
+        # db/migrations/_generated/local.ts is committed but nothing verified
+        # it was current. Adding a local-targeted migration without re-running
+        # `pnpm db:codegen` means the DEVICE never applies it — silently, and it
+        # surfaces later as "no such column" on a user's phone rather than here.
+        # Green when added; fails only on a genuinely stale generated file.
+        run: pnpm db:codegen:check
+
+      - name: Schema snapshot drift
+        # db/schema.{server,local}.sql are the generated end-state of each
+        # schema — the only place a table is visible whole (`conversations`
+        # alone spans six migrations). Fails when they no longer match
+        # db/migrations/, i.e. an already-applied migration was edited
+        # (forward-only, db/migrations/README.md rule 1) or a new one landed
+        # without `pnpm db:schema`. Green when added.
+        run: pnpm db:schema:check
+
+      - name: CI-fix guard
+        # The `ci:` title guard of every pull-request job (see the header).
+        run: python3 -I scripts/test_ci_guard.py .github/workflows/ci.yml
+
+      # Advisory (non-blocking): reports, never blocks (see the header). After
+      # every blocking step, so a red one never hides a blocking result.
+      - name: Prettier (advisory)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: pnpm prettier:check
+
+      - name: Emit/subscribe orphans (advisory)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: pnpm emit-subscribe:lint
+
+  rust:
+    name: Crypto core (Rust, blocking)
+    if: ${{ !github.event.pull_request.draft && !(startsWith(github.event.pull_request.title, 'ci:') || startsWith(github.event.pull_request.title, 'ci(') || (startsWith(github.event.pull_request.title, '[') && (contains(github.event.pull_request.title, '] ci:') || contains(github.event.pull_request.title, '] ci(')))) }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # ~1.5 minutes with a warm cargo cache. A cold cache compiles the crate and
+    # its dependencies from source, which is what the margin is for.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Nothing in this workflow pushes: the token stays out of .git/config.
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        # Only to run the package.json script; nothing is installed.
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          # The one pin developers use too. No pnpm cache: this job
+          # installs nothing, so there is no store to restore or save.
+          node-version-file: .nvmrc
+
+      - name: Rust toolchain
+        # A runner image may ship no Rust. The version is
+        # native/crypto-core/rust-toolchain.toml's, held equal by
+        # tests/specs/repro-lib.test.ts — see the `jest` job.
+        id: rust
+        env:
+          RUST_TOOLCHAIN: "1.94.0"
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null; then
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST_TOOLCHAIN"
+          fi
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "toolchain=$RUST_TOOLCHAIN" >> "$GITHUB_OUTPUT"
+
+      - name: Cargo registry and build cache
+        # Keyed on the lock file: a dependency change rebuilds what changed and
+        # restores the rest; a toolchain change starts the cache over.
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/crypto-core/target
+          key: cargo-${{ github.job }}-${{ steps.rust.outputs.toolchain }}-${{ hashFiles('native/crypto-core/Cargo.lock') }}
+          restore-keys: cargo-${{ github.job }}-${{ steps.rust.outputs.toolchain }}-
+
+      - name: Crypto core (Rust)
+        # The one native crypto core. Its own tests, including the
+        # shared vector file (tests/vectors/crypto-core.json), run against the
+        # crate directly. `--locked`: CI builds the dependency tree that was
+        # committed (native/crypto-core/Cargo.lock), never a newer one.
+        run: pnpm crypto-core:test
+
+  serverless:
+    name: Serverless (Go, blocking)
+    if: ${{ !github.event.pull_request.draft && !(startsWith(github.event.pull_request.title, 'ci:') || startsWith(github.event.pull_request.title, 'ci(') || (startsWith(github.event.pull_request.title, '[') && (contains(github.event.pull_request.title, '] ci:') || contains(github.event.pull_request.title, '] ci(')))) }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # ~3 minutes: Go test + server SQL lint ~2, go vet ~1.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Nothing in this workflow pushes: the token stays out of .git/config.
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        # Only to run the package.json scripts. No install: the three scripts
+        # import Node's own modules alone (node:sqlite among them, hence the
+        # pinned Node below).
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          # The one pin developers use too. No pnpm cache: nothing is
+          # installed.
+          node-version-file: .nvmrc
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          # The toolchain developers use; every serverless/*/go.mod
+          # and scripts/*/go.mod says `go 1.27`.
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Stage server migrations
+        # serverless/migrate/migrations/ is a BUILD ARTIFACT (gitignored), copied
+        # from db/migrations/ by this script; without it serverless/migrate's
+        # `//go:embed migrations/*.sql` cannot be parsed and vet fails on a clean
+        # checkout. Pure file copy: no network, no credentials, no Orama CLI.
+        run: pnpm db:stage:server
+
+      - name: Go vet (serverless, wasip1/wasm)
+        # Each function under serverless/ is its own module, so a
+        # root-level `go vet ./...` sees none of them. See
+        # scripts/go-vet-serverless.mjs for why the wasm target and
+        # -unsafeptr=false are both required.
+        run: pnpm go:vet
+
+      - name: Go test + server SQL lint (serverless, host)
+        # Runs every serverless module's unit tests (what `pnpm go:test` runs) and prepares every SQL statement the functions send
+        # against the server schema. The SQL sites come from the
+        # Go type checker (scripts/serversql), each evaluated from the code; a
+        # statement it cannot know fails unless marked `sql-lint: unchecked`
+        # with a reason. What the tests hand the host is prepared too.
+        # One step, so the tests run once.
+        #
+        # go:test is the complement to go:vet, not a replacement. vet builds
+        # every module for the target they ship to and is what catches a
+        # signature drifting between the two halves of the oramahost build-tag
+        # seam; the tests run the logic those modules contain — idempotency, seq
+        # allocation, auth gates — which no static check can reach. Neither
+        # reaches a schema: the tests script the host's answers, which is how a
+        # read of a column that does not exist passed every test.
+        #
+        # Runs on the HOST because the wasmimport declarations cannot be called
+        # or faked inside a WASM runtime.
+        run: pnpm db:lint:server
+
+  licences:
+    name: Licences (REUSE, blocking)
+    if: ${{ !github.event.pull_request.draft && !(startsWith(github.event.pull_request.title, 'ci:') || startsWith(github.event.pull_request.title, 'ci(') || (startsWith(github.event.pull_request.title, '[') && (contains(github.event.pull_request.title, '] ci:') || contains(github.event.pull_request.title, '] ci(')))) }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Under a minute: one pip install and one pass over the tree.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Nothing in this workflow pushes: the token stays out of .git/config.
+          persist-credentials: false
+
+      - name: REUSE lint
+        # Every file in the tree has a copyright and licence, from its own
+        # header or from REUSE.toml, and every licence named has its text in
+        # LICENSES/. The official tool, pinned, in a virtual environment of
+        # its own; no third-party action.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/reuse"
+          "$RUNNER_TEMP/reuse/bin/pip" install --quiet reuse==6.3.0
+          "$RUNNER_TEMP/reuse/bin/reuse" lint
+
+  channels:
+    name: Channel bundle ${{ matrix.channel }} (blocking)
+    # On the push to main only (see "Pull requests" above).
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # One job per channel, side by side: the three exports are independent
+    # (each judged alone by scripts/channel-check.mjs).
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [appstore, play, direct]
+    # One release bundle exported with Metro and scanned: about 3 minutes from
+    # a cold Metro cache on a developer machine; past 20, find why.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Nothing in this workflow pushes: the token stays out of .git/config.
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        # Version comes from package.json "packageManager".
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          # The one pin developers use too.
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        # --frozen-lockfile: see the `jest` job.
+        run: pnpm install --frozen-lockfile
+
+      - name: Channel check (payments and push per channel)
+        # Each channel's bundle holds only its own payment
+        # code and its own push transport (scripts/channel-scan.cjs,
+        # scripts/push-channel-scan.cjs). The specs test the rules; this runs
+        # them on what Metro actually produces, so a resolver change that leaks
+        # another channel's code fails here. JS only: no native build, no
+        # credentials, no network beyond the install. The script sets
+        # APP_VARIANT=development and the example config overlay in
+        # tests/fixtures/config (fake ids and keys; the repository holds no
+        # deployment's); its own default heap is 8 GiB, more than a
+        # 6 GiB runner holds, so the step states one: an export peaks at
+        # ~2.6 GB here, 3 GB fits a 6 GiB runner. The script keeps an outer
+        # NODE_OPTIONS. Every Metro transform worker is a process of its own
+        # with that heap, so the step states the worker count too: two, so the
+        # main process and its workers fit the runner together.
+        env:
+          NODE_OPTIONS: --max-old-space-size=3072
+          CHANNEL_CHECK_MAX_WORKERS: "2"
+          APP_VARIANT: development
+          ANCHAT_CONFIG_DIR: tests/fixtures/config
+        run: node scripts/channel-check.mjs ${{ matrix.channel }}

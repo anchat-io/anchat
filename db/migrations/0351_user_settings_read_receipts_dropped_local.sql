@@ -1,0 +1,12 @@
+-- @target: local
+--
+-- READ RECEIPTS ARE GHOST TRAIL (src/core/use-cases/settings/ghostTrail.ts).
+--
+-- `read_receipts_enabled` was the second of two columns one tap of the Ghost Trail
+-- switch wrote, in a second transaction with its own outbox row. A kill between the two
+-- left Ghost Trail on and receipts going to peers, silently, and nothing reconciled the
+-- pair. There is no read-receipts switch in the product: direct and private-group
+-- receipts now follow the account's own `users.ghost_trail_enabled` and its exception
+-- for the conversation's group, as the server's read state does. Nothing reads or
+-- writes this column any more.
+ALTER TABLE user_settings DROP COLUMN read_receipts_enabled;

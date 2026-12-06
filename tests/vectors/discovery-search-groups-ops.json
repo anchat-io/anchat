@@ -1,0 +1,38 @@
+[
+  {
+    "name": "search 100%",
+    "sql": "SELECT c.conversation_id, c.conversation_type, c.name, c.description, c.public_description,\n\t\t\t        c.avatar_url, c.public_avatar_cid, c.is_public, c.crypto_model,\n\t\t\t        COALESCE(c.screenshot_block_enabled, 0) AS screenshot_block_enabled,\n\t\t\t        COALESCE(c.join_allowed_tiers, '') AS join_allowed_tiers,\n\t\t\t        c.slug, c.status, c.created_by, c.created_at, c.updated_at, c.last_message_at\n\t\t\t FROM conversations c\n\t\t\t WHERE c.conversation_type = 'GROUP'\n\t\t\t   AND COALESCE(c.is_public, 0) = 1\n\t\t\t   AND (c.status IS NULL OR c.status = 'ACTIVE')\n\t\t\t   AND (c.name LIKE ? ESCAPE '\\' OR c.description LIKE ? ESCAPE '\\'\n\t\t\t        OR c.public_description LIKE ? ESCAPE '\\')\n\t\t\t   AND NOT EXISTS (\n\t\t\t     SELECT 1 FROM group_blocks bg\n\t\t\t     WHERE bg.user_id = ? AND bg.conversation_id = c.conversation_id\n\t\t\t   )\n\t\t\t   AND NOT EXISTS (\n\t\t\t     SELECT 1 FROM group_bans gb\n\t\t\t     WHERE gb.user_id = ? AND gb.conversation_id = c.conversation_id\n\t\t\t   )\n\t\t\t ORDER BY c.last_message_at DESC NULLS LAST\n\t\t\t LIMIT ?",
+    "args": [
+      "%100\\%%",
+      "%100\\%%",
+      "%100\\%%",
+      "me",
+      "me",
+      10
+    ]
+  },
+  {
+    "name": "search _",
+    "sql": "SELECT c.conversation_id, c.conversation_type, c.name, c.description, c.public_description,\n\t\t\t        c.avatar_url, c.public_avatar_cid, c.is_public, c.crypto_model,\n\t\t\t        COALESCE(c.screenshot_block_enabled, 0) AS screenshot_block_enabled,\n\t\t\t        COALESCE(c.join_allowed_tiers, '') AS join_allowed_tiers,\n\t\t\t        c.slug, c.status, c.created_by, c.created_at, c.updated_at, c.last_message_at\n\t\t\t FROM conversations c\n\t\t\t WHERE c.conversation_type = 'GROUP'\n\t\t\t   AND COALESCE(c.is_public, 0) = 1\n\t\t\t   AND (c.status IS NULL OR c.status = 'ACTIVE')\n\t\t\t   AND (c.name LIKE ? ESCAPE '\\' OR c.description LIKE ? ESCAPE '\\'\n\t\t\t        OR c.public_description LIKE ? ESCAPE '\\')\n\t\t\t   AND NOT EXISTS (\n\t\t\t     SELECT 1 FROM group_blocks bg\n\t\t\t     WHERE bg.user_id = ? AND bg.conversation_id = c.conversation_id\n\t\t\t   )\n\t\t\t   AND NOT EXISTS (\n\t\t\t     SELECT 1 FROM group_bans gb\n\t\t\t     WHERE gb.user_id = ? AND gb.conversation_id = c.conversation_id\n\t\t\t   )\n\t\t\t ORDER BY c.last_message_at DESC NULLS LAST\n\t\t\t LIMIT ?",
+    "args": [
+      "%\\_%",
+      "%\\_%",
+      "%\\_%",
+      "me",
+      "me",
+      10
+    ]
+  },
+  {
+    "name": "search whales",
+    "sql": "SELECT c.conversation_id, c.conversation_type, c.name, c.description, c.public_description,\n\t\t\t        c.avatar_url, c.public_avatar_cid, c.is_public, c.crypto_model,\n\t\t\t        COALESCE(c.screenshot_block_enabled, 0) AS screenshot_block_enabled,\n\t\t\t        COALESCE(c.join_allowed_tiers, '') AS join_allowed_tiers,\n\t\t\t        c.slug, c.status, c.created_by, c.created_at, c.updated_at, c.last_message_at\n\t\t\t FROM conversations c\n\t\t\t WHERE c.conversation_type = 'GROUP'\n\t\t\t   AND COALESCE(c.is_public, 0) = 1\n\t\t\t   AND (c.status IS NULL OR c.status = 'ACTIVE')\n\t\t\t   AND (c.name LIKE ? ESCAPE '\\' OR c.description LIKE ? ESCAPE '\\'\n\t\t\t        OR c.public_description LIKE ? ESCAPE '\\')\n\t\t\t   AND NOT EXISTS (\n\t\t\t     SELECT 1 FROM group_blocks bg\n\t\t\t     WHERE bg.user_id = ? AND bg.conversation_id = c.conversation_id\n\t\t\t   )\n\t\t\t   AND NOT EXISTS (\n\t\t\t     SELECT 1 FROM group_bans gb\n\t\t\t     WHERE gb.user_id = ? AND gb.conversation_id = c.conversation_id\n\t\t\t   )\n\t\t\t ORDER BY c.last_message_at DESC NULLS LAST\n\t\t\t LIMIT ?",
+    "args": [
+      "%whales%",
+      "%whales%",
+      "%whales%",
+      "me",
+      "me",
+      10
+    ]
+  }
+]

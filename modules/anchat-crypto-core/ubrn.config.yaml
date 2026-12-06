@@ -1,0 +1,34 @@
+---
+# The crate lives outside the module (native/crypto-core) so `cargo test` and
+# the Node binding for Jest build it in place.
+rust:
+  directory: ../../native/crypto-core
+  manifestPath: Cargo.toml
+
+# Every cargo build of the core reads target/remap.toml (written by
+# scripts/crypto-core-build.mjs; relative to the crate, where ubrn runs cargo):
+# CARGO_HOME becomes /cargo in the library, so the published source rebuilds it
+# byte for byte (docs/VERIFY_BUILD.md §8).
+
+# Arm64 devices, plus the x86_64 emulator on Android. 32-bit ARM phones are not
+# a target of the product (minSdk 24, 64-bit only builds).
+android:
+  cargoExtras: ["--config", "target/remap.toml"]
+  targets:
+    - arm64-v8a
+    - x86_64
+  apiLevel: 24
+  useSharedLibrary: false
+
+ios:
+  cargoExtras: ["--config", "target/remap.toml"]
+  targets:
+    - aarch64-apple-ios
+    - aarch64-apple-ios-sim
+
+# android/CMakeLists.txt is ubrn's file plus one line, -ffile-prefix-map (the
+# repository root written as "." in the glue's .so): `--and-generate`
+# would write the template over it. After a ubrn upgrade, regenerate it (drop
+# this entry once), then add the line back.
+noOverwrite:
+  - android/CMakeLists.txt

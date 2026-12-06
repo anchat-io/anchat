@@ -1,0 +1,189 @@
+diff --git a/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt b/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
+index ff5b1001e7bb3443482727cec48c22579465c73b..6110ef668a990126977b1521e4abe002dbfc5c53 100644
+--- a/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
++++ b/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
+@@ -32,6 +32,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
+ import java.io.File
+ import java.io.FileOutputStream
+ import java.util.Date
++import java.util.UUID
+ 
+ 
+ class ExpoShareIntentModule : Module() {
+@@ -111,7 +112,33 @@ class ExpoShareIntentModule : Module() {
+             )
+         }
+ 
++        // AnChat: files shared WITH text (Android puts a caption in EXTRA_TEXT
++        // beside the stream) keep the text; it used to be dropped here.
++        private fun withCaption(intent: Intent, payload: Map<String, Any?>): Map<String, Any?> {
++            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
++            if (text.isNullOrBlank()) return payload
++            return payload + mapOf(
++                "text" to text,
++                "meta" to mapOf("title" to intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)),
++            )
++        }
++
++        // AnChat: a share is read ONCE and a read that
++        // fails is said by name. After an app update Android restored old tasks whose
++        // base intent was a Photos ACTION_SEND; its URI grant had expired, the read
++        // threw (SecurityException, CursorIndexOutOfBounds) out of the async function
++        // BEFORE the stored intent was dropped, so every return to the foreground read
++        // it again and rejected again. The JS side gets `share_unreadable: <class>`.
+         fun handleShareIntent(intent: Intent) {
++            try {
++                readShareIntent(intent)
++            } catch (e: Exception) {
++                Log.i("ExpoShareIntent", "share_unreadable: " + e.javaClass.name, e)
++                notifyError("share_unreadable: " + e.javaClass.simpleName)
++            }
++        }
++
++        private fun readShareIntent(intent: Intent) {
+             val activity = instance?.currentActivity
+             if (activity != null && !activity.isTaskRoot) {
+                 val newIntent = Intent(intent).apply {
+@@ -142,14 +169,14 @@ class ExpoShareIntentModule : Module() {
+                 if (intent.action == Intent.ACTION_SEND) {
+                     val uri = intent.parcelable<Uri>(Intent.EXTRA_STREAM);
+                     if (uri != null) {
+-                        notifyShareIntent(mapOf( "files" to arrayOf(getFileInfo(uri), "type" to "file")))
++                        notifyShareIntent(withCaption(intent, mapOf( "files" to arrayOf(getFileInfo(uri), "type" to "file"))))
+                     } else {
+                         notifyError("empty uri for file sharing: " + intent.action)
+                     }
+                 } else if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                     val uris = intent.parcelableArrayList<Uri>(Intent.EXTRA_STREAM)
+                     if (uris != null) {
+-                        notifyShareIntent(mapOf( "files" to uris.map { getFileInfo(it) }, "type" to "file"))
++                        notifyShareIntent(withCaption(intent, mapOf( "files" to uris.map { getFileInfo(it) }, "type" to "file")))
+                     } else {
+                         notifyError("empty uris array for file sharing: " + intent.action)
+                     }
+@@ -181,10 +208,12 @@ class ExpoShareIntentModule : Module() {
+ 
+         AsyncFunction("getShareIntent") { _: String ->
+             // get the Intent from onCreate activity (app not running in background)
++            // Taken BEFORE it is read: delivered or failed, it is not read again.
++            val pending = ExpoShareIntentSingleton.intent
++            ExpoShareIntentSingleton.intent = null
+             ExpoShareIntentSingleton.isPending = false
+-            if (ExpoShareIntentSingleton.intent?.type != null) {
+-                handleShareIntent(ExpoShareIntentSingleton.intent!!);
+-                ExpoShareIntentSingleton.intent = null
++            if (pending?.type != null) {
++                handleShareIntent(pending)
+             }
+         }
+ 
+@@ -294,21 +323,23 @@ class ExpoShareIntentModule : Module() {
+             var cursor: Cursor? = null
+             val column = "_display_name"
+             val projection = arrayOf(column)
++            // AnChat: the copy goes in its own directory of the app's cache
++            // (the app sweeps it at launch and its erase deletes it), under a name of
++            // our own. The provider's display name is the SENDER's to choose: used
++            // as a path it ("../databases/x") walked out of the cache directory, and
++            // the same name from two shares overwrote the first (upstream 8.0.1 keeps
++            // the last component inside the cache, but still overwrites by name).
++            val shareDir = File(context.cacheDir, "ShareIntent")
++            shareDir.mkdirs()
+             var targetFile: File? = null
+             try {
+                 cursor = resolver.query(uri, projection, selection, selectionArgs, null)
+                 if (cursor != null && cursor.moveToFirst()) {
+                     val columnIndex = cursor.getColumnIndexOrThrow(column)
+-                    val fileName = cursor.getString(columnIndex)
++                    val fileName = cursor.getString(columnIndex) ?: ""
+                     Log.i("FileDirectory", "File name: $fileName")
+-                    val safeName = fileName?.let { File(it).name }.orEmpty()
+-                    if (safeName.isNotEmpty()) {
+-                        val candidate = File(context.cacheDir, safeName)
+-                        val cacheRoot = context.cacheDir.canonicalPath + File.separator
+-                        if (candidate.canonicalPath.startsWith(cacheRoot)) {
+-                            targetFile = candidate
+-                        }
+-                    }                }
++                    targetFile = File(shareDir, "${UUID.randomUUID()}_${File(fileName).name}")
++                }
+             } finally {
+                 cursor?.close()
+             }
+@@ -323,7 +354,7 @@ class ExpoShareIntentModule : Module() {
+                     }
+                 }
+                 val type = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)
+-                targetFile = File(context.cacheDir, "${prefix}_${Date().time}.$type")
++                targetFile = File(shareDir, "${UUID.randomUUID()}_${prefix}_${Date().time}.$type")
+             }
+ 
+             resolver.openInputStream(uri)?.use { input ->
+diff --git a/android/src/main/java/expo/modules/shareintent/ExpoShareIntentReactActivityLifecycleListener.kt b/android/src/main/java/expo/modules/shareintent/ExpoShareIntentReactActivityLifecycleListener.kt
+index db573ecbd560de3c71aa443b7ad88d1b5e1c8dc7..47a21c6dc5519367d876f7063db630e1a8ee04b9 100644
+--- a/android/src/main/java/expo/modules/shareintent/ExpoShareIntentReactActivityLifecycleListener.kt
++++ b/android/src/main/java/expo/modules/shareintent/ExpoShareIntentReactActivityLifecycleListener.kt
+@@ -17,6 +17,10 @@ class ExpoShareIntentReactActivityLifecycleListener(activityContext: Context) :
+         if (activity?.intent?.type != null) {
+             ExpoShareIntentSingleton.intent = activity?.intent
+             ExpoShareIntentSingleton.isPending = true
++            // AnChat: the share now lives in the singleton, to be taken once.
++            // The activity's own intent would hand the same ACTION_SEND (and its
++            // expired URI grant) to the next onCreate of this instance.
++            activity?.intent = Intent()
+         }
+     }
+ }
+\ No newline at end of file
+diff --git a/build/useShareIntent.js b/build/useShareIntent.js
+index 1ab12c4c9e429ef8adfdac61c096acc906063dcf..3a74849a54a93a17c99e6dba2bd73be09ca08677 100644
+--- a/build/useShareIntent.js
++++ b/build/useShareIntent.js
+@@ -37,12 +37,20 @@ export default function useShareIntent(options = SHAREINTENT_OPTIONS_DEFAULT) {
+      */
+     const refreshShareIntent = () => {
+         options.debug && console.debug("useShareIntent[refresh]", url);
++        // AnChat: the native read is async and may reject; that goes to the
++        // hook's error state, named, instead of escaping as an unhandled rejection.
++        const read = (value) => {
++            ExpoShareIntentModule?.getShareIntent(value).catch((e) => {
++                options.debug && console.error("useShareIntent[refresh]", e);
++                setError(`share_unreadable: ${e?.code ?? e?.name ?? "Error"}`);
++            });
++        };
+         if (url?.includes(`${getScheme(options)}://dataUrl=`)) {
+             // iOS only
+-            ExpoShareIntentModule?.getShareIntent(url);
++            read(url);
+         }
+         else if (Platform.OS === "android") {
+-            ExpoShareIntentModule?.getShareIntent("");
++            read("");
+         }
+         else if (Platform.OS === "ios") {
+             options.debug &&
+diff --git a/build/utils.js b/build/utils.js
+index 3d343c633b4bb267a1ee994352516997f8e058b3..eef7ae47a568a8af3a16ca7be47f4bb90673907c 100644
+--- a/build/utils.js
++++ b/build/utils.js
+@@ -57,7 +57,10 @@ export const parseShareIntent = (value, options) => {
+     else {
+         shareIntent = value; // Android
+     }
+-    if (shareIntent?.text) {
++    // AnChat: files shared WITH text (a caption) keep both. Text used to
++    // win and the files were dropped.
++    const sharedFiles = shareIntent?.files?.filter((file) => file.path || file.contentUri) || [];
++    if (shareIntent?.text && sharedFiles.length === 0) {
+         // Try to find the webURL in the SharedIntent text
+         const webUrl = shareIntent.text
+             .match(/[(http(s)?)://(www.)?-a-zA-Z0-9@:%._+~#=]{2,256}\.[a-z]{2,6}\b([-a-zA-Z0-9@:%_+.~#?&//=]*)/gi)
+@@ -112,6 +115,8 @@ export const parseShareIntent = (value, options) => {
+                 }, [])
+                 : null,
+             type: isMedia ? "media" : "file",
++            text: shareIntent?.text || null,
++            meta: shareIntent?.text ? { title: shareIntent.meta?.title ?? undefined } : null,
+         };
+     }
+     options.debug &&

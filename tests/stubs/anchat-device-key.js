@@ -1,0 +1,210 @@
+/**
+ * In-memory anchat-device-key, with REAL P-256 keys (@noble/curves).
+ *
+ * The real module holds a non-extractable key in the Secure Enclave or the
+ * Android Keystore and cannot load under Node. What a spec needs from it is
+ * what the gateway needs: a stable public key per alias, and DER ECDSA
+ * signatures over SHA-256 that actually verify against it — so a spec can
+ * check that the device signature it hands the gateway is genuinely the
+ * device's, not that some string was passed along.
+ *
+ * `__failDeletes` makes a refused delete reproducible (a locked device), as the
+ * expo-secure-store stub does.
+ *
+ * The App Lock PIN's keys (pinHardware.ts) are a map of their own, as the native
+ * module keeps them under their own prefix: a REAL P-256 key per alias whose
+ * ECDH is the Secure Enclave's (`pinKeyAgree`: the X coordinate of sk·P), and a
+ * random 32-byte key per alias whose HMAC-SHA256 is the Keystore's (`pinKeyMac`).
+ * `__pinHolder` sets where the next key is "held" (a native module answers
+ * PIN_HARDWARE_UNAVAILABLE instead of "software"; `__failPinCreate` does that),
+ * `__pinCalls` records every call.
+ */
+const { createHmac, randomBytes } = require("node:crypto");
+const { p256 } = require("@noble/curves/p256");
+const { sha256 } = require("@noble/hashes/sha256");
+
+const keys = new Map(); // alias -> private key bytes
+let failDeletes = null;
+// Attestation: what each call was handed, and a code to fail the next with.
+const attestCalls = [];
+let failAttest = null;
+// A real chain for attestAndroidKey to hand back, or null for the
+// fake one that only names the binding.
+let androidChain = null;
+
+const b64url = bytes => Buffer.from(bytes).toString("base64url");
+
+function describe(priv) {
+  const point = p256.getPublicKey(priv, false); // 0x04 ‖ X ‖ Y
+  return {
+    x: b64url(point.slice(1, 33)),
+    y: b64url(point.slice(33, 65)),
+    holder: "secure_enclave",
+  };
+}
+
+const pinKeys = new Map(); // alias -> { ec: private key bytes, mac: 32 bytes }
+const pinCalls = [];
+let pinHolder = "secure_enclave";
+let failPinCreate = null;
+let failPinDeletes = null;
+let failPinList = null;
+const coded = (code, message) => Object.assign(new Error(message), { code });
+
+// The history key (historyVault.ts): id -> base64 of 32 bytes, and a lock switch.
+// While `__setLocked(true)`, a read or a store refuses HISTORY_LOCKED as the
+// native module does; a delete still works (an erase can land locked).
+const historyKeys = new Map();
+let deviceLocked = false;
+const lockListeners = { deviceLocked: new Set(), deviceUnlocked: new Set() };
+
+module.exports = {
+  __esModule: true,
+  historyKeyStore: async (id, key) => {
+    if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
+    if (historyKeys.has(id)) throw coded("HISTORY_KEY_EXISTS", "stub: a history key is stored");
+    if (Buffer.from(key, "base64").length !== 32)
+      throw coded("HISTORY_KEY_INVALID", "stub: not 32 bytes");
+    historyKeys.set(id, key);
+  },
+  historyKeyRead: async id => {
+    if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
+    return historyKeys.has(id) ? historyKeys.get(id) : null;
+  },
+  historyKeyDelete: async id => {
+    historyKeys.delete(id);
+  },
+  historyKeyLevel: async () => "strongbox",
+  isDeviceLocked: async () => deviceLocked,
+  isDeviceSecure: async () => true,
+  onDeviceLockChange: (onLocked, onUnlocked) => {
+    lockListeners.deviceLocked.add(onLocked);
+    lockListeners.deviceUnlocked.add(onUnlocked);
+    return () => {
+      lockListeners.deviceLocked.delete(onLocked);
+      lockListeners.deviceUnlocked.delete(onUnlocked);
+    };
+  },
+  /** Test-only: lock or unlock the "device", firing the listeners as the OS does. */
+  __setLocked: locked => {
+    deviceLocked = locked;
+    for (const cb of lockListeners[locked ? "deviceLocked" : "deviceUnlocked"]) cb();
+  },
+  /** Test-only: the stored history keys, and a reset between specs. */
+  __historyKeys: () => historyKeys,
+  __resetHistory: () => {
+    historyKeys.clear();
+    deviceLocked = false;
+  },
+  createPinKey: async alias => {
+    pinCalls.push({ op: "create", alias });
+    if (failPinCreate) throw coded(failPinCreate, `stub: ${failPinCreate}`);
+    pinKeys.set(alias, { ec: p256.utils.randomPrivateKey(), mac: randomBytes(32) });
+    return pinHolder;
+  },
+  pinKeyAgree: async (alias, point) => {
+    pinCalls.push({ op: "agree", alias });
+    const key = pinKeys.get(alias);
+    if (!key) throw coded("PIN_KEY_MISSING", "no PIN key under this alias");
+    const raw = Buffer.from(point, "base64");
+    if (raw.length !== 65 || raw[0] !== 4)
+      throw coded("PIN_POINT_INVALID", "not SEC1 uncompressed");
+    // kSecKeyAlgorithmECDHKeyExchangeStandard: the X coordinate of sk·P.
+    return Buffer.from(p256.getSharedSecret(key.ec, raw, true).subarray(1)).toString("base64");
+  },
+  pinKeyMac: async (alias, data) => {
+    pinCalls.push({ op: "mac", alias });
+    const key = pinKeys.get(alias);
+    if (!key) throw coded("PIN_KEY_MISSING", "no PIN key under this alias");
+    return createHmac("sha256", key.mac).update(Buffer.from(data, "base64")).digest("base64");
+  },
+  deletePinKey: async alias => {
+    pinCalls.push({ op: "delete", alias });
+    if (failPinDeletes) throw coded("PIN_KEY_DELETE_FAILED", failPinDeletes);
+    pinKeys.delete(alias);
+  },
+  listPinKeys: async () => {
+    if (failPinList) throw coded("PIN_KEY_READ_FAILED", failPinList);
+    return [...pinKeys.keys()];
+  },
+  /** Test-only. Where the next PIN key is said to be held. */
+  __pinHolder: holder => {
+    pinHolder = holder;
+  },
+  /** Test-only. Pass a code to make every PIN key creation throw it; null to stop. */
+  __failPinCreate: code => {
+    failPinCreate = code;
+  },
+  /** Test-only. Pass a message to make every PIN key delete throw; null to stop. */
+  __failPinDeletes: message => {
+    failPinDeletes = message;
+  },
+  /** Test-only. Pass a message to make every PIN key listing throw; null to stop. */
+  __failPinList: message => {
+    failPinList = message;
+  },
+  __pinKeys: pinKeys,
+  __pinCalls: pinCalls,
+  ensureDeviceKey: async alias => {
+    if (!keys.has(alias)) keys.set(alias, p256.utils.randomPrivateKey());
+    return describe(keys.get(alias));
+  },
+  findDeviceKey: async alias => (keys.has(alias) ? describe(keys.get(alias)) : null),
+  signWithDeviceKey: async (alias, message) => {
+    if (!keys.has(alias)) {
+      const err = new Error("no device key under this alias");
+      err.code = "DEVICE_KEY_MISSING";
+      throw err;
+    }
+    const sig = p256.sign(sha256(Buffer.from(message, "utf8")), keys.get(alias));
+    return b64url(sig.toDERRawBytes());
+  },
+  listDeviceKeys: async () => [...keys.keys()],
+  deleteDeviceKey: async alias => {
+    if (failDeletes) {
+      const err = new Error(failDeletes);
+      err.code = "DEVICE_KEY_DELETE_FAILED";
+      throw err;
+    }
+    keys.delete(alias);
+  },
+
+  // Android key attestation: a "chain" naming the binding, so a spec sees which
+  // binding the proof was made over.
+  attestAndroidKey: async (alias, binding) => {
+    attestCalls.push({ kind: "android", alias, binding });
+    if (failAttest === "HANG") return new Promise(() => {});
+    if (failAttest) throw Object.assign(new Error(failAttest), { code: failAttest });
+    return androidChain ?? [`leaf-over-${binding}`, "intermediate", "root"];
+  },
+  // iOS App Attest: a key id and an attestation naming the binding.
+  appAttestKey: async binding => {
+    attestCalls.push({ kind: "ios", binding });
+    if (failAttest === "HANG") return new Promise(() => {});
+    if (failAttest) throw Object.assign(new Error(failAttest), { code: failAttest });
+    return { keyId: `key-${attestCalls.length}`, attestation: `attestation-over-${binding}` };
+  },
+  // iOS App Attest assertion: names the key and the binding it was made over.
+  appAttestAssert: async (keyId, binding) => {
+    attestCalls.push({ kind: "ios-assert", keyId, binding });
+    if (failAttest === "HANG") return new Promise(() => {});
+    if (failAttest) throw Object.assign(new Error(failAttest), { code: failAttest });
+    return `assertion-${keyId}-${binding}`;
+  },
+
+  /** Test-only. Pass a code to make the next attestations throw it ("HANG": never answer); null to stop. */
+  __failAttest: code => {
+    failAttest = code;
+  },
+  __attestCalls: attestCalls,
+  /** Test-only. Pass a chain (base64 DER, leaf first) for the next Android attestations to return; null to stop. */
+  __androidChain: chain => {
+    androidChain = chain;
+  },
+
+  /** Test-only. Pass a message to make every delete throw; null to stop. */
+  __failDeletes: message => {
+    failDeletes = message;
+  },
+  __keys: keys,
+};

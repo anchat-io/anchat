@@ -1,0 +1,227 @@
+[
+  {
+    "name": "U registers dev-1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, 1,\n\t\t         CASE WHEN 1 THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN 1 THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE NULL END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "device.register:b5e7689d15dbeb65882ba3b982de3cf01373ab4073f408e2423e6fc55c2fc0ae",
+          "device.register",
+          "45285d66c26364bf75a668882a0abb7d8f34fc65864319ab818be013a3d002b2",
+          "",
+          "",
+          "{\"result\":{\"device_id\":\"dev-1\"}}",
+          "{\"result\":{\"device_id\":\"dev-1\"}}",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_devices\n\t\t\t   (device_id, user_id, platform,\n\t\t\t    fingerprint, device_info, registered_at, last_seen_at)\n\t\t\t VALUES (?, ?, ?, ?, ?, ?, ?)\n\t\t\t ON CONFLICT(user_id, platform) DO UPDATE SET\n\t\t\t   device_id = excluded.device_id,\n\t\t\t   fingerprint = excluded.fingerprint,\n\t\t\t   device_info = excluded.device_info,\n\t\t\t   last_seen_at = excluded.last_seen_at",
+        "args": [
+          "dev-1",
+          "U",
+          "ios",
+          "Apple-iPhone",
+          null,
+          "2026-10-23T10:00:00.000Z",
+          "2026-10-23T10:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "device.register:b5e7689d15dbeb65882ba3b982de3cf01373ab4073f408e2423e6fc55c2fc0ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "device.register:b5e7689d15dbeb65882ba3b982de3cf01373ab4073f408e2423e6fc55c2fc0ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "device.register:b5e7689d15dbeb65882ba3b982de3cf01373ab4073f408e2423e6fc55c2fc0ae",
+          "device.register:b5e7689d15dbeb65882ba3b982de3cf01373ab4073f408e2423e6fc55c2fc0ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "device.register:b5e7689d15dbeb65882ba3b982de3cf01373ab4073f408e2423e6fc55c2fc0ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "device.register:b5e7689d15dbeb65882ba3b982de3cf01373ab4073f408e2423e6fc55c2fc0ae"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "device.register:b5e7689d15dbeb65882ba3b982de3cf01373ab4073f408e2423e6fc55c2fc0ae"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "U registers dev-2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, 1,\n\t\t         CASE WHEN 1 THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN 1 THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE NULL END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "device.register:1418d99329888bbb3874801fe70c6796d70756537dd2f9a6f12b18c6d7b48a92",
+          "device.register",
+          "d75692785dc673d66baa39155b729c496e6e05d669b99023928931012dba5cdc",
+          "",
+          "",
+          "{\"result\":{\"device_id\":\"dev-2\"}}",
+          "{\"result\":{\"device_id\":\"dev-2\"}}",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_devices\n\t\t\t   (device_id, user_id, platform,\n\t\t\t    fingerprint, device_info, registered_at, last_seen_at)\n\t\t\t VALUES (?, ?, ?, ?, ?, ?, ?)\n\t\t\t ON CONFLICT(user_id, platform) DO UPDATE SET\n\t\t\t   device_id = excluded.device_id,\n\t\t\t   fingerprint = excluded.fingerprint,\n\t\t\t   device_info = excluded.device_info,\n\t\t\t   last_seen_at = excluded.last_seen_at",
+        "args": [
+          "dev-2",
+          "U",
+          "ios",
+          "Apple-iPhone",
+          null,
+          "2026-10-23T11:00:00.000Z",
+          "2026-10-23T11:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "device.register:1418d99329888bbb3874801fe70c6796d70756537dd2f9a6f12b18c6d7b48a92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "device.register:1418d99329888bbb3874801fe70c6796d70756537dd2f9a6f12b18c6d7b48a92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "device.register:1418d99329888bbb3874801fe70c6796d70756537dd2f9a6f12b18c6d7b48a92",
+          "device.register:1418d99329888bbb3874801fe70c6796d70756537dd2f9a6f12b18c6d7b48a92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "device.register:1418d99329888bbb3874801fe70c6796d70756537dd2f9a6f12b18c6d7b48a92"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "device.register:1418d99329888bbb3874801fe70c6796d70756537dd2f9a6f12b18c6d7b48a92"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "device.register:1418d99329888bbb3874801fe70c6796d70756537dd2f9a6f12b18c6d7b48a92"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "U registers dev-x",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, 1,\n\t\t         CASE WHEN 1 THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN 1 THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE NULL END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "device.register:62ef0ae9984b8339963605a35718040675ab8dcb63b4dfa73216c62e53713209",
+          "device.register",
+          "7b8946c6f0a330ab057c0c13834718bb48e510606b78b447a454eace60fbd459",
+          "",
+          "",
+          "{\"result\":{\"device_id\":\"dev-x\"}}",
+          "{\"result\":{\"device_id\":\"dev-x\"}}",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_devices\n\t\t\t   (device_id, user_id, platform,\n\t\t\t    fingerprint, device_info, registered_at, last_seen_at)\n\t\t\t VALUES (?, ?, ?, ?, ?, ?, ?)\n\t\t\t ON CONFLICT(user_id, platform) DO UPDATE SET\n\t\t\t   device_id = excluded.device_id,\n\t\t\t   fingerprint = excluded.fingerprint,\n\t\t\t   device_info = excluded.device_info,\n\t\t\t   last_seen_at = excluded.last_seen_at",
+        "args": [
+          "dev-x",
+          "U",
+          "ios",
+          "Apple-iPhone",
+          null,
+          "2026-10-23T12:00:00.000Z",
+          "2026-10-23T12:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "device.register:62ef0ae9984b8339963605a35718040675ab8dcb63b4dfa73216c62e53713209"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "device.register:62ef0ae9984b8339963605a35718040675ab8dcb63b4dfa73216c62e53713209"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "device.register:62ef0ae9984b8339963605a35718040675ab8dcb63b4dfa73216c62e53713209",
+          "device.register:62ef0ae9984b8339963605a35718040675ab8dcb63b4dfa73216c62e53713209"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "device.register:62ef0ae9984b8339963605a35718040675ab8dcb63b4dfa73216c62e53713209"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "device.register:62ef0ae9984b8339963605a35718040675ab8dcb63b4dfa73216c62e53713209"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "device.register:62ef0ae9984b8339963605a35718040675ab8dcb63b4dfa73216c62e53713209"
+        ]
+      }
+    ]
+  }
+]

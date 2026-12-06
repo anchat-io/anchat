@@ -1,0 +1,11 @@
+name: attachment-fetch-caps
+description: Mints fresh fetch capabilities for a public group's stored file to a member of the group.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 15
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

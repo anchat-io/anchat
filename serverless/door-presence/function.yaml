@@ -1,0 +1,13 @@
+name: door-presence
+# Public: called by the router from a door socket,
+# which carries no account; `invocable_by` keeps every other caller out.
+public: true
+invocable_by: [rpc-router]
+description: Serves the presence of the account behind a door, while the door shows it.
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

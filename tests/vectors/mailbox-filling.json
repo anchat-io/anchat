@@ -1,0 +1,38 @@
+{
+  "_about": "The filling mark (oramahost/mailboxfilling.go), written by mailboxfilling_test.go, executed by tests/specs/mailbox-filling-sql.test.ts. MBOX stands for the mailbox; the mark's landing condition is `1 = 1` here.",
+  "bounds": {
+    "door_classes": 8192,
+    "door_deposits": 4096,
+    "mailbox_classes": 131072,
+    "mailbox_deposits": 100000,
+    "shared_classes": 8192,
+    "shared_deposits": 4096
+  },
+  "clear_args": [
+    "MBOX",
+    "MBOX",
+    2048,
+    4096,
+    2048,
+    4096,
+    50000,
+    65536,
+    2048,
+    4096
+  ],
+  "clear_sql": "UPDATE mailboxes SET filling = 0\n\t WHERE filling = 1 AND (? = '' OR mailbox_id = ?) AND NOT (EXISTS (SELECT 1 FROM mailbox_door_stored ds\n\t      WHERE ds.mailbox_id = mailboxes.mailbox_id AND (ds.stored \u003e= ? OR ds.classes \u003e= ?))\n\t   OR ((SELECT COALESCE(SUM(ds.stored), 0) \u003e= ? OR COALESCE(SUM(ds.classes), 0) \u003e= ?\n\t          FROM mailbox_door_stored ds WHERE ds.mailbox_id = mailboxes.mailbox_id)\n\t       AND ((SELECT COUNT(*) \u003e= ? OR COALESCE(SUM(size_class), 0) \u003e= ?\n\t               FROM deposits d WHERE d.mailbox_id = mailboxes.mailbox_id)\n\t         OR (SELECT COUNT(*) \u003e= ? OR COALESCE(SUM(size_class), 0) \u003e= ?\n\t               FROM deposits d WHERE d.mailbox_id = mailboxes.mailbox_id AND d.door_kind IN ('intro', 'qr')))))",
+  "high_percent": 75,
+  "low_percent": 50,
+  "mark_args": [
+    "MBOX",
+    3072,
+    6144,
+    3072,
+    6144,
+    75000,
+    98304,
+    3072,
+    6144
+  ],
+  "mark_sql": "UPDATE mailboxes SET filling = 1\n\t WHERE mailbox_id = ? AND filling = 0 AND (EXISTS (SELECT 1 FROM mailbox_door_stored ds\n\t      WHERE ds.mailbox_id = mailboxes.mailbox_id AND (ds.stored \u003e= ? OR ds.classes \u003e= ?))\n\t   OR ((SELECT COALESCE(SUM(ds.stored), 0) \u003e= ? OR COALESCE(SUM(ds.classes), 0) \u003e= ?\n\t          FROM mailbox_door_stored ds WHERE ds.mailbox_id = mailboxes.mailbox_id)\n\t       AND ((SELECT COUNT(*) \u003e= ? OR COALESCE(SUM(size_class), 0) \u003e= ?\n\t               FROM deposits d WHERE d.mailbox_id = mailboxes.mailbox_id)\n\t         OR (SELECT COUNT(*) \u003e= ? OR COALESCE(SUM(size_class), 0) \u003e= ?\n\t               FROM deposits d WHERE d.mailbox_id = mailboxes.mailbox_id AND d.door_kind IN ('intro', 'qr'))))) AND 1 = 1"
+}

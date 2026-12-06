@@ -1,0 +1,185 @@
+diff --git a/index.js b/index.js
+index 24e7db0cc55aa22d0f98358b73298067deb33b52..68eacac5c3b73de49021700ef73b1b7217e49df2 100644
+--- a/index.js
++++ b/index.js
+@@ -1,80 +1,130 @@
+ 'use strict';
++// AnChat patch: the linear decoder of decode-uri-component 0.5.1
++// (GHSA-qr28-fpjm-wq7f quadratic replacement, GHSA-vcc3-ghjq-m6fr exponential decoding),
++// backported to this CommonJS 0.2.2, which query-string 7 (react-navigation's link parsing)
++// requires: every fixed release is ESM-only. 0.2.2's `+` to space is kept, as query-string
++// relies on it. Drop the patch when react-navigation moves to a query-string that takes 0.5.1+.
+ var token = '%[a-f0-9]{2}';
+-var singleMatcher = new RegExp('(' + token + ')|([^%]+?)', 'gi');
+ var multiMatcher = new RegExp('(' + token + ')+', 'gi');
++var hexPair = /^[a-f\d]{2}$/i;
+ 
+-function decodeComponents(components, split) {
+-	try {
+-		// Try to decode the entire string first
+-		return [decodeURIComponent(components.join(''))];
+-	} catch (err) {
+-		// Do nothing
++function parsePercentByte(input, position) {
++	if (input.charCodeAt(position) !== 37 || position + 3 > input.length) {
++		return undefined;
++	}
++
++	var digits = input.slice(position + 1, position + 3);
++
++	if (!hexPair.test(digits)) {
++		return undefined;
++	}
++
++	return {byte: parseInt(digits, 16), next: position + 3};
++}
++
++function utf8SequenceLength(byte) {
++	if (byte <= 0x7F) {
++		return 1;
++	}
++
++	if (byte >= 0xC2 && byte <= 0xDF) {
++		return 2;
+ 	}
+ 
+-	if (components.length === 1) {
+-		return components;
++	if (byte >= 0xE0 && byte <= 0xEF) {
++		return 3;
+ 	}
+ 
+-	split = split || 1;
++	if (byte >= 0xF0 && byte <= 0xF4) {
++		return 4;
++	}
+ 
+-	// Split the array in 2 parts
+-	var left = components.slice(0, split);
+-	var right = components.slice(split);
++	return 0;
++}
+ 
+-	return Array.prototype.concat.call([], decodeComponents(left), decodeComponents(right));
++function isContinuationByte(byte) {
++	return byte >= 0x80 && byte <= 0xBF;
+ }
+ 
++// Decode as much of `input` as possible without throwing: one left-to-right pass, O(n).
+ function decode(input) {
+ 	try {
+ 		return decodeURIComponent(input);
+ 	} catch (err) {
+-		var tokens = input.match(singleMatcher) || [];
++		var output = '';
++		var position = 0;
++
++		while (position < input.length) {
++			if (input.charCodeAt(position) !== 37) {
++				output += input.charAt(position);
++				position++;
++				continue;
++			}
+ 
+-		for (var i = 1; i < tokens.length; i++) {
+-			input = decodeComponents(tokens, i).join('');
++			var firstByte = parsePercentByte(input, position);
+ 
+-			tokens = input.match(singleMatcher) || [];
+-		}
++			if (!firstByte) {
++				output += input.charAt(position);
++				position++;
++				continue;
++			}
+ 
+-		return input;
+-	}
+-}
++			var sequenceLength = utf8SequenceLength(firstByte.byte);
+ 
+-function customDecodeURIComponent(input) {
+-	// Keep track of all the replacements and prefill the map with the `BOM`
+-	var replaceMap = {
+-		'%FE%FF': '\uFFFD\uFFFD',
+-		'%FF%FE': '\uFFFD\uFFFD'
+-	};
+-
+-	var match = multiMatcher.exec(input);
+-	while (match) {
+-		try {
+-			// Decode as big chunks as possible
+-			replaceMap[match[0]] = decodeURIComponent(match[0]);
+-		} catch (err) {
+-			var result = decode(match[0]);
+-
+-			if (result !== match[0]) {
+-				replaceMap[match[0]] = result;
++			if (sequenceLength === 0) {
++				var pair = input.slice(position, position + 6);
++
++				if (pair === '%FE%FF' || pair === '%FF%FE') {
++					output += '��';
++					position += 6;
++					continue;
++				}
++
++				output += input.slice(position, position + 3);
++				position += 3;
++				continue;
+ 			}
+-		}
+ 
+-		match = multiMatcher.exec(input);
+-	}
++			var end = firstByte.next;
++			var validSequence = true;
++
++			for (var index = 1; index < sequenceLength; index++) {
++				var nextByte = parsePercentByte(input, end);
+ 
+-	// Add `%C2` at the end of the map to make sure it does not replace the combinator before everything else
+-	replaceMap['%C2'] = '\uFFFD';
++				if (!nextByte || !isContinuationByte(nextByte.byte)) {
++					validSequence = false;
++					break;
++				}
+ 
+-	var entries = Object.keys(replaceMap);
++				end = nextByte.next;
++			}
++
++			if (validSequence) {
++				var encodedSequence = input.slice(position, end);
++
++				try {
++					output += decodeURIComponent(encodedSequence);
++					position = end;
++					continue;
++				} catch (err2) {
++					// Invalid UTF-8 despite a correct structure: the first byte is kept literally.
++				}
++			}
+ 
+-	for (var i = 0; i < entries.length; i++) {
+-		// Replace all decoded components
+-		var key = entries[i];
+-		input = input.replace(new RegExp(key, 'g'), replaceMap[key]);
++			var literal = input.slice(position, position + 3);
++			output += literal === '%C2' ? '�' : literal;
++			position += 3;
++		}
++
++		return output;
+ 	}
++}
+ 
+-	return input;
++// Each percent-encoded run decoded in place, in one pass; decoded output is never rescanned.
++function customDecodeURIComponent(input) {
++	return input.replace(multiMatcher, function (run) {
++		return decode(run);
++	});
+ }
+ 
+ module.exports = function (encodedURI) {

@@ -1,0 +1,1 @@
+export { LockAwareModal } from "./LockAwareModal";

@@ -1,0 +1,12 @@
+[
+  {
+    "name": "set topic",
+    "kind": "exec",
+    "sql": "UPDATE mailboxes SET push_topic_id = ?, push_provider = ?, voip_topic_id = ?, push_tag = ?\n WHERE user_id = ? AND device_id = ?"
+  },
+  {
+    "name": "clear topic",
+    "kind": "exec",
+    "sql": "UPDATE mailboxes SET push_topic_id = '', push_provider = '', voip_topic_id = '', push_tag = ''\n WHERE user_id = ? AND device_id = ?"
+  }
+]

@@ -1,0 +1,310 @@
+[
+  {
+    "name": "user-1 claims",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner) SELECT ?, ? WHERE ? = 1\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner != ? AND ? = 1",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "name": "user-2 claims",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner) SELECT ?, ? WHERE ? = 1\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-2",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner != ? AND ? = 1",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-2",
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "name": "user-2 claims, refused",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner) SELECT ?, ? WHERE ? = 1\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-2",
+          0
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner != ? AND ? = 1",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-2",
+          0
+        ]
+      }
+    ]
+  },
+  {
+    "name": "is it in use",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT EXISTS (SELECT 1 FROM avatar_files a\n\t                WHERE a.cid = ?\n\t                  AND (a.owner LIKE 'user:%'\n\t                       OR EXISTS (SELECT 1 FROM conversations c\n\t                                  WHERE a.owner = 'conversation:' || c.conversation_id\n\t                                    AND c.deleted_at IS NULL\n\t                                    AND (c.avatar_url IN (a.cid, 'ipfs://' || a.cid)\n\t                                         OR c.public_avatar_cid = a.cid)))) AS n",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "group-1 claims",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner) SELECT ?, ? WHERE ? = 1\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "conversation:group-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner LIKE 'user:%' AND owner != ? AND ? = 1",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "conversation:group-1",
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "name": "group-2 claims",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner) SELECT ?, ? WHERE ? = 1\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "conversation:group-2",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner LIKE 'user:%' AND owner != ? AND ? = 1",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "conversation:group-2",
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "name": "user-1 unpin state",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT EXISTS (SELECT 1 FROM avatar_files a WHERE a.cid = k.cid AND a.owner = k.owner) AS owned,\n\t\t        (EXISTS (SELECT 1 FROM avatar_files s\n\t                 WHERE s.cid = k.cid AND s.owner = k.owner\n\t                   AND s.owner LIKE 'user:%')\n\t      OR EXISTS (SELECT 1 FROM conversations c\n\t                 WHERE 'conversation:' || c.conversation_id = k.owner\n\t                   AND c.deleted_at IS NULL\n\t                   AND (c.avatar_url IN (k.cid, 'ipfs://' || k.cid)\n\t                        OR c.public_avatar_cid = k.cid))) AS shows,\n\t\t        EXISTS (SELECT 1 FROM avatar_files a\n\t                WHERE a.cid = k.cid\n\t                  AND (a.owner LIKE 'user:%'\n\t                       OR EXISTS (SELECT 1 FROM conversations c\n\t                                  WHERE a.owner = 'conversation:' || c.conversation_id\n\t                                    AND c.deleted_at IS NULL\n\t                                    AND (c.avatar_url IN (a.cid, 'ipfs://' || a.cid)\n\t                                         OR c.public_avatar_cid = a.cid)))) AS used\n\t\t FROM (SELECT ? AS cid, ? AS owner) k",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "user-1 drops its claim",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM avatar_files WHERE cid = ? AND owner = ?\n\t\t  AND NOT (EXISTS (SELECT 1 FROM avatar_files s\n\t                 WHERE s.cid = avatar_files.cid AND s.owner = avatar_files.owner\n\t                   AND s.owner LIKE 'user:%')\n\t      OR EXISTS (SELECT 1 FROM conversations c\n\t                 WHERE 'conversation:' || c.conversation_id = avatar_files.owner\n\t                   AND c.deleted_at IS NULL\n\t                   AND (c.avatar_url IN (avatar_files.cid, 'ipfs://' || avatar_files.cid)\n\t                        OR c.public_avatar_cid = avatar_files.cid)))",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "group-1 unpin state",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT EXISTS (SELECT 1 FROM avatar_files a WHERE a.cid = k.cid AND a.owner = k.owner) AS owned,\n\t\t        (EXISTS (SELECT 1 FROM avatar_files s\n\t                 WHERE s.cid = k.cid AND s.owner = k.owner\n\t                   AND s.owner LIKE 'user:%')\n\t      OR EXISTS (SELECT 1 FROM conversations c\n\t                 WHERE 'conversation:' || c.conversation_id = k.owner\n\t                   AND c.deleted_at IS NULL\n\t                   AND (c.avatar_url IN (k.cid, 'ipfs://' || k.cid)\n\t                        OR c.public_avatar_cid = k.cid))) AS shows,\n\t\t        EXISTS (SELECT 1 FROM avatar_files a\n\t                WHERE a.cid = k.cid\n\t                  AND (a.owner LIKE 'user:%'\n\t                       OR EXISTS (SELECT 1 FROM conversations c\n\t                                  WHERE a.owner = 'conversation:' || c.conversation_id\n\t                                    AND c.deleted_at IS NULL\n\t                                    AND (c.avatar_url IN (a.cid, 'ipfs://' || a.cid)\n\t                                         OR c.public_avatar_cid = a.cid)))) AS used\n\t\t FROM (SELECT ? AS cid, ? AS owner) k",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "conversation:group-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "group-1 drops its claim",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM avatar_files WHERE cid = ? AND owner = ?\n\t\t  AND NOT (EXISTS (SELECT 1 FROM avatar_files s\n\t                 WHERE s.cid = avatar_files.cid AND s.owner = avatar_files.owner\n\t                   AND s.owner LIKE 'user:%')\n\t      OR EXISTS (SELECT 1 FROM conversations c\n\t                 WHERE 'conversation:' || c.conversation_id = avatar_files.owner\n\t                   AND c.deleted_at IS NULL\n\t                   AND (c.avatar_url IN (avatar_files.cid, 'ipfs://' || avatar_files.cid)\n\t                        OR c.public_avatar_cid = avatar_files.cid)))",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "conversation:group-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "user-1 replaced avatars",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT a.cid, a.owner FROM avatar_files a\n\t\t WHERE a.owner IN (?, ?) AND NOT (EXISTS (SELECT 1 FROM avatar_files s\n\t                 WHERE s.cid = a.cid AND s.owner = a.owner\n\t                   AND s.owner LIKE 'user:%')\n\t      OR EXISTS (SELECT 1 FROM conversations c\n\t                 WHERE 'conversation:' || c.conversation_id = a.owner\n\t                   AND c.deleted_at IS NULL\n\t                   AND (c.avatar_url IN (a.cid, 'ipfs://' || a.cid)\n\t                        OR c.public_avatar_cid = a.cid)))\n\t\t ORDER BY a.cid, a.owner LIMIT ?",
+        "args": [
+          "user:user-1",
+          "release:user:user-1",
+          21
+        ]
+      }
+    ]
+  },
+  {
+    "name": "user-1 supersedes",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE OR REPLACE avatar_files SET owner = ?\n\t\tWHERE cid = ? AND owner = ? AND ? = 1",
+        "args": [
+          "release:user:user-1",
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "name": "user-1 supersedes, refused",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE OR REPLACE avatar_files SET owner = ?\n\t\tWHERE cid = ? AND owner = ? AND ? = 1",
+        "args": [
+          "release:user:user-1",
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          0
+        ]
+      }
+    ]
+  },
+  {
+    "name": "user-1 reclaims",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM avatar_files WHERE cid = ? AND owner = ? AND ? = 1",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "release:user:user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner) SELECT ?, ? WHERE ? = 1\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner != ? AND ? = 1",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "user:user-1",
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "name": "user-1 vanishes",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE OR REPLACE avatar_files SET owner = ? WHERE owner = ?",
+        "args": [
+          "release:user:user-1",
+          "user:user-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "release-1 unpin state",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT EXISTS (SELECT 1 FROM avatar_files a WHERE a.cid = k.cid AND a.owner = k.owner) AS owned,\n\t\t        (EXISTS (SELECT 1 FROM avatar_files s\n\t                 WHERE s.cid = k.cid AND s.owner = k.owner\n\t                   AND s.owner LIKE 'user:%')\n\t      OR EXISTS (SELECT 1 FROM conversations c\n\t                 WHERE 'conversation:' || c.conversation_id = k.owner\n\t                   AND c.deleted_at IS NULL\n\t                   AND (c.avatar_url IN (k.cid, 'ipfs://' || k.cid)\n\t                        OR c.public_avatar_cid = k.cid))) AS shows,\n\t\t        EXISTS (SELECT 1 FROM avatar_files a\n\t                WHERE a.cid = k.cid\n\t                  AND (a.owner LIKE 'user:%'\n\t                       OR EXISTS (SELECT 1 FROM conversations c\n\t                                  WHERE a.owner = 'conversation:' || c.conversation_id\n\t                                    AND c.deleted_at IS NULL\n\t                                    AND (c.avatar_url IN (a.cid, 'ipfs://' || a.cid)\n\t                                         OR c.public_avatar_cid = a.cid)))) AS used\n\t\t FROM (SELECT ? AS cid, ? AS owner) k",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "release:user:user-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "release-1 drops its claim",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM avatar_files WHERE cid = ? AND owner = ?\n\t\t  AND NOT (EXISTS (SELECT 1 FROM avatar_files s\n\t                 WHERE s.cid = avatar_files.cid AND s.owner = avatar_files.owner\n\t                   AND s.owner LIKE 'user:%')\n\t      OR EXISTS (SELECT 1 FROM conversations c\n\t                 WHERE 'conversation:' || c.conversation_id = avatar_files.owner\n\t                   AND c.deleted_at IS NULL\n\t                   AND (c.avatar_url IN (avatar_files.cid, 'ipfs://' || avatar_files.cid)\n\t                        OR c.public_avatar_cid = avatar_files.cid)))",
+        "args": [
+          "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ",
+          "release:user:user-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "group-1 replaced avatars",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT a.cid, a.owner FROM avatar_files a\n\t\t WHERE a.owner IN (?, ?) AND NOT (EXISTS (SELECT 1 FROM avatar_files s\n\t                 WHERE s.cid = a.cid AND s.owner = a.owner\n\t                   AND s.owner LIKE 'user:%')\n\t      OR EXISTS (SELECT 1 FROM conversations c\n\t                 WHERE 'conversation:' || c.conversation_id = a.owner\n\t                   AND c.deleted_at IS NULL\n\t                   AND (c.avatar_url IN (a.cid, 'ipfs://' || a.cid)\n\t                        OR c.public_avatar_cid = a.cid)))\n\t\t ORDER BY a.cid, a.owner LIMIT ?",
+        "args": [
+          "conversation:group-1",
+          "release:conversation:group-1",
+          21
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,27 @@
+[
+  {
+    "name": "own mailbox",
+    "kind": "query",
+    "sql": "SELECT mailbox_id, peek_pub FROM mailboxes WHERE user_id = ? AND device_id = ?"
+  },
+  {
+    "name": "insert mailbox",
+    "kind": "exec",
+    "sql": "INSERT INTO mailboxes (mailbox_id, user_id, device_id, created_min, peek_pub, rings_off)\n\t VALUES (?, ?, ?, ?, ?, COALESCE((SELECT MAX(rings_off) FROM mailboxes WHERE user_id = ?), 0))\n\t ON CONFLICT(user_id, device_id) DO UPDATE SET peek_pub = COALESCE(excluded.peek_pub, mailboxes.peek_pub)"
+  },
+  {
+    "name": "insert position",
+    "kind": "exec",
+    "sql": "INSERT INTO mailbox_seq (mailbox_id)\n\t SELECT ? WHERE EXISTS (SELECT 1 FROM mailboxes WHERE mailbox_id = ?)\n\t ON CONFLICT(mailbox_id) DO NOTHING"
+  },
+  {
+    "name": "read back",
+    "kind": "query",
+    "sql": "SELECT mailbox_id FROM mailboxes WHERE user_id = ? AND device_id = ?"
+  },
+  {
+    "name": "set peek key",
+    "kind": "exec",
+    "sql": "UPDATE mailboxes SET peek_pub = ? WHERE mailbox_id = ? AND user_id = ? AND device_id = ?"
+  }
+]

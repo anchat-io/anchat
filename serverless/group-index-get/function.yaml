@@ -1,0 +1,12 @@
+name: group-index-get
+# Public: a phone that lost every device, holding
+# only its recovery words, reads which private groups it belongs to. No session
+# is needed or used; the signature of the index key (from the words) over the
+# page and the minute is the whole credential.
+public: true
+description: Reads a page of an account's group index, to a signature by the index key from its recovery words.
+runtime: tinygo
+memory: 64
+timeout: 20
+invocation_log: minimal
+invocation_log_retention_days: 7

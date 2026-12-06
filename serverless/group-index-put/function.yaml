@@ -1,0 +1,11 @@
+name: group-index-put
+description: Puts one sealed entry in the calling account's group index, pinned to the account at its first put.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 20
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

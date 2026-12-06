@@ -1,0 +1,70 @@
+//go:build !wasip1
+
+// The exact statements a delete commits, as shared vectors
+// (tests/vectors/message-delete-ops.json): this test fails when the code no
+// longer produces them, and tests/specs/message-delete-sql.test.ts RUNS them
+// against a real SQLite with db/schema.server.sql — the guard on a message
+// deleted already, the unpin, the copies, a delete sent twice. Regenerate after a deliberate change:
+// WRITE_MESSAGE_DELETE_VECTORS=1 go test -count=1 -run TestDelete_vectors .
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	oh "anchat/serverless/oramahost"
+)
+
+type sqlVector struct {
+	Name string          `json:"name"`
+	Ops  json.RawMessage `json:"ops"`
+}
+
+func vectorCommit(t *testing.T, body string) json.RawMessage {
+	t.Helper()
+	deletes()
+	oh.Host.ClockMs = 1790000000000
+	if out := oh.RunMain(t, main, body); !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("the vector's delete did not commit: %s", out)
+	}
+	writes := oh.WriteTxs(t)
+	if len(writes) != 1 {
+		t.Fatalf("one commit; got %d", len(writes))
+	}
+	var batch struct {
+		Ops json.RawMessage `json:"ops"`
+	}
+	if err := json.Unmarshal([]byte(writes[0]), &batch); err != nil {
+		t.Fatal(err)
+	}
+	return batch.Ops
+}
+
+func TestDelete_vectors(t *testing.T) {
+	got := []sqlVector{
+		{"delete m-1", vectorCommit(t, del)},
+		{"delete m-1 later", vectorCommit(t, strings.Replace(del, "12:00:00", "13:00:00", 1))},
+	}
+	out, err := json.MarshalIndent(got, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join("..", "..", "tests", "vectors", "message-delete-ops.json")
+	if os.Getenv("WRITE_MESSAGE_DELETE_VECTORS") == "1" {
+		if err := os.WriteFile(path, append(out, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read vectors: %v", err)
+	}
+	if string(want) != string(out)+"\n" {
+		t.Fatal("the delete's statements changed: run tests/specs/message-delete-sql against the new ones — " +
+			"WRITE_MESSAGE_DELETE_VECTORS=1 go test -count=1 -run TestDelete_vectors .")
+	}
+}

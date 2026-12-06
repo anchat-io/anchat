@@ -1,0 +1,11 @@
+name: tier-cert-issue
+description: Signs the caller's current tier into a 7-day certificate every member of a private group can check.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 10
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

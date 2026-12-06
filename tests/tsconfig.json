@@ -1,0 +1,27 @@
+{
+  // The app's config, plus the Jest globals. `tests` is excluded from the root
+  // tsconfig because @types/jest lives in THIS package — including it there
+  // would fail with "Cannot find name 'describe'" while the suite runs fine.
+  //
+  // Type-checked separately by `pnpm type-check` at the root (app) and
+  // `pnpm --filter @anchat/tests exec tsc --noEmit` here. CI runs both.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["jest", "node"],
+    "noEmit": true,
+    // Resolved from the repo root, not from tests/, so specs import the app
+    // through the same `@/` alias production code uses.
+    "baseUrl": "..",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@/assets/*": ["./assets/*"]
+    }
+  },
+  // `**/*.ts` is relative to tests/, so the root's env.d.ts is NOT picked up by
+  // it — and without that file's `/// <reference types="expo/types" />` the
+  // typed `process.env.EXPO_PUBLIC_*` degrades to `any` and src/infrastructure/
+  // sdk/config.ts fails with TS7006. It went unnoticed while the specs' import
+  // graph did not reach that file; adding the apply-handler specs made it.
+  "include": ["**/*.ts", "../env.d.ts"],
+  "exclude": ["node_modules"]
+}

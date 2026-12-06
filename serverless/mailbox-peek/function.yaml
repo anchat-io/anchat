@@ -1,0 +1,15 @@
+name: mailbox-peek
+# Public (the iPhone's notification extension): the extension runs
+# for a push with the app closed and holds no session — it must never touch the
+# account's refresh token, which the app renews. The signature of the mailbox's
+# peek key over the request is the whole credential (oramahost/mailboxpeek.go),
+# and all it can do is read a page of that mailbox.
+public: true
+description: Reads a page of a mailbox for its device's notification extension, under the mailbox's peek key and no session.
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

@@ -1,0 +1,27 @@
+{
+  "name": "@anchat/tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test suite for the logic layer. Isolated package so Jest never enters the app's dependency graph — see pnpm-workspace.yaml.",
+  "scripts": {
+    "test": "jest",
+    "test:watch": "jest --watch"
+  },
+  "devDependencies": {
+    "@babel/plugin-transform-modules-commonjs": "^7.27.1",
+    "@babel/preset-typescript": "^7.27.1",
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^1.9.7",
+    "@noble/hashes": "^1.8.0",
+    "@noble/post-quantum": "^0.6.1",
+    "@scure/base": "^1.2.6",
+    "@scure/bip32": "^1.7.0",
+    "@types/jest": "^29.5.14",
+    "@ubjs/core": "0.31.0-6",
+    "@ubjs/node": "0.31.0-6",
+    "babel-jest": "^29.7.0",
+    "jest": "^29.7.0",
+    "tweetnacl": "^1.0.3",
+    "typescript": "~5.9.2"
+  }
+}

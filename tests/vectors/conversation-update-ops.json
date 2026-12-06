@@ -1,0 +1,2232 @@
+[
+  {
+    "name": "rename",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', CASE WHEN EXISTS (SELECT 1 FROM conversation_participants p\n\t\t                                WHERE p.conversation_id = ? AND p.user_id = ? AND p.left_at IS NULL\n\t\t                                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))\n\t\t             THEN json_object('type', 'conversation.updated',\n\t\t               'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))\n\t\t             END))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?))) END))) ELSE json_object('result', NULL, 'error', json_object(\n\t\t'code', 'TIER_GATE', 'message', 'group_changed', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'group_changed', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', json_object('type', 'conversation.updated',\n\t\t    'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update",
+          "00bf35b30b613ef8f6ea4c95230bb54bf277c5bf0704f987a8ad1a8e1eac764e",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          7,
+          "user-1",
+          "did-test",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1",
+          "user-1",
+          "conversation/conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          7,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          "user-1",
+          "did-test",
+          "conversation.updated",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END, avatar_encryption_key = CASE WHEN ? THEN ? ELSE avatar_encryption_key END, public_avatar_cid = CASE WHEN ? THEN ? ELSE public_avatar_cid END, public_description = CASE WHEN ? THEN ? ELSE public_description END, slug = CASE WHEN ? THEN ? ELSE slug END, join_allowed_tiers = CASE WHEN ? THEN ? ELSE join_allowed_tiers END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, member_list_hidden = CASE WHEN ? THEN ? ELSE member_list_hidden END, background_id = CASE WHEN ? THEN ? ELSE background_id END, settings = CASE WHEN ? THEN ? ELSE settings END, updated_at = ?, last_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          1,
+          "New",
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-09-23T10:00:00.000Z",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "[\"name\"]",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM conversations c WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, a.topic AS topic, json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM conversations c JOIN (SELECT 'user/' || user_id || '/feed' AS topic FROM conversation_participants\n\t             WHERE conversation_id = ? AND left_at IS NULL\n\t               AND NOT (COALESCE(acceptance_status, 'ACCEPTED') = 'PENDING' AND requested_by IS NOT NULL)) a WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "event",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "#home",
+          "conversation/conv-1",
+          "conversation.updated",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "owner renames at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          0,
+          "owner",
+          "did-O"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          0,
+          "owner",
+          "did-O"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', CASE WHEN EXISTS (SELECT 1 FROM conversation_participants p\n\t\t                                WHERE p.conversation_id = ? AND p.user_id = ? AND p.left_at IS NULL\n\t\t                                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))\n\t\t             THEN json_object('type', 'conversation.updated',\n\t\t               'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))\n\t\t             END))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?))) END))) ELSE json_object('result', NULL, 'error', json_object(\n\t\t'code', 'TIER_GATE', 'message', 'group_changed', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'group_changed', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', json_object('type', 'conversation.updated',\n\t\t    'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71",
+          "conversation.update",
+          "cdd6d8b833956eb9ecf38b7d09824964e71fe15cce464fd78d769e5686159168",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          0,
+          "owner",
+          "did-O",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          0,
+          "owner",
+          "did-O",
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          0,
+          "owner",
+          "did-O",
+          "conversation/conv-1",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1",
+          "owner",
+          "conversation/conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          "owner",
+          "did-O",
+          "conversation.updated",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END, avatar_encryption_key = CASE WHEN ? THEN ? ELSE avatar_encryption_key END, public_avatar_cid = CASE WHEN ? THEN ? ELSE public_avatar_cid END, public_description = CASE WHEN ? THEN ? ELSE public_description END, slug = CASE WHEN ? THEN ? ELSE slug END, join_allowed_tiers = CASE WHEN ? THEN ? ELSE join_allowed_tiers END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, member_list_hidden = CASE WHEN ? THEN ? ELSE member_list_hidden END, background_id = CASE WHEN ? THEN ? ELSE background_id END, settings = CASE WHEN ? THEN ? ELSE settings END, updated_at = ?, last_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          1,
+          "Mine",
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-09-23T10:00:00.000Z",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "owner",
+          "did-O",
+          "conversation/conv-1",
+          "[\"name\"]",
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM conversations c WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, a.topic AS topic, json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM conversations c JOIN (SELECT 'user/' || user_id || '/feed' AS topic FROM conversation_participants\n\t             WHERE conversation_id = ? AND left_at IS NULL\n\t               AND NOT (COALESCE(acceptance_status, 'ACCEPTED') = 'PENDING' AND requested_by IS NOT NULL)) a WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71",
+          "event",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71",
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71",
+          "",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conv-1",
+          "conv-1",
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71",
+          "#home",
+          "conversation/conv-1",
+          "conversation.updated",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71",
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71",
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71",
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.update:c708aa8a72ba93e6495cb7ce8e93373497a6991a98270b76ee668f38fd6f5c71"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "owner renames at base 1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          1,
+          "owner",
+          "did-O"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          1,
+          "owner",
+          "did-O"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', CASE WHEN EXISTS (SELECT 1 FROM conversation_participants p\n\t\t                                WHERE p.conversation_id = ? AND p.user_id = ? AND p.left_at IS NULL\n\t\t                                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))\n\t\t             THEN json_object('type', 'conversation.updated',\n\t\t               'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))\n\t\t             END))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?))) END))) ELSE json_object('result', NULL, 'error', json_object(\n\t\t'code', 'TIER_GATE', 'message', 'group_changed', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'group_changed', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', json_object('type', 'conversation.updated',\n\t\t    'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f",
+          "conversation.update",
+          "0f9e21f93a941a89afdbc6aaaeab2e9dcb509abbd1c6c3579570852e4a5c39fc",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          1,
+          "owner",
+          "did-O",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          1,
+          "owner",
+          "did-O",
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          1,
+          "owner",
+          "did-O",
+          "conversation/conv-1",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1",
+          "owner",
+          "conversation/conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          "owner",
+          "did-O",
+          "conversation.updated",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END, avatar_encryption_key = CASE WHEN ? THEN ? ELSE avatar_encryption_key END, public_avatar_cid = CASE WHEN ? THEN ? ELSE public_avatar_cid END, public_description = CASE WHEN ? THEN ? ELSE public_description END, slug = CASE WHEN ? THEN ? ELSE slug END, join_allowed_tiers = CASE WHEN ? THEN ? ELSE join_allowed_tiers END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, member_list_hidden = CASE WHEN ? THEN ? ELSE member_list_hidden END, background_id = CASE WHEN ? THEN ? ELSE background_id END, settings = CASE WHEN ? THEN ? ELSE settings END, updated_at = ?, last_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          1,
+          "Mine",
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-09-23T10:00:00.000Z",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "owner",
+          "did-O",
+          "conversation/conv-1",
+          "[\"name\"]",
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM conversations c WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, a.topic AS topic, json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM conversations c JOIN (SELECT 'user/' || user_id || '/feed' AS topic FROM conversation_participants\n\t             WHERE conversation_id = ? AND left_at IS NULL\n\t               AND NOT (COALESCE(acceptance_status, 'ACCEPTED') = 'PENDING' AND requested_by IS NOT NULL)) a WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f",
+          "event",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f",
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f",
+          "",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conv-1",
+          "conv-1",
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f",
+          "#home",
+          "conversation/conv-1",
+          "conversation.updated",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f",
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f",
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f",
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.update:146116b0682b82adff3b35cc295a1529754b9f474fa6371461cdbcc92efd0f1f"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "owner describes at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"description\"]",
+          0,
+          "owner",
+          "did-O"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"description\"]",
+          0,
+          "owner",
+          "did-O"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', CASE WHEN EXISTS (SELECT 1 FROM conversation_participants p\n\t\t                                WHERE p.conversation_id = ? AND p.user_id = ? AND p.left_at IS NULL\n\t\t                                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))\n\t\t             THEN json_object('type', 'conversation.updated',\n\t\t               'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))\n\t\t             END))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?))) END))) ELSE json_object('result', NULL, 'error', json_object(\n\t\t'code', 'TIER_GATE', 'message', 'group_changed', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'group_changed', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', json_object('type', 'conversation.updated',\n\t\t    'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f",
+          "conversation.update",
+          "bd93a08cf1dc63ca6c11610bc025ef66677040fb297ebf4f884fe3d43fbb43ec",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"description\"]",
+          0,
+          "owner",
+          "did-O",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"description\"]",
+          0,
+          "owner",
+          "did-O",
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"description\"]",
+          0,
+          "owner",
+          "did-O",
+          "conversation/conv-1",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "conversation/conv-1",
+          "owner",
+          "conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1",
+          "owner",
+          "conversation/conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"description\"]",
+          "owner",
+          "did-O",
+          "conversation.updated",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END, avatar_encryption_key = CASE WHEN ? THEN ? ELSE avatar_encryption_key END, public_avatar_cid = CASE WHEN ? THEN ? ELSE public_avatar_cid END, public_description = CASE WHEN ? THEN ? ELSE public_description END, slug = CASE WHEN ? THEN ? ELSE slug END, join_allowed_tiers = CASE WHEN ? THEN ? ELSE join_allowed_tiers END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, member_list_hidden = CASE WHEN ? THEN ? ELSE member_list_hidden END, background_id = CASE WHEN ? THEN ? ELSE background_id END, settings = CASE WHEN ? THEN ? ELSE settings END, updated_at = ?, last_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          1,
+          "About",
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-09-23T10:00:00.000Z",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "owner",
+          "did-O",
+          "conversation/conv-1",
+          "[\"description\"]",
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM conversations c WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, a.topic AS topic, json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM conversations c JOIN (SELECT 'user/' || user_id || '/feed' AS topic FROM conversation_participants\n\t             WHERE conversation_id = ? AND left_at IS NULL\n\t               AND NOT (COALESCE(acceptance_status, 'ACCEPTED') = 'PENDING' AND requested_by IS NOT NULL)) a WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f",
+          "event",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f",
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f",
+          "",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conv-1",
+          "conv-1",
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f",
+          "#home",
+          "conversation/conv-1",
+          "conversation.updated",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f",
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f",
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f",
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.update:6f6e588d72ad74c050d80b1e5263569fcfb028f8922b6e0b948be96035a0914f"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "premium keeps the VIP list",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          1,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\",\"join_allowed_tiers\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          1,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\",\"join_allowed_tiers\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', CASE WHEN EXISTS (SELECT 1 FROM conversation_participants p\n\t\t                                WHERE p.conversation_id = ? AND p.user_id = ? AND p.left_at IS NULL\n\t\t                                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))\n\t\t             THEN json_object('type', 'conversation.updated',\n\t\t               'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))\n\t\t             END))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?))) END))) ELSE json_object('result', NULL, 'error', json_object(\n\t\t'code', 'TIER_GATE', 'message', 'group_changed', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'group_changed', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', json_object('type', 'conversation.updated',\n\t\t    'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update",
+          "4fa909c6a0c767d107e2b881d3f024bab5b327bc22eb51d5c1f1d2273223e076",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          1,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\",\"join_allowed_tiers\"]",
+          7,
+          "user-1",
+          "did-test",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          1,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\",\"join_allowed_tiers\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          1,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\",\"join_allowed_tiers\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1",
+          "user-1",
+          "conversation/conv-1",
+          "conv-1",
+          "conv-1",
+          1,
+          "VIP",
+          0,
+          "conversation/conv-1",
+          7,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\",\"join_allowed_tiers\"]",
+          "user-1",
+          "did-test",
+          "conversation.updated",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END, avatar_encryption_key = CASE WHEN ? THEN ? ELSE avatar_encryption_key END, public_avatar_cid = CASE WHEN ? THEN ? ELSE public_avatar_cid END, public_description = CASE WHEN ? THEN ? ELSE public_description END, slug = CASE WHEN ? THEN ? ELSE slug END, join_allowed_tiers = CASE WHEN ? THEN ? ELSE join_allowed_tiers END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, member_list_hidden = CASE WHEN ? THEN ? ELSE member_list_hidden END, background_id = CASE WHEN ? THEN ? ELSE background_id END, settings = CASE WHEN ? THEN ? ELSE settings END, updated_at = ?, last_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          1,
+          "New",
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          1,
+          "VIP",
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-09-23T10:00:00.000Z",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "[\"name\",\"join_allowed_tiers\"]",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM conversations c WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, a.topic AS topic, json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM conversations c JOIN (SELECT 'user/' || user_id || '/feed' AS topic FROM conversation_participants\n\t             WHERE conversation_id = ? AND left_at IS NULL\n\t               AND NOT (COALESCE(acceptance_status, 'ACCEPTED') = 'PENDING' AND requested_by IS NOT NULL)) a WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "event",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "#home",
+          "conversation/conv-1",
+          "conversation.updated",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "free admin renames",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', CASE WHEN EXISTS (SELECT 1 FROM conversation_participants p\n\t\t                                WHERE p.conversation_id = ? AND p.user_id = ? AND p.left_at IS NULL\n\t\t                                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))\n\t\t             THEN json_object('type', 'conversation.updated',\n\t\t               'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))\n\t\t             END))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?))) END))) ELSE json_object('result', NULL, 'error', json_object(\n\t\t'code', 'TIER_GATE', 'message', 'group_changed', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'group_changed', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', json_object('type', 'conversation.updated',\n\t\t    'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update",
+          "00bf35b30b613ef8f6ea4c95230bb54bf277c5bf0704f987a8ad1a8e1eac764e",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          7,
+          "user-1",
+          "did-test",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1",
+          "user-1",
+          "conversation/conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          7,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"name\"]",
+          "user-1",
+          "did-test",
+          "conversation.updated",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END, avatar_encryption_key = CASE WHEN ? THEN ? ELSE avatar_encryption_key END, public_avatar_cid = CASE WHEN ? THEN ? ELSE public_avatar_cid END, public_description = CASE WHEN ? THEN ? ELSE public_description END, slug = CASE WHEN ? THEN ? ELSE slug END, join_allowed_tiers = CASE WHEN ? THEN ? ELSE join_allowed_tiers END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, member_list_hidden = CASE WHEN ? THEN ? ELSE member_list_hidden END, background_id = CASE WHEN ? THEN ? ELSE background_id END, settings = CASE WHEN ? THEN ? ELSE settings END, updated_at = ?, last_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          1,
+          "New",
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-09-23T10:00:00.000Z",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "[\"name\"]",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM conversations c WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, a.topic AS topic, json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM conversations c JOIN (SELECT 'user/' || user_id || '/feed' AS topic FROM conversation_participants\n\t             WHERE conversation_id = ? AND left_at IS NULL\n\t               AND NOT (COALESCE(acceptance_status, 'ACCEPTED') = 'PENDING' AND requested_by IS NOT NULL)) a WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "event",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "#home",
+          "conversation/conv-1",
+          "conversation.updated",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "new avatar",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', CASE WHEN EXISTS (SELECT 1 FROM conversation_participants p\n\t\t                                WHERE p.conversation_id = ? AND p.user_id = ? AND p.left_at IS NULL\n\t\t                                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))\n\t\t             THEN json_object('type', 'conversation.updated',\n\t\t               'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))\n\t\t             END))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?))) END))) ELSE json_object('result', NULL, 'error', json_object(\n\t\t'code', 'TIER_GATE', 'message', 'group_changed', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'group_changed', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', json_object('type', 'conversation.updated',\n\t\t    'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update",
+          "ea95a66513ee58a5e6145bdcd29828e59c42eeddfe469b46e31e581a0b7601d6",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          7,
+          "user-1",
+          "did-test",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1",
+          "user-1",
+          "conversation/conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          0,
+          "conversation/conv-1",
+          7,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          "user-1",
+          "did-test",
+          "conversation.updated",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END, avatar_encryption_key = CASE WHEN ? THEN ? ELSE avatar_encryption_key END, public_avatar_cid = CASE WHEN ? THEN ? ELSE public_avatar_cid END, public_description = CASE WHEN ? THEN ? ELSE public_description END, slug = CASE WHEN ? THEN ? ELSE slug END, join_allowed_tiers = CASE WHEN ? THEN ? ELSE join_allowed_tiers END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, member_list_hidden = CASE WHEN ? THEN ? ELSE member_list_hidden END, background_id = CASE WHEN ? THEN ? ELSE background_id END, settings = CASE WHEN ? THEN ? ELSE settings END, updated_at = ?, last_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          0,
+          null,
+          1,
+          "ipfs://QmZr4QqKSbyx7CESSPNhroj32CwYAX7kZ3P43ffxBQbntU",
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-09-23T10:00:00.000Z",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner, size_bytes, charged_to) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmZr4QqKSbyx7CESSPNhroj32CwYAX7kZ3P43ffxBQbntU",
+          "conversation:conv-1",
+          180000,
+          "user-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner LIKE 'user:%' AND owner != ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "QmZr4QqKSbyx7CESSPNhroj32CwYAX7kZ3P43ffxBQbntU",
+          "conversation:conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files\n\t\t       WHERE cid = ? AND owner = ? AND charged_to = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t         AND ((SELECT\n\t   (SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0)\n\t      FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id\n\t     WHERE m.sender_id = q.u AND ma.unpinned_at IS NULL)\n\t + (SELECT COALESCE(SUM(af.size_bytes), 0) FROM avatar_files af\n\t     WHERE af.charged_to = q.u AND af.owner LIKE 'conversation:%'\n\t       AND NOT EXISTS (SELECT 1 FROM avatar_files o\n\t                        WHERE o.cid = af.cid AND o.charged_to = af.charged_to\n\t                          AND o.owner LIKE 'conversation:%' AND o.owner \u003c af.owner))\n\t  FROM (SELECT ? AS u) q) + (SELECT COALESCE(SUM(fc.size_bytes), 0) FROM file_claims fc\n\t  WHERE fc.user_id = ? AND fc.released_min IS NULL)\n\t + (SELECT COALESCE(SUM(r.sealed_bytes), 0) FROM attachment_reservations r\n\t     WHERE r.user_id = ? AND r.expires_at \u003e ?)) \u003e ?",
+        "args": [
+          "QmZr4QqKSbyx7CESSPNhroj32CwYAX7kZ3P43ffxBQbntU",
+          "conversation:conv-1",
+          "user-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "user-1",
+          "user-1",
+          "user-1",
+          1792742400000,
+          26843545600
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "[\"avatar_url\"]",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM conversations c WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, a.topic AS topic, json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM conversations c JOIN (SELECT 'user/' || user_id || '/feed' AS topic FROM conversation_participants\n\t             WHERE conversation_id = ? AND left_at IS NULL\n\t               AND NOT (COALESCE(acceptance_status, 'ACCEPTED') = 'PENDING' AND requested_by IS NOT NULL)) a WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "event",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation:conv-1",
+          "job",
+          "storage.unpin-superseded",
+          "{\"owner\":\"conversation:conv-1\"}",
+          "null",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "job",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "#home",
+          "conversation/conv-1",
+          "conversation.updated",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "free admin's new avatar",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0)))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', CASE WHEN EXISTS (SELECT 1 FROM conversation_participants p\n\t\t                                WHERE p.conversation_id = ? AND p.user_id = ? AND p.left_at IS NULL\n\t\t                                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))\n\t\t             THEN json_object('type', 'conversation.updated',\n\t\t               'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))\n\t\t             END))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ?\n\t\t         AND (? = 0 OR COALESCE(join_allowed_tiers, '') = ?)\n\t\t         AND (? = 0 OR COALESCE(is_public, 0) = 0))) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?))) END))) ELSE json_object('result', NULL, 'error', json_object(\n\t\t'code', 'TIER_GATE', 'message', 'group_changed', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'group_changed', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', json_object('type', 'conversation.updated',\n\t\t    'data', json((SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM conversations c WHERE c.conversation_id = ?)))))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update",
+          "ea95a66513ee58a5e6145bdcd29828e59c42eeddfe469b46e31e581a0b7601d6",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          7,
+          "user-1",
+          "did-test",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "conversation/conv-1",
+          "user-1",
+          "conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1",
+          "user-1",
+          "conversation/conv-1",
+          "conv-1",
+          "conv-1",
+          0,
+          "",
+          1,
+          "conversation/conv-1",
+          7,
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "[\"avatar_url\"]",
+          "user-1",
+          "did-test",
+          "conversation.updated",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END, avatar_encryption_key = CASE WHEN ? THEN ? ELSE avatar_encryption_key END, public_avatar_cid = CASE WHEN ? THEN ? ELSE public_avatar_cid END, public_description = CASE WHEN ? THEN ? ELSE public_description END, slug = CASE WHEN ? THEN ? ELSE slug END, join_allowed_tiers = CASE WHEN ? THEN ? ELSE join_allowed_tiers END, screenshot_block_enabled = CASE WHEN ? THEN ? ELSE screenshot_block_enabled END, member_list_hidden = CASE WHEN ? THEN ? ELSE member_list_hidden END, background_id = CASE WHEN ? THEN ? ELSE background_id END, settings = CASE WHEN ? THEN ? ELSE settings END, updated_at = ?, last_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          0,
+          null,
+          1,
+          "ipfs://QmZr4QqKSbyx7CESSPNhroj32CwYAX7kZ3P43ffxBQbntU",
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          "2026-09-23T10:00:00.000Z",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner, size_bytes, charged_to) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t      ON CONFLICT(cid, owner) DO NOTHING",
+        "args": [
+          "QmZr4QqKSbyx7CESSPNhroj32CwYAX7kZ3P43ffxBQbntU",
+          "conversation:conv-1",
+          180000,
+          "user-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files WHERE cid = ? AND owner LIKE 'user:%' AND owner != ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "QmZr4QqKSbyx7CESSPNhroj32CwYAX7kZ3P43ffxBQbntU",
+          "conversation:conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files\n\t\t       WHERE cid = ? AND owner = ? AND charged_to = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t         AND ((SELECT\n\t   (SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0)\n\t      FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id\n\t     WHERE m.sender_id = q.u AND ma.unpinned_at IS NULL)\n\t + (SELECT COALESCE(SUM(af.size_bytes), 0) FROM avatar_files af\n\t     WHERE af.charged_to = q.u AND af.owner LIKE 'conversation:%'\n\t       AND NOT EXISTS (SELECT 1 FROM avatar_files o\n\t                        WHERE o.cid = af.cid AND o.charged_to = af.charged_to\n\t                          AND o.owner LIKE 'conversation:%' AND o.owner \u003c af.owner))\n\t  FROM (SELECT ? AS u) q) + (SELECT COALESCE(SUM(fc.size_bytes), 0) FROM file_claims fc\n\t  WHERE fc.user_id = ? AND fc.released_min IS NULL)\n\t + (SELECT COALESCE(SUM(r.sealed_bytes), 0) FROM attachment_reservations r\n\t     WHERE r.user_id = ? AND r.expires_at \u003e ?)) \u003e ?",
+        "args": [
+          "QmZr4QqKSbyx7CESSPNhroj32CwYAX7kZ3P43ffxBQbntU",
+          "conversation:conv-1",
+          "user-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "user-1",
+          "user-1",
+          "user-1",
+          1792742400000,
+          524288000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conversation/conv-1",
+          "conversation",
+          "",
+          "user-1",
+          "did-test",
+          "conversation/conv-1",
+          "[\"avatar_url\"]",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM conversations c WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, a.topic AS topic, json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM conversations c JOIN (SELECT 'user/' || user_id || '/feed' AS topic FROM conversation_participants\n\t             WHERE conversation_id = ? AND left_at IS NULL\n\t               AND NOT (COALESCE(acceptance_status, 'ACCEPTED') = 'PENDING' AND requested_by IS NOT NULL)) a WHERE c.conversation_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "event",
+          "conversation.updated",
+          "conversation/conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conv-1",
+          "conv-1",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation:conv-1",
+          "job",
+          "storage.unpin-superseded",
+          "{\"owner\":\"conversation:conv-1\"}",
+          "null",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "job",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "#home",
+          "conversation/conv-1",
+          "conversation.updated",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de",
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.update:fe99f86c1ac2a4a1379a97b4b23cf3e9c7cbbfd26e2876619b5bab34620f34de"
+        ]
+      }
+    ]
+  }
+]

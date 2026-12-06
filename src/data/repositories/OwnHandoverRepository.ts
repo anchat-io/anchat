@@ -1,0 +1,198 @@
+/**
+ * What a device added to the account has been handed by its sibling (migration
+ * 0260).
+ *
+ * The new device's notice (`OwnHandoverNotice`) is drawn from these facts and nothing else:
+ *
+ *   - the device joined by approval: `own_handover_in` (written once, at its first listing);
+ *   - the account's own profile root is held (`profile_own`);
+ *   - the own-device keyring was read under that root: merged at the server's version
+ *     (`profile_keyring_state` at the root's epoch), or the account holds none yet
+ *     (`keyring_none_epoch` at the root's epoch) — two facts, never one;
+ *   - the groups of the hand-over have landed: the hand-over said how many it carried
+ *     (`handover.groups`, decision N4: `groups_expected`, the larger of two sources), and this
+ *     device holds that many groups — each one it holds a member secret of, or whose log here
+ *     has ended (left, deleted, moved: settled, not owed). Zero handed is landed at once;
+ *     nothing said yet is not landed;
+ *   - the account's own doors are held (the `own-doors` record);
+ *   - this device's ask for the root is in the sibling's mailbox (`ask_deposited_at_ms`, written
+ *     where the ask's row settles `sent`): what tells "the sibling has not answered" from "on its
+ *     way".
+ *
+ * Every read takes `via`: a transaction's `tx`, or "fresh" for the hook that must see a commit
+ * that just landed. Every write emits `OWN_HANDOVER_CHANGED` after its commit.
+ */
+
+import type { ReadVia, SqlArg, Tx } from "@/infrastructure/db";
+
+/** Emitted (after commit) by every write here: the notice reads its facts again. */
+export const OWN_HANDOVER_CHANGED = "own_handover_changed";
+
+export interface OwnHandoverExpected {
+  fromDeviceId: string;
+  fromDeviceName: string;
+  listedAtMs: number;
+  askDepositedAtMs: number | null;
+  completedAtMs: number | null;
+}
+
+/** The own-device keyring, as this device has read it under the root it holds. */
+export type OwnKeyringRead = "merged" | "none-yet" | "not-read";
+
+export interface OwnHandoverFacts {
+  expected: OwnHandoverExpected | null;
+  rootHeld: boolean;
+  keyring: OwnKeyringRead;
+  /** How many groups the hand-over said it carried; null until it said. */
+  groupsExpected: number | null;
+  /** Groups this device holds a member secret of, or whose log here ended. */
+  groupsHeld: number;
+  ownDoorsHeld: boolean;
+}
+
+interface DbHandle {
+  getFresh: <T>(sql: string, args?: readonly SqlArg[]) => Promise<T | null>;
+}
+
+interface ExpectedRow {
+  from_device_id: string;
+  from_device_name: string;
+  listed_at_ms: number;
+  ask_deposited_at_ms: number | null;
+  keyring_none_epoch: number | null;
+  groups_expected: number | null;
+  completed_at_ms: number | null;
+}
+
+const num = (v: number | null): number | null => (v === null ? null : Number(v));
+
+export class OwnHandoverRepository {
+  constructor(private readonly db: DbHandle) {}
+
+  private one<T>(sql: string, args: readonly SqlArg[], via: ReadVia): Promise<T | null> {
+    return via === "fresh" ? this.db.getFresh<T>(sql, args) : via.get<T>(sql, args);
+  }
+
+  /** This device joined by approval: it is owed a hand-over from `from.deviceId`. Once. */
+  async expect(
+    userId: string,
+    from: { deviceId: string; deviceName: string },
+    listedAtMs: number,
+    tx: Tx,
+  ): Promise<void> {
+    await tx.execute(
+      `INSERT INTO own_handover_in (user_id, from_device_id, from_device_name, listed_at_ms)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id) DO NOTHING`,
+      [userId, from.deviceId, from.deviceName, listedAtMs],
+    );
+    tx.emit(OWN_HANDOVER_CHANGED);
+  }
+
+  /**
+   * This device's ask for the root is in `deviceId`'s mailbox (its row settled `sent`). Kept only
+   * for the device the hand-over is expected from, and only the first time.
+   */
+  async askDeposited(userId: string, deviceId: string, nowMs: number, tx: Tx): Promise<void> {
+    const { rowsAffected } = await tx.execute(
+      `UPDATE own_handover_in SET ask_deposited_at_ms = ?
+        WHERE user_id = ? AND from_device_id = ? AND ask_deposited_at_ms IS NULL`,
+      [nowMs, userId, deviceId],
+    );
+    if (rowsAffected > 0) tx.emit(OWN_HANDOVER_CHANGED);
+  }
+
+  /** A keyring read under the root of `epoch` answered that the account holds none yet. */
+  async keyringNone(userId: string, epoch: number, tx: Tx): Promise<void> {
+    const { rowsAffected } = await tx.execute(
+      `UPDATE own_handover_in SET keyring_none_epoch = ?
+        WHERE user_id = ? AND completed_at_ms IS NULL`,
+      [epoch, userId],
+    );
+    if (rowsAffected > 0) tx.emit(OWN_HANDOVER_CHANGED);
+  }
+
+  /** An own device's hand-over carried `groups` groups: the larger count of two sources stands. */
+  async groupsHanded(userId: string, groups: number, tx: Tx): Promise<void> {
+    const { rowsAffected } = await tx.execute(
+      `UPDATE own_handover_in SET groups_expected = MAX(COALESCE(groups_expected, 0), ?)
+        WHERE user_id = ? AND (groups_expected IS NULL OR groups_expected < ?)`,
+      [groups, userId, groups],
+    );
+    if (rowsAffected > 0) tx.emit(OWN_HANDOVER_CHANGED);
+  }
+
+  /** Every fact had landed: the notice is done, for good. Only over an open row. */
+  async markComplete(userId: string, nowMs: number, tx: Tx): Promise<boolean> {
+    const { rowsAffected } = await tx.execute(
+      `UPDATE own_handover_in SET completed_at_ms = ?
+        WHERE user_id = ? AND completed_at_ms IS NULL`,
+      [nowMs, userId],
+    );
+    if (rowsAffected > 0) tx.emit(OWN_HANDOVER_CHANGED);
+    return rowsAffected > 0;
+  }
+
+  async facts(userId: string, via: ReadVia): Promise<OwnHandoverFacts> {
+    const row = await this.one<ExpectedRow>(
+      `SELECT from_device_id, from_device_name, listed_at_ms, ask_deposited_at_ms,
+              keyring_none_epoch, groups_expected, completed_at_ms
+         FROM own_handover_in WHERE user_id = ?`,
+      [userId],
+      via,
+    );
+    const expected: OwnHandoverExpected | null = row
+      ? {
+          fromDeviceId: row.from_device_id,
+          fromDeviceName: row.from_device_name,
+          listedAtMs: Number(row.listed_at_ms),
+          askDepositedAtMs: num(row.ask_deposited_at_ms),
+          completedAtMs: num(row.completed_at_ms),
+        }
+      : null;
+    const root = await this.one<{ epoch: number }>(
+      `SELECT epoch FROM profile_own WHERE user_id = ?`,
+      [userId],
+      via,
+    );
+    const rootEpoch = root ? Number(root.epoch) : null;
+    let keyring: OwnKeyringRead = "not-read";
+    if (rootEpoch !== null) {
+      const merged = await this.one<{ c: number }>(
+        `SELECT 1 AS c FROM profile_keyring_state WHERE user_id = ? AND epoch = ?`,
+        [userId, rootEpoch],
+        via,
+      );
+      if (merged) keyring = "merged";
+      else if (num(row?.keyring_none_epoch ?? null) === rootEpoch) keyring = "none-yet";
+    }
+    const held = await this.one<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM (
+         SELECT conversation_id FROM group_log_member_secrets WHERE kind = 'member'
+         UNION
+         SELECT conversation_id FROM group_logs WHERE state <> 'live'
+       )`,
+      [],
+      via,
+    );
+    const doors = await this.one<{ c: number }>(
+      `SELECT 1 AS c FROM account_records_local
+        WHERE kind = 'own-doors' AND key = 'self' AND deleted = 0`,
+      [],
+      via,
+    );
+    return {
+      expected,
+      rootHeld: rootEpoch !== null,
+      keyring,
+      groupsExpected: num(row?.groups_expected ?? null),
+      groupsHeld: Number(held?.n ?? 0),
+      ownDoorsHeld: doors !== null,
+    };
+  }
+}
+
+/** The outbox key of this device's ask for the account's root, to one sibling (`ownerKeyMissing`). */
+export function ownRootAskKey(userId: string, deviceId: string): string {
+  return `profile.want:${userId}:own:${deviceId}`;
+}

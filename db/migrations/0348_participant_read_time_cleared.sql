@@ -1,0 +1,17 @@
+-- @target: server
+--
+-- NO READ TIME IS KEPT.
+--
+-- `last_read_at` held the time the reading device stamped on its advance, and the
+-- participant payloads handed it to every member: when a member read, to the
+-- millisecond, including while Ghost Trail hid the position (the read side redacted
+-- the position and the time together, and turning Ghost Trail off un-redacted both).
+-- Nothing on the server or on a device reads it: read state is a position.
+-- `receipt-cursor-update` no longer writes it, and the values already stored go. The
+-- column itself is dropped once no supported build can read it.
+--
+-- Until the new `receipt-cursor-update` is deployed, the old one still writes the
+-- column on every read (and so does any of it a rollout leaves running), so a value can
+-- come back after this runs. The later migration that drops the column clears it again
+-- in the same commit, before the drop: what this one clears is not the last word.
+UPDATE conversation_participants SET last_read_at = NULL WHERE last_read_at IS NOT NULL;

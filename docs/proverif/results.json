@@ -1,0 +1,389 @@
+{
+  "proverif": "Proverif 2.05. Cryptographic protocol verifier, by Bruno Blanchet, Vincent Cheval, and Marc Sylvestre",
+  "ran_at": "2026-12-03T22:48:28.840Z",
+  "models": {
+    "deposit.pv": {
+      "sha256": "5e66d7033a381ef853b312a7d9ed0848e41012da407a2f927faa4375daeec631",
+      "variants": {
+        "base": {
+          "ms": 36,
+          "verdicts": {
+            "S_body_secret": "true",
+            "S_sender_auth": "true",
+            "R_accept": "false"
+          }
+        },
+        "delivery_key_leaked": {
+          "ms": 41,
+          "verdicts": {
+            "S_body_secret": "true",
+            "S_sender_auth": "true",
+            "R_accept": "false"
+          }
+        },
+        "session_leaked": {
+          "ms": 32,
+          "verdicts": {
+            "S_body_secret": "true",
+            "S_sender_auth": "true",
+            "R_accept": "false"
+          }
+        },
+        "delivery_and_session_leaked": {
+          "ms": 42,
+          "verdicts": {
+            "S_body_secret": "false",
+            "S_sender_auth": "false",
+            "R_accept": "false"
+          }
+        },
+        "session_leaked_no_sig_check": {
+          "ms": 35,
+          "verdicts": {
+            "S_body_secret": "true",
+            "S_sender_auth": "false",
+            "R_accept": "false"
+          }
+        },
+        "session_leaked_no_binding_check": {
+          "ms": 35,
+          "verdicts": {
+            "S_body_secret": "true",
+            "S_sender_auth": "false",
+            "R_accept": "false"
+          }
+        },
+        "session_leaked_no_hint_check": {
+          "ms": 30,
+          "verdicts": {
+            "S_body_secret": "true",
+            "S_sender_auth": "false",
+            "R_accept": "false"
+          }
+        },
+        "no_sig_check": {
+          "ms": 29,
+          "verdicts": {
+            "S_body_secret": "true",
+            "S_sender_auth": "true",
+            "R_accept": "false"
+          }
+        },
+        "no_binding_check": {
+          "ms": 31,
+          "verdicts": {
+            "S_body_secret": "true",
+            "S_sender_auth": "true",
+            "R_accept": "false"
+          }
+        },
+        "no_hint_check": {
+          "ms": 36,
+          "verdicts": {
+            "S_body_secret": "true",
+            "S_sender_auth": "true",
+            "R_accept": "false"
+          }
+        },
+        "quantum_session_leaked": {
+          "ms": 37,
+          "verdicts": {
+            "S_body_secret": "true",
+            "S_sender_auth": "false",
+            "R_accept": "false"
+          }
+        },
+        "quantum_mlkem_leaked": {
+          "ms": 35,
+          "verdicts": {
+            "S_body_secret": "false",
+            "S_sender_auth": "false",
+            "R_accept": "false"
+          }
+        }
+      }
+    },
+    "sender_anonymity.pv": {
+      "sha256": "1f2685d27ce9584d0b7b971687f4b80b64cbaa357f6ec4f301965896652e09dd",
+      "variants": {
+        "base": {
+          "ms": 527,
+          "verdicts": {
+            "equivalence": "true"
+          }
+        },
+        "quantum": {
+          "ms": 364,
+          "verdicts": {
+            "equivalence": "true"
+          }
+        },
+        "hint_in_clear": {
+          "ms": 36,
+          "verdicts": {
+            "equivalence": "false (trace found)"
+          }
+        },
+        "delivery_key_leaked": {
+          "ms": 2642,
+          "verdicts": {
+            "equivalence": "false (trace found)"
+          }
+        },
+        "handover_in_clear": {
+          "ms": 1914,
+          "verdicts": {
+            "equivalence": "false (trace found)"
+          }
+        },
+        "quantum_mlkem_leaked": {
+          "ms": 2708,
+          "verdicts": {
+            "equivalence": "false (trace found)"
+          }
+        },
+        "reach_left": {
+          "ms": 17,
+          "verdicts": {
+            "R_accept_A": "false",
+            "R_accept_C": "false"
+          }
+        },
+        "reach_right": {
+          "ms": 17,
+          "verdicts": {
+            "R_accept_A": "false",
+            "R_accept_C": "false"
+          }
+        }
+      }
+    },
+    "intro_token.pv": {
+      "sha256": "5768603dfa25c7b677db5405f896859d8f579638ce451266b01f0339216c34e0",
+      "variants": {
+        "base": {
+          "ms": 15,
+          "verdicts": {
+            "equivalence": "true"
+          }
+        },
+        "no_proof_check": {
+          "ms": 19,
+          "verdicts": {
+            "equivalence": "false (trace found)"
+          }
+        },
+        "reused_blind": {
+          "ms": 61,
+          "verdicts": {
+            "equivalence": "false (trace found)"
+          }
+        },
+        "server_steers_month": {
+          "ms": 63,
+          "verdicts": {
+            "equivalence": "false (trace found)"
+          }
+        },
+        "reach_left": {
+          "ms": 8,
+          "verdicts": {
+            "R_spent": "false"
+          }
+        },
+        "reach_right": {
+          "ms": 11,
+          "verdicts": {
+            "R_spent": "false"
+          }
+        }
+      }
+    },
+    "pqxdh_dm.pv": {
+      "sha256": "a45c043abf01b4c50711c8b471a8c8788105151a86c2decc9f72281d5b3ee260",
+      "variants": {
+        "base": {
+          "ms": 10369,
+          "verdicts": {
+            "S_msg_secret": "true",
+            "S_msg_auth": "true",
+            "S_kc_agree": "true",
+            "R_accept": "false",
+            "R_confirmed": "false"
+          }
+        },
+        "prekey_kept": {
+          "ms": 11634,
+          "verdicts": {
+            "S_msg_secret": "false",
+            "S_msg_auth": "true",
+            "S_kc_agree": "true",
+            "R_accept": "false",
+            "R_confirmed": "false"
+          }
+        },
+        "hndl": {
+          "ms": 12202,
+          "verdicts": {
+            "S_msg_secret": "true",
+            "S_msg_auth": "true",
+            "S_kc_agree": "true",
+            "R_accept": "false",
+            "R_confirmed": "false"
+          }
+        },
+        "hndl_mlkem_kept": {
+          "ms": 11985,
+          "verdicts": {
+            "S_msg_secret": "false",
+            "S_msg_auth": "true",
+            "S_kc_agree": "true",
+            "R_accept": "false",
+            "R_confirmed": "false"
+          }
+        },
+        "no_identity_check": {
+          "ms": 12632,
+          "verdicts": {
+            "S_msg_secret": "true",
+            "S_msg_auth": "false",
+            "S_kc_agree": "false",
+            "R_accept": "false",
+            "R_confirmed": "false"
+          }
+        },
+        "no_kc_check": {
+          "ms": 16160,
+          "verdicts": {
+            "S_msg_secret": "true",
+            "S_msg_auth": "true",
+            "S_kc_agree": "false",
+            "R_accept": "false",
+            "R_confirmed": "false"
+          }
+        },
+        "quantum_active": {
+          "ms": 10986,
+          "verdicts": {
+            "S_msg_secret": "false",
+            "S_msg_auth": "false",
+            "S_kc_agree": "false",
+            "R_accept": "false",
+            "R_confirmed": "false"
+          }
+        }
+      }
+    },
+    "ratchet_fs.pv": {
+      "sha256": "b37c8b22e28ed6de2ced2954eadd011529b70ea0e81de32b74e2f9c34ca71bae",
+      "variants": {
+        "base": {
+          "ms": 4551,
+          "verdicts": {
+            "S_fs_m1": "true",
+            "S_fs_m2": "true",
+            "S_fs_m3": "true",
+            "R_a_got_m3": "false"
+          }
+        },
+        "message_key_kept": {
+          "ms": 3378,
+          "verdicts": {
+            "S_fs_m1": "true",
+            "S_fs_m2": "true",
+            "S_fs_m3": "false",
+            "R_a_got_m3": "false"
+          }
+        },
+        "old_root_kept": {
+          "ms": 3882,
+          "verdicts": {
+            "S_fs_m1": "true",
+            "S_fs_m2": "false",
+            "S_fs_m3": "false",
+            "R_a_got_m3": "false"
+          }
+        },
+        "first_turn_kept": {
+          "ms": 3581,
+          "verdicts": {
+            "S_fs_m1": "false",
+            "S_fs_m2": "false",
+            "S_fs_m3": "false",
+            "R_a_got_m3": "false"
+          }
+        }
+      }
+    },
+    "ratchet_pcs.pv": {
+      "sha256": "4126534d2bf8185646d32228966a6fcc42eb5e69641509038290b3eb4eb5ff7e",
+      "variants": {
+        "base": {
+          "ms": 9392,
+          "verdicts": {
+            "S_pcs_m4": "true",
+            "L_pcs_m3": "false",
+            "R_b_got_m4": "false"
+          }
+        },
+        "ratchet_key_reused": {
+          "ms": 3990,
+          "verdicts": {
+            "S_pcs_m4": "false",
+            "L_pcs_m3": "false",
+            "R_b_got_m4": "false"
+          }
+        },
+        "active_healing": {
+          "ms": 7572,
+          "verdicts": {
+            "S_pcs_m4": "false",
+            "L_pcs_m3": "false",
+            "R_b_got_m4": "false"
+          }
+        }
+      }
+    },
+    "suite2_braid.pv": {
+      "sha256": "c2fcb07451d0c1bef51b2e542d84c2a3837a1567263987e4d8ab6fb847afe64f",
+      "variants": {
+        "base": {
+          "ms": 645,
+          "verdicts": {
+            "S_pq_pcs": "true",
+            "S_pq_auth": "true",
+            "L_epoch1_lost": "false",
+            "R_a_got_e2": "false"
+          }
+        },
+        "no_mix": {
+          "ms": 391,
+          "verdicts": {
+            "S_pq_pcs": "false",
+            "S_pq_auth": "false",
+            "L_epoch1_lost": "false",
+            "R_a_got_e2": "false"
+          }
+        },
+        "stale_encaps_coins": {
+          "ms": 632,
+          "verdicts": {
+            "S_pq_pcs": "false",
+            "S_pq_auth": "false",
+            "L_epoch1_lost": "false",
+            "R_a_got_e2": "false"
+          }
+        },
+        "dk2_leaked": {
+          "ms": 761,
+          "verdicts": {
+            "S_pq_pcs": "false",
+            "S_pq_auth": "false",
+            "L_epoch1_lost": "false",
+            "R_a_got_e2": "false"
+          }
+        }
+      }
+    }
+  }
+}

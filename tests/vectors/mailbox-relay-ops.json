@@ -1,0 +1,22 @@
+[
+  {
+    "name": "door",
+    "kind": "query",
+    "sql": "SELECT user_id, kind, cap_id, expires_min, revoked_min, vanished, shows_presence\n  FROM mailbox_doors WHERE door_id = ?"
+  },
+  {
+    "name": "mailbox owner",
+    "kind": "query",
+    "sql": "SELECT user_id FROM mailboxes WHERE mailbox_id = ?"
+  },
+  {
+    "name": "door rings",
+    "kind": "query",
+    "sql": "SELECT rings FROM mailbox_doors WHERE door_id = ?"
+  },
+  {
+    "name": "relay count",
+    "kind": "exec",
+    "sql": "UPDATE mailbox_seq\n   SET relay_count = CASE WHEN relay_hour = ? THEN relay_count + 1 ELSE 1 END,\n       relay_hour = ?\n WHERE mailbox_id = ? AND (relay_hour \u003c\u003e ? OR relay_count \u003c ?)"
+  }
+]

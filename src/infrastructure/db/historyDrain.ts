@@ -1,0 +1,318 @@
+/**
+ * The unlock drain and the lock wiring of an account's history vault (`historyVault.ts`).
+ *
+ * WHAT THE DRAIN DOES. While the device was locked, every history value written
+ * was sealed to the inbox key (`anc3:i:`). At the unlock, those long-lived values
+ * are opened with the inbox secret and sealed again under the history key
+ * (`anc3:`), in place, and the WAL is truncated after the last batch so the inbox
+ * forms' earlier pages go too (`secure_delete` overwrites the rows themselves).
+ *
+ * WHERE IT LOOKS. The three history columns in `HISTORY_COLUMNS`, each through its
+ * partial index (migration 0319): no scan, and no owed table a writer could forget.
+ * Queued rows that hold a kept delivery or a planned send (the delivery plane's
+ * waiting rows, the outbox's own copies) are opened by their own pass in either form
+ * and are NOT re-sealed here. They are not all short-lived: an outbox row is kept
+ * SYNCED for 7 days (`SYNCED_RETENTION_MS`, the events-log horizon), so an own copy
+ * written locked stays in the inbox form on that row until the boot's prune removes
+ * it. What it holds is a body the message row holds too (re-sealed here); the inbox
+ * form opens only with the inbox secret, under the history key, so nothing of it is
+ * readable locked either way.
+ *
+ * A VALUE THAT DOES NOT OPEN (`HistoryValueError`: not an inbox seal of this account,
+ * damaged) is a fact about that row, not about the drain: it is named once
+ * (`atrest.drain_value_refused`, the table, column and row key, never the value), set
+ * aside for the life of this process so neither it nor the columns after it are held
+ * back, and left as it is (its readers say the same refusal by name). A later process
+ * names it once again.
+ *
+ * ATOMIC PER BATCH, RESUMABLE. Each batch is one write-lane transaction of at most
+ * `DRAIN_BATCH` values, each UPDATE guarded by the value it read (a writer that
+ * changed the row meanwhile wins, and the row is read again by the next batch).
+ * A drain killed or locked mid-way loses nothing: what is still `anc3:i:` opens
+ * with the inbox secret for as long as the history key exists, and the next
+ * trigger continues from the index. Single flight per vault. A lock mid-drain stops
+ * it at the next batch by name (`HistoryLockedError` from the vault).
+ */
+
+import { AppState } from "react-native";
+
+import { logger } from "@/infrastructure/logger";
+import {
+  HistoryKeyError,
+  HistoryLockedError,
+  HistoryValueError,
+  INBOX_PREFIX,
+  registeredHistoryVaults,
+  forgetHistoryVault,
+  type HistoryVault,
+} from "@/data/crypto/v2/historyVault";
+import { onDeviceLockEvents } from "@/infrastructure/keychain/historyKeyNative";
+import type { SqlArg } from "./types";
+
+/** The long-lived history columns, each with its key column (the partial indexes of 0319). */
+export const HISTORY_COLUMNS = [
+  { table: "messages", key: "message_id", column: "encrypted_content" },
+  { table: "messages", key: "message_id", column: "held_content" },
+  { table: "message_attachments", key: "attachment_id", column: "encryption_key" },
+] as const;
+
+/** Values re-sealed per transaction: well under a lane turn's bound at about 1 ms each. */
+export const DRAIN_BATCH = 200;
+
+/** The inbox range a partial index covers: every value that begins with `anc3:i:`. */
+const INBOX_LOW = INBOX_PREFIX;
+const INBOX_HIGH =
+  INBOX_PREFIX.slice(0, -1) +
+  String.fromCharCode(INBOX_PREFIX.charCodeAt(INBOX_PREFIX.length - 1) + 1);
+
+/** What the drain needs of the database. */
+export interface DrainDb {
+  runInTransaction<T>(fn: (tx: DrainTx) => Promise<T>): Promise<T>;
+  checkpointTruncate(): Promise<unknown>;
+}
+
+export interface DrainTx {
+  getAll<T>(sql: string, args?: readonly SqlArg[]): Promise<T[]>;
+  execute(sql: string, args?: readonly SqlArg[]): Promise<{ changes?: number } | unknown>;
+}
+
+export type DrainOutcome =
+  | { outcome: "drained"; values: number; batches: number; refused: number }
+  | { outcome: "locked"; values: number; batches: number; refused: number };
+
+const running = new WeakMap<HistoryVault, Promise<DrainOutcome>>();
+
+/**
+ * The values of a vault that did not open, by place and row key: stepped over by every
+ * later batch of this process (the SELECT leaves them out), named once.
+ */
+const refusedValues = new WeakMap<HistoryVault, Map<string, Set<string>>>();
+
+function refusedOf(vault: HistoryVault, place: string): Set<string> {
+  let byPlace = refusedValues.get(vault);
+  if (!byPlace) {
+    byPlace = new Map();
+    refusedValues.set(vault, byPlace);
+  }
+  let keys = byPlace.get(place);
+  if (!keys) {
+    keys = new Set();
+    byPlace.set(place, keys);
+  }
+  return keys;
+}
+
+/** Re-seal every inbox value under the history key. Single flight per vault. */
+export function drainHistory(db: DrainDb, vault: HistoryVault): Promise<DrainOutcome> {
+  const inFlight = running.get(vault);
+  if (inFlight) return inFlight;
+  const run = drainAll(db, vault).finally(() => running.delete(vault));
+  running.set(vault, run);
+  return run;
+}
+
+async function drainAll(db: DrainDb, vault: HistoryVault): Promise<DrainOutcome> {
+  const started = Date.now();
+  let values = 0;
+  let batches = 0;
+  let refused = 0;
+  for (const place of HISTORY_COLUMNS) {
+    for (;;) {
+      let batch: BatchResult;
+      try {
+        batch = await db.runInTransaction(tx => drainBatch(tx, vault, place));
+      } catch (err) {
+        if (err instanceof HistoryLockedError) {
+          logger.info("atrest.drain_locked", { values, batches });
+          return { outcome: "locked", values, batches, refused };
+        }
+        throw err;
+      }
+      refused += batch.refused;
+      if (batch.read === 0) break;
+      values += batch.moved;
+      batches += 1;
+      if (batch.read < DRAIN_BATCH) break;
+    }
+  }
+  if (values > 0) await db.checkpointTruncate();
+  logger.info("atrest.drained", { values, batches, refused, ms: Date.now() - started });
+  return { outcome: "drained", values, batches, refused };
+}
+
+interface BatchResult {
+  /** Rows the batch read (a full batch asks for the next one). */
+  read: number;
+  /** Rows re-sealed. */
+  moved: number;
+  /** Rows set aside this batch: their value did not open. */
+  refused: number;
+}
+
+async function drainBatch(
+  tx: DrainTx,
+  vault: HistoryVault,
+  place: (typeof HISTORY_COLUMNS)[number],
+): Promise<BatchResult> {
+  const { table, key, column } = place;
+  const setAside = refusedOf(vault, `${table}.${column}`);
+  const skipped = [...setAside];
+  const rows = await tx.getAll<{ k: string; v: string }>(
+    `SELECT ${key} AS k, ${column} AS v FROM ${table}
+      WHERE ${column} >= ? AND ${column} < ?${
+        skipped.length > 0 ? ` AND ${key} NOT IN (${skipped.map(() => "?").join(", ")})` : ""
+      }
+      LIMIT ${DRAIN_BATCH}`,
+    [INBOX_LOW, INBOX_HIGH, ...skipped],
+  );
+  let moved = 0;
+  let refused = 0;
+  for (const row of rows) {
+    // Throws HistoryLockedError when the device locked mid-drain: the whole batch
+    // rolls back and stays in the inbox form.
+    let opened: Uint8Array;
+    try {
+      opened = vault.open(row.v, `${table}.${column}`);
+    } catch (err) {
+      if (!(err instanceof HistoryValueError)) throw err;
+      setAside.add(row.k);
+      refused += 1;
+      logger.error("atrest.drain_value_refused", { table, column, key: row.k });
+      continue;
+    }
+    let resealed: string;
+    try {
+      resealed = vault.seal(opened);
+    } finally {
+      opened.fill(0);
+    }
+    if (resealed.startsWith(INBOX_PREFIX)) throw new HistoryLockedError("the drain");
+    await tx.execute(`UPDATE ${table} SET ${column} = ? WHERE ${key} = ? AND ${column} = ?`, [
+      resealed,
+      row.k,
+      row.v,
+    ]);
+    moved += 1;
+  }
+  return { read: rows.length, moved, refused };
+}
+
+export interface HistoryVaultWiring {
+  /** Hold the media key of the vault's account (the vault opened). */
+  holdMediaKey: (mediaKey: Uint8Array) => void;
+  /** The account's media is locked (the vault closed). */
+  mediaLocked: () => void;
+  /** The drain of this account's database. */
+  drain: () => Promise<DrainOutcome>;
+  /**
+   * The history key itself failed at an unlock after the open: gone
+   * (`atrest.history_key_lost`) or not the one that sealed the inbox secret
+   * (`atrest.history_key_wrong`). The same refusal the open answers with: the
+   * account is removed and added again (`DatabaseRefusedScreen`).
+   */
+  keyRefused: (err: HistoryKeyError) => void;
+}
+
+/** The refusal route of each wired vault (`unlockRegisteredVaults` reaches it). */
+const keyRefusals = new WeakMap<HistoryVault, (err: HistoryKeyError) => void>();
+
+/**
+ * Wire an opened vault into the stack: the media key follows its state, every
+ * transition to open runs the drain, and the device's lock events lock and unlock
+ * every registered vault. Returns the unwire, which also forgets the vault.
+ */
+export function wireHistoryVault(vault: HistoryVault, wiring: HistoryVaultWiring): () => void {
+  const runDrain = () => {
+    wiring.drain().catch(err => {
+      logger.error("atrest.drain_failed", { message: (err as Error)?.message ?? String(err) });
+    });
+  };
+  const offUnlocked = vault.onUnlocked(() => {
+    wiring.holdMediaKey(vault.mediaKey());
+    runDrain();
+  });
+  const offLocked = vault.onLocked(() => wiring.mediaLocked());
+  keyRefusals.set(vault, wiring.keyRefused);
+  if (vault.isOpen()) {
+    wiring.holdMediaKey(vault.mediaKey());
+    runDrain();
+  } else {
+    wiring.mediaLocked();
+  }
+  const offEvents = startDeviceLockEvents();
+  // The app coming to the front is a trigger too (the device is unlocked then, or
+  // the read says it is not): it covers an unlock whose event this process missed.
+  const appState = AppState.addEventListener("change", state => {
+    if (state === "active") unlockRegisteredVaults("app_active");
+  });
+  return () => {
+    offUnlocked();
+    offLocked();
+    offEvents();
+    appState.remove();
+    keyRefusals.delete(vault);
+    forgetHistoryVault(vault.rootId);
+  };
+}
+
+let lockEventUsers = 0;
+let stopLockEvents: (() => void) | null = null;
+
+/**
+ * The device's lock and unlock, for every registered vault: a lock zeroes their
+ * keys, an unlock reads them again (the read is the fact; the event is the trigger).
+ * One native subscription however many stacks are up.
+ */
+function startDeviceLockEvents(): () => void {
+  lockEventUsers += 1;
+  if (stopLockEvents === null) {
+    stopLockEvents = onDeviceLockEvents(
+      () => {
+        for (const vault of registeredHistoryVaults()) vault.lock();
+        logger.info("atrest.device_locked", {});
+      },
+      () => {
+        unlockRegisteredVaults("device_unlocked");
+      },
+    );
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    lockEventUsers -= 1;
+    if (lockEventUsers === 0 && stopLockEvents) {
+      stopLockEvents();
+      stopLockEvents = null;
+    }
+  };
+}
+
+/**
+ * Ask every registered vault to open (an unlock event, the app coming to the
+ * front). A vault that answers "locked" stays closed. A key that is gone or wrong is
+ * the account's refusal, routed where the open routes it (`keyRefused`); a key the OS
+ * did not hand over for another reason is logged by name and the vault stays closed
+ * (the next trigger asks again).
+ */
+export function unlockRegisteredVaults(trigger: string): void {
+  for (const vault of registeredHistoryVaults()) {
+    if (vault.isOpen()) continue;
+    vault.unlock().then(
+      outcome => logger.info("atrest.vault_unlock", { trigger, outcome }),
+      err => {
+        logger.error("atrest.vault_unlock_failed", {
+          trigger,
+          code: err instanceof HistoryKeyError ? err.code : null,
+          message: (err as Error)?.message ?? String(err),
+        });
+        if (err instanceof HistoryKeyError && err.code !== "atrest.history_key_unavailable") {
+          const refuse = keyRefusals.get(vault);
+          // A vault registered and never wired (no stack on it): said by name, never dropped.
+          if (refuse) refuse(err);
+          else logger.error("atrest.vault_refusal_unrouted", { trigger, code: err.code });
+        }
+      },
+    );
+  }
+}

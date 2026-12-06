@@ -1,0 +1,15 @@
+name: mailbox-deposit
+# Public: the router calls it from a door socket, which
+# carries no account, and Orama gives the nested call neither a wallet nor the
+# socket's capability. `invocable_by` is what keeps every caller but the router
+# out; the router hands it the door's grant (`__cap`) from the gateway.
+public: true
+invocable_by: [rpc-router]
+description: Takes a sealed deposit into a device's mailbox through a door, naming no sender.
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

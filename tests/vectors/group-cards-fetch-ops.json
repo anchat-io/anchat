@@ -1,0 +1,10 @@
+[
+  {
+    "args": [
+      "g-1",
+      "[\"a\",\"b\",\"c\",\"d\",\"e\",\"me\",\"stranger\"]"
+    ],
+    "kind": "query",
+    "sql": "SELECT k.user_id, k.archive_key_id, k.profile_epoch, k.sealed\n  FROM group_card_keys k\n  JOIN conversation_participants p\n    ON p.conversation_id = k.conversation_id AND p.user_id = k.user_id\n WHERE k.conversation_id = ?\n   AND k.user_id IN (SELECT value FROM json_each(?))\n   AND p.left_at IS NULL\n   AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n   AND NOT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = k.user_id), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = k.user_id AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = k.conversation_id), k.conversation_id)))\n ORDER BY k.user_id"
+  }
+]

@@ -1,0 +1,14 @@
+[
+  {
+    "name": "advance",
+    "sql": "WITH batch AS (\n\t  SELECT e.topic, e.seq FROM events e\n\t   WHERE e.server_timestamp \u003c ?\n\t     AND EXISTS (SELECT 1 FROM event_seq s WHERE s.topic = e.topic)\n\t   ORDER BY e.server_timestamp, e.topic, e.seq\n\t   LIMIT ?)\n\tUPDATE event_seq\n\t   SET pruned_through = MAX(pruned_through,\n\t         (SELECT MAX(b.seq) FROM batch b WHERE b.topic = event_seq.topic))\n\t WHERE topic IN (SELECT topic FROM batch)"
+  },
+  {
+    "name": "delete",
+    "sql": "WITH batch AS (\n\t  SELECT e.topic, e.seq FROM events e\n\t   WHERE e.server_timestamp \u003c ?\n\t     AND EXISTS (SELECT 1 FROM event_seq s WHERE s.topic = e.topic)\n\t   ORDER BY e.server_timestamp, e.topic, e.seq\n\t   LIMIT ?)\n\tDELETE FROM events\n\t WHERE topic IN (SELECT topic FROM batch)\n\t   AND seq \u003c= (SELECT s.pruned_through FROM event_seq s WHERE s.topic = events.topic)"
+  },
+  {
+    "name": "bytes",
+    "sql": "WITH batch AS (\n\t  SELECT e.topic, e.seq FROM events e\n\t   WHERE e.server_timestamp \u003c ?\n\t     AND EXISTS (SELECT 1 FROM event_seq s WHERE s.topic = e.topic)\n\t   ORDER BY e.server_timestamp, e.topic, e.seq\n\t   LIMIT ?)\n\tSELECT COALESCE(SUM(LENGTH(CAST(e.topic AS BLOB)) + LENGTH(CAST(e.type AS BLOB))\n\t                          + COALESCE(LENGTH(CAST(e.data AS BLOB)), 0)), 0) AS bytes\n\t FROM events e\n\t JOIN (SELECT topic, MAX(seq) AS top FROM batch GROUP BY topic) t ON t.topic = e.topic\n\t WHERE e.seq \u003c= MAX(t.top, (SELECT s.pruned_through FROM event_seq s WHERE s.topic = e.topic))"
+  }
+]

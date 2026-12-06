@@ -1,0 +1,11 @@
+name: group-log-append
+# Public: a private group's log is reached with no
+# session and no capability, so no call names an account. The signatures and
+# the blind VOPRF tokens are the whole credential (oramahost/glog*.go).
+public: true
+description: Appends an entry to a private group's log, CAS on the head, signed by a write token of the set or the owner key, answered with a receipt.
+runtime: tinygo
+memory: 128
+timeout: 30
+invocation_log: minimal
+invocation_log_retention_days: 7

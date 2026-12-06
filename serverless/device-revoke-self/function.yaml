@@ -1,0 +1,12 @@
+name: device-revoke-self
+# Public: a phone that forgot an account sends its own removal
+# AFTER it erased itself — no session, no device key, no account of its own
+# left. The signed link is the whole credential: the leaving device's
+# co-signature and the account's signature, judged by the chain rule.
+public: true
+description: A device that forgot its account takes itself off the roster, with no session.
+runtime: tinygo
+memory: 96
+timeout: 20
+invocation_log: minimal
+invocation_log_retention_days: 7

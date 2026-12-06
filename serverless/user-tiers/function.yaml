@@ -1,0 +1,9 @@
+name: user-tiers
+description: JWT-gated batch resolve of subscription tiers (FREE/PREMIUM/VIP) for a set of users.
+runtime: tinygo
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

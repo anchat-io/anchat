@@ -1,0 +1,14 @@
+name: group-takedown-admin
+public: false
+# A public group taken down by the operator: found by its slug or
+# name, deleted whole for every member with a notice from AnChat, its slug held.
+# An admin only (`pnpm takedown`); no client can reach it, and it reaches no
+# private group, no DM and no account.
+internal: true
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

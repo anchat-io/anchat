@@ -1,0 +1,106 @@
+AnChat™
+Copyright (C) 2026 ICXCNIKA OÜ, Tallinn, Estonia
+AnChat is a trademark of ICXCNIKA OÜ.
+
+Licences of this repository
+---------------------------
+
+Which licence covers each file is stated in REUSE.toml, which covers every
+path. The licence texts are in LICENSES/.
+
+- The app, its native modules and its cryptographic core:
+  GNU Affero General Public License, version 3 only (AGPL-3.0-only), see LICENSE,
+  with the additional permissions of LICENSE-EXCEPTION.md (AGPL section 7). They
+  allow linking with the platform libraries of the operating systems and app
+  stores and with libraries under the Eclipse Public License 2.0, and
+  distribution through app stores, as long as the source of each version
+  stays available. They cover the code ICXCNIKA OÜ licenses, not the
+  third-party components listed below, and not the server.
+- The server (the serverless/ directory, the server database schema, the
+  server-only migrations in db/, and the server and deploy scripts named in
+  REUSE.toml):
+  Business Source License 1.1 (BUSL-1.1), with the parameters in
+  serverless/LICENSE. Each version becomes available under AGPL-3.0-only four
+  years after it is published.
+- Documentation (docs/, SECURITY.md): Creative Commons
+  Attribution-ShareAlike 4.0 International (CC-BY-SA-4.0).
+- Test vectors (tests/vectors/) and the ringback tone: CC0 1.0 Universal
+  (CC0-1.0), except the server's SQL vectors (tests/vectors/*-ops.json),
+  which are BUSL-1.1 with the server.
+- The name "AnChat", its logos, icons and visual identity: not licensed
+  (LicenseRef-AnChat-Trademark), see legal/TRADEMARKS.md.
+
+Third-party software
+--------------------
+
+This product includes software developed by third parties under their own
+licences. The full list, with each component's licence, copyright lines and
+NOTICE file and the text of every licence named, is legal/THIRD_PARTY_NOTICES.md
+(see "The third-party notices" below).
+
+Notable components:
+- WebRTC (BSD-3-Clause) and its PATENTS grant, with libvpx, libyuv, opus,
+  BoringSSL, usrsctp, abseil (see their notices).
+- uniffi and uniffi-bindgen-react-native (MPL-2.0); the bindings generated from
+  their templates are in modules/anchat-crypto-core/cpp/generated/,
+  modules/anchat-crypto-core/src/generated/ and native/ios-nse/CoreBinding/.
+  The source of these files is available at their upstream repositories.
+- libcrux ML-KEM (Apache-2.0); curve25519-dalek, x25519-dalek, ed25519-dalek
+  (BSD-3-Clause).
+- Root Wallet SDK (@rootwallet-io/root, @rootwallet-io/root-core): MIT.
+- rpc-websockets (LGPL-3.0), reached through @solana/web3.js; its source is
+  available at its upstream repository and it may be replaced by a modified
+  version.
+- React Native, Expo and their dependencies (MIT and others).
+- tests/vectors/android-attestation-chains.json: device attestation chains from
+  Google's Android key attestation reference verifier (github.com/android/keyattestation,
+  testdata/), Copyright Google LLC, Apache-2.0.
+
+Patched third-party packages
+----------------------------
+
+The files in patches/ change the following packages. Each patch is under the
+licence of the package it changes; the changes are (C) 2026 ICXCNIKA OÜ.
+
+- decode-uri-component 0.2.2: MIT, Copyright (c) 2017, Sam Verschueren
+- expo-modules-core 57.0.26: MIT, Copyright (c) 2015-present 650 Industries,
+  Inc. (aka Expo)
+- expo-notifications 57.0.25: MIT, Copyright (c) 2015-present 650 Industries,
+  Inc. (aka Expo)
+- expo-share-intent 8.0.1: MIT, Copyright (c) 2023 Evan Bacon
+- expo-sqlite 57.0.5: MIT, Copyright (c) 2015-present 650 Industries, Inc.
+  (aka Expo)
+- react-native-callkeep 4.3.16: ISC, Copyright (c) 2016-2019 The CallKeep
+  Authors
+- react-native-webrtc 124.0.7: MIT, Copyright (c) 2017-present React Native
+  WebRTC Community, Copyright (c) 2015-2017 Howard Yang
+
+The third-party notices
+-----------------------
+
+legal/THIRD_PARTY_NOTICES.md is generated, never written by hand, by
+scripts/third-party-notices.mjs: `pnpm notices` writes it, `pnpm notices:check`
+fails when it is not current. It reads local data only:
+
+- JavaScript: pnpm licenses list --json --prod over the installed packages
+  (name, version, licence, and the copyright lines and NOTICE files of each
+  package's own files). This is the whole production dependency tree, so it
+  also names build tools the app's packages depend on.
+- Rust (native/crypto-core): cargo tree, normal dependencies, for the targets
+  the app ships, with each crate's Cargo.toml and files from the local cargo
+  registry.
+- Go (serverless/): the modules every function's go.mod requires, from the
+  local module cache, and the Go standard library, TinyGo's runtime and
+  wasi-libc that each function links.
+- Native iOS and Android: the Maven artifacts and pods that the native modules
+  and native packages declare, described in scripts/third-party-native.json
+  (licence, copyright, and the libraries built into prebuilts such as WebRTC).
+  A declared artifact or pod that file does not describe fails the run.
+
+Apache-2.0 components' NOTICE files are carried verbatim. MPL and LGPL entries
+say where their source is. The generator fails on a component with an unknown
+licence, one that is not allowed (GPL-2.0-only, SSPL, BUSL from others,
+non-commercial), or one whose text is not in LICENSES/. Components whose
+licence is still being decided are listed as under review, and the Google
+libraries of the store builds, which are not open source, are named as such.
+The app links to the licences page of the website from Settings > Licences.

@@ -1,0 +1,7 @@
+name: user-create
+description: Signup handler — creates the user row and the initial wallet row atomically.
+runtime: tinygo
+memory: 64
+timeout: 30
+invocation_log: minimal
+invocation_log_retention_days: 7

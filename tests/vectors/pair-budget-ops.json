@@ -1,0 +1,140 @@
+[
+  {
+    "name": "prekey A on T d1 msg",
+    "op": {
+      "kind": "exec",
+      "sql": "INSERT INTO pair_budgets (kind, actor_user_id, target_user_id, target_part, spent_at)\n SELECT ?, ?, ?, ?, ?\n  WHERE (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND actor_user_id = ? AND target_user_id = ? AND spent_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND actor_user_id = ? AND target_user_id = ? AND spent_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND target_user_id = ? AND target_part = ? AND spent_at \u003e ?) \u003c ?",
+      "args": [
+        "prekey",
+        "A",
+        "T",
+        "d1/msg",
+        1790000000000,
+        "prekey",
+        "A",
+        "T",
+        1789996400000,
+        30,
+        "prekey",
+        "A",
+        "T",
+        1789913600000,
+        100,
+        "prekey",
+        "T",
+        "d1/msg",
+        1789996400000,
+        80
+      ]
+    }
+  },
+  {
+    "name": "prekey A on T d2 msg",
+    "op": {
+      "kind": "exec",
+      "sql": "INSERT INTO pair_budgets (kind, actor_user_id, target_user_id, target_part, spent_at)\n SELECT ?, ?, ?, ?, ?\n  WHERE (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND actor_user_id = ? AND target_user_id = ? AND spent_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND actor_user_id = ? AND target_user_id = ? AND spent_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND target_user_id = ? AND target_part = ? AND spent_at \u003e ?) \u003c ?",
+      "args": [
+        "prekey",
+        "A",
+        "T",
+        "d2/msg",
+        1790000000000,
+        "prekey",
+        "A",
+        "T",
+        1789996400000,
+        30,
+        "prekey",
+        "A",
+        "T",
+        1789913600000,
+        100,
+        "prekey",
+        "T",
+        "d2/msg",
+        1789996400000,
+        80
+      ]
+    }
+  },
+  {
+    "name": "prekey B on T d1 msg",
+    "op": {
+      "kind": "exec",
+      "sql": "INSERT INTO pair_budgets (kind, actor_user_id, target_user_id, target_part, spent_at)\n SELECT ?, ?, ?, ?, ?\n  WHERE (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND actor_user_id = ? AND target_user_id = ? AND spent_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND actor_user_id = ? AND target_user_id = ? AND spent_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND target_user_id = ? AND target_part = ? AND spent_at \u003e ?) \u003c ?",
+      "args": [
+        "prekey",
+        "B",
+        "T",
+        "d1/msg",
+        1790000000000,
+        "prekey",
+        "B",
+        "T",
+        1789996400000,
+        30,
+        "prekey",
+        "B",
+        "T",
+        1789913600000,
+        100,
+        "prekey",
+        "T",
+        "d1/msg",
+        1789996400000,
+        80
+      ]
+    }
+  },
+  {
+    "name": "prekey B on T d1 call",
+    "op": {
+      "kind": "exec",
+      "sql": "INSERT INTO pair_budgets (kind, actor_user_id, target_user_id, target_part, spent_at)\n SELECT ?, ?, ?, ?, ?\n  WHERE (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND actor_user_id = ? AND target_user_id = ? AND spent_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND actor_user_id = ? AND target_user_id = ? AND spent_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM pair_budgets WHERE kind = ? AND target_user_id = ? AND target_part = ? AND spent_at \u003e ?) \u003c ?",
+      "args": [
+        "prekey",
+        "B",
+        "T",
+        "d1/call",
+        1790000000000,
+        "prekey",
+        "B",
+        "T",
+        1789996400000,
+        30,
+        "prekey",
+        "B",
+        "T",
+        1789913600000,
+        100,
+        "prekey",
+        "T",
+        "d1/call",
+        1789996400000,
+        20
+      ]
+    }
+  },
+  {
+    "name": "vanish T",
+    "op": {
+      "kind": "exec",
+      "sql": "DELETE FROM pair_budgets WHERE actor_user_id = ? OR target_user_id = ?",
+      "args": [
+        "T",
+        "T"
+      ]
+    }
+  },
+  {
+    "name": "prune",
+    "op": {
+      "kind": "exec",
+      "sql": "DELETE FROM pair_budgets WHERE budget_id IN (\n\tSELECT budget_id FROM pair_budgets WHERE spent_at \u003c ? ORDER BY spent_at LIMIT ?)",
+      "args": [
+        1789913600000,
+        500
+      ]
+    }
+  }
+]

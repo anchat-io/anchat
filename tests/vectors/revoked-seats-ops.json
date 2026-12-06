@@ -1,0 +1,9 @@
+[
+  {
+    "args": [
+      "U"
+    ],
+    "kind": "query",
+    "sql": "SELECT p.space_id, p.seat_key\n\t\t FROM space_participants p JOIN spaces s ON s.space_id = p.space_id\n\t\t WHERE p.user_id = ? AND p.left_at IS NULL AND s.ended_at IS NULL\n\t\t   AND EXISTS (SELECT 1 FROM revoked_devices r\n\t\t               WHERE r.user_id = p.user_id AND r.device_id = p.device_id)\n\t\t ORDER BY p.space_id, p.seat_key"
+  }
+]

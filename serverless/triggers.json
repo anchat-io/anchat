@@ -1,0 +1,84 @@
+{
+  "archive-want-push-handler": [
+    "pubsub:archive:wanted"
+  ],
+  "cursor-badge-sync": [
+    "pubsub:badges:cursor-advanced"
+  ],
+  "fanout-sweep": [
+    "cron:* * * * *"
+  ],
+  "group-call-reap": [
+    "cron:*/30 * * * * *"
+  ],
+  "group-log-prune": [
+    "cron:23 * * * *"
+  ],
+  "invitation-push-handler": [
+    "pubsub:requests:invite"
+  ],
+  "join-request-push-handler": [
+    "pubsub:requests:join"
+  ],
+  "mailbox-prune": [
+    "cron:7 * * * *"
+  ],
+  "mailbox-push-handler": [
+    "pubsub:mailbox:deposited",
+    "pubsub:mailbox:rang"
+  ],
+  "message-push-handler": [
+    "pubsub:messages:new"
+  ],
+  "nft-tier-sweep": [
+    "cron:50 * * * *"
+  ],
+  "prekey-low-push-handler": [
+    "pubsub:prekeys:low"
+  ],
+  "prune-abuse-reports": [
+    "cron:17 * * * *"
+  ],
+  "prune-attachments": [
+    "cron:25 * * * *"
+  ],
+  "prune-device-mail": [
+    "cron:40 3 * * *"
+  ],
+  "prune-events-log": [
+    "cron:0 4 * * *"
+  ],
+  "prune-idempotency-log": [
+    "cron:20 * * * *"
+  ],
+  "prune-link-rendezvous": [
+    "cron:*/10 * * * *"
+  ],
+  "prune-message-bodies": [
+    "cron:10 4 * * *"
+  ],
+  "prune-pending-users": [
+    "cron:15 * * * *"
+  ],
+  "prune-push-log": [
+    "cron:0 * * * *"
+  ],
+  "prune-ring-stamps": [
+    "cron:*/10 * * * *"
+  ],
+  "prune-spaces": [
+    "cron:35 * * * *"
+  ],
+  "space-push-broadcaster": [
+    "pubsub:spaces:push"
+  ],
+  "space-reap": [
+    "cron:* * * * *"
+  ],
+  "store-sync": [
+    "cron:*/5 * * * *"
+  ],
+  "subscription-expiry-reminders": [
+    "cron:0 9 * * *"
+  ]
+}

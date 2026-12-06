@@ -1,0 +1,6 @@
+[
+  {
+    "kind": "query",
+    "sql": "SELECT COALESCE((SELECT p.epoch FROM profiles p WHERE p.user_id = ?), 0) AS profile_epoch,\n       COALESCE((SELECT p.version FROM profiles p WHERE p.user_id = ?), 0) AS profile_version,\n       (SELECT p.full_blob FROM profiles p WHERE p.user_id = ?) AS full_blob,\n       (SELECT p.card_blob FROM profiles p WHERE p.user_id = ?) AS card_blob,\n       e.epoch AS epoch, e.suite AS suite, e.sealed AS sealed\n  FROM (SELECT ? AS user_id) AS a\n  LEFT JOIN profile_escrows e ON e.user_id = a.user_id"
+  }
+]

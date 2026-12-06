@@ -1,0 +1,13 @@
+name: subscription-trial-offer
+public: false
+# The trial a new account is offered: read and set by an admin only
+# (`pnpm trial:<env>`). Clients read it through what subscription-trial-claim
+# answers, never from here.
+internal: true
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

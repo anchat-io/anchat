@@ -1,0 +1,181 @@
+(* AnChat ProVerif model: the sealed deposit and its sender certificate.
+
+   Sealed sender, the delegated sender certificate, the deposit's seal and
+   the order in which the certificate is verified.
+   Trace properties only; the server's ignorance of the sender is
+   sender_anonymity.pv.
+
+   What runs: an honest sender A seals deposits to any device whose delivery
+   keys the roster serves (an honest B, or a contact C whose every key the
+   adversary holds). Two layers, as built: the inner one is the pairwise
+   session the hint names (abstracted here to one key per device pair; the
+   ratchet itself is ratchet_fs.pv, ratchet_pcs.pv and suite2_braid.pv), and carries the body AND the sender
+   certificate (sealedLayer.ts: the certificate is extension 1 of the sealed
+   layer, inside the ratchet seal); the outer one is the deposit's hybrid
+   seal to the recipient's delivery key. B accepts a deposit only after the
+   checks that a symbolic adversary can meet: the box opens under its
+   delivery key, the inner layer opens under the session with the hinted
+   device, the certificate's sender is the hint, its device signed it under
+   the credential the roster lists, and it is bound to B's device in its
+   epoch.
+
+   Variants are selected by scripts/proverif-check.mjs through the flag
+   blocks below (docs/proverif/README.md); the base model sets no flag. *)
+
+free c: channel.
+
+(* ---- primitives ---- *)
+
+type exponent.
+type G.
+const g: G [data].
+fun exp(G, exponent): G.
+equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+type kemsk.
+type kempk.
+type coins.
+type key.
+fun kempub(kemsk): kempk.
+fun kemct(kempk, coins): bitstring.
+fun kemss(kempk, coins): key.
+reduc forall sk: kemsk, r: coins; kemdec(sk, kemct(kempub(sk), r)) = kemss(kempub(sk), r).
+
+type sigsk.
+type sigpk.
+fun spk(sigsk): sigpk.
+fun sign(sigsk, bitstring): bitstring.
+reduc forall k: sigsk, m: bitstring; checksig(sign(k, m), spk(k)) = m.
+
+fun sha(bitstring): bitstring.
+fun hkdf(bitstring, bitstring, bitstring): key.
+
+fun senc(key, bitstring): bitstring.
+reduc forall k: key, m: bitstring; sdec(k, senc(k, m)) = m.
+
+(* ---- labels: the strings the code uses (README, trace table) ---- *)
+
+const L_deposit: bitstring.   (*@label L_deposit "anchat-deposit-v1" src/data/crypto/v2/deposit.ts *)
+const L_cert: bitstring.      (*@label L_cert "anchat-sender-cert-v1" src/data/crypto/v2/senderCert.ts *)
+const L_binding: bitstring.   (*@label L_binding "anchat-sender-cert-binding-v1" src/data/crypto/v2/senderCert.ts *)
+const salt0: bitstring.
+const suite2: bitstring.
+const kindMsg: bitstring.
+
+(* ---- principals ---- *)
+
+free A, B, C: bitstring.
+free devA, devB, devC: bitstring.
+free mbB, mbC: bitstring.
+free secretBody: bitstring [private].
+
+(* the roster: (user, device) -> the credential's Ed25519 key, as the chain
+   judge leaves it verified; its integrity is assumed here *)
+table roster(bitstring, bitstring, sigpk).
+(* the delivery keys the credential commits to, and the mailbox *)
+table dkeys(bitstring, bitstring, G, kempk, bitstring).
+(* the pairwise session between two devices, abstracted to its key *)
+table sessions(bitstring, bitstring, bitstring, bitstring, key).
+
+event Sent(bitstring, bitstring, bitstring).
+event Accepted(bitstring, bitstring, bitstring).
+
+(* ---- queries ---- *)
+
+(*#id S_body_secret*)
+query attacker(secretBody).
+
+(*#id S_sender_auth*)
+query m: bitstring; event(Accepted(B, A, m)) ==> event(Sent(A, B, m)).
+
+(*#id R_accept*)
+query event(Accepted(B, A, secretBody)).
+
+(* ---- the sealer: sealDepositWith + mintSenderCert ---- *)
+
+let Seal(skA: sigsk, rcpt: bitstring, rdev: bitstring, rdkx: G, rdkm: kempk, rmb: bitstring,
+         ep: bitstring, body: bitstring) =
+  get sessions(=A, =devA, =rcpt, =rdev, ks) in
+  let binding = sha((L_binding, rcpt, rdev, ep)) in
+  let cb = (L_cert, A, devA, ep, binding) in
+  let d = (kindMsg, A, devA, senc(ks, (body, (cb, sign(skA, cb))))) in
+  new e: exponent;
+  new r: coins;
+  (*#if PQ_ADVERSARY*) out(c, e); (*#endif*)
+  let epub = exp(g, e) in
+  let ct = kemct(rdkm, r) in
+  let k = hkdf(salt0, (exp(rdkx, e), kemss(rdkm, r)),
+               (L_deposit, suite2, epub, ct, rmb, rdkx, rdkm)) in
+  out(c, (epub, ct, senc(k, d))).
+
+(* A writes to B: the body whose secrecy is asked *)
+let SenderToB(skA: sigsk) =
+  in(c, ep: bitstring);
+  get dkeys(=B, =devB, rdkx, rdkm, rmb) in
+  event Sent(A, B, secretBody);
+  Seal(skA, B, devB, rdkx, rdkm, rmb, ep, secretBody).
+
+(* A writes to anyone the roster serves, a fresh body each time *)
+let SenderAny(skA: sigsk) =
+  in(c, (rcpt: bitstring, rdev: bitstring, ep: bitstring));
+  get dkeys(=rcpt, =rdev, rdkx, rdkm, rmb) in
+  new m: bitstring;
+  event Sent(A, rcpt, m);
+  Seal(skA, rcpt, rdev, rdkx, rdkm, rmb, ep, m).
+
+(* ---- the opener: openDeposit + verifySenderCert ---- *)
+
+let RecipientB(dkx: exponent, dkm: kemsk) =
+  in(c, (epub: G, ct: bitstring, box: bitstring));
+  let k = hkdf(salt0, (exp(epub, dkx), kemdec(dkm, ct)),
+               (L_deposit, suite2, epub, ct, mbB, exp(g, dkx), kempub(dkm))) in
+  let (=kindMsg, hu: bitstring, hd: bitstring, ibox: bitstring) = sdec(k, box) in
+  get sessions(=hu, =hd, =B, =devB, ks) in
+  let (body: bitstring, (cb: bitstring, sg: bitstring)) = sdec(ks, ibox) in
+  let (=L_cert, cu: bitstring, cd: bitstring, ep: bitstring, bnd: bitstring) = cb in
+  (*#if NO_HINT_CHECK*)
+  get roster(=cu, =cd, vk) in
+  (*#else*)
+  if cu = hu && cd = hd then
+  get roster(=cu, =cd, vk) in
+  (*#endif*)
+  (*#if NO_SIG_CHECK*)
+  (*#else*)
+  if checksig(sg, vk) = cb then
+  (*#endif*)
+  (*#if NO_BINDING_CHECK*)
+  (*#else*)
+  if bnd = sha((L_binding, B, devB, ep)) then
+  (*#endif*)
+  event Accepted(B, hu, body).
+
+process
+  new skA: sigsk;
+  new skC: sigsk;
+  new dkxB: exponent;
+  new dkmB: kemsk;
+  new dkxC: exponent;
+  new dkmC: kemsk;
+  new kAB: key;
+  new kAC: key;
+  new kCB: key;
+  out(c, (kAC, kCB));
+  out(c, (spk(skA), spk(skC), exp(g, dkxB), kempub(dkmB)));
+  (* C is a contact the adversary controls: every key of its device *)
+  out(c, (skC, dkxC, dkmC));
+  (*#if LEAK_SESSION_AB*) out(c, kAB); (*#endif*)
+  (*#if PQ_ADVERSARY*)
+  (* a quantum adversary: every discrete-log secret (X25519, Ed25519) is
+     its own; ML-KEM secrets are not *)
+  out(c, (dkxB, skA));
+  (*#endif*)
+  (*#if PQ_LEAK_MLKEM*) out(c, dkmB); (*#endif*)
+  (*#if LEAK_DELIVERY_KEY*) out(c, (dkxB, dkmB)); (*#endif*)
+  insert roster(A, devA, spk(skA));
+  insert roster(C, devC, spk(skC));
+  insert dkeys(B, devB, exp(g, dkxB), kempub(dkmB), mbB);
+  insert dkeys(C, devC, exp(g, dkxC), kempub(dkmC), mbC);
+  insert sessions(A, devA, B, devB, kAB);
+  insert sessions(A, devA, C, devC, kAC);
+  insert sessions(C, devC, B, devB, kCB);
+  ( !SenderToB(skA) | !SenderAny(skA) | !RecipientB(dkxB, dkmB) )

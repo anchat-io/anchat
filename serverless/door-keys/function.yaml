@@ -1,0 +1,14 @@
+name: door-keys
+# Public: the router calls it from a door socket,
+# which carries no account; `invocable_by` keeps every caller but the router
+# out, and the router hands it the door's grant (`__cap`) from the gateway.
+public: true
+invocable_by: [rpc-router]
+description: Serves the roster chain and the devices' prekey bundles and mailboxes of the account behind a door.
+memory: 96
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

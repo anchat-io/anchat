@@ -1,0 +1,4 @@
+{
+  "msg": { "target": 100, "lowWater": 20 },
+  "call": { "target": 30, "lowWater": 10 }
+}

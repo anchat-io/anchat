@@ -1,0 +1,13 @@
+name: reserved-name-admin
+public: false
+# The reserved names the operator holds beyond the public list, and the one-time
+# grants that let one wallet take a reserved name. An admin only
+# (`pnpm reserved-names`); no client can reach it. No wallet is written in the code.
+internal: true
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

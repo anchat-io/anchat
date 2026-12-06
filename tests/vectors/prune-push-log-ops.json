@@ -1,0 +1,18 @@
+[
+  {
+    "name": "push_log",
+    "sql": "DELETE FROM push_log WHERE rowid IN (\n\tSELECT rowid FROM push_log WHERE sent_at \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "request_push_log",
+    "sql": "DELETE FROM request_push_log WHERE rowid IN (\n\tSELECT rowid FROM request_push_log WHERE sent_at \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "push_quiet",
+    "sql": "DELETE FROM push_quiet WHERE rowid IN (\n\tSELECT rowid FROM push_quiet WHERE last_sound_at \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "subscription_reminder_log",
+    "sql": "DELETE FROM subscription_reminder_log WHERE rowid IN (\n\tSELECT l.rowid FROM subscription_reminder_log l\n\t WHERE l.sent_at \u003c ?\n\t   AND NOT EXISTS (SELECT 1 FROM subscriptions s\n\t                    WHERE s.subscription_id = l.subscription_id\n\t                      AND s.expires_at IS NOT NULL\n\t                      AND julianday(s.expires_at) - julianday('now') \u003e -3)\n\t LIMIT ?)"
+  }
+]

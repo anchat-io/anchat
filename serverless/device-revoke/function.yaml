@@ -1,0 +1,8 @@
+name: device-revoke
+invocable_by: [rpc-router]
+description: Revoke a device — publish roster N+1 without it and purge its prekeys (protocol B1).
+runtime: tinygo
+memory: 96
+timeout: 20
+invocation_log: minimal
+invocation_log_retention_days: 7

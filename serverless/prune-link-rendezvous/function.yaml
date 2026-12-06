@@ -1,0 +1,11 @@
+name: prune-link-rendezvous
+public: false
+internal: true
+description: Deletes a device link's relay slots once the rendezvous expired, and the rendezvous row once its token's month is no longer redeemable.
+memory: 64
+timeout: 60
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

@@ -1,0 +1,11 @@
+name: store-claim
+description: Binds an App Store or Google Play subscription to the caller after asking Apple or Google for it (never the client's word).
+public: false
+invocable_by: [rpc-router]
+memory: 96
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

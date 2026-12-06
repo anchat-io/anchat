@@ -1,0 +1,45 @@
+{
+  "comment": "A gift code: 10 random bytes spell 16 Crockford base32 characters; the server holds the SHA-256 hex of the canonical form. Held by tests/specs/gift-codes-script.test.ts (scripts/gift-code-lib.cjs), tests/specs/gift-code-entry.test.ts (src/shared/giftCode.ts) and serverless/subscription-gift-redeem (hash_test.go).",
+  "drawn": [
+    {
+      "bytes": "00000000000000000000",
+      "canonical": "0000000000000000",
+      "shown": "0000-0000-0000-0000",
+      "hash": "fcdb4b423f4e5283afa249d762ef6aef150e91fccd810d43e5e719d14512dec7"
+    },
+    {
+      "bytes": "ffffffffffffffffffff",
+      "canonical": "ZZZZZZZZZZZZZZZZ",
+      "shown": "ZZZZ-ZZZZ-ZZZZ-ZZZZ",
+      "hash": "1c712ecc21e27e374111d5a1beeaf75a4e343b3814c1847cba14013420809873"
+    },
+    {
+      "bytes": "0123456789abcdef1234",
+      "canonical": "04HMASW9NF6YY4HM",
+      "shown": "04HM-ASW9-NF6Y-Y4HM",
+      "hash": "37aa7eb3432e67f9f40b472b710867453c55ab9fa979595e32a7c243d1420b4a"
+    },
+    {
+      "bytes": "deadbeef000102030405",
+      "canonical": "VTPVXVR004106105",
+      "shown": "VTPV-XVR0-0410-6105",
+      "hash": "126eff1be8acbe3b2abe7a3f9075c9b9b58ce8c9e304bd2b2331046de25271e6"
+    }
+  ],
+  "typed": [
+    { "input": "04HM-ASW9-NF6Y-Y4HM", "canonical": "04HMASW9NF6YY4HM" },
+    { "input": "04hm asw9 nf6y y4hm", "canonical": "04HMASW9NF6YY4HM" },
+    { "input": "  04hmasw9nf6yy4hm\n", "canonical": "04HMASW9NF6YY4HM" },
+    { "input": "O4HM-ASW9-NF6Y-Y4HM", "canonical": "04HMASW9NF6YY4HM" },
+    { "input": "04HM-ASW9-NF6Y-Y4HM-", "canonical": "04HMASW9NF6YY4HM" },
+    { "input": "VTPV-XVRO-O41O-61O5", "canonical": "VTPVXVR004106105" },
+    { "input": "VTPV-XVR0-0410-6l05", "canonical": "VTPVXVR004106105" },
+    { "input": "VTPV-XVR0-04I0-6105", "canonical": "VTPVXVR004106105" },
+    { "input": "", "canonical": null },
+    { "input": "04HM-ASW9-NF6Y", "canonical": null },
+    { "input": "04HM-ASW9-NF6Y-Y4HM-0", "canonical": null },
+    { "input": "04HM-ASW9-NF6Y-Y4HU", "canonical": null },
+    { "input": "04HM-ASW9-NF6Y-Y4H!", "canonical": null },
+    { "input": "04HM_ASW9_NF6Y_Y4HM", "canonical": null }
+  ]
+}

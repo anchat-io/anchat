@@ -1,0 +1,7 @@
+[
+  {
+    "name": "insert doors",
+    "kind": "exec",
+    "sql": "INSERT INTO mailbox_doors\n   (door_id, user_id, kind, issued_by_device, cap_id, issued_min, expires_min)\n SELECT json_extract(value, '$.door_id'), ?, ?, ?, json_extract(value, '$.cap_id'), ?,\n        json_extract(value, '$.expires_min')\n   FROM json_each(?)"
+  }
+]

@@ -1,0 +1,604 @@
+{
+  "directory": {
+    "v": 1,
+    "conversations": {
+      "c-direct": {
+        "kind": "direct",
+        "title": "Ana"
+      },
+      "g-1": {
+        "kind": "group",
+        "title": "Team"
+      },
+      "r-1": {
+        "kind": "room",
+        "title": "General",
+        "parentGroupId": "g-1"
+      }
+    },
+    "users": {
+      "u-caller": "Bob",
+      "u-asker": "Cleo"
+    },
+    "pendingParticipants": {
+      "p-1": "u-asker"
+    }
+  },
+  "rows": [
+    {
+      "name": "direct message is titled by the other person",
+      "rule": "message.new",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "message.new",
+        "conversationId": "c-direct"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Ana",
+        "body": "New message"
+      },
+      "android": {
+        "title": "Ana",
+        "body": "New message"
+      },
+      "wording": "textNewMessage"
+    },
+    {
+      "name": "group message is titled by the group",
+      "rule": "message.new",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "message.new",
+        "conversationId": "g-1"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Team",
+        "body": "New message"
+      },
+      "android": {
+        "title": "Team",
+        "body": "New message"
+      },
+      "wording": "textNewMessage"
+    },
+    {
+      "name": "room message is titled Group · Room",
+      "rule": "message.new",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "message.new",
+        "conversationId": "g-1",
+        "roomConversationId": "r-1"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Team · General",
+        "body": "New message"
+      },
+      "android": {
+        "title": "Team · General",
+        "body": "New message"
+      }
+    },
+    {
+      "name": "a room the directory does not know is titled by the group",
+      "rule": "message.new",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "message.new",
+        "conversationId": "g-1",
+        "roomConversationId": "r-x"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Team",
+        "body": "New message"
+      },
+      "android": {
+        "title": "Team",
+        "body": "New message"
+      }
+    },
+    {
+      "name": "pinned message",
+      "rule": "message.pinned",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "message.pinned",
+        "conversationId": "g-1"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Team",
+        "body": "A message was pinned"
+      },
+      "android": {
+        "title": "Team",
+        "body": "A message was pinned"
+      },
+      "wording": "textPinned"
+    },
+    {
+      "name": "message request is titled by the conversation",
+      "rule": "message_request",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "message_request",
+        "conversationId": "c-direct"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Ana",
+        "body": "wants to chat with you"
+      },
+      "android": {
+        "title": "Ana",
+        "body": "wants to chat with you"
+      },
+      "wording": "textRequestNamed"
+    },
+    {
+      "name": "group invitation",
+      "rule": "group_invitation",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "group_invitation",
+        "conversationId": "g-1"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Team",
+        "body": "You were invited to this group"
+      },
+      "android": {
+        "title": "Team",
+        "body": "You were invited to this group"
+      },
+      "wording": "textInvited"
+    },
+    {
+      "name": "join request names whoever asked",
+      "rule": "join_request",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "join_request",
+        "conversationId": "g-1",
+        "participantId": "p-1"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Team",
+        "body": "Cleo wants to join"
+      },
+      "android": {
+        "title": "Team",
+        "body": "Cleo wants to join"
+      },
+      "wording": "textJoin"
+    },
+    {
+      "name": "join request with no name for the request",
+      "rule": "join_request",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "join_request",
+        "conversationId": "g-1",
+        "participantId": "p-x"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Team",
+        "body": "Someone wants to join"
+      },
+      "android": {
+        "title": "Team",
+        "body": "Someone wants to join"
+      },
+      "wording": "textJoinAnonymous",
+      "generic": true
+    },
+    {
+      "name": "space started",
+      "rule": "space_started",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "space_started",
+        "conversationId": "g-1"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Team",
+        "body": "A Space has started"
+      },
+      "android": {
+        "title": "Team",
+        "body": "A Space has started"
+      },
+      "wording": "textSpace"
+    },
+    {
+      "name": "security alert needs no directory",
+      "rule": "security_alert",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "security_alert"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "Security alert",
+        "body": "Open AnChat to review a security event on your account."
+      },
+      "android": {
+        "title": "Security alert",
+        "body": "Open AnChat to review a security event on your account."
+      },
+      "wording": "textSecurity"
+    },
+    {
+      "name": "subscription activated",
+      "rule": "subscription",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "subscription",
+        "event": "activated",
+        "tier": "PREMIUM"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "Welcome to Premium",
+        "body": "Your Premium features are now unlocked."
+      },
+      "android": {
+        "title": "Welcome to Premium",
+        "body": "Your Premium features are now unlocked."
+      }
+    },
+    {
+      "name": "subscription reactivated",
+      "rule": "subscription",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "subscription",
+        "event": "reactivated",
+        "tier": "PREMIUM"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "Premium reactivated",
+        "body": "Welcome back — your Premium features are unlocked again."
+      },
+      "android": {
+        "title": "Premium reactivated",
+        "body": "Welcome back — your Premium features are unlocked again."
+      }
+    },
+    {
+      "name": "subscription renewed",
+      "rule": "subscription",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "subscription",
+        "event": "renewed",
+        "tier": "PREMIUM"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "Premium renewed",
+        "body": "Your Premium has been extended."
+      },
+      "android": {
+        "title": "Premium renewed",
+        "body": "Your Premium has been extended."
+      }
+    },
+    {
+      "name": "subscription expiring",
+      "rule": "subscription",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "subscription",
+        "event": "expiring",
+        "tier": "PREMIUM"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "Premium ending soon",
+        "body": "Your Premium is about to expire — renew to keep your features."
+      },
+      "android": {
+        "title": "Premium ending soon",
+        "body": "Your Premium is about to expire — renew to keep your features."
+      }
+    },
+    {
+      "name": "subscription expired",
+      "rule": "subscription",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "subscription",
+        "event": "expired",
+        "tier": "PREMIUM"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "Premium expired",
+        "body": "Your Premium has expired — renew to restore your features."
+      },
+      "android": {
+        "title": "Premium expired",
+        "body": "Your Premium has expired — renew to restore your features."
+      }
+    },
+    {
+      "name": "subscription names the VIP plan",
+      "rule": "subscription",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "subscription",
+        "event": "renewed",
+        "tier": "VIP"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "VIP renewed",
+        "body": "Your VIP has been extended."
+      },
+      "android": {
+        "title": "VIP renewed",
+        "body": "Your VIP has been extended."
+      }
+    },
+    {
+      "name": "message for a conversation the directory does not know",
+      "rule": "message.new",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "message.new",
+        "conversationId": "c-x"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "AnChat",
+        "body": "New message"
+      },
+      "android": {
+        "title": "AnChat",
+        "body": "New message"
+      },
+      "generic": true
+    },
+    {
+      "name": "message request for an unknown conversation",
+      "rule": "message_request",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "message_request",
+        "conversationId": "c-x"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Message request",
+        "body": "New message request"
+      },
+      "android": {
+        "title": "Message request",
+        "body": "New message request"
+      },
+      "generic": true
+    },
+    {
+      "name": "group invitation for an unknown conversation",
+      "rule": "group_invitation",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "group_invitation",
+        "conversationId": "g-x"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Group invitation",
+        "body": "You were invited to this group"
+      },
+      "android": {
+        "title": "Group invitation",
+        "body": "You were invited to this group"
+      },
+      "generic": true
+    },
+    {
+      "name": "join request for an unknown conversation",
+      "rule": "join_request",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "join_request",
+        "conversationId": "g-x",
+        "participantId": "p-1"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Join request",
+        "body": "Cleo wants to join"
+      },
+      "android": {
+        "title": "Join request",
+        "body": "Cleo wants to join"
+      },
+      "generic": true
+    },
+    {
+      "name": "space started in an unknown conversation",
+      "rule": "space_started",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "space_started",
+        "conversationId": "g-x"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "Space",
+        "body": "A Space has started"
+      },
+      "android": {
+        "title": "Space",
+        "body": "A Space has started"
+      },
+      "generic": true
+    },
+    {
+      "name": "no directory at all",
+      "rule": "message.new",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "message.new",
+        "conversationId": "g-1"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "AnChat",
+        "body": "New message"
+      },
+      "android": {
+        "title": "AnChat",
+        "body": "New message"
+      },
+      "generic": true
+    },
+    {
+      "name": "subscription event this build does not know",
+      "rule": "subscription",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "subscription",
+        "event": "paused",
+        "tier": "VIP"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "AnChat",
+        "body": "Your subscription changed."
+      },
+      "android": {
+        "title": "AnChat",
+        "body": "Your subscription changed."
+      },
+      "generic": true
+    },
+    {
+      "name": "a type the extension does not compose",
+      "rule": "call.ended",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "call.ended",
+        "callId": "x"
+      },
+      "directory": "none",
+      "ios": {
+        "keep": true
+      },
+      "android": null
+    },
+    {
+      "name": "a message wake whose item was not read (no position, or nothing there)",
+      "rule": "message.new",
+      "wake": {
+        "v": 1,
+        "type": "message.new",
+        "t": "0123456789abcdef"
+      },
+      "directory": "main",
+      "ios": {
+        "title": "AnChat",
+        "body": "New message"
+      },
+      "android": {
+        "title": "AnChat",
+        "body": "New message"
+      },
+      "generic": true
+    },
+    {
+      "name": "subscription with a tier this build does not know",
+      "rule": "subscription",
+      "wake": {
+        "v": 1,
+        "recipientUserId": "me",
+        "type": "subscription",
+        "event": "renewed",
+        "tier": "GOLD"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "Premium renewed",
+        "body": "Your Premium has been extended."
+      },
+      "android": {
+        "title": "Premium renewed",
+        "body": "Your Premium has been extended."
+      },
+      "generic": true
+    },
+    {
+      "name": "a mailbox filling up",
+      "rule": "mailbox.filling",
+      "wake": {
+        "v": 1,
+        "type": "mailbox.filling",
+        "t": "0123456789abcdef"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "AnChat",
+        "body": "Messages are waiting for you. Open AnChat to receive them."
+      },
+      "android": {
+        "title": "AnChat",
+        "body": "Messages are waiting for you. Open AnChat to receive them."
+      }
+    },
+    {
+      "name": "reports to review, on a reviewer's device",
+      "rule": "reports_pending",
+      "wake": {
+        "v": 1,
+        "type": "reports_pending",
+        "t": "0123456789abcdef"
+      },
+      "directory": "none",
+      "ios": {
+        "title": "AnChat",
+        "body": "New report to review"
+      },
+      "android": {
+        "title": "AnChat",
+        "body": "New report to review"
+      }
+    }
+  ]
+}

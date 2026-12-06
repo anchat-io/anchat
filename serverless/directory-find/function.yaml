@@ -1,0 +1,10 @@
+name: directory-find
+# Public: the second half of a private lookup, as
+# anonymous as the first. Paid with the lookup token directory-evaluate spent.
+public: true
+description: Answers the sealed intro record of each directory tag, or random bytes of the same size, paid with an evaluated lookup token.
+runtime: tinygo
+memory: 64
+timeout: 20
+invocation_log: minimal
+invocation_log_retention_days: 7

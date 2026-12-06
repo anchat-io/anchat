@@ -1,0 +1,6 @@
+[
+  {
+    "kind": "query",
+    "sql": "SELECT 1 AS c\n  FROM conversation_participants me\n  JOIN conversation_participants them\n    ON them.conversation_id = me.conversation_id\n WHERE me.user_id = ? AND them.user_id = ?\n   AND me.left_at IS NULL\n   AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED'\n        OR (me.acceptance_status = 'PENDING'\n            AND ? = 0\n            AND me.requested_by = me.user_id\n            AND them.left_at IS NULL AND them.role IN ('OWNER', 'ADMIN')\n            AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED')))\n   AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n        OR them.ever_member = 1\n        OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n            AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n LIMIT 1"
+  }
+]

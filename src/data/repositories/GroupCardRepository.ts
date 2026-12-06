@@ -1,0 +1,194 @@
+/**
+ * The device's own facts about PUBLIC GROUP CARDS (`GroupCards`).
+ *
+ * Two questions, both answered from rows this device already holds, never from
+ * the network:
+ *
+ *   - for each public group this account is in: does it show its card there, and
+ *     what did this device last settle for it (`group_cards_out`, migration 0342);
+ *   - for an account whose card key is missing: which public groups does this
+ *     account share with it, both as current members.
+ *
+ * "Shows its card" is one rule, written once here (`VISIBLE_SQL`): Ghost Trail
+ * off, or this account's own exception for that group — the flag that already
+ * puts a Ghost Trail member back in that group's member list. A flag that cannot
+ * be read is hidden, never visible.
+ */
+import type { ReadVia, SqlArg, Tx } from "@/infrastructure/db";
+
+interface DbHandle {
+  getFresh: <T>(sql: string, args?: readonly SqlArg[]) => Promise<T | null>;
+  getAllFresh: <T>(sql: string, args?: readonly SqlArg[]) => Promise<T[]>;
+}
+
+/** The inputs that decide whether a group's card row must be written again. */
+export interface GroupCardInputs {
+  /** Whether the account shows its card in the group. */
+  visible: boolean;
+  /** The epoch of the account's profile key on this device. */
+  profileEpoch: number;
+  /** The newest archive key this device holds for the group; null for none. */
+  newestKeyId: string | null;
+}
+
+/** One public group this account is a current member of, as the reconcile reads it. */
+export interface OwnGroupCardState {
+  conversationId: string;
+  visible: boolean;
+  newestKeyId: string | null;
+  /** What was last settled; null when the group was never settled on this device. */
+  settled: GroupCardInputs | null;
+}
+
+/**
+ * A current, accepted member row `me` of the account, whose `users` row is `u`,
+ * shows its card. MUTATION: `COALESCE(u.ghost_trail_enabled, 0)` — an own row that
+ * could not be joined (NULL) reads as visible, and a hidden account publishes.
+ */
+const VISIBLE_SQL = `(COALESCE(u.ghost_trail_enabled, 1) = 0 OR me.ghost_trail_exempt = 1)`;
+
+/** `me` is a current, accepted member of the public GROUP `c` (never one of its rooms). */
+const OWN_PUBLIC_GROUP_SQL = `me.user_id = ?
+     AND me.left_at IS NULL
+     AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')
+     AND c.conversation_type = 'GROUP'
+     AND c.crypto_model = 'archive'
+     AND c.deleted_at IS NULL
+     AND (c.status IS NULL OR c.status = 'ACTIVE')`;
+
+export class GroupCardRepository {
+  constructor(private readonly db: DbHandle) {}
+
+  private all<T>(sql: string, args: readonly SqlArg[], via: ReadVia): Promise<T[]> {
+    return via === "fresh" ? this.db.getAllFresh<T>(sql, args) : via.getAll<T>(sql, args);
+  }
+
+  private one<T>(sql: string, args: readonly SqlArg[], via: ReadVia): Promise<T | null> {
+    return via === "fresh" ? this.db.getFresh<T>(sql, args) : via.get<T>(sql, args);
+  }
+
+  /** Every public group the account is a current member of, with what was settled for each. */
+  async listOwnGroups(selfUserId: string, via: ReadVia): Promise<OwnGroupCardState[]> {
+    const rows = await this.all<{
+      conversation_id: string;
+      visible: number;
+      newest_key_id: string | null;
+      settled: number;
+      settled_visible: number | null;
+      settled_epoch: number | null;
+      settled_key_id: string | null;
+    }>(
+      `SELECT c.conversation_id AS conversation_id,
+              ${VISIBLE_SQL} AS visible,
+              (SELECT k.key_id FROM archive_keys k
+                WHERE k.conversation_id = c.conversation_id
+                ORDER BY k.created_at DESC, k.key_id DESC LIMIT 1) AS newest_key_id,
+              (o.conversation_id IS NOT NULL) AS settled,
+              o.visible AS settled_visible,
+              o.profile_epoch AS settled_epoch,
+              o.newest_key_id AS settled_key_id
+         FROM conversation_participants me
+         JOIN conversations c ON c.conversation_id = me.conversation_id
+         LEFT JOIN users u ON u.user_id = me.user_id
+         LEFT JOIN group_cards_out o ON o.conversation_id = c.conversation_id
+        WHERE ${OWN_PUBLIC_GROUP_SQL}
+        ORDER BY c.conversation_id`,
+      [selfUserId],
+      via,
+    );
+    return rows.map(r => ({
+      conversationId: r.conversation_id,
+      visible: r.visible === 1,
+      newestKeyId: r.newest_key_id,
+      settled:
+        r.settled === 1
+          ? {
+              visible: r.settled_visible === 1,
+              profileEpoch: r.settled_epoch ?? 0,
+              newestKeyId: r.settled_key_id,
+            }
+          : null,
+    }));
+  }
+
+  /**
+   * One group as a write being sent reads it: null when the account is not a
+   * current member of it (or it is not a public group) — nothing is owed there.
+   */
+  async ownGroup(
+    selfUserId: string,
+    conversationId: string,
+    via: ReadVia,
+  ): Promise<{ visible: boolean; newestKeyId: string | null } | null> {
+    const row = await this.one<{ visible: number; newest_key_id: string | null }>(
+      `SELECT ${VISIBLE_SQL} AS visible,
+              (SELECT k.key_id FROM archive_keys k
+                WHERE k.conversation_id = c.conversation_id
+                ORDER BY k.created_at DESC, k.key_id DESC LIMIT 1) AS newest_key_id
+         FROM conversation_participants me
+         JOIN conversations c ON c.conversation_id = me.conversation_id
+         LEFT JOIN users u ON u.user_id = me.user_id
+        WHERE ${OWN_PUBLIC_GROUP_SQL} AND c.conversation_id = ?`,
+      [selfUserId, conversationId],
+      via,
+    );
+    return row ? { visible: row.visible === 1, newestKeyId: row.newest_key_id } : null;
+  }
+
+  /** Whether the account shows its card in a group it is a current member of. */
+  async showsCardIn(selfUserId: string, conversationId: string, via: ReadVia): Promise<boolean> {
+    return (await this.ownGroup(selfUserId, conversationId, via))?.visible === true;
+  }
+
+  /** Record what was settled for a group, replacing what was settled before. */
+  async settle(conversationId: string, inputs: GroupCardInputs, tx: Tx): Promise<void> {
+    await tx.execute(
+      `INSERT INTO group_cards_out (conversation_id, visible, profile_epoch, newest_key_id)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(conversation_id) DO UPDATE SET
+         visible = excluded.visible,
+         profile_epoch = excluded.profile_epoch,
+         newest_key_id = excluded.newest_key_id`,
+      [conversationId, inputs.visible ? 1 : 0, inputs.profileEpoch, inputs.newestKeyId],
+    );
+  }
+
+  /** The account is no longer a member there: nothing is settled, so a return starts again. */
+  async forget(conversationId: string, tx: Tx): Promise<void> {
+    await tx.execute(`DELETE FROM group_cards_out WHERE conversation_id = ?`, [conversationId]);
+  }
+
+  /**
+   * The public groups this account shares with each of `ownerUserIds`, both as
+   * current, accepted members: where that account's card for the group can be
+   * read. Rooms are never named — a card belongs to the group.
+   */
+  async sharedGroupsOf(
+    selfUserId: string,
+    ownerUserIds: readonly string[],
+    via: ReadVia,
+  ): Promise<Map<string, string[]>> {
+    const out = new Map<string, string[]>();
+    if (ownerUserIds.length === 0) return out;
+    const rows = await this.all<{ user_id: string; conversation_id: string }>(
+      `SELECT them.user_id AS user_id, c.conversation_id AS conversation_id
+         FROM conversation_participants me
+         JOIN conversations c ON c.conversation_id = me.conversation_id
+         JOIN conversation_participants them
+           ON them.conversation_id = me.conversation_id AND them.user_id != me.user_id
+        WHERE ${OWN_PUBLIC_GROUP_SQL}
+          AND them.left_at IS NULL
+          AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED')
+          AND them.user_id IN (SELECT value FROM json_each(?))
+        ORDER BY c.conversation_id`,
+      [selfUserId, JSON.stringify(ownerUserIds)],
+      via,
+    );
+    for (const r of rows) {
+      const list = out.get(r.user_id);
+      if (list) list.push(r.conversation_id);
+      else out.set(r.user_id, [r.conversation_id]);
+    }
+    return out;
+  }
+}

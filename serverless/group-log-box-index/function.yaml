@@ -1,0 +1,11 @@
+name: group-log-box-index
+# Public: a private group's log is reached with no
+# session and no capability, so no call names an account. The signatures and
+# the blind VOPRF tokens are the whole credential (oramahost/glog*.go).
+public: true
+description: Reads a page of the box index of a private group's log, paid with a read token.
+runtime: tinygo
+memory: 64
+timeout: 30
+invocation_log: minimal
+invocation_log_retention_days: 7

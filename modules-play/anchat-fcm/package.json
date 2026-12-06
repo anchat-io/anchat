@@ -1,0 +1,12 @@
+{
+  "name": "anchat-fcm",
+  "version": "0.1.0",
+  "description": "The Google Play build's push transport: a FirebaseMessagingService that hands each FCM data message's wake to the shared dispatch (anchat-ntfy WakeDispatch). Everything Firebase in the app lives here; only the Play build links it (plugins/withPushChannel.js puts modules-play on the autolinking search path for that channel alone, default deny), so the direct build (the APK) holds no Google code",
+  "author": "AnChat",
+  "authors": ["AnChat"],
+  "license": "AGPL-3.0-only",
+  "scripts": {},
+  "peerDependencies": {
+    "expo": "*"
+  }
+}

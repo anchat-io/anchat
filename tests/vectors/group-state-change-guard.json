@@ -1,0 +1,236 @@
+[
+  {
+    "name": "m1 drops m2",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[\"m2\"]",
+      "[]",
+      "m1",
+      "g1",
+      "g1",
+      "g1",
+      "[]",
+      "[]",
+      "[]",
+      "g1",
+      "[]"
+    ]
+  },
+  {
+    "name": "m1 drops gone",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[\"gone\"]",
+      "[]",
+      "m1",
+      "g1",
+      "g1",
+      "g1",
+      "[]",
+      "[]",
+      "[]",
+      "g1",
+      "[]"
+    ]
+  },
+  {
+    "name": "m1 drops asker",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[\"asker\"]",
+      "[]",
+      "m1",
+      "g1",
+      "g1",
+      "g1",
+      "[]",
+      "[]",
+      "[]",
+      "g1",
+      "[]"
+    ]
+  },
+  {
+    "name": "m1 drops invitee",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[\"invitee\"]",
+      "[]",
+      "m1",
+      "g1",
+      "g1",
+      "g1",
+      "[]",
+      "[]",
+      "[]",
+      "g1",
+      "[]"
+    ]
+  },
+  {
+    "name": "m1 adds invitee",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[]",
+      "[\"invitee\"]",
+      "m1",
+      "g1",
+      "g1",
+      "g1",
+      "[\"invitee\"]",
+      "[\"invitee\"]",
+      "[]",
+      "g1",
+      "[]"
+    ]
+  },
+  {
+    "name": "admin adds invitee",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[]",
+      "[\"invitee\"]",
+      "admin",
+      "g1",
+      "g1",
+      "g1",
+      "[\"invitee\"]",
+      "[\"invitee\"]",
+      "[]",
+      "g1",
+      "[]"
+    ]
+  },
+  {
+    "name": "admin adds stranger",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[]",
+      "[\"stranger\"]",
+      "admin",
+      "g1",
+      "g1",
+      "g1",
+      "[\"stranger\"]",
+      "[\"stranger\"]",
+      "[]",
+      "g1",
+      "[]"
+    ]
+  },
+  {
+    "name": "admin adds invitee, drops gone",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[\"gone\"]",
+      "[\"invitee\"]",
+      "admin",
+      "g1",
+      "g1",
+      "g1",
+      "[\"invitee\"]",
+      "[\"invitee\"]",
+      "[]",
+      "g1",
+      "[]"
+    ]
+  },
+  {
+    "name": "admin drops m2",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[\"m2\"]",
+      "[]",
+      "admin",
+      "g1",
+      "g1",
+      "g1",
+      "[]",
+      "[]",
+      "[]",
+      "g1",
+      "[]"
+    ]
+  },
+  {
+    "name": "m1 rekeys",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[]",
+      "[]",
+      "m1",
+      "g1",
+      "g1",
+      "g1",
+      "[]",
+      "[]",
+      "[]",
+      "g1",
+      "[]"
+    ]
+  },
+  {
+    "name": "owner promotes m1 by a publish",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[]",
+      "[]",
+      "owner",
+      "g1",
+      "g1",
+      "g1",
+      "[]",
+      "[]",
+      "[{\"role\":\"ADMIN\",\"user_id\":\"m1\"}]",
+      "g1",
+      "[{\"role\":\"ADMIN\",\"user_id\":\"m1\"}]"
+    ]
+  },
+  {
+    "name": "admin crowns itself by a publish",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[\"gone\"]",
+      "[]",
+      "admin",
+      "g1",
+      "g1",
+      "g1",
+      "[]",
+      "[]",
+      "[{\"role\":\"OWNER\",\"user_id\":\"admin\"}]",
+      "g1",
+      "[{\"role\":\"OWNER\",\"user_id\":\"admin\"}]"
+    ]
+  },
+  {
+    "name": "successor the rows crowned drops the gone owner",
+    "sql": "SELECT (((SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = 0\n\t AND (json_array_length(?) = 0\n\t      OR (EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  WHERE p.conversation_id = ? AND p.user_id IN (SELECT value FROM json_each(?))\n\t    AND p.left_at IS NULL\n\t    AND (COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         OR (p.invited_by IS NOT NULL AND p.acceptance_status = 'PENDING'))) = json_array_length(?)))\n\t AND (SELECT COUNT(DISTINCT p.user_id) FROM conversation_participants p\n\t  JOIN json_each(?) mv ON p.user_id = json_extract(mv.value, '$.user_id')\n\t  WHERE p.conversation_id = ? AND p.left_at IS NULL\n\t    AND p.role = json_extract(mv.value, '$.role')) = json_array_length(?))) AS ok",
+    "args": [
+      "g1",
+      "[\"gone\"]",
+      "[]",
+      "owner",
+      "g1",
+      "g1",
+      "g1",
+      "[]",
+      "[]",
+      "[{\"role\":\"OWNER\",\"user_id\":\"owner\"}]",
+      "g1",
+      "[{\"role\":\"OWNER\",\"user_id\":\"owner\"}]"
+    ]
+  }
+]

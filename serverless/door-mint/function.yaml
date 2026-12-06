@@ -1,0 +1,11 @@
+name: door-mint
+description: Records the doors the router minted for the calling account (who issued them, until when), within the account's daily budget.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

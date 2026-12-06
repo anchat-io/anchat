@@ -1,0 +1,100 @@
+(* AnChat ProVerif model: forward secrecy of the DH ratchet.
+
+   The root and chain KDFs and the suite-2 root turn, here with nothing
+   mixed: x = 0x00 × 32, mix_epoch = 0. Code:
+   src/data/crypto/v2/ratchetRoot.ts (deriveRootSuite2), ratchetChain.ts
+   (stepChain), ratchetSessionS2.ts (turnWith, messageAeadS2, encryptS2,
+   decryptS2).
+
+   One session after its handshake: RK0 is shared and secret (pqxdh_dm.pv). B
+   turns and sends m1; A turns and sends m2; B turns and sends m3; A opens
+   it. Then A's whole state at that moment leaks: its root key, its current
+   ratchet private key and the next receiving chain key. Every message sent
+   before must stay secret.
+
+   Simplifications (README): header encryption is not modelled (the header
+   is the AEAD's associated data in the clear); one message per chain; the
+   skipped-key store is not modelled. *)
+
+free c: channel.
+
+type exponent.
+type G.
+const g: G [data].
+fun exp(G, exponent): G.
+equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+type key.
+(* deriveRootSuite2: HKDF(ikm = LP(dh_out) ∥ LP(x), salt = RK,
+   info = label ∥ u32be(mix_epoch), L = 96) -> RK', CK, NHK *)
+fun root(key, G, key, bitstring): bitstring.
+fun rkOf(bitstring): key.
+fun ckOf(bitstring): key.
+(* stepChain: HMAC(CK, 0x02) -> next chain key, HMAC(CK, 0x01) -> message key *)
+fun nck(key): key.
+fun mk(key): key.
+(* messageAeadS2: the body's key and nonce from the message key, salted with
+   the header's hash; the header is the associated data here *)
+fun aenc(key, bitstring, G): bitstring.
+reduc forall k: key, m: bitstring, h: G; adec(k, aenc(k, m, h), h) = m.
+
+const L_root_s2: bitstring.   (*@label L_root_s2 "anchat-root-ratchet-s2-v1" src/data/crypto/v2/ratchetRoot.ts *)
+const L_aead_s2: bitstring.   (*@label L_aead_s2 "anchat-msg-aead-s2-v1" src/data/crypto/v2/ratchetSessionS2.ts *)
+const zero: key.
+const epoch0: bitstring.
+
+free m1, m2, m3: bitstring [private].
+
+event AGot3(bitstring).
+
+(*#id S_fs_m1*)
+query attacker(m1).
+(*#id S_fs_m2*)
+query attacker(m2).
+(*#id S_fs_m3*)
+query attacker(m3).
+(*#id R_a_got_m3*)
+query event(AGot3(m3)).
+
+let PartyB(rk0: key, pa1: G) =
+  new b1: exponent;
+  let o1 = root(rk0, exp(pa1, b1), zero, (L_root_s2, epoch0)) in
+  out(c, (exp(g, b1), aenc(mk(ckOf(o1)), m1, exp(g, b1))));
+  in(c, (pa2: G, box2: bitstring));
+  let o2 = root(rkOf(o1), exp(pa2, b1), zero, (L_root_s2, epoch0)) in
+  let x2 = adec(mk(ckOf(o2)), box2, pa2) in
+  new b3: exponent;
+  let o3 = root(rkOf(o2), exp(pa2, b3), zero, (L_root_s2, epoch0)) in
+  out(c, (exp(g, b3), aenc(mk(ckOf(o3)), m3, exp(g, b3)))).
+
+let PartyA(rk0: key, a1: exponent) =
+  in(c, (pb1: G, box1: bitstring));
+  let o1 = root(rk0, exp(pb1, a1), zero, (L_root_s2, epoch0)) in
+  let x1 = adec(mk(ckOf(o1)), box1, pb1) in
+  new a2: exponent;
+  let o2 = root(rkOf(o1), exp(pb1, a2), zero, (L_root_s2, epoch0)) in
+  out(c, (exp(g, a2), aenc(mk(ckOf(o2)), m2, exp(g, a2))));
+  in(c, (pb3: G, box3: bitstring));
+  let o3 = root(rkOf(o2), exp(pb3, a2), zero, (L_root_s2, epoch0)) in
+  let x3 = adec(mk(ckOf(o3)), box3, pb3) in
+  event AGot3(x3);
+  (* A's state now, stolen: root, ratchet private key, next receiving chain *)
+  phase 1;
+  out(c, (rkOf(o3), a2, nck(ckOf(o3))));
+  (*#if KEEP_MESSAGE_KEY*) out(c, mk(ckOf(o3))); (*#endif*)
+  (*#if KEEP_OLD_ROOT*) out(c, rkOf(o1)); (*#endif*)
+  0.
+
+process
+  new rk0: key;
+  new a1: exponent;
+  out(c, exp(g, a1));
+  (
+    PartyA(rk0, a1)
+  | PartyB(rk0, exp(g, a1))
+  (* the first turn's secrets never erased: the handshake root and the
+     ratchet private key it was turned with *)
+  (*#if KEEP_FIRST_TURN*)
+  | (phase 1; out(c, (rk0, a1)))
+  (*#endif*)
+  )

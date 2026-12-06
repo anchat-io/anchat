@@ -1,0 +1,9 @@
+name: auth-claims-provider
+description: 'RESERVED gateway hook — additive JWT claims at /v1/auth/verify mint time (returns {"account_id": users.user_id} for the authenticated wallet).'
+runtime: tinygo
+public: false
+internal: true
+memory: 64
+timeout: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

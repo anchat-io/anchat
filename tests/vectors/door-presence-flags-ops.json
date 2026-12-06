@@ -1,0 +1,7 @@
+[
+  {
+    "name": "set flag",
+    "kind": "exec",
+    "sql": "UPDATE mailbox_doors SET shows_presence = ?\n WHERE user_id = ? AND shows_presence \u003c\u003e ? AND door_id IN (SELECT value FROM json_each(?))"
+  }
+]

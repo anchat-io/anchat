@@ -1,0 +1,10 @@
+{
+  "networks": {
+    "devnet": "devnet.orama.example.invalid",
+    "testnet": "testnet.orama.example.invalid"
+  },
+  "variants": {
+    "development": "devnet",
+    "production": "testnet"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "anchat-private-keyboard",
+  "version": "0.1.0",
+  "description": "Every text field asks the keyboard not to learn (Android: IME_FLAG_NO_PERSONALIZED_LEARNING, unless Keyboard suggestions is on) and, on Android, unless dictation is allowed, not to show its microphone; iPhone stores the suggestions setting",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "author": "AnChat",
+  "authors": ["AnChat"],
+  "license": "AGPL-3.0-only",
+  "scripts": {},
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+}

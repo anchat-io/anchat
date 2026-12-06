@@ -1,0 +1,676 @@
+package expo.modules.anchatdevicekey
+
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.io.File
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.Mac
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * AnchatDeviceKeyModule — the device key a gateway session is bound to
+ * (Orama device-bound sessions).
+ *
+ * One P-256 key per account in the Android Keystore, in StrongBox where the
+ * phone has one and in the TEE otherwise, never leaving it: the gateway names
+ * the device by the key's thumbprint, and a session bound to it refreshes only
+ * with the key's signature, so a refresh token copied off the phone is
+ * worthless. The key signs without user authentication — the session refreshes
+ * in the background.
+ *
+ * A key the Keystore holds only in software is refused and removed: it would
+ * not bind the session to this hardware. There is no software fallback. A key
+ * in secure hardware that does not say which kind (SECURITY_LEVEL_UNKNOWN_SECURE,
+ * e.g. the Solana Seeker's) is hardware and is kept, as "unknown_secure"; the
+ * level a refused key was held at is named in the refusal.
+ */
+class AnchatDeviceKeyModule : Module() {
+  override fun definition() = ModuleDefinition {
+    Name("AnchatDeviceKey")
+
+    // The key under `alias`, created when there is none: its public point as
+    // JWK coordinates, and where it is held.
+    AsyncFunction("ensureKey") { alias: String ->
+      describe(alias, existing(alias) ?: create(alias))
+    }
+
+    // The key under `alias`, or null: never creates one.
+    AsyncFunction("findKey") { alias: String ->
+      existing(alias)?.let { describe(alias, it) }
+    }
+
+    // An ECDSA P-256 / SHA-256 signature over the UTF-8 bytes of `message`,
+    // ASN.1 DER, as base64url.
+    AsyncFunction("sign") { alias: String, message: String ->
+      val key = existing(alias) ?: throw DeviceKeyException("DEVICE_KEY_MISSING", "no device key under this alias")
+      try {
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(key)
+        signer.update(message.toByteArray(Charsets.UTF_8))
+        base64url(signer.sign())
+      } catch (e: Exception) {
+        throw DeviceKeyException("DEVICE_KEY_SIGN_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+    }
+
+    // Every alias this module holds a key under: for the launch sweep of keys
+    // whose account is no longer on the device.
+    AsyncFunction("listKeys") {
+      try {
+        keyStore().aliases().toList()
+          .filter { it.startsWith(PREFIX) }
+          .map { it.removePrefix(PREFIX) }
+      } catch (e: Exception) {
+        throw DeviceKeyException("DEVICE_KEY_READ_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+    }
+
+    // Hardware key attestation (Orama device attestation): a new key
+    // generated in StrongBox or the TEE with `binding` — SHA-256(challenge ‖
+    // device_id), 32 bytes, base64 — as its attestation challenge, and its
+    // certificate chain, leaf first, each DER in standard base64. The chain
+    // roots in Google's hardware attestation root and names this package, its
+    // signing certificate, the boot state and the app version; nothing here
+    // asks Google Play services, so GrapheneOS attests the same way. The key
+    // proves only this one attestation and is removed once its chain is read.
+    AsyncFunction("attestKey") { alias: String, binding: String ->
+      val challenge =
+        try {
+          Base64.decode(binding, Base64.DEFAULT)
+        } catch (e: Exception) {
+          throw DeviceKeyException("ATTEST_BINDING_INVALID", "the binding is not base64", e)
+        }
+      if (challenge.size != 32) {
+        throw DeviceKeyException("ATTEST_BINDING_INVALID", "the binding is ${challenge.size} bytes, not 32")
+      }
+      val name = "$ATTEST_PREFIX$alias"
+      try {
+        try {
+          generateAttested(name, challenge, strongBox = true)
+        } catch (e: Exception) {
+          // No StrongBox: the TEE attests, still in hardware.
+          keyStore().deleteEntry(name)
+          generateAttested(name, challenge, strongBox = false)
+        }
+        val chain = keyStore().getCertificateChain(name)
+          ?: throw DeviceKeyException("ATTEST_FAILED", "the Keystore returned no certificate chain")
+        chain.map { Base64.encodeToString(it.encoded, Base64.NO_WRAP) }
+      } catch (e: DeviceKeyException) {
+        throw e
+      } catch (e: Exception) {
+        throw DeviceKeyException("ATTEST_FAILED", e.message ?: e.javaClass.simpleName, e)
+      } finally {
+        try {
+          keyStore().deleteEntry(name)
+        } catch (_: Exception) {
+          // The next attestation generates under the same name, replacing it.
+        }
+      }
+    }
+
+    // Removes the key under `alias`. Removing one that is not there is not an
+    // error: the outcome is the same.
+    AsyncFunction("deleteKey") { alias: String ->
+      try {
+        keyStore().deleteEntry(entry(alias))
+      } catch (e: Exception) {
+        throw DeviceKeyException("DEVICE_KEY_DELETE_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+    }
+
+    // ── The App Lock PIN's key (appLock/pinHardware.ts) ────────────────────
+    //
+    // A second kind of key, apart from the device key: its own alias prefix, so
+    // `listKeys` (and the launch sweep that deletes every device key of an
+    // account no longer here) never sees one. One HMAC-SHA256 key per PIN in the
+    // Keystore, in StrongBox where the phone has one and in the TEE otherwise,
+    // used without user authentication: the PIN is the gate. The PIN's check is
+    // this key's HMAC over the PIN's Argon2id key, so a copied PIN record is of
+    // no use without this phone's hardware. A key the Keystore holds only in
+    // software is refused by name and removed; there is no software fallback.
+
+    // A new key under `alias`, replacing any there: "strongbox", "tee" or
+    // "unknown_secure".
+    AsyncFunction("createPinKey") { alias: String ->
+      val name = pinEntry(alias)
+      try {
+        keyStore().deleteEntry(name)
+      } catch (e: Exception) {
+        throw DeviceKeyException("PIN_KEY_DELETE_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+      val key =
+        try {
+          try {
+            generatePinKey(name, strongBox = true)
+          } catch (e: Exception) {
+            // No StrongBox on this phone — StrongBoxUnavailableException, or a
+            // ProviderException on some OEMs (as for the device key): the TEE
+            // holds it, still in hardware. Where it ends up is checked below.
+            keyStore().deleteEntry(name)
+            generatePinKey(name, strongBox = false)
+          }
+        } catch (e: Exception) {
+          throw DeviceKeyException("PIN_KEY_CREATE_FAILED", e.message ?: e.javaClass.simpleName, e)
+        }
+      val level =
+        try {
+          secretLevel(key)
+        } catch (e: Exception) {
+          throw DeviceKeyException("PIN_KEY_READ_FAILED", e.message ?: e.javaClass.simpleName, e)
+        }
+      val held = hardwareHolder(level)
+      if (held == null) {
+        try {
+          keyStore().deleteEntry(name)
+        } catch (e: Exception) {
+          throw DeviceKeyException("PIN_KEY_DELETE_FAILED", e.message ?: e.javaClass.simpleName, e)
+        }
+        throw DeviceKeyException("PIN_HARDWARE_UNAVAILABLE", notHardware(level))
+      }
+      held
+    }
+
+    // HMAC-SHA256 of `data` (standard base64) under the PIN key `alias`: 32
+    // bytes, standard base64.
+    AsyncFunction("pinKeyMac") { alias: String, data: String ->
+      val bytes =
+        try {
+          Base64.decode(data, Base64.DEFAULT)
+        } catch (e: Exception) {
+          throw DeviceKeyException("PIN_DATA_INVALID", "the data is not base64", e)
+        }
+      val stored: SecretKey? =
+        try {
+          keyStore().getKey(pinEntry(alias), null) as SecretKey?
+        } catch (e: Exception) {
+          throw DeviceKeyException("PIN_KEY_READ_FAILED", e.message ?: e.javaClass.simpleName, e)
+        }
+      val key = stored ?: throw DeviceKeyException("PIN_KEY_MISSING", "no PIN key under this alias")
+      try {
+        val mac = Mac.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256)
+        mac.init(key)
+        Base64.encodeToString(mac.doFinal(bytes), Base64.NO_WRAP)
+      } catch (e: Exception) {
+        throw DeviceKeyException("PIN_KEY_MAC_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+    }
+
+    // Removes the PIN key under `alias`; one that is not there is already removed.
+    AsyncFunction("deletePinKey") { alias: String ->
+      try {
+        keyStore().deleteEntry(pinEntry(alias))
+      } catch (e: Exception) {
+        throw DeviceKeyException("PIN_KEY_DELETE_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+    }
+
+    // Every alias a PIN key is held under: for the teardown of an account's PIN
+    // keys, including one a set that was interrupted left behind.
+    AsyncFunction("listPinKeys") {
+      try {
+        keyStore().aliases().toList()
+          .filter { it.startsWith(PIN_PREFIX) }
+          .map { it.removePrefix(PIN_PREFIX) }
+      } catch (e: Exception) {
+        throw DeviceKeyException("PIN_KEY_READ_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+    }
+
+    // ── The history key ──────────────────
+    //
+    // 32 bytes per account root that seal what the phone keeps of its history
+    // (`historyVault.ts`). They are stored only as their AES-256-GCM wrap under a
+    // Keystore key that is usable ONLY WHILE THE DEVICE IS UNLOCKED
+    // (setUnlockedDeviceRequired), held in StrongBox where the phone has one,
+    // else the TEE, else secure hardware that does not say which kind; a key in
+    // software is refused and removed. The wrap is a file in the no-backup dir.
+    // A read while locked is HISTORY_LOCKED, never "absent".
+
+    AsyncFunction("historyKeyStore") { id: String, key: String ->
+      requireHistoryId(id)
+      val raw =
+        try {
+          Base64.decode(key, Base64.DEFAULT)
+        } catch (e: IllegalArgumentException) {
+          throw DeviceKeyException("HISTORY_KEY_INVALID", "the history key is not base64")
+        }
+      if (raw.size != 32) throw DeviceKeyException("HISTORY_KEY_INVALID", "the history key is not 32 bytes")
+      val file = historyFile(id)
+      if (file.exists()) throw DeviceKeyException("HISTORY_KEY_EXISTS", "a history key is already stored under this id")
+      val wrapping = createHistoryWrappingKey(id)
+      val sealed =
+        try {
+          val cipher = Cipher.getInstance(HISTORY_CIPHER)
+          cipher.init(Cipher.ENCRYPT_MODE, wrapping)
+          val iv = cipher.iv
+          if (iv.size != GCM_IV_BYTES) throw IllegalStateException("GCM IV is ${iv.size} bytes")
+          iv + cipher.doFinal(raw)
+        } catch (e: Exception) {
+          throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
+        } finally {
+          raw.fill(0)
+        }
+      try {
+        file.parentFile?.mkdirs()
+        val part = File(file.parentFile, "${file.name}.part")
+        part.writeBytes(sealed)
+        if (!part.renameTo(file)) throw IllegalStateException("rename of the wrapped history key failed")
+      } catch (e: Exception) {
+        throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", e.message ?: e.javaClass.simpleName, e)
+      }
+    }
+
+    // The key (standard base64), or null when none is stored under `id`. A wrap
+    // whose Keystore key is gone is HISTORY_KEY_LOST (the key cannot come back).
+    AsyncFunction("historyKeyRead") { id: String ->
+      requireHistoryId(id)
+      val file = historyFile(id)
+      if (!file.exists()) return@AsyncFunction null
+      val held: SecretKey? =
+        try {
+          keyStore().getKey(historyEntry(id), null) as SecretKey?
+        } catch (e: Exception) {
+          throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
+        }
+      val wrapping =
+        held ?: throw DeviceKeyException("HISTORY_KEY_LOST", "the wrapped history key is here and its Keystore key is not")
+      val sealed =
+        try {
+          file.readBytes()
+        } catch (e: Exception) {
+          throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", e.message ?: e.javaClass.simpleName, e)
+        }
+      if (sealed.size <= GCM_IV_BYTES) throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", "the wrapped history key is truncated")
+      val opened =
+        try {
+          val cipher = Cipher.getInstance(HISTORY_CIPHER)
+          cipher.init(Cipher.DECRYPT_MODE, wrapping, GCMParameterSpec(128, sealed.copyOfRange(0, GCM_IV_BYTES)))
+          cipher.doFinal(sealed, GCM_IV_BYTES, sealed.size - GCM_IV_BYTES)
+        } catch (e: Exception) {
+          throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
+        }
+      try {
+        if (opened.size != 32) throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", "the history key opened to ${opened.size} bytes")
+        Base64.encodeToString(opened, Base64.NO_WRAP)
+      } finally {
+        opened.fill(0)
+      }
+    }
+
+    // Removes the wrap and its Keystore key; what is not there is already removed.
+    AsyncFunction("historyKeyDelete") { id: String ->
+      requireHistoryId(id)
+      try {
+        val file = historyFile(id)
+        if (file.exists() && !file.delete()) throw IllegalStateException("the wrapped history key was not deleted")
+        keyStore().deleteEntry(historyEntry(id))
+      } catch (e: Exception) {
+        throw DeviceKeyException("HISTORY_KEY_DELETE_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+    }
+
+    // Where the wrapping key is held: "strongbox", "tee" or "unknown_secure".
+    AsyncFunction("historyKeyLevel") { id: String ->
+      requireHistoryId(id)
+      val held: SecretKey? =
+        try {
+          keyStore().getKey(historyEntry(id), null) as SecretKey?
+        } catch (e: Exception) {
+          throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", e.message ?: e.javaClass.simpleName, e)
+        }
+      val key = held ?: throw DeviceKeyException("HISTORY_KEY_LOST", "no Keystore key under this id")
+      val level = secretLevel(key)
+      hardwareHolder(level) ?: throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", notHardware(level))
+    }
+
+    AsyncFunction("isDeviceLocked") { keyguard().isDeviceLocked }
+
+    // Whether the phone has a secure lock screen: without one it never locks and
+    // a setUnlockedDeviceRequired key is always usable.
+    AsyncFunction("isDeviceSecure") { keyguard().isDeviceSecure }
+
+    Events("deviceLocked", "deviceUnlocked")
+
+    OnStartObserving("deviceLocked") { startLockListener() }
+    OnStartObserving("deviceUnlocked") { startLockListener() }
+    OnStopObserving("deviceLocked") { stopLockListener() }
+    OnStopObserving("deviceUnlocked") { stopLockListener() }
+  }
+
+  private fun pinEntry(alias: String) = "$PIN_PREFIX$alias"
+
+  private fun context(): Context =
+    appContext.reactContext ?: throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", "no Android context")
+
+  private fun keyguard(): KeyguardManager =
+    context().getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+
+  // The lock events are TRIGGERS, the key read is the fact. Android's
+  // own listener (`addKeyguardLockedStateListener`) needs
+  // SUBSCRIBE_TO_KEYGUARD_LOCKED_STATE, a permission no ordinary app can hold
+  // (SecurityException at the first subscription). So the
+  // screen's own broadcasts drive it: the phone locks only after the screen goes
+  // off, at once or after its lock delay, so from SCREEN_OFF the keyguard is
+  // asked every second until it says locked (then "deviceLocked") or the screen
+  // comes back on unlocked. USER_PRESENT is the unlock ("deviceUnlocked"). The
+  // poll is bounded by a fact: it stops at the lock or at SCREEN_ON.
+  private var lockReceiver: BroadcastReceiver? = null
+  private val lockHandler = Handler(Looper.getMainLooper())
+  private var lockedSent: Boolean? = null
+  private val lockPoll =
+    object : Runnable {
+      override fun run() {
+        if (keyguard().isDeviceLocked) {
+          emitLock(true)
+        } else {
+          lockHandler.postDelayed(this, LOCK_POLL_MS)
+        }
+      }
+    }
+
+  private fun emitLock(locked: Boolean) {
+    if (lockedSent == locked) return
+    lockedSent = locked
+    sendEvent(if (locked) "deviceLocked" else "deviceUnlocked", emptyMap<String, Any>())
+  }
+
+  private fun startLockListener() {
+    if (lockReceiver != null) return
+    val receiver =
+      object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+          when (intent.action) {
+            Intent.ACTION_SCREEN_OFF -> {
+              lockHandler.removeCallbacks(lockPoll)
+              lockHandler.post(lockPoll)
+            }
+            Intent.ACTION_SCREEN_ON -> {
+              lockHandler.removeCallbacks(lockPoll)
+              if (keyguard().isDeviceLocked) emitLock(true)
+            }
+            Intent.ACTION_USER_PRESENT -> {
+              lockHandler.removeCallbacks(lockPoll)
+              emitLock(false)
+            }
+          }
+        }
+      }
+    val filter =
+      IntentFilter().apply {
+        addAction(Intent.ACTION_SCREEN_OFF)
+        addAction(Intent.ACTION_SCREEN_ON)
+        addAction(Intent.ACTION_USER_PRESENT)
+      }
+    context().registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    lockReceiver = receiver
+    lockedSent = keyguard().isDeviceLocked
+  }
+
+  private fun stopLockListener() {
+    val receiver = lockReceiver ?: return
+    lockHandler.removeCallbacks(lockPoll)
+    context().unregisterReceiver(receiver)
+    lockReceiver = null
+    lockedSent = null
+  }
+
+  private fun requireHistoryId(id: String) {
+    if (!HISTORY_ID.matches(id)) {
+      throw DeviceKeyException("HISTORY_KEY_INVALID", "the history key id is not [A-Za-z0-9_-]{1,64}")
+    }
+  }
+
+  private fun historyEntry(id: String) = "$HISTORY_PREFIX$id"
+
+  private fun historyFile(id: String) = File(File(context().noBackupFilesDir, "history"), "$id.bin")
+
+  /**
+   * A Keystore failure while the device is locked is HISTORY_LOCKED (the key is
+   * there and waits for the unlock); any other is `otherwise`, with its cause.
+   */
+  private fun historyFailure(e: Exception, otherwise: String): DeviceKeyException {
+    if (e is DeviceKeyException) return e
+    val locked =
+      try {
+        keyguard().isDeviceLocked
+      } catch (_: Exception) {
+        false
+      }
+    return if (locked) {
+      DeviceKeyException("HISTORY_LOCKED", "the device is locked", e)
+    } else {
+      DeviceKeyException(otherwise, e.message ?: e.javaClass.simpleName, e)
+    }
+  }
+
+  /** A new wrapping key (any stale one under the id replaced): StrongBox, else the TEE; never software. */
+  private fun createHistoryWrappingKey(id: String): SecretKey {
+    val name = historyEntry(id)
+    val key =
+      try {
+        keyStore().deleteEntry(name)
+        try {
+          generateHistoryKey(name, strongBox = true)
+        } catch (e: Exception) {
+          // No StrongBox (StrongBoxUnavailableException, or a ProviderException on
+          // some OEMs): the TEE holds it, still in hardware. Checked below.
+          keyStore().deleteEntry(name)
+          generateHistoryKey(name, strongBox = false)
+        }
+      } catch (e: Exception) {
+        throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", e.message ?: e.javaClass.simpleName, e)
+      }
+    val level =
+      try {
+        secretLevel(key)
+      } catch (e: Exception) {
+        throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", e.message ?: e.javaClass.simpleName, e)
+      }
+    if (hardwareHolder(level) == null) {
+      keyStore().deleteEntry(name)
+      throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", notHardware(level))
+    }
+    return key
+  }
+
+  private fun generateHistoryKey(name: String, strongBox: Boolean): SecretKey {
+    val spec =
+      KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        .setKeySize(256)
+        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setRandomizedEncryptionRequired(true)
+        .setUnlockedDeviceRequired(true)
+        .setIsStrongBoxBacked(strongBox)
+        .build()
+    val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+    generator.init(spec)
+    return generator.generateKey()
+  }
+
+  private fun generatePinKey(name: String, strongBox: Boolean): SecretKey {
+    val spec =
+      KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_SIGN)
+        .setKeySize(256)
+        .setIsStrongBoxBacked(strongBox)
+        .build()
+    val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, KEYSTORE)
+    generator.init(spec)
+    return generator.generateKey()
+  }
+
+  /** The Keystore's security level of a secret key (KeyProperties.SECURITY_LEVEL_*). */
+  private fun secretLevel(key: SecretKey): Int {
+    val info = SecretKeyFactory.getInstance(key.algorithm, KEYSTORE).getKeySpec(key, KeyInfo::class.java) as KeyInfo
+    return info.securityLevel
+  }
+
+  private fun entry(alias: String) = "$PREFIX$alias"
+
+  private fun keyStore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+
+  private fun existing(alias: String): PrivateKey? =
+    try {
+      keyStore().getKey(entry(alias), null) as PrivateKey?
+    } catch (e: Exception) {
+      throw DeviceKeyException("DEVICE_KEY_READ_FAILED", e.message ?: e.javaClass.simpleName, e)
+    }
+
+  private fun create(alias: String): PrivateKey {
+    val key =
+      try {
+        try {
+          generate(alias, strongBox = true)
+        } catch (e: Exception) {
+          // No StrongBox on this phone — StrongBoxUnavailableException, or a
+          // ProviderException on some OEMs: the TEE holds it, still in hardware.
+          // Where it ends up is checked below either way.
+          keyStore().deleteEntry(entry(alias))
+          generate(alias, strongBox = false)
+        }
+      } catch (e: Exception) {
+        throw DeviceKeyException("DEVICE_KEY_UNAVAILABLE", e.message ?: e.javaClass.simpleName, e)
+      }
+    val level =
+      try {
+        keyLevel(key)
+      } catch (e: Exception) {
+        throw DeviceKeyException("DEVICE_KEY_READ_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+    if (hardwareHolder(level) == null) {
+      try {
+        keyStore().deleteEntry(entry(alias))
+      } catch (e: Exception) {
+        throw DeviceKeyException("DEVICE_KEY_DELETE_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+      throw DeviceKeyException("DEVICE_KEY_UNAVAILABLE", notHardware(level))
+    }
+    return key
+  }
+
+  private fun generate(alias: String, strongBox: Boolean): PrivateKey {
+    val spec =
+      KeyGenParameterSpec.Builder(entry(alias), KeyProperties.PURPOSE_SIGN)
+        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+        .setDigests(KeyProperties.DIGEST_SHA256)
+        .setIsStrongBoxBacked(strongBox)
+        .build()
+    val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
+    generator.initialize(spec)
+    return generator.generateKeyPair().private
+  }
+
+  private fun generateAttested(name: String, challenge: ByteArray, strongBox: Boolean) {
+    val spec =
+      KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_SIGN)
+        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+        .setDigests(KeyProperties.DIGEST_SHA256)
+        .setAttestationChallenge(challenge)
+        .setIsStrongBoxBacked(strongBox)
+        .build()
+    val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
+    generator.initialize(spec)
+    generator.generateKeyPair()
+  }
+
+  /** The Keystore's security level of a private key (KeyProperties.SECURITY_LEVEL_*). */
+  private fun keyLevel(key: PrivateKey): Int =
+    KeyFactory.getInstance(key.algorithm, KEYSTORE).getKeySpec(key, KeyInfo::class.java).securityLevel
+
+  /**
+   * Where a key at `level` is held in hardware: "strongbox", "tee", or
+   * "unknown_secure" — secure hardware that does not say which kind (refusing
+   * it would refuse a phone, such as the Solana Seeker, whose key never
+   * leaves its chip). Null for a key in software, and for a
+   * level the Keystore does not know (SECURITY_LEVEL_UNKNOWN): neither is
+   * hardware we can name. The one rule, for the device key and the PIN keys.
+   */
+  private fun hardwareHolder(level: Int): String? =
+    when (level) {
+      KeyProperties.SECURITY_LEVEL_STRONGBOX -> "strongbox"
+      KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "tee"
+      KeyProperties.SECURITY_LEVEL_UNKNOWN_SECURE -> "unknown_secure"
+      else -> null
+    }
+
+  /** The refusal of a key not in hardware, naming the level the Keystore reported. */
+  private fun notHardware(level: Int): String {
+    val name =
+      when (level) {
+        KeyProperties.SECURITY_LEVEL_SOFTWARE -> "software"
+        KeyProperties.SECURITY_LEVEL_UNKNOWN -> "unknown"
+        else -> "level $level"
+      }
+    return "the Keystore holds this key at security level $name, not in secure hardware"
+  }
+
+  /** The public point as JWK `x` / `y` (base64url, 32 bytes each), and where the key is held. */
+  private fun describe(alias: String, key: PrivateKey): Map<String, String> {
+    val (pub, level) =
+      try {
+        Pair(keyStore().getCertificate(entry(alias))?.publicKey as? ECPublicKey, keyLevel(key))
+      } catch (e: Exception) {
+        throw DeviceKeyException("DEVICE_KEY_READ_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+    if (pub == null) throw DeviceKeyException("DEVICE_KEY_READ_FAILED", "no public key")
+    val held = hardwareHolder(level) ?: throw DeviceKeyException("DEVICE_KEY_UNAVAILABLE", notHardware(level))
+    return mapOf(
+      "x" to base64url(fixed32(pub.w.affineX)),
+      "y" to base64url(fixed32(pub.w.affineY)),
+      "holder" to held,
+    )
+  }
+
+  /** A coordinate as exactly 32 big-endian bytes (BigInteger drops leading zeros and may add a sign byte). */
+  private fun fixed32(n: BigInteger): ByteArray {
+    val raw = n.toByteArray()
+    return when {
+      raw.size == 32 -> raw
+      raw.size == 33 && raw[0] == 0.toByte() -> raw.copyOfRange(1, 33)
+      raw.size < 32 -> ByteArray(32 - raw.size) + raw
+      else -> throw DeviceKeyException("DEVICE_KEY_READ_FAILED", "a coordinate is ${raw.size} bytes")
+    }
+  }
+
+  private fun base64url(bytes: ByteArray): String =
+    Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+
+  private companion object {
+    const val KEYSTORE = "AndroidKeyStore"
+    const val PREFIX = "io.anchat.devicekey."
+    const val ATTEST_PREFIX = "io.anchat.attest."
+    const val PIN_PREFIX = "io.anchat.pinkey."
+    const val HISTORY_PREFIX = "io.anchat.history."
+    const val LOCK_POLL_MS = 1000L
+    const val HISTORY_CIPHER = "AES/GCM/NoPadding"
+    const val GCM_IV_BYTES = 12
+    val HISTORY_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
+  }
+}
+
+/** A refusal with a code the TS side branches on. */
+class DeviceKeyException(code: String, message: String, cause: Throwable? = null) :
+  CodedException(code, message, cause)

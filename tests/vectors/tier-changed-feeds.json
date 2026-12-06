@@ -1,0 +1,6 @@
+[
+  {
+    "kind": "query",
+    "sql": "SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r"
+  }
+]

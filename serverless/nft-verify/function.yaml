@@ -1,0 +1,10 @@
+name: nft-verify
+public: false
+raw_http_response: true
+memory: 96
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

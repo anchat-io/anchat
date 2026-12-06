@@ -1,0 +1,7 @@
+[
+  {
+    "name": "release",
+    "kind": "exec",
+    "sql": "UPDATE file_claims SET released_min = ?\n WHERE user_id = ? AND released_min IS NULL\n   AND (attachment_id IN (SELECT value FROM json_each(?)) OR file_id IN (SELECT value FROM json_each(?)))"
+  }
+]

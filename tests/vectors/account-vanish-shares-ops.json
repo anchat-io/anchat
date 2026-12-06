@@ -1,0 +1,7 @@
+[
+  {
+    "kind": "exec",
+    "name": "vanish shares",
+    "sql": "DELETE FROM archive_key_shares WHERE sender_user_id = ?"
+  }
+]

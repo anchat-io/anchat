@@ -1,0 +1,392 @@
+/**
+ * A group call over doors: the ring of an invitee, its end, and the pair
+ * frames between parties, with REAL CallSignaling instances and the REAL v2 call crypto
+ * (`tests/helpers/callDeviceCrypto.ts`), over a door transport that records how each envelope went.
+ *
+ * What this pins:
+ *   - a ring is one stored deposit per device of the invitee, each its own `r` (phase start, call
+ *     kind `mesh`, ring id = the seat), carrying a handshake with `group.seat`; each device hears
+ *     `mesh_ring` with its seat and the roster;
+ *   - the device that joins answers on the session its ring made: its offer is RELAYED through
+ *     the adder's door, and the adder — holding the invitee as rung — holds it until the join is
+ *     confirmed (`mesh_unannounced`), then hands it to the pair handler;
+ *   - the adder's end of a ring is a stored `call.cancel` with `r` phase end, and a device still
+ *     ringing stops (`cancel`);
+ *   - nothing of a group call rides the call-signal inbox (signaling-relay serves Spaces alone).
+ *
+ * MUTATIONS (each fails the named case, on a Jest-mapped copy):
+ *   - the ring's r not bound to the mesh kind and its seat     → "rings each device of the invitee with its seat, stored, its own r"
+ *   - a pair frame stored instead of relayed                   → "the joiner's offer is relayed, held as unconfirmed, then handed on"
+ *   - an unconfirmed join's frame handed on at once            → "the joiner's offer is relayed, held as unconfirmed, then handed on"
+ *   - the ring's end left unsent, or sent without r phase end   → "the adder's end of a ring stops a device still ringing"
+ *   - a re-invitation sealed on the earlier ring's session      → "a person added again is rung with a handshake of its own"
+ *   - a ring's end sealed with no ring's session held           → "a ring's end with no ring's session is refused, never sent as a handshake"
+ *   - a newer ring dropped as "a group call already rung here"   → "a newer ring of a group call this device is not in replaces the earlier one"
+ *   - clearPeer clears the call while its rings' ends are sealed → "the call's sessions stay until its rings' ends are out"
+ *   - a party's group.leave dropped as no group call frame       → "a party's leave is relayed to each joined party and handed on by name"
+ */
+jest.mock("@/infrastructure/CompositionRoot", () => ({
+  getLocalFirstInfra: () => {
+    throw new Error("the test hands CallSignaling its infra");
+  },
+}));
+const mockContacts = new Map<string, { state: string; conversation_id: string }>();
+const mockRecords = new Map<string, unknown>();
+jest.mock("@/infrastructure/delivery/doorKeeper", () => ({
+  readContact: async (_via: unknown, peer: string) => mockContacts.get(peer) ?? null,
+  readRecordBody: async (_via: unknown, kind: string, key: string) =>
+    mockRecords.get(`${kind}:${key}`) ?? null,
+}));
+
+import * as SecureStore from "expo-secure-store";
+import {
+  CallSignaling,
+  type CallSignalingInfra,
+  type GroupCallRing,
+} from "@/calling/managers/CallSignaling";
+import type { CallDevice, CallLink, CallRoute } from "@/calling/delivery/CallOverDoors";
+import { envelopeKind, ENVELOPE_HANDSHAKE } from "@/data/crypto/v2/directEnvelope";
+import { ringHash, type RingFields } from "@/data/crypto/v2/ringSeal";
+import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
+import { __resetSendHighwaterCache } from "@/data/crypto/v2/sendHighwater";
+import type { MeshInbound } from "@/calling/mesh/MeshSignaling";
+import { ALICE, ALICE_DEVICE, BOB, party, type Party } from "../helpers/v2Party";
+import { deviceCrypto } from "../helpers/callDeviceCrypto";
+
+jest.setTimeout(20_000);
+beforeAll(() => runRngHealthCheck());
+
+const CALL = "9".repeat(32);
+const SEAT_A = "a".repeat(32);
+const SEAT_B = "b".repeat(32);
+const SEAT_B2 = "c".repeat(32);
+
+interface Carried {
+  from: string;
+  to: string;
+  route: CallRoute;
+  handshake: boolean;
+  ring?: Omit<RingFields, "ringDepositId"> & { ringDepositId: string };
+  r?: Uint8Array;
+}
+
+class Doors {
+  readonly carried: Carried[] = [];
+  readonly sinks = new Map<string, { userId: string; sig: CallSignaling }>();
+  readonly devicesOf = new Map<string, string[]>();
+  readonly lastRingFields = new Map<Uint8Array, Carried["ring"]>();
+  /** When set, the next ring END waits here before it lands (a slow deposit). */
+  holdEnd: Promise<void> | null = null;
+
+  as(self: { userId: string; deviceId: string }) {
+    return {
+      requireRingKey: async () => "A".repeat(43) + "=",
+      openLink: async (userId: string, opts: { own?: boolean } = {}): Promise<CallLink> => ({
+        userId,
+        door: { doorId: "d".repeat(32), token: "t", expiresMin: 1, handshake: null },
+        devices: (this.devicesOf.get(userId) ?? [])
+          .filter(d => !(opts.own && d === self.deviceId))
+          .map(deviceId => ({
+            deviceId,
+            target: { mailboxId: `m-${deviceId}` } as CallDevice["target"],
+          })),
+      }),
+      newDepositId: () => Math.random().toString(16).slice(2).padEnd(32, "0").slice(0, 32),
+      sealRingFor: async (
+        device: CallDevice,
+        _key: string,
+        fields: Omit<RingFields, "ringDepositId">,
+        ringDepositId: string,
+      ) => {
+        const r = new Uint8Array(797);
+        r.set(new TextEncoder().encode(`${device.deviceId}|${fields.phase}|${ringDepositId}`), 13);
+        this.lastRingFields.set(r, { ...fields, ringDepositId });
+        return r;
+      },
+      ownRingKey: async () => "B".repeat(43) + "=",
+      send: async (_link: CallLink, device: CallDevice, envelope: Uint8Array, route: CallRoute) => {
+        const ring = route.kind === "stored" ? route.ring : undefined;
+        if (ring?.phase === "end" && this.holdEnd) {
+          const hold = this.holdEnd;
+          this.holdEnd = null;
+          await hold;
+        }
+        this.carried.push({
+          from: self.deviceId,
+          to: device.deviceId,
+          route,
+          handshake: envelopeKind(envelope) === ENVELOPE_HANDSHAKE,
+          ...(ring ? { r: ring.r, ring: this.lastRingFields.get(ring.r) } : {}),
+        });
+        const sink = this.sinks.get(device.deviceId);
+        if (!sink) return;
+        setTimeout(() => {
+          void sink.sig.receive({
+            senderUserId: self.userId,
+            senderDeviceId: self.deviceId,
+            envelope,
+            handshake: envelopeKind(envelope) === ENVELOPE_HANDSHAKE,
+            via: route.kind === "relayed" ? "relayed" : "stored",
+          });
+        }, 0);
+      },
+    };
+  }
+}
+
+async function until(check: () => boolean, what: string) {
+  for (let i = 0; i < 400 && !check(); i++) await new Promise(r => setTimeout(r, 5));
+  if (!check()) throw new Error(`timed out waiting for ${what}`);
+}
+
+describe("a group call over doors", () => {
+  let alice: Party;
+  let phone: Party;
+  let tablet: Party;
+  let instances: CallSignaling[];
+
+  beforeEach(() => {
+    (SecureStore as unknown as { __store: Map<string, string> }).__store.clear();
+    __resetSendHighwaterCache();
+    mockContacts.clear();
+    mockRecords.clear();
+    alice = party(ALICE, ALICE_DEVICE, 0x10);
+    phone = party(BOB, "bob-phone", 0x40);
+    tablet = party(BOB, "bob-tablet", 0x70);
+    instances = [];
+  });
+  afterEach(() => instances.forEach(i => i.cleanup()));
+
+  async function setup(opts: { callWithoutOpk?: boolean } = {}) {
+    const doors = new Doors();
+    doors.devicesOf.set(ALICE, [alice.deviceId]);
+    doors.devicesOf.set(BOB, [phone.deviceId, tablet.deviceId]);
+    mockContacts.set(ALICE, { state: "active", conversation_id: "dm-ab" });
+    mockContacts.set(BOB, { state: "active", conversation_id: "dm-ab" });
+    const roster = new Map([
+      [ALICE, [alice]],
+      [BOB, [phone, tablet]],
+    ]);
+    const make = async (p: Party) => {
+      const crypto = await deviceCrypto(p, roster, [], [], opts);
+      const infra = {
+        callCrypto: crypto,
+        callDoors: doors.as({ userId: p.userId, deviceId: p.deviceId }),
+        callInbox: { attach: () => () => undefined },
+        db: {},
+        blockRepo: { isUserBlocked: async () => false, isCallBlocked: async () => false },
+      } as unknown as CallSignalingInfra;
+      const sig = new CallSignaling(p.userId, () => infra);
+      doors.sinks.set(p.deviceId, { userId: p.userId, sig });
+      instances.push(sig);
+      return sig;
+    };
+    const adder = await make(alice);
+    const mesh = adder.startMesh(CALL);
+    await mesh.partyJoined({ userId: BOB, deviceId: null, joinSeq: null });
+    return { doors, adder, mesh, onPhone: await make(phone), onTablet: await make(tablet) };
+  }
+
+  const ringBob = (adder: CallSignaling, seatId = SEAT_B) =>
+    adder.ringIntoMesh({
+      callId: CALL,
+      invitee: BOB,
+      seatId,
+      seatSecret: "5".repeat(64),
+      media: "AUDIO",
+      startedAtMs: Date.now(),
+      roster: [
+        { seat_id: SEAT_A, user_id: ALICE, device_id: ALICE_DEVICE },
+        { seat_id: seatId, user_id: BOB, device_id: null },
+      ],
+      adderTierCert: "cert",
+      partyUserIds: [],
+    });
+
+  it("rings each device of the invitee with its seat, stored, its own r", async () => {
+    const t = await setup();
+    const rings: GroupCallRing[] = [];
+    t.onPhone.on("mesh_ring", (r: GroupCallRing) => rings.push(r));
+    t.onTablet.on("mesh_ring", (r: GroupCallRing) => rings.push(r));
+    expect(await ringBob(t.adder)).toBe(2);
+    await until(() => rings.length === 2, "both rings");
+    for (const c of t.doors.carried) {
+      expect(c.handshake).toBe(true);
+      expect(c.route).toMatchObject({ kind: "stored", ring: { phase: "start" } });
+      expect(c.ring).toMatchObject({
+        phase: "start",
+        callId: CALL,
+        callerUserId: ALICE,
+        callKind: "mesh",
+        ringId: SEAT_B,
+      });
+    }
+    const phoneRing = t.doors.carried.find(c => c.to === phone.deviceId)!;
+    const heard = rings.find(r => r.body.r_hash === ringHash(phoneRing.r!));
+    expect(heard).toMatchObject({
+      callId: CALL,
+      from: ALICE,
+      conversationId: "dm-ab",
+      body: { seat_id: SEAT_B, seat_secret: "5".repeat(64), origin_call_id: null },
+    });
+  });
+
+  it("the joiner's offer is relayed, held as unconfirmed, then handed on", async () => {
+    const t = await setup();
+    const rang: GroupCallRing[] = [];
+    t.onPhone.on("mesh_ring", (r: GroupCallRing) => rang.push(r));
+    await ringBob(t.adder);
+    await until(() => rang.length === 1, "the ring");
+    // Bob's phone joins (seat joined under join 2) and offers to Alice on its ring's session.
+    const bobMesh = t.onPhone.startMesh(CALL);
+    await bobMesh.partyJoined({ userId: ALICE, deviceId: ALICE_DEVICE, joinSeq: 1 });
+    const unannounced: Array<{ userId: string; joinSeq: number }> = [];
+    const frames: MeshInbound[] = [];
+    t.adder.on("mesh_unannounced", (u: { userId: string; joinSeq: number }) => unannounced.push(u));
+    t.adder.on("mesh_frame", (f: MeshInbound) => frames.push(f));
+    const before = t.doors.carried.length;
+    await bobMesh.send(ALICE, {
+      type: "call.mesh.offer",
+      joinSeq: 2,
+      offerSeq: 1,
+      sdp: JSON.stringify({ type: "offer", sdp: "v=0" }),
+    });
+    const offer = t.doors.carried[before]!;
+    expect(offer).toMatchObject({ from: phone.deviceId, to: ALICE_DEVICE, handshake: false });
+    expect(offer.route).toEqual({ kind: "relayed" });
+    await until(() => unannounced.length === 1, "the unconfirmed join");
+    expect(unannounced[0]).toMatchObject({ userId: BOB, joinSeq: 2 });
+    expect(frames).toEqual([]);
+    // The server's state says Bob's seat joined under 2: the frame is handed on.
+    const released = await t.mesh.partyJoined({ userId: BOB, deviceId: null, joinSeq: 2 });
+    expect(released.map(r => r.data.type)).toEqual(["call.mesh.offer"]);
+    expect(t.mesh.party(BOB)?.deviceId).toBe(phone.deviceId);
+  });
+
+  it("a party's leave is relayed to each joined party and handed on by name", async () => {
+    // A party that hung up was learned at the others' next beat, or when
+    // their pair to it died. Its `group.leave` is what wakes them (`MeshCalls.onPartyLeaving`).
+    const t = await setup();
+    const rang: GroupCallRing[] = [];
+    t.onPhone.on("mesh_ring", (r: GroupCallRing) => rang.push(r));
+    await ringBob(t.adder);
+    await until(() => rang.length === 1, "the ring");
+    const bobMesh = t.onPhone.startMesh(CALL);
+    await bobMesh.partyJoined({ userId: ALICE, deviceId: ALICE_DEVICE, joinSeq: 1 });
+    const unannounced: unknown[] = [];
+    t.adder.on("mesh_unannounced", (u: unknown) => unannounced.push(u));
+    await bobMesh.send(ALICE, {
+      type: "call.mesh.offer",
+      joinSeq: 2,
+      offerSeq: 1,
+      sdp: JSON.stringify({ type: "offer", sdp: "v=0" }),
+    });
+    await until(() => unannounced.length === 1, "the unconfirmed join");
+    await t.mesh.partyJoined({ userId: BOB, deviceId: null, joinSeq: 2 });
+    const leaving: unknown[] = [];
+    t.adder.on("mesh_party_leaving", (e: unknown) => leaving.push(e));
+    const before = t.doors.carried.length;
+    await bobMesh.broadcast({ type: "group.leave", joinSeq: 2 });
+    expect(t.doors.carried[before]).toMatchObject({
+      from: phone.deviceId,
+      to: ALICE_DEVICE,
+      route: { kind: "relayed" },
+    });
+    await until(() => leaving.length === 1, "the leave");
+    expect(leaving).toEqual([{ callId: CALL, userId: BOB, joinSeq: 2 }]);
+  });
+
+  it("the adder's end of a ring stops a device still ringing", async () => {
+    const t = await setup();
+    const rang: GroupCallRing[] = [];
+    const cancelled: Array<{ callId: string }> = [];
+    t.onTablet.on("mesh_ring", (r: GroupCallRing) => rang.push(r));
+    t.onTablet.on("cancel", (c: { callId: string }) => cancelled.push(c));
+    await ringBob(t.adder);
+    await until(() => rang.length === 1, "the ring");
+    const before = t.doors.carried.length;
+    await t.adder.cancelMeshRings(CALL, [BOB]);
+    const ends = t.doors.carried.slice(before);
+    expect(ends.map(e => e.to).sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
+    for (const e of ends) {
+      expect(e.route).toMatchObject({ kind: "stored", ring: { phase: "end" } });
+      expect(e.ring).toMatchObject({ phase: "end", callKind: "mesh", ringId: SEAT_B });
+    }
+    await until(() => cancelled.length === 1, "the ring's end");
+    expect(cancelled[0]).toMatchObject({ callId: CALL });
+  });
+
+  it("a person added again is rung with a handshake of its own", async () => {
+    // Declined (or missed), then added again into the same call — a new
+    // seat. The earlier ring's session went with that ring on the invitee's phone; a ring sealed
+    // on it is a ratchet frame no phone reads as a ring, and the answer waits for a seat that
+    // never opens. Each device of this harness holds ONE one-time prekey, spent by the first
+    // ring; the second takes the bundle without one (a door's pool hands out a fresh one).
+    const t = await setup({ callWithoutOpk: true });
+    const rang: GroupCallRing[] = [];
+    t.onTablet.on("mesh_ring", (r: GroupCallRing) => rang.push(r));
+    await ringBob(t.adder);
+    await until(() => rang.length === 1, "the first ring");
+    // The tablet declined it: its ring's session is gone here.
+    t.onTablet.forgetMeshRing(CALL);
+    const before = t.doors.carried.length;
+    await ringBob(t.adder, SEAT_B2);
+    const again = t.doors.carried.slice(before);
+    expect(again.map(c => c.to).sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
+    for (const c of again) expect(c.handshake).toBe(true);
+    await until(() => rang.length === 2, "the second ring");
+    expect(rang[1]!.body.seat_id).toBe(SEAT_B2);
+  });
+
+  it("a ring's end with no ring's session is refused, never sent as a handshake", async () => {
+    const t = await setup();
+    const rang: GroupCallRing[] = [];
+    t.onTablet.on("mesh_ring", (r: GroupCallRing) => rang.push(r));
+    await ringBob(t.adder);
+    await until(() => rang.length === 1, "the ring");
+    // The call's sessions went before the end was sealed (the call cleared under it).
+    t.mesh.clear();
+    const before = t.doors.carried.length;
+    await t.adder.cancelMeshRings(CALL, [BOB]);
+    expect(t.doors.carried.slice(before)).toEqual([]);
+  });
+
+  it("a newer ring of a group call this device is not in replaces the earlier one", async () => {
+    // The earlier ring's end never reached the tablet, which still holds it;
+    // the person is added again onto a new seat.
+    const t = await setup({ callWithoutOpk: true });
+    const rang: GroupCallRing[] = [];
+    t.onTablet.on("mesh_ring", (r: GroupCallRing) => rang.push(r));
+    await ringBob(t.adder);
+    await until(() => rang.length === 1, "the first ring");
+    await ringBob(t.adder, SEAT_B2);
+    await until(() => rang.length === 2, "the newer ring");
+    expect(rang[1]!.body.seat_id).toBe(SEAT_B2);
+  });
+
+  it("the call's sessions stay until its rings' ends are out", async () => {
+    const t = await setup();
+    const rang: GroupCallRing[] = [];
+    const cancelled: Array<{ callId: string }> = [];
+    t.onPhone.on("mesh_ring", (r: GroupCallRing) => rang.push(r));
+    t.onTablet.on("mesh_ring", (r: GroupCallRing) => rang.push(r));
+    t.onPhone.on("cancel", (c: { callId: string }) => cancelled.push(c));
+    t.onTablet.on("cancel", (c: { callId: string }) => cancelled.push(c));
+    await ringBob(t.adder);
+    await until(() => rang.length === 2, "the rings");
+    // The first end's deposit is slow; the teardown clears the call meanwhile.
+    let release: () => void = () => {};
+    t.doors.holdEnd = new Promise<void>(r => (release = r));
+    const before = t.doors.carried.length;
+    const cancelling = t.adder.cancelMeshRings(CALL, [BOB]);
+    await until(() => t.doors.holdEnd === null, "the first end in flight");
+    t.adder.clearPeer(CALL);
+    expect(t.adder.meshOf(CALL)).toBeNull();
+    release();
+    await cancelling;
+    const ends = t.doors.carried.slice(before);
+    expect(ends.map(e => e.to).sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
+    for (const e of ends) expect(e.handshake).toBe(false);
+    await until(() => cancelled.length === 2, "both rings' ends");
+  });
+});

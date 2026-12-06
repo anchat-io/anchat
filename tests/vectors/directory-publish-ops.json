@@ -1,0 +1,12 @@
+[
+  {
+    "name": "store a username record",
+    "kind": "exec",
+    "sql": "INSERT INTO directory_records (user_id, form, blob, updated_min, tag, door_min)\n\t SELECT ?, ?, ?, ?, ?, ?\n\t  WHERE ? = (SELECT username_tag FROM users WHERE user_id = ? AND deleted_at IS NULL)\n\t ON CONFLICT(user_id, form) DO UPDATE SET\n\t   blob = excluded.blob, updated_min = excluded.updated_min,\n\t   tag = excluded.tag, door_min = excluded.door_min\n\t WHERE directory_records.tag IS NOT excluded.tag\n\t    OR directory_records.door_min IS NULL\n\t    OR directory_records.door_min \u003c excluded.door_min"
+  },
+  {
+    "name": "store a code record",
+    "kind": "exec",
+    "sql": "INSERT INTO directory_records (user_id, form, blob, updated_min, tag, door_min)\n\t SELECT ?, ?, ?, ?, ?, ?\n\t  WHERE ? = (SELECT invite_code_tag FROM user_settings WHERE user_id = ?)\n\t ON CONFLICT(user_id, form) DO UPDATE SET\n\t   blob = excluded.blob, updated_min = excluded.updated_min,\n\t   tag = excluded.tag, door_min = excluded.door_min\n\t WHERE directory_records.tag IS NOT excluded.tag\n\t    OR directory_records.door_min IS NULL\n\t    OR directory_records.door_min \u003c excluded.door_min"
+  }
+]

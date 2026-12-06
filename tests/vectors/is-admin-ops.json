@@ -1,0 +1,11 @@
+[
+  {
+    "args": [
+      "user-1",
+      "conv-1",
+      "conv-1"
+    ],
+    "kind": "query",
+    "sql": "SELECT role FROM conversation_participants\n\t\t WHERE user_id = ? AND left_at IS NULL\n\t\t   AND role IN ('OWNER', 'ADMIN')\n\t\t   AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t   AND conversation_id = COALESCE(\n\t\t     (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?),\n\t\t     ?\n\t\t   )\n\t\t LIMIT 1"
+  }
+]

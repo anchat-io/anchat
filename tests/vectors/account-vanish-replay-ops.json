@@ -1,0 +1,174 @@
+[
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "open-requests",
+      "user-1",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      SELECT DISTINCT ?, ?, r.ref, 'conversation/' || r.ref FROM (SELECT p.conversation_id AS ref FROM conversation_participants p\n\t\t      WHERE p.user_id = ? AND p.left_at IS NULL AND (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))) r\n\t\t      WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "open-requests"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO event_seq (topic, next_seq)\n\t\t      SELECT topic, 0 FROM commit_marks WHERE key = ? AND name = ?\n\t\t      ON CONFLICT(topic) DO NOTHING"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "open-requests"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE event_seq SET next_seq = next_seq + 1\n\t\t      WHERE topic IN (SELECT topic FROM commit_marks WHERE key = ? AND name = ?)"
+  },
+  {
+    "args": [
+      "2026-09-16T10:00:00.000Z",
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE messages SET deleted_at = ?, encrypted_content = '' WHERE sender_id = ?"
+  },
+  {
+    "args": [
+      "2026-09-16T10:00:00.000Z",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "open-requests",
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE conversation_participants SET left_at = ?,\n\t\t\t        server_seq = CASE WHEN conversation_participants.conversation_id IN (SELECT ref FROM commit_marks WHERE key = ? AND name = ?) THEN (SELECT next_seq FROM event_seq WHERE topic = 'conversation/' || conversation_participants.conversation_id)\n\t\t\t                          ELSE server_seq END\n\t\t\t WHERE user_id = ? AND left_at IS NULL"
+  },
+  {
+    "args": [
+      "2026-09-16T10:00:00.000Z",
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE users\n\t\t\t SET is_active = 0, deleted_at = ?,\n\t\t\t     username_tag = NULL,\n\t\t\t     last_seen = NULL,\n\t\t\t     status = 'OFFLINE', preferences = NULL\n\t\t\t WHERE user_id = ?"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "member-of",
+      "user-1",
+      "2026-09-16T10:00:00.000Z",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      SELECT DISTINCT ?, ?, r.ref, 'conversation/' || r.ref FROM (SELECT p.conversation_id AS ref FROM conversation_participants p WHERE p.user_id = ?\n\t  AND (p.ever_member = 1\n\t       OR (COALESCE(p.acceptance_status, 'ACCEPTED') != 'PENDING' AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))))\n\t  AND (p.left_at IS NULL OR p.left_at = ?\n\t       OR p.left_at \u003e= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-9 days'))) r\n\t\t      WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "member-of"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO event_seq (topic, next_seq)\n\t\t      SELECT topic, 0 FROM commit_marks WHERE key = ? AND name = ?\n\t\t      ON CONFLICT(topic) DO NOTHING"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "member-of"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE event_seq SET next_seq = next_seq + 1\n\t\t      WHERE topic IN (SELECT topic FROM commit_marks WHERE key = ? AND name = ?)"
+  },
+  {
+    "args": [
+      "2026-09-16T10:00:00.000Z",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "member-of",
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE events SET data = json_object(\n\t'message_id', json_extract(data, '$.message_id'),\n\t'conversation_id', json_extract(data, '$.conversation_id'),\n\t'sender_id', json_extract(data, '$.sender_id'),\n\t'created_seq', json_extract(data, '$.created_seq'),\n\t'sent_at', json_extract(data, '$.sent_at'),\n\t'content_type', json_extract(data, '$.content_type'),\n\t'encryption_version', json_extract(data, '$.encryption_version'),\n\t'server_seq', json_extract(data, '$.server_seq'),\n\t'server_timestamp', json_extract(data, '$.server_timestamp'),\n\t'encrypted_content', '',\n\t'metadata', NULL,\n\t'deleted_at', ?)\n\t\t WHERE type IN ('message.new', 'message.edited') AND (topic IN (SELECT topic FROM commit_marks WHERE key = ? AND name = ?))\n\t\t   AND CASE WHEN json_valid(data)\n\t\t            THEN json_extract(data, '$.deleted_at') IS NULL AND (json_extract(data, '$.sender_id') = ?)\n\t\t            ELSE 0 END"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "member-of",
+      "user-1",
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE events SET type = 'reaction.removed', data = json_object(\n\t\t           'message_id', json_extract(data, '$.message_id'),\n\t\t           'conversation_id', json_extract(data, '$.conversation_id'),\n\t\t           'user_id', json_extract(data, '$.user_id'),\n\t\t           'emoji', '',\n\t\t           'server_seq', json_extract(data, '$.server_seq'),\n\t\t           'server_timestamp', json_extract(data, '$.server_timestamp'))\n\t\t         WHERE type IN ('reaction.added', 'reaction.removed') AND topic IN (SELECT topic FROM commit_marks WHERE key = ? AND name = ?)\n\t\t           AND CASE WHEN json_valid(data)\n\t\t                    THEN json_extract(data, '$.user_id') = ? OR json_extract(data, '$.message_id') IN (SELECT message_id FROM messages WHERE sender_id = ?)\n\t\t                    ELSE 0 END"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "member-of",
+      "user-1",
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE events SET type = 'message.unpinned', data = json_object(\n\t\t           'conversation_id', json_extract(data, '$.conversation_id'),\n\t\t           'message_id', json_extract(data, '$.message_id'),\n\t\t           'server_seq', json_extract(data, '$.server_seq'),\n\t\t           'server_timestamp', json_extract(data, '$.server_timestamp'))\n\t\t         WHERE type = 'message.pinned' AND topic IN (SELECT topic FROM commit_marks WHERE key = ? AND name = ?)\n\t\t           AND CASE WHEN json_valid(data)\n\t\t                    THEN json_extract(data, '$.pinned_by') = ? OR json_extract(data, '$.message_id') IN (SELECT message_id FROM messages WHERE sender_id = ?)\n\t\t                    ELSE 0 END"
+  },
+  {
+    "args": [
+      "user-1",
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "DELETE FROM message_pins\n\t\t         WHERE pinned_by = ? OR message_id IN (SELECT message_id FROM messages WHERE sender_id = ?)"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "user-1"
+    ],
+    "kind": "exec",
+    "sql": "UPDATE message_attachments SET clearing_key = ?\n\t\t         WHERE unpinned_at IS NULL\n\t\t           AND message_id IN (SELECT message_id FROM messages WHERE sender_id = ?)"
+  },
+  {
+    "args": [
+      "member.purged",
+      "user-1",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "member-of"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT t.topic, t.seq, ?, json_set(t.data, '$.server_seq', t.seq), (unixepoch('now') * 1000)\n\t\t      FROM (SELECT m.topic AS topic, s.next_seq AS seq, json_object('user_id', vu.user_id, 'conversation_id', m.ref,\n\t\t                   'purged_at', vu.deleted_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM commit_marks m JOIN event_seq s ON s.topic = m.topic JOIN users vu ON vu.user_id = ?\n\t        WHERE m.key = ? AND m.name = ?) t"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "member-of",
+      "member.purged",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "user-1",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "member-of"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t      SELECT ?, ?, m.topic, 'wake', ?, '{}', json_object('conversation_id', m.ref, 'user_id', vu.user_id), (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t      FROM commit_marks m JOIN event_seq s ON s.topic = m.topic JOIN users vu ON vu.user_id = ?\n\t        WHERE m.key = ? AND m.name = ?"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "member-of",
+      "job",
+      "storage.clear-attachments",
+      "null",
+      "null",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab",
+      "job",
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab"
+    ],
+    "kind": "exec",
+    "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)"
+  },
+  {
+    "args": [
+      "account.vanish:c2af2e73c3bd5a1b8bdff8696a77a01cfec6c1cf8c4467cbb67017dc05a1f9ab"
+    ],
+    "kind": "exec",
+    "sql": "DELETE FROM commit_marks WHERE key = ?"
+  }
+]

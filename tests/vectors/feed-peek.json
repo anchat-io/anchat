@@ -1,0 +1,55 @@
+{
+  "_about": "The bytes a mailbox's peek key signs for a POSITION read (label anchat-feed-peek-v1) and a RANGE read (the iPhone's catch-up, label anchat-feed-peek-range-v1), and the Go reference signatures. Written by oramahost/feedposition_test.go; read by Swift (tests/harness/ios-nse-peek) and TS (tests/specs/wake-positions-sql.test.ts).",
+  "cases": [
+    {
+      "name": "a message on the feed",
+      "seed_hex": "7373737373737373737373737373737373737373737373737373737373737373",
+      "peek_pub_b64": "/sFChnP2r+iSZLOAc0SuiyadElpQOFUgJofbWnEoV58=",
+      "mailbox_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "topic": "feed",
+      "feed_seq": 42,
+      "at_min": 29400000,
+      "signed_bytes_hex": "00000013616e636861742d666565642d7065656b2d76310000002062626262626262626262626262626262626262626262626262626262626262620000000466656564000000023432000000083239343030303030",
+      "sig_b64": "rjv7MH3CPdel0iXdcZM22w5FXQ+Hx9o49aEh7cWWp/DQILNX7CHYk7Cz87dhG1zitImFTcvkPf9+aR5JDbX/BA=="
+    },
+    {
+      "name": "a device on the account topic",
+      "seed_hex": "0707070707070707070707070707070707070707070707070707070707070707",
+      "peek_pub_b64": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+      "mailbox_id": "00112233445566778899aabbccddeeff",
+      "topic": "account",
+      "feed_seq": 4294967296,
+      "at_min": 29400123,
+      "signed_bytes_hex": "00000013616e636861742d666565642d7065656b2d7631000000203030313132323333343435353636373738383939616162626363646465656666000000076163636f756e740000000a34323934393637323936000000083239343030313233",
+      "sig_b64": "6SaMuGIb0PMx3Mzn8fG5tKrJJkk7mMw8ZALnobwy4Ffvt+XDPvWgHcuP5I1CXPreM7zzE2W66gkOCluXx2lhAQ=="
+    }
+  ],
+  "range_cases": [
+    {
+      "name": "a catch-up of the feed",
+      "seed_hex": "7373737373737373737373737373737373737373737373737373737373737373",
+      "peek_pub_b64": "/sFChnP2r+iSZLOAc0SuiyadElpQOFUgJofbWnEoV58=",
+      "mailbox_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "topic": "feed",
+      "after_seq": 37,
+      "through_seq": 42,
+      "limit": 200,
+      "at_min": 29400000,
+      "signed_bytes_hex": "00000019616e636861742d666565642d7065656b2d72616e67652d7631000000206262626262626262626262626262626262626262626262626262626262626262000000046665656400000002333700000002343200000003323030000000083239343030303030",
+      "sig_b64": "s/l/sB+eGQ0k0IHI8lgorIfrX2XN++rGOgWypi+YyzcjOB28vfQOCfumoseL6nVXk6eP9A+RgBmzg1cuYy3rAQ=="
+    },
+    {
+      "name": "from nothing told, past 32 bits",
+      "seed_hex": "0707070707070707070707070707070707070707070707070707070707070707",
+      "peek_pub_b64": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+      "mailbox_id": "00112233445566778899aabbccddeeff",
+      "topic": "feed",
+      "after_seq": 0,
+      "through_seq": 4294967296,
+      "limit": 1,
+      "at_min": 29400123,
+      "signed_bytes_hex": "00000019616e636861742d666565642d7065656b2d72616e67652d7631000000203030313132323333343435353636373738383939616162626363646465656666000000046665656400000001300000000a343239343936373239360000000131000000083239343030313233",
+      "sig_b64": "uvMK5PDCUcx7IW6nDthEYHWaMnfn9V+YGK0fkdxto45yREPTHHApbXVYCp4nc6dQXgS/2B7DhSGEdwMGr3sOCg=="
+    }
+  ]
+}

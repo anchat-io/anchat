@@ -1,0 +1,405 @@
+[
+  {
+    "name": "create v1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ?)\n\t  AND (SELECT COUNT(*) FROM account_records WHERE user_id = ?) \u003c ?)\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "user-1",
+          20000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ?)\n\t  AND (SELECT COUNT(*) FROM account_records WHERE user_id = ?) \u003c ?)",
+        "args": [
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "user-1",
+          20000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ?)\n\t  AND (SELECT COUNT(*) FROM account_records WHERE user_id = ?) \u003c ?),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ?)\n\t  AND (SELECT COUNT(*) FROM account_records WHERE user_id = ?) \u003c ?) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ?)\n\t  AND (SELECT COUNT(*) FROM account_records WHERE user_id = ?) \u003c ?) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ?)\n\t    THEN json_object('result', NULL, 'error', json_object('code', 'RECORD_LIMIT', 'message', 'record_limit',\n\t          'retryable', json('false'), 'details', json_object('reason', 'record_limit', 'max', ?)))\n\t    ELSE json_object('result', NULL, 'error', json_object(\n\t   'code', 'RECORD_VERSION_CONFLICT', 'message', 'record_version_conflict', 'retryable', json('false'),\n\t   'details', (SELECT CASE WHEN r.version IS NULL\n\t        THEN json_object('reason', 'record_version_conflict', 'version', 0)\n\t        ELSE json_object('reason', 'record_version_conflict', 'version', r.version, 'blob', r.blob) END\n\t      FROM (SELECT (SELECT version FROM account_records WHERE user_id = ? AND record_id = ?) AS version,\n\t                   (SELECT blob FROM account_records WHERE user_id = ? AND record_id = ?) AS blob) r))) END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91",
+          "account-record.put",
+          "0bffc39eff24f2510a2f8ac25f25ff9b02d94dea7f14797f0a82629acb2c3d18",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "user-1",
+          20000,
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "user-1",
+          20000,
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "user-1",
+          20000,
+          "user/user-1/records",
+          "{\"result\":{\"version\":1}}",
+          "{\"result\":{\"version\":1}}",
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          20000,
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO account_records (user_id, record_id, version, blob, updated_min)\n\t SELECT ?, ?, 1, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "c2VhbGVkIHJlY29yZA==",
+          29833333,
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/records",
+          "user/user-1/records",
+          "record.changed",
+          "{\"blob\":\"c2VhbGVkIHJlY29yZA==\",\"record_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":1}",
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91",
+          "#home",
+          "user/user-1/records",
+          "record.changed",
+          "{\"record_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91",
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91",
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91",
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "account-record.put:726f981a363709cb2f5b8bc9c1d1b138ccba3dbf824aa31b2f4606995342ec91"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "replace v1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ? AND version = ?))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ? AND version = ?))",
+        "args": [
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          1
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ? AND version = ?)),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ? AND version = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ? AND version = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t   'code', 'RECORD_VERSION_CONFLICT', 'message', 'record_version_conflict', 'retryable', json('false'),\n\t   'details', (SELECT CASE WHEN r.version IS NULL\n\t        THEN json_object('reason', 'record_version_conflict', 'version', 0)\n\t        ELSE json_object('reason', 'record_version_conflict', 'version', r.version, 'blob', r.blob) END\n\t      FROM (SELECT (SELECT version FROM account_records WHERE user_id = ? AND record_id = ?) AS version,\n\t                   (SELECT blob FROM account_records WHERE user_id = ? AND record_id = ?) AS blob) r))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b",
+          "account-record.put",
+          "1fa44926e5a5ff3643a45007785d8b57cd87ae80913127595aed7f1faec3347a",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          1,
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          1,
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          1,
+          "user/user-1/records",
+          "{\"result\":{\"version\":2}}",
+          "{\"result\":{\"version\":2}}",
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE account_records SET version = version + 1, blob = ?, updated_min = ?\n\t WHERE user_id = ? AND record_id = ? AND version = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "c2VhbGVkIHJlY29yZA==",
+          29833333,
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          1,
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/records",
+          "user/user-1/records",
+          "record.changed",
+          "{\"blob\":\"c2VhbGVkIHJlY29yZA==\",\"record_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":2}",
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b",
+          "#home",
+          "user/user-1/records",
+          "record.changed",
+          "{\"record_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b",
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b",
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b",
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "account-record.put:1853b90e4d0356c8518255db4eafdfa1bf80b7d883c7994c1f660c77fe73529b"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "replace v3",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ? AND version = ?))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          3
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ? AND version = ?))",
+        "args": [
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          3
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ? AND version = ?)),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ? AND version = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM account_records WHERE user_id = ? AND record_id = ? AND version = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t   'code', 'RECORD_VERSION_CONFLICT', 'message', 'record_version_conflict', 'retryable', json('false'),\n\t   'details', (SELECT CASE WHEN r.version IS NULL\n\t        THEN json_object('reason', 'record_version_conflict', 'version', 0)\n\t        ELSE json_object('reason', 'record_version_conflict', 'version', r.version, 'blob', r.blob) END\n\t      FROM (SELECT (SELECT version FROM account_records WHERE user_id = ? AND record_id = ?) AS version,\n\t                   (SELECT blob FROM account_records WHERE user_id = ? AND record_id = ?) AS blob) r))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583",
+          "account-record.put",
+          "395116d0215c235019a4970ed74cf7d428d7257e8321f803dfecd86c20b7d668",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          3,
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          3,
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          3,
+          "user/user-1/records",
+          "{\"result\":{\"version\":4}}",
+          "{\"result\":{\"version\":4}}",
+          "user/user-1/records",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE account_records SET version = version + 1, blob = ?, updated_min = ?\n\t WHERE user_id = ? AND record_id = ? AND version = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "c2VhbGVkIHJlY29yZA==",
+          29833333,
+          "user-1",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          3,
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/records",
+          "user/user-1/records",
+          "record.changed",
+          "{\"blob\":\"c2VhbGVkIHJlY29yZA==\",\"record_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"version\":4}",
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583",
+          "#home",
+          "user/user-1/records",
+          "record.changed",
+          "{\"record_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583",
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583",
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583",
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "account-record.put:e893bdbd93068ad721bc68121fa5bb6fe4aa635866ce95a01abb434f07bc8583"
+        ]
+      }
+    ]
+  }
+]

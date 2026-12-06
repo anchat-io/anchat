@@ -1,0 +1,45 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.anchat.ntfy'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.anchatntfy"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // The notification directory: the names a content-free push is
+  // composed into. WakeDirectory reads the sealed store; JS writes it.
+  implementation project(':anchat-notify')
+  // OkHttp is already on the RN/Android classpath; pin the same major to read the
+  // ntfy newline-delimited JSON stream as a long-lived response body.
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+  implementation 'androidx.core:core-ktx:1.13.1'
+  // ComponentActivity.addOnPictureInPictureModeChangedListener + the
+  // PictureInPictureModeChangedInfo type used by the PiP-mode listener live in
+  // androidx.activity (the API is from 1.5.0+). Floor pin; Gradle resolves up to
+  // the app/RN version on the classpath.
+  implementation 'androidx.activity:activity:1.8.0'
+  // ProcessLifecycleOwner — process-level START/STOP for the app lock
+  // (AppVisibility). Floor pin; Gradle resolves up to the app's version.
+  implementation 'androidx.lifecycle:lifecycle-process:2.6.2'
+  // Native PiP video: reference react-native-webrtc to resolve the remote
+  // VideoTrack (WebRTCModule.getStreamForReactTag) + the shared EGL context
+  // (EglUtils.getRootEglBaseContext) + org.webrtc.SurfaceViewRenderer
+  // (transitive via react-native-webrtc's `api org.jitsi:webrtc`). compileOnly —
+  // the classes are provided at runtime by the app's autolinked
+  // react-native-webrtc; we only compile against them.
+  compileOnly project(':react-native-webrtc')
+  // PiP video also names com.facebook.react.bridge.ReactContext directly (to
+  // resolve the WebRTC native module). React is provided by the app at runtime;
+  // compile against it only. Version resolved from the app classpath.
+  compileOnly "com.facebook.react:react-android:+"
+}

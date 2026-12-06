@@ -1,0 +1,515 @@
+[
+  {
+    "name": "A files conv-1 in folder-1 at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-A"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae",
+          "conversation.folder-assign",
+          "41a1182b240cd58482fe11b4f94df8beb7eb65fb0ff60988681eed4bc469fa70",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          0,
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          "user-1",
+          "did-A",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_folder_items\n\t\t\t   (conversation_id, user_id, folder_id, folder_pinned, updated_at)\n\t\t\t SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n\t\t\t   folder_id = excluded.folder_id,\n\t\t\t   folder_pinned = excluded.folder_pinned,\n\t\t\t   updated_at = excluded.updated_at",
+        "args": [
+          "conv-1",
+          "user-1",
+          "folder-1",
+          0,
+          "2026-10-23T10:00:00.000Z",
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "user-1",
+          "did-A",
+          "user/user-1/feed",
+          "[\"\"]",
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.folder-assigned",
+          "{\"conversation_id\":\"conv-1\",\"folder_id\":\"folder-1\",\"folder_pinned\":false,\"server_timestamp\":1761213600000,\"updated_at\":\"2026-10-23T10:00:00.000Z\",\"user_id\":\"user-1\"}",
+          "user/user-1/feed",
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae",
+          "#home",
+          "user/user-1/feed",
+          "conversation.folder-assigned",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae",
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae",
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae",
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.folder-assign:27ea3da5a2d418af24cbf237f3b76606a1f73e24f28ff34b9fddf3de0c0531ae"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "B unfiles conv-1 at base 0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc",
+          "conversation.folder-assign",
+          "4390de9f293bfe097c621708e2d3eb09c8aacf5e4026a0f6d0c93215d3f030f5",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          0,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          0,
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          "user-1",
+          "did-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_folder_items WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "[\"\"]",
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.folder-assigned",
+          "{\"conversation_id\":\"conv-1\",\"folder_id\":null,\"folder_pinned\":false,\"server_timestamp\":1761213600000,\"updated_at\":\"2026-10-23T10:30:00.000Z\",\"user_id\":\"user-1\"}",
+          "user/user-1/feed",
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc",
+          "#home",
+          "user/user-1/feed",
+          "conversation.folder-assigned",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc",
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc",
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc",
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.folder-assign:0e55d4030e07ecf1aae3d61d614af2d54dbb0f82a15a2c4d711b8d5df5de06bc"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "B unfiles conv-1 at base 1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-B"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528",
+          "conversation.folder-assign",
+          "ce08fddb14012688518641ce8c9061a27fd75203c5ae3e2dfef89bc5a04f813c",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          1,
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "user/user-1/feed",
+          "user/user-1/feed",
+          1,
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "[\"\"]",
+          "user-1",
+          "did-B",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_folder_items WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "user/user-1/feed",
+          "folder-assign",
+          "conv-1",
+          "user-1",
+          "did-B",
+          "user/user-1/feed",
+          "[\"\"]",
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.folder-assigned",
+          "{\"conversation_id\":\"conv-1\",\"folder_id\":null,\"folder_pinned\":false,\"server_timestamp\":1761213600000,\"updated_at\":\"2026-10-23T11:00:00.000Z\",\"user_id\":\"user-1\"}",
+          "user/user-1/feed",
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528",
+          "#home",
+          "user/user-1/feed",
+          "conversation.folder-assigned",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528",
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528",
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528",
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.folder-assign:232ea1dfa2dd2463bcf6d309874cd53ca2bff10bf6a57a4508e19ebb96301528"
+        ]
+      }
+    ]
+  }
+]

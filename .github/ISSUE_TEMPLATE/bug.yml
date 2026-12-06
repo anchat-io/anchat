@@ -1,0 +1,82 @@
+name: Bug report
+description: Something in AnChat does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. We can only fix what we can reproduce, so please fill in every field.
+        **A security issue is never reported here:** write to security@anchat.io (see SECURITY.md).
+        Never paste your recovery phrase, a private key, a gift code or anyone's messages.
+  - type: input
+    id: version
+    attributes:
+      label: Version and build
+      description: Settings → About, for example "v1.0.0 (build 112)".
+    validations:
+      required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Where you installed it
+      options:
+        - App Store / TestFlight
+        - Google Play
+        - APK from anchat.io
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone and system version
+      description: For example "iPhone 13, iOS 26.1" or "Pixel 8, Android 16".
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps, starting from opening the app.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Any error message word for word. A screenshot or screen recording helps; hide names, usernames and message text first.
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often
+      options:
+        - Every time
+        - Sometimes
+        - Once
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Network (Wi-Fi, mobile, VPN or Tor), whether it is a direct chat, a private group or a public group, whether it started after an update.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the open issues and this is not already reported.
+          required: true
+        - label: This report holds no recovery phrase, key, code or other person's messages.
+          required: true

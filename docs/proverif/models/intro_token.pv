@@ -1,0 +1,100 @@
+(* AnChat ProVerif model: a blind intro token cannot be tied, at its spend,
+   to the account it was issued to.
+
+   The code: RFC 9497 POPRF (mode 0x02, ristretto255-SHA512) in the native
+   core, driven by src/data/crypto/v2/introToken.ts (prepareTokenIssue,
+   finishIntroIssue), evaluated by serverless/introvoprf/poprf.go
+   (BlindEvaluateBatch) for serverless/intro-issue, redeemed through
+   serverless/oramahost/doorgate.go (AckUnlessIntroTokenGenuine: the server
+   evaluates the token's input again and compares).
+
+   The adversary IS the issuer: it holds the root key, sees which account
+   asks for which blinded element, and later sees the token spent (on the
+   anonymous door socket). Two accounts U1 and U2 each get one token; then
+   ONE is spent: U1's on the left, U2's on the right. Equivalence = the
+   issuer cannot tell whose.
+
+   The POPRF in Dolev-Yao terms: blinding is a constructor nobody can open
+   without the blind r; the client checks the server's DLEQ proof against
+   the key it computes from the root PINNED in the build and the month's
+   info (tweakpub), so an evaluation under any other key is refused before a
+   token exists. *)
+
+free c: channel.
+
+type scalar.
+type skey.
+
+fun opub(skey): bitstring.                       (* the root's public key *)
+fun tweak(skey, bitstring): skey.                 (* the root tweaked by info *)
+fun tweakpub(bitstring, bitstring): bitstring.    (* the same, from the public side *)
+equation forall k: skey, i: bitstring; tweakpub(opub(k), i) = opub(tweak(k, i)).
+
+fun blind(bitstring, scalar): bitstring.
+fun beval(skey, bitstring): bitstring.
+fun prf(skey, bitstring): bitstring.
+reduc forall k: skey, x: bitstring, r: scalar; unblind(beval(k, blind(x, r)), r) = prf(k, x).
+
+fun dleq(skey, bitstring): bitstring.
+reduc forall k: skey, b: bitstring;
+  checkdleq(opub(k), b, beval(k, b), dleq(k, b)) = true.
+
+const L_intro_key: bitstring.   (*@label L_intro_key "anchat-intro-key-v1:" src/data/crypto/v2/introToken.ts *)
+const L_intro_root: bitstring.  (*@label L_intro_root "anchat-intro-root-v1" serverless/introvoprf/poprf.go *)
+const month: bitstring.
+const r0: scalar.
+
+free U1, U2: bitstring.
+
+event Spent(bitstring).
+
+(*#if REACH*)
+(*#id R_spent*)
+query x: bitstring; event(Spent(x)).
+(*#endif*)
+
+
+process
+  new k: skey;
+  (* the issuer's root: the adversary holds it; the build pins its public key *)
+  out(c, k);
+  let pinned = opub(k) in
+  new x1: bitstring;
+  new x2: bitstring;
+  (*#if REUSED_BLIND*)
+  let r1 = r0 in
+  let r2 = r0 in
+  (*#else*)
+  new r1: scalar;
+  new r2: scalar;
+  (*#endif*)
+  (* prepareTokenIssue: fresh inputs, blinded under the month's info;
+     finishIntroIssue: the proof checked against the PINNED root tweaked by
+     that info, then unblinded. U1 first, then U2. *)
+  let info = (L_intro_key, month) in
+  out(c, (U1, info, blind(x1, r1)));
+  in(c, (ev1: bitstring, pr1: bitstring));
+  (*#if NO_PROOF_CHECK*)
+  (*#else*)
+  if checkdleq(tweakpub(pinned, info), blind(x1, r1), ev1, pr1) = true then
+  (*#endif*)
+  let y1 = unblind(ev1, r1) in
+  (*#if SERVER_STEERS_MONTH*)
+  (* correctedIntroKeyEpoch: a month the server names is taken once when it is
+     next to the device's own; symbolically, the server picks U2's month *)
+  in(c, month2: bitstring);
+  let info2 = (L_intro_key, month2) in
+  (*#else*)
+  let month2 = month in
+  let info2 = info in
+  (*#endif*)
+  out(c, (U2, info2, blind(x2, r2)));
+  in(c, (ev2: bitstring, pr2: bitstring));
+  (*#if NO_PROOF_CHECK*)
+  (*#else*)
+  if checkdleq(tweakpub(pinned, info2), blind(x2, r2), ev2, pr2) = true then
+  (*#endif*)
+  let y2 = unblind(ev2, r2) in
+  (* the spend, later, on the anonymous door socket: (e, t, y) *)
+  event Spent(choice[x1, x2]);
+  out(c, (choice[month, month2], choice[x1, x2], choice[y1, y2]))

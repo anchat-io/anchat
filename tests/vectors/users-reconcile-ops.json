@@ -1,0 +1,9 @@
+[
+  {
+    "args": [
+      "peer"
+    ],
+    "kind": "query",
+    "sql": "SELECT user_id FROM users\n\t\t WHERE user_id IN (?)\n\t\t   AND deleted_at IS NOT NULL"
+  }
+]

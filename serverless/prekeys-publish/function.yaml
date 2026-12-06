@@ -1,0 +1,8 @@
+name: prekeys-publish
+invocable_by: [rpc-router]
+description: Publish a device's signed prekey and a batch of one-time prekeys (protocol B1).
+runtime: tinygo
+memory: 96
+timeout: 20
+invocation_log: minimal
+invocation_log_retention_days: 7

@@ -1,0 +1,15 @@
+{
+  "_about": "The title and text rules of a content-free wake, shared by the Android composer (WakeComposer.kt) and the iOS Notification Service Extension. `title`/`text` name where each comes from: `conv` is the directory's title for the wake's conversationId (the conversation the device read at the wake's position `p`; with none read, the generic wording) (a room adds ` · ` and the room's title after the group's), `participant` is the directory's name for the wake's participantId, a literal is shown as is. `genericTitle`/`genericText` are used when the directory has no entry (or cannot be opened): the device logs why. tests/specs/wake-composer-source.test.ts holds the Android strings to this file.",
+  "separator": " · ",
+  "types": {
+    "message.new": { "title": "conv", "text": "New message", "genericTitle": "AnChat", "genericText": "New message" },
+    "message.pinned": { "title": "conv", "text": "A message was pinned", "genericTitle": "AnChat", "genericText": "A message was pinned" },
+    "message_request": { "title": "conv", "text": "wants to chat with you", "genericTitle": "Message request", "genericText": "New message request" },
+    "group_invitation": { "title": "conv", "text": "You were invited to this group", "genericTitle": "Group invitation", "genericText": "You were invited to this group" },
+    "join_request": { "title": "conv", "text": "participant + \" wants to join\"", "genericTitle": "Join request", "genericText": "Someone wants to join" },
+    "space_started": { "title": "conv", "text": "A Space has started", "genericTitle": "Space", "genericText": "A Space has started" },
+    "security_alert": { "title": "Security alert", "text": "Open AnChat to review a security event on your account.", "genericTitle": "Security alert", "genericText": "Open AnChat to review a security event on your account." },
+    "mailbox.filling": { "title": "AnChat", "text": "Messages are waiting for you. Open AnChat to receive them.", "genericTitle": "AnChat", "genericText": "Messages are waiting for you. Open AnChat to receive them." },
+    "reports_pending": { "title": "AnChat", "text": "New report to review", "genericTitle": "AnChat", "genericText": "New report to review" }
+  }
+}

@@ -1,0 +1,40 @@
+[
+  {
+    "kind": "exec",
+    "sql": "INSERT INTO space_participants\n\t\t    (space_id, seat_key, user_id, device_id, joined_at, last_seen_at,\n\t\t     on_stage_at, stage_changed_at, session_device_id)\n\t\t SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?\n\t\t WHERE EXISTS (SELECT 1 FROM spaces\n\t\t               WHERE space_id = ? AND ended_at IS NULL\n\t\t                 AND (ends_at IS NULL OR ends_at \u003e strftime('%Y-%m-%dT%H:%M:%fZ','now')))\n\t\t   AND NOT EXISTS (SELECT 1 FROM space_participants\n\t\t                   WHERE space_id = ? AND user_id = ? AND kicked_at IS NOT NULL)\n\t\t   -- A device removed from the account takes no seat: one that\n\t\t   -- passed RequireActiveDevice just before the revoke committed cannot\n\t\t   -- seat itself after the revoke's seats read, which frees only the\n\t\t   -- seats held by then.\n\t\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices\n\t\t                   WHERE user_id = ? AND device_id = ?)\n\t\t   AND (SELECT COUNT(*) FROM space_participants\n\t\t        WHERE space_id = ? AND user_id = ? AND left_at IS NULL AND seat_key \u003c\u003e ?) \u003c ?\n\t\t   AND (? = 0 OR ? = ?\n\t\t        OR ? IN (SELECT user_id FROM space_participants\n\t\t                 WHERE space_id = ? AND left_at IS NULL)\n\t\t        OR (SELECT COUNT(DISTINCT user_id) FROM space_participants\n\t\t            WHERE space_id = ? AND left_at IS NULL AND user_id \u003c\u003e ?) \u003c ? - 1)\n\t\t   -- The person's stage is still what was read: a stage change landing\n\t\t   -- in between would otherwise be undone by this seat (or let it\n\t\t   -- carry a stale place past the stage's limit).\n\t\t   AND COALESCE((SELECT MAX(on_stage_at) FROM space_participants\n\t\t                 WHERE space_id = ? AND user_id = ? AND left_at IS NULL), '') = COALESCE(?, '')\n\t\t   AND COALESCE((SELECT MAX(stage_changed_at) FROM space_participants\n\t\t                 WHERE space_id = ? AND user_id = ? AND left_at IS NULL), '') = COALESCE(?, '')\n\t\t ON CONFLICT(space_id, user_id, device_id) DO UPDATE SET\n\t\t    joined_at = excluded.joined_at,\n\t\t    last_seen_at = excluded.last_seen_at,\n\t\t    left_at = NULL,\n\t\t    released_at = NULL,\n\t\t    on_stage_at = excluded.on_stage_at,\n\t\t    stage_changed_at = excluded.stage_changed_at,\n\t\t    session_device_id = excluded.session_device_id\n\t\t WHERE space_participants.kicked_at IS NULL\n\t\t   AND space_participants.left_at IS NOT NULL\n\t\t   AND space_participants.left_at \u003c strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 seconds')",
+    "args": [
+      "sp1",
+      "k-mine",
+      "carol",
+      "ios-carol",
+      "2026-10-28T10:00:00.000Z",
+      "2026-10-28T10:00:00.000Z",
+      null,
+      null,
+      "did-test",
+      "sp1",
+      "sp1",
+      "carol",
+      "carol",
+      "ios-carol",
+      "sp1",
+      "carol",
+      "k-mine",
+      3,
+      4,
+      "carol",
+      "alice",
+      "carol",
+      "sp1",
+      "sp1",
+      "alice",
+      4,
+      "sp1",
+      "carol",
+      null,
+      "sp1",
+      "carol",
+      null
+    ]
+  }
+]

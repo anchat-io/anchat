@@ -1,0 +1,4595 @@
+{
+ "source": "replay of db/migrations 0001-0337 at commit 3aa5a4f2 (the chain the 30/11 squash retired)",
+ "local": {
+  "migrations": 118,
+  "through": "0336_deposits_waiting_contact_pending_local.sql",
+  "objects": [
+   {
+    "type": "index",
+    "name": "idx_account_records_local_kind_key",
+    "tbl_name": "account_records_local",
+    "sql_sha256": "06830a4c659f3c2eead7033cd60ddebb6e1b7168616b677edbdf4a6fe87037f1"
+   },
+   {
+    "type": "index",
+    "name": "idx_answered_handshakes_handshake",
+    "tbl_name": "answered_handshakes",
+    "sql_sha256": "759d4b67b48a2ea45a6f7942bc53ffdca45e78ee4d8b4e75f2d1249424aa3aee"
+   },
+   {
+    "type": "index",
+    "name": "idx_archive_keys_conversation",
+    "tbl_name": "archive_keys",
+    "sql_sha256": "5971f279373b92463761506fba497d1c0d115bd1a408d1a6bfdc774604414768"
+   },
+   {
+    "type": "index",
+    "name": "idx_attachments_key_inbox",
+    "tbl_name": "message_attachments",
+    "sql_sha256": "3de1b17f1b9a8df07c647d74abb2d7037204c357c08fb265c37cd75d807452bb"
+   },
+   {
+    "type": "index",
+    "name": "idx_call_caps_unused",
+    "tbl_name": "call_caps",
+    "sql_sha256": "2d3eeced6c28244563c609f0a84451473ee643c4f495ef9f991572aedcd44dc6"
+   },
+   {
+    "type": "index",
+    "name": "idx_call_history_callee",
+    "tbl_name": "call_history",
+    "sql_sha256": "480ae7ae27ad75b62f980751a37fd903edb6a8fcdc46577f4c7e36467fe739e5"
+   },
+   {
+    "type": "index",
+    "name": "idx_call_history_conversation",
+    "tbl_name": "call_history",
+    "sql_sha256": "eaa85f83d0382c1b17cab3de7d563e77a7d28e79415f8dd8f70059f27f8f4005"
+   },
+   {
+    "type": "index",
+    "name": "idx_call_history_initiator",
+    "tbl_name": "call_history",
+    "sql_sha256": "e6c4175c4f8c290f93871ce25a5f25a5f18d4211784a78c696167e6c02c08344"
+   },
+   {
+    "type": "index",
+    "name": "idx_call_history_status",
+    "tbl_name": "call_history",
+    "sql_sha256": "f8c3c3660e1e27e7a8e17adad8416833e7a3df617ca68297c5f4b3aa8959b83a"
+   },
+   {
+    "type": "index",
+    "name": "idx_call_veto_asks_adder",
+    "tbl_name": "call_veto_asks",
+    "sql_sha256": "1a0d3fa0070dca82fd1b25f916e0b37a5814eac7e9540b6941f2abbdf19dc54f"
+   },
+   {
+    "type": "index",
+    "name": "idx_conv_backgrounds_user",
+    "tbl_name": "conversation_backgrounds",
+    "sql_sha256": "733766191b89976d6dd6254cb03d3b7bc531cbd78fe9b0048eca82a403624467"
+   },
+   {
+    "type": "index",
+    "name": "idx_conv_folder_items_folder",
+    "tbl_name": "conversation_folder_items",
+    "sql_sha256": "5451311779e9fef4d11b79bbd08ee1ca0adf9b7c606f98ae2f6457078b7c5ae2"
+   },
+   {
+    "type": "index",
+    "name": "idx_conv_folders_user",
+    "tbl_name": "conversation_folders",
+    "sql_sha256": "31dea43033d1ee40bfc8ce1541189d884c6d917839fb64243e45080eb8fe8926"
+   },
+   {
+    "type": "index",
+    "name": "idx_conv_privacy_exceptions_user",
+    "tbl_name": "conversation_privacy_exceptions",
+    "sql_sha256": "4d9e34cd4fb4e0e029f3988e625d84e6da3786ef705066beb699178c58280881"
+   },
+   {
+    "type": "index",
+    "name": "idx_conversations_public",
+    "tbl_name": "conversations",
+    "sql_sha256": "d4bf57931583d5f8290be8d5b8c9a32e7ddab6a8ba191fcc65a7497db4c5b828"
+   },
+   {
+    "type": "index",
+    "name": "idx_conversations_slug",
+    "tbl_name": "conversations",
+    "sql_sha256": "52e640b6e2404a85ed746c8c83a04568fecfdaec24c5527477e3793414964d2f"
+   },
+   {
+    "type": "index",
+    "name": "idx_deposit_jobs_awaiting",
+    "tbl_name": "deposit_jobs",
+    "sql_sha256": "e7ca94dc494326e49959eecef68a5754273dcfabe8f8ed1578ee42e179c78ecb"
+   },
+   {
+    "type": "index",
+    "name": "idx_deposit_jobs_outbox",
+    "tbl_name": "deposit_jobs",
+    "sql_sha256": "345b41cfe80120dc1262cca5f6ae8731cd9cc8af64403fae2d6a57afdf9c41bb"
+   },
+   {
+    "type": "index",
+    "name": "idx_deposits_waiting_due",
+    "tbl_name": "deposits_waiting",
+    "sql_sha256": "3ea02a658462fd7b389c29d75c240e7cdaf4455b6cfc5e7a21d37af8d215e578"
+   },
+   {
+    "type": "index",
+    "name": "idx_deposits_waiting_held",
+    "tbl_name": "deposits_waiting",
+    "sql_sha256": "55400e1ebc17859973a9b7078619c279036ab4c85b92c757b340b59d675965bc"
+   },
+   {
+    "type": "index",
+    "name": "idx_deposits_waiting_sender",
+    "tbl_name": "deposits_waiting",
+    "sql_sha256": "6c38c8346c793c15a634bbf62573a06c54d658e31e63a047dc6225ba467d93ca"
+   },
+   {
+    "type": "index",
+    "name": "idx_deposits_waiting_woken",
+    "tbl_name": "deposits_waiting",
+    "sql_sha256": "53c6f13eedfac2b63cd4ba4df77a06c826ee2ea83d0165447edccaf2eb9529f5"
+   },
+   {
+    "type": "index",
+    "name": "idx_dm_events_seen_age",
+    "tbl_name": "dm_events_seen",
+    "sql_sha256": "f410a7c0fd43b2d9f1eb055ac3ea9b10a7bb4b0e077d28943b9fc600f7f268d1"
+   },
+   {
+    "type": "index",
+    "name": "idx_glog_token_wallet_take",
+    "tbl_name": "glog_token_wallet",
+    "sql_sha256": "a661d17820ba5ac555795d6ff065b9e033082e20ed8358b048f0eecf81b39d6f"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_bans_user",
+    "tbl_name": "group_bans",
+    "sql_sha256": "9bf8eb229cefb9553166ddcf3173050603f3e44334d984a311ae13440f2a6664"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_blocks_conversation",
+    "tbl_name": "group_blocks",
+    "sql_sha256": "20b7dc5c3a3e22fc6fbd928a5c6eddd6c5c63b9532c7368f4ea501f748a2174c"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_call_parties_user",
+    "tbl_name": "group_call_parties",
+    "sql_sha256": "fce0f532992a47f814c35fc34a056eef61080ed5c9700553fcb6412b937f72a0"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_entries_intent",
+    "tbl_name": "group_log_entries",
+    "sql_sha256": "6fa378479e5e67863889fc55a3a2814330ca4355bc8f28b6590699e99869dbdd"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_facts_conv",
+    "tbl_name": "group_log_facts",
+    "sql_sha256": "601779898847cb1d0405b7c10a26680c37ff0f2134636c3a87683eec2465757e"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_invitations_out_conv",
+    "tbl_name": "group_log_invitations_out",
+    "sql_sha256": "b5a918bc2b8fb720aff7c86551db87adf17df77884d8aabad111182ee482dcb6"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_overlay_conv",
+    "tbl_name": "group_log_overlay",
+    "sql_sha256": "1d3924bb251cc26fbc16509b54f7e49368693beb630e7ee2f0d914e2b0fc4b14"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_peers_account",
+    "tbl_name": "group_log_peers",
+    "sql_sha256": "46082915e3424e43465ee453042766c05d6727f0e4a9de83f6168b709bd5ef4d"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_message_keys_created",
+    "tbl_name": "group_message_keys",
+    "sql_sha256": "058a60bf108576a45b1300df02b401dba13412721e1e44ad01e79d10f3481634"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_message_keys_position",
+    "tbl_name": "group_message_keys",
+    "sql_sha256": "7214a13b0beb7a8abbaf71e008ed39ec6c2bb4322f8cceb66ddb248f48167c95"
+   },
+   {
+    "type": "index",
+    "name": "idx_issued_doors_handed",
+    "tbl_name": "issued_doors",
+    "sql_sha256": "a2840ef9d81f48db57f87d9d8b92abc0841f26410315186401923feaca80e0eb"
+   },
+   {
+    "type": "index",
+    "name": "idx_message_attachments_message",
+    "tbl_name": "message_attachments",
+    "sql_sha256": "a93447a62aa4b8411c5ecd10da75557ebf3ab2e384e25d01e98626c44d539ba0"
+   },
+   {
+    "type": "index",
+    "name": "idx_message_fetches_owed_conversation",
+    "tbl_name": "message_fetches_owed",
+    "sql_sha256": "f6b84ab43209d17e70958a33a47b20d693f7f8ff3e2b5e0bd661d9dce5feb344"
+   },
+   {
+    "type": "index",
+    "name": "idx_message_open_state_state",
+    "tbl_name": "message_open_state",
+    "sql_sha256": "e3b75ecdae9546b7b7d4be80f03c37a9374e6884a91fc1c7ecefd94a4677356a"
+   },
+   {
+    "type": "index",
+    "name": "idx_message_pins_conv",
+    "tbl_name": "message_pins",
+    "sql_sha256": "bb61122c999108953cf31f0ee1caf0d13a823a6c1b0477b40b25684848b19745"
+   },
+   {
+    "type": "index",
+    "name": "idx_message_ranges_conversation",
+    "tbl_name": "message_ranges",
+    "sql_sha256": "5edf009d9aff1fa6b85d66c25cb7a6a45aca7471051c54a474d5f213d6b1eff7"
+   },
+   {
+    "type": "index",
+    "name": "idx_message_retries_request",
+    "tbl_name": "message_retries",
+    "sql_sha256": "0084876be14ba918fbc03290819f278f442d4c7cc3478e455e7e518b5fee3c43"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_content_inbox",
+    "tbl_name": "messages",
+    "sql_sha256": "b66b58e81f0a34ee9d9e886fc4aa84bbceb5d6bcc68ebe2cf380fa6884f4268f"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_conv_sent",
+    "tbl_name": "messages",
+    "sql_sha256": "96975559a8944735a4442c0e9804d5fedeefd9905a8db225011b7a8946c5d911"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_conv_unplaced_sent",
+    "tbl_name": "messages",
+    "sql_sha256": "8c8af16f8876905d5fbdbd5051ffb831fef2d929f430dfa92e3d72225132835f"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_conversation_created_seq",
+    "tbl_name": "messages",
+    "sql_sha256": "6daae008558d89ba4807e1e2b2ec8cd2f8d375768b5c8fa8a1731ae245bffd9c"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_held_inbox",
+    "tbl_name": "messages",
+    "sql_sha256": "ef72c03eebeb4c6e06eb3d3be12697a84157f46ed64075a96b1ce5a0e9219d1e"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_sender",
+    "tbl_name": "messages",
+    "sql_sha256": "8fc7ce3c07bf6cb509a0b8e0d0eaf746841642d8e70c18917d14e00721ba583a"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_ts_for_prune",
+    "tbl_name": "messages",
+    "sql_sha256": "1d7d5405c6bc5ca8aac1cad9581aa0e9d0f6865cb85e124642c7bd8ae57f23de"
+   },
+   {
+    "type": "index",
+    "name": "idx_msg_attachments_live",
+    "tbl_name": "message_attachments",
+    "sql_sha256": "0ff5b175f4f17171f0c0664c9e7e37961ea8aaee94b4349cc4a6e13b76c6fe69"
+   },
+   {
+    "type": "index",
+    "name": "idx_mutes_user",
+    "tbl_name": "conversation_mutes",
+    "sql_sha256": "e23b33d5acf2bb2d87c9c61e4c35ffa2410f56c661c6f1616e74f25d7a54f554"
+   },
+   {
+    "type": "index",
+    "name": "idx_outbox_deadline_parents_parent",
+    "tbl_name": "outbox_deadline_parents",
+    "sql_sha256": "bac2d5a45d31190bfeb14c19cb7beb66bd902b115249ab37afbc0e168b5c95ed"
+   },
+   {
+    "type": "index",
+    "name": "idx_outbox_order_key",
+    "tbl_name": "outbox",
+    "sql_sha256": "9b0fec96e1e24e2b616917969ea06d38b67670eff4c9afcd2b6d23f51916f55d"
+   },
+   {
+    "type": "index",
+    "name": "idx_outbox_status_due",
+    "tbl_name": "outbox",
+    "sql_sha256": "0a4c4f3c41d278352225ba1db3a4db022812246cd7b0f409047bfa4aad04b88c"
+   },
+   {
+    "type": "index",
+    "name": "idx_outbox_synced_prune",
+    "tbl_name": "outbox",
+    "sql_sha256": "6e04afec510d04efb714bc82283a1273d4f04a1e295b0d781883705765628ca9"
+   },
+   {
+    "type": "index",
+    "name": "idx_outbox_user_status",
+    "tbl_name": "outbox",
+    "sql_sha256": "8aaebedd9838d248889397b8189a1318d1df51cedfe9ee5d6f996f90a6e5e7ec"
+   },
+   {
+    "type": "index",
+    "name": "idx_part_conv_active",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": "83e4d585d3b4ae50fd907427caee5d2c29a103d2552a5e62a1390f09577026a7"
+   },
+   {
+    "type": "index",
+    "name": "idx_part_pending",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": "04230deabed59998cb146d24408071b2f00f1676546377db56710c0c85b9be28"
+   },
+   {
+    "type": "index",
+    "name": "idx_part_user_active",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": "1f54f0d87710c692e4ca4deff8ded477fb52dec9408f93efd87e5c37f6a52e4d"
+   },
+   {
+    "type": "index",
+    "name": "idx_pins_user",
+    "tbl_name": "conversation_pins",
+    "sql_sha256": "ec40561107df764bed023f3c98de7b95ab39483334fcb6109bc3431e64065965"
+   },
+   {
+    "type": "index",
+    "name": "idx_prekey_secrets_pool",
+    "tbl_name": "device_prekey_secrets",
+    "sql_sha256": "ca9aa873619a17c573fdfec7fcad45aa6839a7bb175d5c43f35ff5a84a611a8d"
+   },
+   {
+    "type": "index",
+    "name": "idx_profile_grants_out_recipient",
+    "tbl_name": "profile_grants_out",
+    "sql_sha256": "e6584df6322ab1c505a3e7135de30e444328045d8ecaf642641e995893efa085"
+   },
+   {
+    "type": "index",
+    "name": "idx_ratchet_sessions_active",
+    "tbl_name": "ratchet_sessions",
+    "sql_sha256": "ace7a15d73d38e20143a10b7eac462648323e9968384f166d1b36fcc8bc7a27b"
+   },
+   {
+    "type": "index",
+    "name": "idx_ratchet_sessions_handshake",
+    "tbl_name": "ratchet_sessions",
+    "sql_sha256": "94c11af0043ba8f25f4dde04385a0af1c5f562410ced22a0eee9c1a11b4cb394"
+   },
+   {
+    "type": "index",
+    "name": "idx_ratchet_sessions_updated",
+    "tbl_name": "ratchet_sessions",
+    "sql_sha256": "2df52b3a618dd9b5d4f051811e5ef2118b4a21e3be640fff45223db4b9c2251f"
+   },
+   {
+    "type": "index",
+    "name": "idx_reactions_message",
+    "tbl_name": "message_reactions",
+    "sql_sha256": "2565f7222c6baceda6abfe634cf4987b50ba3c318f694e1728f5d626c2f3e2fc"
+   },
+   {
+    "type": "index",
+    "name": "idx_receipts_message",
+    "tbl_name": "message_receipts",
+    "sql_sha256": "fcfb81a59a3291d18879a0e5017b71f3cf181d31f682049248b29f022c165743"
+   },
+   {
+    "type": "index",
+    "name": "idx_receipts_user_conv",
+    "tbl_name": "message_receipts",
+    "sql_sha256": "01c61ec01c827e13f10940efa392dc5c2d28f56b1c4b64989c759426617ca6eb"
+   },
+   {
+    "type": "index",
+    "name": "idx_revoked_session_marks_dropped",
+    "tbl_name": "revoked_session_marks",
+    "sql_sha256": "da80b5965caf77adeafd020f7a470d828d221f3ada475ded93af34729e47587d"
+   },
+   {
+    "type": "index",
+    "name": "idx_rooms_parent",
+    "tbl_name": "group_rooms",
+    "sql_sha256": "931b1fe691877d27f864f2a9f0180ee957a6351597accd0263e946c17f89580a"
+   },
+   {
+    "type": "index",
+    "name": "idx_sender_keys_current",
+    "tbl_name": "sender_keys",
+    "sql_sha256": "06521651abe29c5bd7d441f99d918d74a05ba278f92c1539c9f59491828e77d9"
+   },
+   {
+    "type": "index",
+    "name": "idx_sender_keys_updated",
+    "tbl_name": "sender_keys",
+    "sql_sha256": "ba4befd8b8a8608baabb3e40eb285779f25a867f1523c79188b101a6a39c81d6"
+   },
+   {
+    "type": "index",
+    "name": "idx_session_reset_log_pair",
+    "tbl_name": "session_reset_log",
+    "sql_sha256": "0cb9cf72fb43445fae71353dc9c6d2175de09cf0085c3d43ce1697e03017d547"
+   },
+   {
+    "type": "index",
+    "name": "idx_signed_prekey_marks_seq",
+    "tbl_name": "signed_prekey_marks",
+    "sql_sha256": "894cae443962c119496584476a7236fdf0ce210f286c77057be52cbd7ce2baf2"
+   },
+   {
+    "type": "index",
+    "name": "idx_space_participants_device",
+    "tbl_name": "space_participants",
+    "sql_sha256": "986f776f6d45f3a15080a245f64916205296c14bd4b8ac264e28eaf32839a787"
+   },
+   {
+    "type": "index",
+    "name": "idx_spaces_one_live_per_group",
+    "tbl_name": "spaces",
+    "sql_sha256": "467c92330254e4a7fa8a2ce808b2d6087ecaec68ac1e5026d4884c0ddabf1452"
+   },
+   {
+    "type": "index",
+    "name": "idx_subscriptions_payment_tx",
+    "tbl_name": "subscriptions",
+    "sql_sha256": "2a154028234b280c0746106f61ad72b2010907b858896ccb291cdce9e3c2567b"
+   },
+   {
+    "type": "index",
+    "name": "idx_subscriptions_user_access",
+    "tbl_name": "subscriptions",
+    "sql_sha256": "a0d65674a970d2b0613d4a3fa93c062f89bb5eb5dc1944b7d3665351f970f53a"
+   },
+   {
+    "type": "index",
+    "name": "idx_token_wallet_take",
+    "tbl_name": "token_wallet",
+    "sql_sha256": "161a6e5646b2a4ca456321ba8dfc253845480c802725347f9e40ceb1d2e19266"
+   },
+   {
+    "type": "index",
+    "name": "idx_turn_caps_expires",
+    "tbl_name": "turn_caps",
+    "sql_sha256": "2392766453b30ad44df0bd496403d68bf7faff8c7e65dec1a8ddc4754e6d0d3e"
+   },
+   {
+    "type": "index",
+    "name": "idx_user_blocks_blocked",
+    "tbl_name": "user_blocks",
+    "sql_sha256": "c6e8142c2e53143739ee4b291ae9aad10864c7dd3ded8a03df10cd79e22ab21b"
+   },
+   {
+    "type": "index",
+    "name": "idx_user_devices_user",
+    "tbl_name": "user_devices",
+    "sql_sha256": "a49aff49ef486c71d33f68fc550dce4a8471781698c5ca7b49e5e928a68f02be"
+   },
+   {
+    "type": "index",
+    "name": "idx_user_settings_invite_code",
+    "tbl_name": "user_settings",
+    "sql_sha256": "6f37d8b39c79fe966c7132792c920e84109f10ce22f897392fceb49ef64a4a95"
+   },
+   {
+    "type": "index",
+    "name": "idx_users_username_lower",
+    "tbl_name": "users",
+    "sql_sha256": "f0404dffedabd2c18a6e32477fc6a1627664c33ce4c8a365510a452c6b519baf"
+   },
+   {
+    "type": "index",
+    "name": "idx_wallets_user_chain",
+    "tbl_name": "wallets",
+    "sql_sha256": "22120095a9f94cf3054b853e12c8503294c27aae6f40c11f564c2fb3726ba19e"
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_account_join_requests_1",
+    "tbl_name": "account_join_requests",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_account_records_local_1",
+    "tbl_name": "account_records_local",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_account_recovery_state_1",
+    "tbl_name": "account_recovery_state",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_account_restore_1",
+    "tbl_name": "account_restore",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_account_suspension_1",
+    "tbl_name": "account_suspension",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_answered_handshakes_1",
+    "tbl_name": "answered_handshakes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_archive_key_binding_1",
+    "tbl_name": "archive_key_binding",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_archive_keys_1",
+    "tbl_name": "archive_keys",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_call_blocks_1",
+    "tbl_name": "call_blocks",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_call_caps_1",
+    "tbl_name": "call_caps",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_call_history_1",
+    "tbl_name": "call_history",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_call_rings_held_1",
+    "tbl_name": "call_rings_held",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_call_veto_asks_1",
+    "tbl_name": "call_veto_asks",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_contacts_1",
+    "tbl_name": "contacts",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_backgrounds_1",
+    "tbl_name": "conversation_backgrounds",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_folder_items_1",
+    "tbl_name": "conversation_folder_items",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_folders_1",
+    "tbl_name": "conversation_folders",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_mutes_1",
+    "tbl_name": "conversation_mutes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_mutes_2",
+    "tbl_name": "conversation_mutes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_participants_1",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_participants_2",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_pins_1",
+    "tbl_name": "conversation_pins",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_pins_2",
+    "tbl_name": "conversation_pins",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_privacy_exceptions_1",
+    "tbl_name": "conversation_privacy_exceptions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_wipes_1",
+    "tbl_name": "conversation_wipes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversations_1",
+    "tbl_name": "conversations",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_deposit_jobs_1",
+    "tbl_name": "deposit_jobs",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_deposits_waiting_1",
+    "tbl_name": "deposits_waiting",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_device_prekey_secrets_1",
+    "tbl_name": "device_prekey_secrets",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_dm_clock_1",
+    "tbl_name": "dm_clock",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_dm_events_seen_1",
+    "tbl_name": "dm_events_seen",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_glog_token_days_1",
+    "tbl_name": "glog_token_days",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_glog_token_issue_pending_1",
+    "tbl_name": "glog_token_issue_pending",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_glog_token_prefetch_1",
+    "tbl_name": "glog_token_prefetch",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_glog_token_wallet_1",
+    "tbl_name": "glog_token_wallet",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_admin_state_1",
+    "tbl_name": "group_admin_state",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_bans_1",
+    "tbl_name": "group_bans",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_blocks_1",
+    "tbl_name": "group_blocks",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_call_parties_1",
+    "tbl_name": "group_call_parties",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_calls_1",
+    "tbl_name": "group_calls",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_copy_key_entitlements_1",
+    "tbl_name": "group_copy_key_entitlements",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_departure_owed_1",
+    "tbl_name": "group_departure_owed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_key_want_answers_1",
+    "tbl_name": "group_key_want_answers",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_key_want_numbers_1",
+    "tbl_name": "group_key_want_numbers",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_key_wants_1",
+    "tbl_name": "group_key_wants",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_admin_layer_1",
+    "tbl_name": "group_log_admin_layer",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_announces_in_1",
+    "tbl_name": "group_log_announces_in",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_boxes_1",
+    "tbl_name": "group_log_boxes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_draws_1",
+    "tbl_name": "group_log_draws",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_entries_1",
+    "tbl_name": "group_log_entries",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_index_puts_1",
+    "tbl_name": "group_log_index_puts",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_index_state_1",
+    "tbl_name": "group_log_index_state",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_invitations_in_1",
+    "tbl_name": "group_log_invitations_in",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_invitations_out_1",
+    "tbl_name": "group_log_invitations_out",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_keys_1",
+    "tbl_name": "group_log_keys",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_member_keys_1",
+    "tbl_name": "group_log_member_keys",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_member_secrets_1",
+    "tbl_name": "group_log_member_secrets",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_membership_1",
+    "tbl_name": "group_log_membership",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_my_slot_1",
+    "tbl_name": "group_log_my_slot",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_offers_1",
+    "tbl_name": "group_log_offers",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_overlay_1",
+    "tbl_name": "group_log_overlay",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_peers_1",
+    "tbl_name": "group_log_peers",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_provisional_1",
+    "tbl_name": "group_log_provisional",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_provisional_2",
+    "tbl_name": "group_log_provisional",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_receipts_held_1",
+    "tbl_name": "group_log_receipts_held",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_recovery_announces_1",
+    "tbl_name": "group_log_recovery_announces",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_recovery_owed_1",
+    "tbl_name": "group_log_recovery_owed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_rejoin_owed_1",
+    "tbl_name": "group_log_rejoin_owed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_secret_wants_1",
+    "tbl_name": "group_log_secret_wants",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_sibling_follows_1",
+    "tbl_name": "group_log_sibling_follows",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_sibling_handover_1",
+    "tbl_name": "group_log_sibling_handover",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_tokens_1",
+    "tbl_name": "group_log_tokens",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_watch_1",
+    "tbl_name": "group_log_watch",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_way_back_logs_1",
+    "tbl_name": "group_log_way_back_logs",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_logs_1",
+    "tbl_name": "group_logs",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_logs_2",
+    "tbl_name": "group_logs",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_member_vanished_1",
+    "tbl_name": "group_member_vanished",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_message_keys_1",
+    "tbl_name": "group_message_keys",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_message_one_shot_keys_1",
+    "tbl_name": "group_message_one_shot_keys",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_message_readdressed_1",
+    "tbl_name": "group_message_readdressed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_rekey_owed_1",
+    "tbl_name": "group_rekey_owed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_room_tombstones_1",
+    "tbl_name": "group_room_tombstones",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_rooms_1",
+    "tbl_name": "group_rooms",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_rooms_2",
+    "tbl_name": "group_rooms",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_state_links_1",
+    "tbl_name": "group_state_links",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_issued_doors_1",
+    "tbl_name": "issued_doors",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_local_sync_state_1",
+    "tbl_name": "local_sync_state",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_mailbox_releases_1",
+    "tbl_name": "mailbox_releases",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_mailbox_state_1",
+    "tbl_name": "mailbox_state",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_addressed_devices_1",
+    "tbl_name": "message_addressed_devices",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_attachments_1",
+    "tbl_name": "message_attachments",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_open_state_1",
+    "tbl_name": "message_open_state",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_pending_versions_1",
+    "tbl_name": "message_pending_versions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_pins_1",
+    "tbl_name": "message_pins",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_pins_2",
+    "tbl_name": "message_pins",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_reactions_1",
+    "tbl_name": "message_reactions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_reactions_2",
+    "tbl_name": "message_reactions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_receipts_1",
+    "tbl_name": "message_receipts",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_receipts_2",
+    "tbl_name": "message_receipts",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_retries_1",
+    "tbl_name": "message_retries",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_messages_1",
+    "tbl_name": "messages",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_nft_reconcile_state_1",
+    "tbl_name": "nft_reconcile_state",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_notices_deleted_1",
+    "tbl_name": "notices_deleted",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_notices_dismissed_1",
+    "tbl_name": "notices_dismissed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_notices_seen_1",
+    "tbl_name": "notices_seen",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_outbox_1",
+    "tbl_name": "outbox",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_outbox_2",
+    "tbl_name": "outbox",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_outbox_deadline_parents_1",
+    "tbl_name": "outbox_deadline_parents",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_own_device_admission_1",
+    "tbl_name": "own_device_admission",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_own_device_credential_1",
+    "tbl_name": "own_device_credential",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_own_device_listed_1",
+    "tbl_name": "own_device_listed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_own_handover_in_1",
+    "tbl_name": "own_handover_in",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_own_roster_seen_1",
+    "tbl_name": "own_roster_seen",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_own_sender_epoch_floor_1",
+    "tbl_name": "own_sender_epoch_floor",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_peer_account_identities_1",
+    "tbl_name": "peer_account_identities",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_peer_device_suite_floor_1",
+    "tbl_name": "peer_device_suite_floor",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_peer_rosters_1",
+    "tbl_name": "peer_rosters",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_peer_verifications_1",
+    "tbl_name": "peer_verifications",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profile_grants_out_1",
+    "tbl_name": "profile_grants_out",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profile_join_admins_1",
+    "tbl_name": "profile_join_admins",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profile_join_rereads_1",
+    "tbl_name": "profile_join_rereads",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profile_keyring_state_1",
+    "tbl_name": "profile_keyring_state",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profile_keys_in_1",
+    "tbl_name": "profile_keys_in",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profile_own_1",
+    "tbl_name": "profile_own",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profile_wants_out_1",
+    "tbl_name": "profile_wants_out",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_purged_users_1",
+    "tbl_name": "purged_users",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_ratchet_sessions_1",
+    "tbl_name": "ratchet_sessions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_requests_dismissed_1",
+    "tbl_name": "requests_dismissed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_requests_seen_1",
+    "tbl_name": "requests_seen",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_retry_answers_1",
+    "tbl_name": "retry_answers",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_retry_barrier_1",
+    "tbl_name": "retry_barrier",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_revoked_session_marks_1",
+    "tbl_name": "revoked_session_marks",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_roster_held_versions_1",
+    "tbl_name": "roster_held_versions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_roster_rebuild_owed_1",
+    "tbl_name": "roster_rebuild_owed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_roster_revoked_ids_1",
+    "tbl_name": "roster_revoked_ids",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_send_highwater_generation_1",
+    "tbl_name": "send_highwater_generation",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_sender_key_recipients_1",
+    "tbl_name": "sender_key_recipients",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_sender_key_rotation_owed_1",
+    "tbl_name": "sender_key_rotation_owed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_sender_keys_1",
+    "tbl_name": "sender_keys",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_signed_prekey_marks_1",
+    "tbl_name": "signed_prekey_marks",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_space_mutes_1",
+    "tbl_name": "space_mutes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_space_participants_1",
+    "tbl_name": "space_participants",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_space_video_mutes_1",
+    "tbl_name": "space_video_mutes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_spaces_1",
+    "tbl_name": "spaces",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_subscriptions_1",
+    "tbl_name": "subscriptions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_system_notices_1",
+    "tbl_name": "system_notices",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_tier_certs_1",
+    "tbl_name": "tier_certs",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_tier_overrides_1",
+    "tbl_name": "tier_overrides",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_token_issue_pending_1",
+    "tbl_name": "token_issue_pending",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_token_wallet_1",
+    "tbl_name": "token_wallet",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_token_wallet_state_1",
+    "tbl_name": "token_wallet_state",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_turn_caps_1",
+    "tbl_name": "turn_caps",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_user_blocks_1",
+    "tbl_name": "user_blocks",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_user_devices_1",
+    "tbl_name": "user_devices",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_user_devices_2",
+    "tbl_name": "user_devices",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_user_settings_1",
+    "tbl_name": "user_settings",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_users_1",
+    "tbl_name": "users",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_vanish_unconfirmed_1",
+    "tbl_name": "vanish_unconfirmed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_wallet_answers_sent_1",
+    "tbl_name": "wallet_answers_sent",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_wallet_asks_1",
+    "tbl_name": "wallet_asks",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_wallet_known_recipients_1",
+    "tbl_name": "wallet_known_recipients",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_wallet_wants_answered_1",
+    "tbl_name": "wallet_wants_answered",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_wallets_1",
+    "tbl_name": "wallets",
+    "sql_sha256": null
+   },
+   {
+    "type": "table",
+    "name": "account_join_requests",
+    "tbl_name": "account_join_requests",
+    "sql_sha256": "57a1c24ebb6100cb0f555fc45ea801bf7d8612fc57b1dbf750dbb1fbdb52f5db"
+   },
+   {
+    "type": "table",
+    "name": "account_records_listed",
+    "tbl_name": "account_records_listed",
+    "sql_sha256": "97dcab98c18c2dde083167177b74c0c2a311522df64464f109b2f41f68dd2adb"
+   },
+   {
+    "type": "table",
+    "name": "account_records_local",
+    "tbl_name": "account_records_local",
+    "sql_sha256": "3e9a705fec136d195f5c6497bf73b606b757d8e141c7034cd8fb6fbeb0472ba7"
+   },
+   {
+    "type": "table",
+    "name": "account_recovery_state",
+    "tbl_name": "account_recovery_state",
+    "sql_sha256": "aa2efda4a054b30ed89a7a8f0950cd0c2792af61646f2b256f275cb0da927546"
+   },
+   {
+    "type": "table",
+    "name": "account_restore",
+    "tbl_name": "account_restore",
+    "sql_sha256": "98b6f179d0be278276d41894f65b94b3aa1c0014f13863be7f9f0537b776bb2e"
+   },
+   {
+    "type": "table",
+    "name": "account_suspension",
+    "tbl_name": "account_suspension",
+    "sql_sha256": "5ed3ad98badf7b320f3325c6dc767c8372512e38a7042f5a02a2413ba83aa61f"
+   },
+   {
+    "type": "table",
+    "name": "answered_handshakes",
+    "tbl_name": "answered_handshakes",
+    "sql_sha256": "62c5e941a828a199503dec8381f49ba03d21b834074b51bd1e7a553287f5731e"
+   },
+   {
+    "type": "table",
+    "name": "archive_key_binding",
+    "tbl_name": "archive_key_binding",
+    "sql_sha256": "f962bf6cb83ff0c4522e93443b0e0c92245056012f0ccb1fe7fa4af6deb47bb4"
+   },
+   {
+    "type": "table",
+    "name": "archive_keys",
+    "tbl_name": "archive_keys",
+    "sql_sha256": "2b9311f43af47acfbe4f36185fc5cad938355bcc7a769a00636dd13b4457a949"
+   },
+   {
+    "type": "table",
+    "name": "avatar_erase_owed",
+    "tbl_name": "avatar_erase_owed",
+    "sql_sha256": "84bfc4843a9a7a789f1c52ed2e5041c214bfa3932ec6f6c2c9bbb5dce8dd289d"
+   },
+   {
+    "type": "table",
+    "name": "call_blocks",
+    "tbl_name": "call_blocks",
+    "sql_sha256": "91e6ffd88054b205d5c586622ee969e066229e98d77ee8112c998f4c4aa333f2"
+   },
+   {
+    "type": "table",
+    "name": "call_caps",
+    "tbl_name": "call_caps",
+    "sql_sha256": "285e6ff6a46420d449d5d3e3e47e3d95c33c549a1f854379b1e1c619c235b466"
+   },
+   {
+    "type": "table",
+    "name": "call_history",
+    "tbl_name": "call_history",
+    "sql_sha256": "a81bd149d30c31d96e1c41c32e6c475c2a66c7a09475a5941cc689756c7d7b20"
+   },
+   {
+    "type": "table",
+    "name": "call_rings_held",
+    "tbl_name": "call_rings_held",
+    "sql_sha256": "31d7f7f3960813881944ad0ff870c7a17a64b6b911f62348a37739e6c6a56a89"
+   },
+   {
+    "type": "table",
+    "name": "call_veto_asks",
+    "tbl_name": "call_veto_asks",
+    "sql_sha256": "c7752717a85cbeb39d85be4a6858ed275f0eb05a17e773e192998d3beb628cae"
+   },
+   {
+    "type": "table",
+    "name": "contacts",
+    "tbl_name": "contacts",
+    "sql_sha256": "e25e947fc744ef69c439c5d38164cd29c4801f1b4980ed9bc72df2b3be05a6aa"
+   },
+   {
+    "type": "table",
+    "name": "conversation_backgrounds",
+    "tbl_name": "conversation_backgrounds",
+    "sql_sha256": "fa9c13af06461df5027c421da0dcd8f4a28cddb800b2f67088c67cd120f9bc3c"
+   },
+   {
+    "type": "table",
+    "name": "conversation_folder_items",
+    "tbl_name": "conversation_folder_items",
+    "sql_sha256": "9caef3d300566c9d3141055faa1cd19d614e3ee23297623f6536ef1c471337f5"
+   },
+   {
+    "type": "table",
+    "name": "conversation_folders",
+    "tbl_name": "conversation_folders",
+    "sql_sha256": "271a02a13065c99ce78a05a6733ca253b0dcb83b3bbd911c24a32ee90d1ccd55"
+   },
+   {
+    "type": "table",
+    "name": "conversation_mutes",
+    "tbl_name": "conversation_mutes",
+    "sql_sha256": "8b2fd5b4ad240f6d0bcdc98f38ba4385ac7359496ca37745c23e52ed5fe864d2"
+   },
+   {
+    "type": "table",
+    "name": "conversation_participants",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": "3fc8f518bc494975add46251895866a333f06e4e34b947f74ef59691a36d8bc5"
+   },
+   {
+    "type": "table",
+    "name": "conversation_pins",
+    "tbl_name": "conversation_pins",
+    "sql_sha256": "1ae658a7690f853db651f0b9b921f3219be64d9e581c471a24f3be71c69c88a0"
+   },
+   {
+    "type": "table",
+    "name": "conversation_privacy_exceptions",
+    "tbl_name": "conversation_privacy_exceptions",
+    "sql_sha256": "8f155dd22129ed4b438b9f4c506089e14a3d7710660b0ef8ba0e1bfd406e280a"
+   },
+   {
+    "type": "table",
+    "name": "conversation_wipes",
+    "tbl_name": "conversation_wipes",
+    "sql_sha256": "768b06d5b066e340d70eb532c0a53e628e2cd6d6700fae3ddf066afe8c0c7b38"
+   },
+   {
+    "type": "table",
+    "name": "conversations",
+    "tbl_name": "conversations",
+    "sql_sha256": "5ac01780726d8cad748bd2cd0cb771568679b76d9393b4b3f0dc04d97cde1820"
+   },
+   {
+    "type": "table",
+    "name": "deposit_jobs",
+    "tbl_name": "deposit_jobs",
+    "sql_sha256": "25a9b9ed466b41c06fdc163853b7e1cfc6d3765c1609361bd5e65d1a9264940d"
+   },
+   {
+    "type": "table",
+    "name": "deposits_waiting",
+    "tbl_name": "deposits_waiting",
+    "sql_sha256": "3f50e5524467ced21e3d2145c249ba608ed773775d79198bf1d31da22fb861a3"
+   },
+   {
+    "type": "table",
+    "name": "device_prekey_secrets",
+    "tbl_name": "device_prekey_secrets",
+    "sql_sha256": "9a048283d50e92c07451ccabc62d32941dd00adb72a0f882808c4410e880bf62"
+   },
+   {
+    "type": "table",
+    "name": "device_session_binding",
+    "tbl_name": "device_session_binding",
+    "sql_sha256": "988c51e2524ce659b4c46acd8039e218c933e07f2d4d415df6a66c32b8bb099a"
+   },
+   {
+    "type": "table",
+    "name": "dm_clock",
+    "tbl_name": "dm_clock",
+    "sql_sha256": "5b8a3a7f101f371bf775b6d26d64658f9073d137a7ac3b1bd53e2a603356ce51"
+   },
+   {
+    "type": "table",
+    "name": "dm_events_seen",
+    "tbl_name": "dm_events_seen",
+    "sql_sha256": "a7f805628105a3f425f3a6eba05b9417da49aaeabc004f2017138c37fac648a9"
+   },
+   {
+    "type": "table",
+    "name": "erasure_checkpoint_owed",
+    "tbl_name": "erasure_checkpoint_owed",
+    "sql_sha256": "14a1809fc6c6811133cb08b56f32edd2cda2c58ebb291abea874f1920d3fb296"
+   },
+   {
+    "type": "table",
+    "name": "file_erase_owed",
+    "tbl_name": "file_erase_owed",
+    "sql_sha256": "f93ac6e91c8cff55c86911506692bd5a72a27cd180a0e0c528c562608dea81e9"
+   },
+   {
+    "type": "table",
+    "name": "glog_token_days",
+    "tbl_name": "glog_token_days",
+    "sql_sha256": "9050b37224f71585b28adc1c08c54ea132243c86113d597d57f980b6b7231e96"
+   },
+   {
+    "type": "table",
+    "name": "glog_token_issue_pending",
+    "tbl_name": "glog_token_issue_pending",
+    "sql_sha256": "2dbc70b7bf7c4170bfd6ff20ad8f029e26cd099fc2b03ccab1ceacf595a68b51"
+   },
+   {
+    "type": "table",
+    "name": "glog_token_prefetch",
+    "tbl_name": "glog_token_prefetch",
+    "sql_sha256": "4e0bb57e9a4a4e9c25be4e28678aa54da0f5a56e81cf8bdd2ed612de2118a4ee"
+   },
+   {
+    "type": "table",
+    "name": "glog_token_wallet",
+    "tbl_name": "glog_token_wallet",
+    "sql_sha256": "9f713fd0fde07e0533a75d79adc8cf21946bbf304998c517476715f64c7e7d8f"
+   },
+   {
+    "type": "table",
+    "name": "group_admin_state",
+    "tbl_name": "group_admin_state",
+    "sql_sha256": "4abc719f90ecc0d0561ccf63b36da14c475a19fc3ae3406092267b73e72201c6"
+   },
+   {
+    "type": "table",
+    "name": "group_bans",
+    "tbl_name": "group_bans",
+    "sql_sha256": "d1ebd4eff4351dd76201af378642cb031d94dea7a521490c6677c8cb5e5a6970"
+   },
+   {
+    "type": "table",
+    "name": "group_blocks",
+    "tbl_name": "group_blocks",
+    "sql_sha256": "be4715aab204f871ac387b9c21ec53ee547707539431d51cec71243e2ac9c5dc"
+   },
+   {
+    "type": "table",
+    "name": "group_call_parties",
+    "tbl_name": "group_call_parties",
+    "sql_sha256": "3e272bffe39871d34f2f865770975598ec8b15368ac08b95abff7aa956bab694"
+   },
+   {
+    "type": "table",
+    "name": "group_calls",
+    "tbl_name": "group_calls",
+    "sql_sha256": "42a48c40fc2a6e8ffd9a2eb20ee80184913f5ceb9c2b3aeaadc37938f3cf0768"
+   },
+   {
+    "type": "table",
+    "name": "group_copy_key_entitlements",
+    "tbl_name": "group_copy_key_entitlements",
+    "sql_sha256": "a81d97be7956c53963d7e2e8428a95dcfb7a51c70b8c7803337c110e5f57a1db"
+   },
+   {
+    "type": "table",
+    "name": "group_departure_owed",
+    "tbl_name": "group_departure_owed",
+    "sql_sha256": "f15bcdc1654a27fae0dfd09a74c6122f23714403bf6fb2eb7f509a341ebe0425"
+   },
+   {
+    "type": "table",
+    "name": "group_key_want_answers",
+    "tbl_name": "group_key_want_answers",
+    "sql_sha256": "c45b2830eee29c7d7a77741069bca88de72172181d64a29c04bdadcdf727a688"
+   },
+   {
+    "type": "table",
+    "name": "group_key_want_numbers",
+    "tbl_name": "group_key_want_numbers",
+    "sql_sha256": "f6d39e1354c87be7a642c99c839af729cddae77951a0773ad73e864aed943217"
+   },
+   {
+    "type": "table",
+    "name": "group_key_wants",
+    "tbl_name": "group_key_wants",
+    "sql_sha256": "6df8d19197e791b9ef87688207ba51151b5791d5ca0ceeb633854f01ee28d073"
+   },
+   {
+    "type": "table",
+    "name": "group_log_admin_layer",
+    "tbl_name": "group_log_admin_layer",
+    "sql_sha256": "7ec5a86b0240baaec0d43841c4a5f5551d0a00f77d5ad057e0db01768ce7ee43"
+   },
+   {
+    "type": "table",
+    "name": "group_log_announces_in",
+    "tbl_name": "group_log_announces_in",
+    "sql_sha256": "0bd005d0f68878161418b5e86ce8bb2261c07bf8d3a36096f5bd88a54c1b57aa"
+   },
+   {
+    "type": "table",
+    "name": "group_log_boxes",
+    "tbl_name": "group_log_boxes",
+    "sql_sha256": "dde314a45c72d73e67213ffed9a87e8300bf108398dd7be8bcfd4aeba2883195"
+   },
+   {
+    "type": "table",
+    "name": "group_log_controls_held",
+    "tbl_name": "group_log_controls_held",
+    "sql_sha256": "60d8696a1b197ae01415042f5907e1e99ac10f93f2d466703997e5494f101706"
+   },
+   {
+    "type": "table",
+    "name": "group_log_draws",
+    "tbl_name": "group_log_draws",
+    "sql_sha256": "df7d7d62f791fd589c6ca78a85b6ac2c654bb8fa7783664c0926e76860c7136b"
+   },
+   {
+    "type": "table",
+    "name": "group_log_entries",
+    "tbl_name": "group_log_entries",
+    "sql_sha256": "adfb5d6f361a87f1cefe5e8a97f1e5cf37a916fd4db71dd81e6089a1c84f28b7"
+   },
+   {
+    "type": "table",
+    "name": "group_log_facts",
+    "tbl_name": "group_log_facts",
+    "sql_sha256": "4d81c00432d4d04c75fb2ed82b582bbeacb3625e0010e1324b5e96fbf851d371"
+   },
+   {
+    "type": "table",
+    "name": "group_log_index_puts",
+    "tbl_name": "group_log_index_puts",
+    "sql_sha256": "85f30c1eaffe45369f9b53e649ed1d7eb81452fec11179ae795e2eb4efcea0b2"
+   },
+   {
+    "type": "table",
+    "name": "group_log_index_state",
+    "tbl_name": "group_log_index_state",
+    "sql_sha256": "984d21d4ee3b82aa9f2ea2f1fb514760b84b45cc8ca706c21cb2cdc02d93e70a"
+   },
+   {
+    "type": "table",
+    "name": "group_log_invitations_in",
+    "tbl_name": "group_log_invitations_in",
+    "sql_sha256": "6413fde4794eed9e107f468e378def79823940d1d9129afd18157d18034675eb"
+   },
+   {
+    "type": "table",
+    "name": "group_log_invitations_out",
+    "tbl_name": "group_log_invitations_out",
+    "sql_sha256": "265b9300c29fcc3d6240016bf7fca9211d83b210d115bab8f04e6135f9aaa521"
+   },
+   {
+    "type": "table",
+    "name": "group_log_keys",
+    "tbl_name": "group_log_keys",
+    "sql_sha256": "44b186e0f717e8d30a82118aebb9a4833a3bf20505367823bb429264d06807e9"
+   },
+   {
+    "type": "table",
+    "name": "group_log_member_keys",
+    "tbl_name": "group_log_member_keys",
+    "sql_sha256": "b4253b3f599aefae27475b545a2087149cd2f19701ddb65f264973e72bb86990"
+   },
+   {
+    "type": "table",
+    "name": "group_log_member_secrets",
+    "tbl_name": "group_log_member_secrets",
+    "sql_sha256": "8e2a6c123d6f73677004e334072eb03a45c6b63a3245a94ec883a581a44d4699"
+   },
+   {
+    "type": "table",
+    "name": "group_log_membership",
+    "tbl_name": "group_log_membership",
+    "sql_sha256": "fcb81af9f76916b9ea6b263555169d14956fe063570483f59c67fd3c20bc7af0"
+   },
+   {
+    "type": "table",
+    "name": "group_log_my_slot",
+    "tbl_name": "group_log_my_slot",
+    "sql_sha256": "0a5e21cdf8442f0886f921446c6b171090174d25fbe0c6a98a69c2eb1c01828e"
+   },
+   {
+    "type": "table",
+    "name": "group_log_offers",
+    "tbl_name": "group_log_offers",
+    "sql_sha256": "02b8ba26f93fd60949555b029e2cf86e4d9050e81ade4055e8eee43fb8681bca"
+   },
+   {
+    "type": "table",
+    "name": "group_log_overlay",
+    "tbl_name": "group_log_overlay",
+    "sql_sha256": "36b7bbe154342818b7d01a8e4754612f02e7aa94bd0ea91d8e6122c7522c6c89"
+   },
+   {
+    "type": "table",
+    "name": "group_log_peers",
+    "tbl_name": "group_log_peers",
+    "sql_sha256": "9be49dc39173f2a59ffbf0a2576532cdda8ce5c484cf0ef6a1b4c93fe957ba12"
+   },
+   {
+    "type": "table",
+    "name": "group_log_provisional",
+    "tbl_name": "group_log_provisional",
+    "sql_sha256": "62c634bc0955fb17711f45f604de864edad6900b83b278780951c3cdcc2f7a98"
+   },
+   {
+    "type": "table",
+    "name": "group_log_receipts_held",
+    "tbl_name": "group_log_receipts_held",
+    "sql_sha256": "3b86b9dc1e9896aa0f35bcde9bd37e68c8b59d251658ab7f0c3c0395e41a3e54"
+   },
+   {
+    "type": "table",
+    "name": "group_log_recovery_announces",
+    "tbl_name": "group_log_recovery_announces",
+    "sql_sha256": "bd1a6e64461626e7a683e18035b5ead6d523c703c4f3f1fbed7e5fae90cc56a6"
+   },
+   {
+    "type": "table",
+    "name": "group_log_recovery_owed",
+    "tbl_name": "group_log_recovery_owed",
+    "sql_sha256": "fbc4452d401063aeb839a57df21bf0b28ba8f9790c3f94db8432e983e0a721a2"
+   },
+   {
+    "type": "table",
+    "name": "group_log_rejoin_owed",
+    "tbl_name": "group_log_rejoin_owed",
+    "sql_sha256": "9799fb55102ff08fa8f5fcfdd45cca9591cf37bf267654441d8c2672fe98087b"
+   },
+   {
+    "type": "table",
+    "name": "group_log_secret_wants",
+    "tbl_name": "group_log_secret_wants",
+    "sql_sha256": "72dc19d431de571b197ed4b1a1011c5cfe9161ef31f5331d8fcd79d7d69ccfe8"
+   },
+   {
+    "type": "table",
+    "name": "group_log_sibling_follows",
+    "tbl_name": "group_log_sibling_follows",
+    "sql_sha256": "076d27326c514143b1fece6d4556a3cd76cf51eeb681812e0048837de17acdbf"
+   },
+   {
+    "type": "table",
+    "name": "group_log_sibling_handover",
+    "tbl_name": "group_log_sibling_handover",
+    "sql_sha256": "6c43fe0dc854585d55fb55a06a0d6416c6d41a6261dc3d98fb317f72bebc7fd9"
+   },
+   {
+    "type": "table",
+    "name": "group_log_tokens",
+    "tbl_name": "group_log_tokens",
+    "sql_sha256": "e16a5db824c91608fb721c845bea56e26579e6ccd22b621f680a633b39624168"
+   },
+   {
+    "type": "table",
+    "name": "group_log_watch",
+    "tbl_name": "group_log_watch",
+    "sql_sha256": "cd43a5f457f0f740e156daa70f5707dab247cf2eee621eafa822d2d1ad7d5aaf"
+   },
+   {
+    "type": "table",
+    "name": "group_log_way_back_logs",
+    "tbl_name": "group_log_way_back_logs",
+    "sql_sha256": "6e58861b1f4a16553a5eb9171a23d16361526d84f59c854ff7f430bb2235d89c"
+   },
+   {
+    "type": "table",
+    "name": "group_log_way_back_read",
+    "tbl_name": "group_log_way_back_read",
+    "sql_sha256": "4f514c299d5151da49771be68fccc3cc04df23d3d9d4230dc3bdf904027beb64"
+   },
+   {
+    "type": "table",
+    "name": "group_logs",
+    "tbl_name": "group_logs",
+    "sql_sha256": "292154ebc62eb1d37412de7e04203fb8a109b781e969b416c314832a8a80bc1b"
+   },
+   {
+    "type": "table",
+    "name": "group_member_vanished",
+    "tbl_name": "group_member_vanished",
+    "sql_sha256": "d55b235f6f2f045cc5b1daaf9116af1d4d3e04398d8a9d3175a0bf283f2ddbdc"
+   },
+   {
+    "type": "table",
+    "name": "group_message_keys",
+    "tbl_name": "group_message_keys",
+    "sql_sha256": "31b26410449fb9d83efbceef3028b587e0b85e7278c81d004480d7f76795902c"
+   },
+   {
+    "type": "table",
+    "name": "group_message_one_shot_keys",
+    "tbl_name": "group_message_one_shot_keys",
+    "sql_sha256": "435f12faf77662ff2e2f359ebde657ddd3ece807395881454fb1eca8c8fdc640"
+   },
+   {
+    "type": "table",
+    "name": "group_message_readdressed",
+    "tbl_name": "group_message_readdressed",
+    "sql_sha256": "31e4978b132c395fab552f6a32559e13a5d276d83808c6daba6d4c6b0fa754f1"
+   },
+   {
+    "type": "table",
+    "name": "group_rekey_owed",
+    "tbl_name": "group_rekey_owed",
+    "sql_sha256": "cd9639c61a1b5b4f687c620f7aa7e152842da780241b44224e969ea933daab75"
+   },
+   {
+    "type": "table",
+    "name": "group_room_tombstones",
+    "tbl_name": "group_room_tombstones",
+    "sql_sha256": "d7cc97e04b6175f501f3d0f13e16970180d8d71aa1dd51a5d9637fb856ac403f"
+   },
+   {
+    "type": "table",
+    "name": "group_rooms",
+    "tbl_name": "group_rooms",
+    "sql_sha256": "21af4fd9f3d9877f455ec0711fa4c6b5a7bc23481601abf429bc8ebb778693a1"
+   },
+   {
+    "type": "table",
+    "name": "group_state_links",
+    "tbl_name": "group_state_links",
+    "sql_sha256": "37e9f6b3f8b395977db20b538ce551e5f989ef154632a7816981bb30d6981726"
+   },
+   {
+    "type": "table",
+    "name": "issued_doors",
+    "tbl_name": "issued_doors",
+    "sql_sha256": "c5d4324313c39746a96bcf1cade2ca8d440e18fc4c7eb139f7d48e6b8986501b"
+   },
+   {
+    "type": "table",
+    "name": "local_atrest",
+    "tbl_name": "local_atrest",
+    "sql_sha256": "49b0117c70a843b64ed922922c54575848bcfafb9420b70054b355a3423211b8"
+   },
+   {
+    "type": "table",
+    "name": "local_sync_state",
+    "tbl_name": "local_sync_state",
+    "sql_sha256": "5bf98a3e0a18ab8f53f8945543162337301446f67e548d0f06d2c34893ae687a"
+   },
+   {
+    "type": "table",
+    "name": "mailbox_releases",
+    "tbl_name": "mailbox_releases",
+    "sql_sha256": "f057e4a41f3d130a9249a6765f2f4a4194962c2c5a53af7e77e3254278b76359"
+   },
+   {
+    "type": "table",
+    "name": "mailbox_state",
+    "tbl_name": "mailbox_state",
+    "sql_sha256": "bbe4e8c88a02e8ccf1fd2ce147f3285692f3adcec545d72d3c4c2e8baac15426"
+   },
+   {
+    "type": "table",
+    "name": "message_addressed_devices",
+    "tbl_name": "message_addressed_devices",
+    "sql_sha256": "698cb2bda20f55550356d7ac9403af372061b71bbf9355796da5a7e9a302f8ef"
+   },
+   {
+    "type": "table",
+    "name": "message_attachments",
+    "tbl_name": "message_attachments",
+    "sql_sha256": "76f31beda8c49ff3613d6ff965ead1438439309ee47165bf02d55e9f0b5916b5"
+   },
+   {
+    "type": "table",
+    "name": "message_fetches_owed",
+    "tbl_name": "message_fetches_owed",
+    "sql_sha256": "4a0a41992f55ba616aca54d36514b01818fcca5b22e5d0e5a4818f1ba7870813"
+   },
+   {
+    "type": "table",
+    "name": "message_open_state",
+    "tbl_name": "message_open_state",
+    "sql_sha256": "cd31f25558da30d4a583b5a574b70ac871104cc14e6a651a5e3a96f542150839"
+   },
+   {
+    "type": "table",
+    "name": "message_pending_versions",
+    "tbl_name": "message_pending_versions",
+    "sql_sha256": "ce49b4e74c5f163ea1cdb41f6cc944ada09a8dc336d7ada52de9c8fa1d5d251a"
+   },
+   {
+    "type": "table",
+    "name": "message_pins",
+    "tbl_name": "message_pins",
+    "sql_sha256": "bed578ae2c8aa0ccc2fda197e6445fedcdcf80a15734f8ec642d8c580381fd68"
+   },
+   {
+    "type": "table",
+    "name": "message_ranges",
+    "tbl_name": "message_ranges",
+    "sql_sha256": "5d89ca3c5726825d4388e937ab6ccbe6d9321a8d5abaefa5b958e45bcbde99da"
+   },
+   {
+    "type": "table",
+    "name": "message_reactions",
+    "tbl_name": "message_reactions",
+    "sql_sha256": "3f21392283a0390160756603b0f18a4d96ba39b5158247b5623cab8063ea11d7"
+   },
+   {
+    "type": "table",
+    "name": "message_receipts",
+    "tbl_name": "message_receipts",
+    "sql_sha256": "4d3d51b5f74364959016934c193717099fb2243084a662a632f5f4e98f0e7875"
+   },
+   {
+    "type": "table",
+    "name": "message_retries",
+    "tbl_name": "message_retries",
+    "sql_sha256": "56039ab889244327e12c72d3403a00af7c0822689c1a229636620edeb8fb5542"
+   },
+   {
+    "type": "table",
+    "name": "messages",
+    "tbl_name": "messages",
+    "sql_sha256": "fa7c1f6f98e59e30577b380b88d21d94940328db902b81d6cda66e3e470d5298"
+   },
+   {
+    "type": "table",
+    "name": "nft_reconcile_state",
+    "tbl_name": "nft_reconcile_state",
+    "sql_sha256": "f345e014f6c55f80f17db66581e8ddfb4646795c3f635f4bbf0e3b5a7e67210d"
+   },
+   {
+    "type": "table",
+    "name": "notices_deleted",
+    "tbl_name": "notices_deleted",
+    "sql_sha256": "97699e8672f5bbfca584d054d03b83b41fa7f7728f0a339cd2d4b3e926192d24"
+   },
+   {
+    "type": "table",
+    "name": "notices_dismissed",
+    "tbl_name": "notices_dismissed",
+    "sql_sha256": "8eab2ac8a7c0dcecec4dc02f7463e204d0618ba79e106e7289f1d44dad02b2bb"
+   },
+   {
+    "type": "table",
+    "name": "notices_seen",
+    "tbl_name": "notices_seen",
+    "sql_sha256": "f6b8940c7523438e94e0d6b8053df0adbda5e2d2db9f232d5cf2b83c97806205"
+   },
+   {
+    "type": "table",
+    "name": "outbox",
+    "tbl_name": "outbox",
+    "sql_sha256": "543412eb6b6ea4a97ed3181f441bb80a629a3f2d5d28b17b0a93ce3040f936ee"
+   },
+   {
+    "type": "table",
+    "name": "outbox_deadline_parents",
+    "tbl_name": "outbox_deadline_parents",
+    "sql_sha256": "dd8f2e3b164a22252e39d095bdb4ca77f34ecaf52e9126d27f113383ae9067e2"
+   },
+   {
+    "type": "table",
+    "name": "own_device_admission",
+    "tbl_name": "own_device_admission",
+    "sql_sha256": "4cdd0fb2e795deecbe26d87b4995786cfe7afa4e954832c7cca253f3dc993108"
+   },
+   {
+    "type": "table",
+    "name": "own_device_credential",
+    "tbl_name": "own_device_credential",
+    "sql_sha256": "2f8c5eebb1dc64ce93f77df64e41587e02b126a76fe2123c81d2127bad83384d"
+   },
+   {
+    "type": "table",
+    "name": "own_device_listed",
+    "tbl_name": "own_device_listed",
+    "sql_sha256": "32313f356070786f1a51d85e868b72ccf336366173b2415c103e7fd98e8d4b5a"
+   },
+   {
+    "type": "table",
+    "name": "own_handover_in",
+    "tbl_name": "own_handover_in",
+    "sql_sha256": "c033439fe407947389a9d42ec7033f06d10e89a1b34e3f30ae66feca3bfa0abc"
+   },
+   {
+    "type": "table",
+    "name": "own_roster_seen",
+    "tbl_name": "own_roster_seen",
+    "sql_sha256": "c4250ebc521a65df558aa67c58c7df774224cf797b79454b311ed0874b299b8b"
+   },
+   {
+    "type": "table",
+    "name": "own_sender_epoch_floor",
+    "tbl_name": "own_sender_epoch_floor",
+    "sql_sha256": "65990f21192826973100120cb68fc574c8d25adbd39a233eff7cea624f256000"
+   },
+   {
+    "type": "table",
+    "name": "peer_account_identities",
+    "tbl_name": "peer_account_identities",
+    "sql_sha256": "13a00767a7cd9d803d5e54109a16ab3285716cb0e96cc2fb02c7395acf7de00d"
+   },
+   {
+    "type": "table",
+    "name": "peer_device_suite_floor",
+    "tbl_name": "peer_device_suite_floor",
+    "sql_sha256": "c42d162085306e01a6bf4a6e3ce41f005c1f253ab665b60478343fa8e4d03185"
+   },
+   {
+    "type": "table",
+    "name": "peer_rosters",
+    "tbl_name": "peer_rosters",
+    "sql_sha256": "3ca9ef77fd52263910509c2c66ffd2e5eed56ab1a0eb4fb1b73bbe0da7976a89"
+   },
+   {
+    "type": "table",
+    "name": "peer_verifications",
+    "tbl_name": "peer_verifications",
+    "sql_sha256": "b6cd68822840d7e1ad227b429f39427abc56664f4ae90b57a46ec36478e9c009"
+   },
+   {
+    "type": "table",
+    "name": "profile_grants_out",
+    "tbl_name": "profile_grants_out",
+    "sql_sha256": "35efa91890265949dfbd26fe2b0c3089043974036e4f56fdee3385295c52cfdc"
+   },
+   {
+    "type": "table",
+    "name": "profile_join_admins",
+    "tbl_name": "profile_join_admins",
+    "sql_sha256": "57f2e1eb797e5ed825689da53516fa58741209231b859b9bec4b8c592da4a6ee"
+   },
+   {
+    "type": "table",
+    "name": "profile_join_rereads",
+    "tbl_name": "profile_join_rereads",
+    "sql_sha256": "4e3742c4ec970284bfc41f5dc9bcc42a50b0b223c0a6736264365457c0de4c00"
+   },
+   {
+    "type": "table",
+    "name": "profile_keyring_state",
+    "tbl_name": "profile_keyring_state",
+    "sql_sha256": "83c278973b217ec83a2810ff0e0cb960e7f7fc16cc61cfc28318de005600e92a"
+   },
+   {
+    "type": "table",
+    "name": "profile_keys_in",
+    "tbl_name": "profile_keys_in",
+    "sql_sha256": "ab089eb9594d37027c22eae6abd5fd7cc01c89e72f662104bb2be2bf181e9e17"
+   },
+   {
+    "type": "table",
+    "name": "profile_own",
+    "tbl_name": "profile_own",
+    "sql_sha256": "9e1ad28c023670a5ec2add98d03b19d53bc0c38aa09d53ff08c44e9e8288ee8a"
+   },
+   {
+    "type": "table",
+    "name": "profile_wants_out",
+    "tbl_name": "profile_wants_out",
+    "sql_sha256": "e406afcc8c5d289492e45a09d70e8a8a128ae872f48c2fb41d6a33339e0f2499"
+   },
+   {
+    "type": "table",
+    "name": "purged_users",
+    "tbl_name": "purged_users",
+    "sql_sha256": "35a1fd99d317e24b5a2373c7a10d2cb3270d2fbe35f31b99d487d356d71f4cb1"
+   },
+   {
+    "type": "table",
+    "name": "ratchet_sessions",
+    "tbl_name": "ratchet_sessions",
+    "sql_sha256": "736b40c970d743b69d285f732a2f374ee76639fcc6def96ab1376f014f329033"
+   },
+   {
+    "type": "table",
+    "name": "requests_dismissed",
+    "tbl_name": "requests_dismissed",
+    "sql_sha256": "cb9c254ae35f74c4ee92e37f6872d09e21615ec42dc608a9977fd8cc1d3f948e"
+   },
+   {
+    "type": "table",
+    "name": "requests_seen",
+    "tbl_name": "requests_seen",
+    "sql_sha256": "d3f1cb0a94d08b2f4ed94fc72a8c0b169af4997e48e48e001567c07f8fee3ac8"
+   },
+   {
+    "type": "table",
+    "name": "retry_answers",
+    "tbl_name": "retry_answers",
+    "sql_sha256": "4e72222557950534ea6b48f5d5651cdae1ad39437bb0bc06b11e8f0807fbbc07"
+   },
+   {
+    "type": "table",
+    "name": "retry_barrier",
+    "tbl_name": "retry_barrier",
+    "sql_sha256": "7483ad686207917f55963cf0d3074f83201e98227919171b7b0e44403e39e8dc"
+   },
+   {
+    "type": "table",
+    "name": "revoked_session_marks",
+    "tbl_name": "revoked_session_marks",
+    "sql_sha256": "8fefc1136bc03a3b4dfea2d9fc583b420833fb9a48df06197d24e99f6858e617"
+   },
+   {
+    "type": "table",
+    "name": "roster_held_versions",
+    "tbl_name": "roster_held_versions",
+    "sql_sha256": "ddd94ea625f82f44b3e8a8d01f2d7caf12895c2a07ba1fd13b28206f2135e3ba"
+   },
+   {
+    "type": "table",
+    "name": "roster_rebuild_owed",
+    "tbl_name": "roster_rebuild_owed",
+    "sql_sha256": "623ac800d1ebe3c9cdc3810831fbf0d1aaeaa64c85b644c290a406d9acc25f1b"
+   },
+   {
+    "type": "table",
+    "name": "roster_revoked_ids",
+    "tbl_name": "roster_revoked_ids",
+    "sql_sha256": "a773b718f1e7b3f958adb7fce133439ca7c8ffcc5b8bdad6362e0ccbd690f46f"
+   },
+   {
+    "type": "table",
+    "name": "schema_migrations",
+    "tbl_name": "schema_migrations",
+    "sql_sha256": "c600597ccb9c70aba28883e1e4b8e7a3abc10591dbda6658d8344c835620be63"
+   },
+   {
+    "type": "table",
+    "name": "send_highwater_generation",
+    "tbl_name": "send_highwater_generation",
+    "sql_sha256": "74deee7449bbe13ecb7723126e917b0cbf9a880c4d27339394b18b3e1aab0604"
+   },
+   {
+    "type": "table",
+    "name": "sender_key_recipients",
+    "tbl_name": "sender_key_recipients",
+    "sql_sha256": "2b8ee0bee82fe78de7d6a36d9847f86188afb2160f937e2031965109d4744d31"
+   },
+   {
+    "type": "table",
+    "name": "sender_key_rotation_owed",
+    "tbl_name": "sender_key_rotation_owed",
+    "sql_sha256": "98fd292784a107d9697c4cafc488619b56e3da60f3be083aa9005e96d3d19479"
+   },
+   {
+    "type": "table",
+    "name": "sender_keys",
+    "tbl_name": "sender_keys",
+    "sql_sha256": "c4a89777f7baf3927301e3e2e7acf9d842cb4a01b9e586e819a406d9bcba64f0"
+   },
+   {
+    "type": "table",
+    "name": "session_reset_log",
+    "tbl_name": "session_reset_log",
+    "sql_sha256": "f4f7a69f52074bb89a1f5237d756a4fbb0b9bccb7fb0f722a4ae3a394f21578b"
+   },
+   {
+    "type": "table",
+    "name": "signed_prekey_marks",
+    "tbl_name": "signed_prekey_marks",
+    "sql_sha256": "4992df0f89f586a012031357efa7ebea416d5cbc59c4b2f012d7c53f54689bd5"
+   },
+   {
+    "type": "table",
+    "name": "space_mutes",
+    "tbl_name": "space_mutes",
+    "sql_sha256": "36ee23ea3ad09c44ece4e1ace1c3f5befce1ee49b18b82bdfe66851939cb0270"
+   },
+   {
+    "type": "table",
+    "name": "space_participants",
+    "tbl_name": "space_participants",
+    "sql_sha256": "92138bd00615fbda78cfe27a3a86e7831bed69f8d25833fbe9521186bd9ed1fb"
+   },
+   {
+    "type": "table",
+    "name": "space_video_mutes",
+    "tbl_name": "space_video_mutes",
+    "sql_sha256": "a107138e0800d5d642a4f90fd3ab684c0bf0887198302b45f5a78d9899207da9"
+   },
+   {
+    "type": "table",
+    "name": "spaces",
+    "tbl_name": "spaces",
+    "sql_sha256": "c8d05f25ac26b8aee968481d9fceac1459ad557505f4ffbbcc63aa74832148e0"
+   },
+   {
+    "type": "table",
+    "name": "sqlite_sequence",
+    "tbl_name": "sqlite_sequence",
+    "sql_sha256": "4cb1eaf14467f226196148cb5688569660cb290d414bae4c1c450b149b62befd"
+   },
+   {
+    "type": "table",
+    "name": "subscriptions",
+    "tbl_name": "subscriptions",
+    "sql_sha256": "545cefd86c6185239db510120d196647db8e563ae615e508977ce4ce4b2d7ced"
+   },
+   {
+    "type": "table",
+    "name": "system_notices",
+    "tbl_name": "system_notices",
+    "sql_sha256": "fa3dce9b5fb5595544cf36db013730d7a49a6f375740d372c126ad4674f2681f"
+   },
+   {
+    "type": "table",
+    "name": "tier_certs",
+    "tbl_name": "tier_certs",
+    "sql_sha256": "825aad659e9a6a396adec10898f3756bf094fb0aacf10db12ee84aec1aac9526"
+   },
+   {
+    "type": "table",
+    "name": "tier_overrides",
+    "tbl_name": "tier_overrides",
+    "sql_sha256": "6f661d5353eef920b3fee4da827be267f8f4b36bbfbe7f1e98a4c030802bc325"
+   },
+   {
+    "type": "table",
+    "name": "token_issue_pending",
+    "tbl_name": "token_issue_pending",
+    "sql_sha256": "a36ed1117885afc3fca0bd8825554db64c3131ae6efc02cdcb7aa9260d26b598"
+   },
+   {
+    "type": "table",
+    "name": "token_wallet",
+    "tbl_name": "token_wallet",
+    "sql_sha256": "c0fd23f953d3cf734b309624d0a1a1d2d89de5edfb010c5bfe43b302956db0fc"
+   },
+   {
+    "type": "table",
+    "name": "token_wallet_state",
+    "tbl_name": "token_wallet_state",
+    "sql_sha256": "54ce716d4b90bb04d4037382cf40820306690999aa938020653ce0baf06f38f9"
+   },
+   {
+    "type": "table",
+    "name": "turn_caps",
+    "tbl_name": "turn_caps",
+    "sql_sha256": "1b33921cfc99ce81f2b1f3dd830b51ea7ad26884cb29783a892b26d4af27460b"
+   },
+   {
+    "type": "table",
+    "name": "user_blocks",
+    "tbl_name": "user_blocks",
+    "sql_sha256": "488aa2296208513dd173f2c46b0e5e9053da1584dfdfeb8ec28f507eca930c14"
+   },
+   {
+    "type": "table",
+    "name": "user_devices",
+    "tbl_name": "user_devices",
+    "sql_sha256": "2cd268bc92a9d80ba67f74ddef898efd253fc6c98d1031bf11ed3b08af47a5f7"
+   },
+   {
+    "type": "table",
+    "name": "user_settings",
+    "tbl_name": "user_settings",
+    "sql_sha256": "63fbc85878ce720a3faa9bd2312843db3575743e91ff1cfd1e27fc00ea659d3e"
+   },
+   {
+    "type": "table",
+    "name": "users",
+    "tbl_name": "users",
+    "sql_sha256": "300c80ff14ac17e8a96f71e09c21340c21b46eebb73c8dd9f6ffdaa1067b1076"
+   },
+   {
+    "type": "table",
+    "name": "vanish_unconfirmed",
+    "tbl_name": "vanish_unconfirmed",
+    "sql_sha256": "b3009494640b73dd501950caf47c8c1784dc77c261712e89b16431b6cfcc5c31"
+   },
+   {
+    "type": "table",
+    "name": "wallet_answers_sent",
+    "tbl_name": "wallet_answers_sent",
+    "sql_sha256": "faeb63de8205b51c856d9822f110881d53f8dc536000682454038d90a5ea4a96"
+   },
+   {
+    "type": "table",
+    "name": "wallet_asks",
+    "tbl_name": "wallet_asks",
+    "sql_sha256": "d2725432e441ace0afb63f40917142f5fdfceadd4435061d8c4d32ecaf41be43"
+   },
+   {
+    "type": "table",
+    "name": "wallet_known_recipients",
+    "tbl_name": "wallet_known_recipients",
+    "sql_sha256": "678bb399f8e5125d65e294ad7413c6cdc43f565cbb6fa9c89a7dfd07f265f63d"
+   },
+   {
+    "type": "table",
+    "name": "wallet_wants_answered",
+    "tbl_name": "wallet_wants_answered",
+    "sql_sha256": "1d253d761e0aab034656db15d9ea9ce284e28ae9349eb63d35a93337c483f0a5"
+   },
+   {
+    "type": "table",
+    "name": "wallets",
+    "tbl_name": "wallets",
+    "sql_sha256": "cd493840f2bf7a9c4cbcd10e5f52936ae304b35a53922ace9bb2a3acb5b6955e"
+   }
+  ],
+  "rows": {}
+ },
+ "server": {
+  "migrations": 93,
+  "through": "0337_archive_key_share_sender_device.sql",
+  "objects": [
+   {
+    "type": "index",
+    "name": "device_credentials_device_id_unique",
+    "tbl_name": "device_credentials",
+    "sql_sha256": "be50dc3b40c65afb9416b0672e89d0bf14ecc68376cbd112dc93da8dd5c9d686"
+   },
+   {
+    "type": "index",
+    "name": "device_session_bindings_session",
+    "tbl_name": "device_session_bindings",
+    "sql_sha256": "365dcd0055f1d22c4972d3487e2fdafb924dfca3eff40080ac98783e50671210"
+   },
+   {
+    "type": "index",
+    "name": "idx_abuse_reports_group",
+    "tbl_name": "abuse_reports",
+    "sql_sha256": "b7be13a5cd745ba9fe970d76c2c39402f77faa17959cb3979cf26f8ce8e9731d"
+   },
+   {
+    "type": "index",
+    "name": "idx_abuse_reports_status_created",
+    "tbl_name": "abuse_reports",
+    "sql_sha256": "b7bf908e73da02e64bd584e71eceb1997aa762f2abab2c119da85b09ee4e515c"
+   },
+   {
+    "type": "index",
+    "name": "idx_account_suspension_actions_user",
+    "tbl_name": "account_suspension_actions",
+    "sql_sha256": "18d590e0a5f9847e99c8272e53e53c3838a92f65c96909e32178b4987065d4b8"
+   },
+   {
+    "type": "index",
+    "name": "idx_account_suspensions_lifted",
+    "tbl_name": "account_suspensions",
+    "sql_sha256": "b10313df7ef3038a1c0a1be613b8aa6015954fc6699770a6c85a13d5feff9f9d"
+   },
+   {
+    "type": "index",
+    "name": "idx_archive_key_shares_pull",
+    "tbl_name": "archive_key_shares",
+    "sql_sha256": "ec94b8a950d2d807c0e8fc8fcb3d6343af2b13c3cf2b879e9aa8b8303a2506b4"
+   },
+   {
+    "type": "index",
+    "name": "idx_archive_key_shares_sender",
+    "tbl_name": "archive_key_shares",
+    "sql_sha256": "4b75b778195604bf22957f620003598b517149d1f08215531ece7212af1cffc2"
+   },
+   {
+    "type": "index",
+    "name": "idx_archive_key_wants_device",
+    "tbl_name": "archive_key_wants",
+    "sql_sha256": "fc1c7849cbbc1810e43508f18bd10ee9ab4b2a01a666e2a7dc4dab6cccb245fb"
+   },
+   {
+    "type": "index",
+    "name": "idx_archive_key_wants_group",
+    "tbl_name": "archive_key_wants",
+    "sql_sha256": "696a6c68c9eeb6b183caf425263a5d64c47379ee2ecfbb8c212206d314e897ae"
+   },
+   {
+    "type": "index",
+    "name": "idx_attachment_files_attachment",
+    "tbl_name": "attachment_files",
+    "sql_sha256": "edc2ef81d2cbccc41b0fbc3addde4fc5726cb2dbdfcd6074afefb7b0e05ad7cf"
+   },
+   {
+    "type": "index",
+    "name": "idx_attachment_reservations_expiry",
+    "tbl_name": "attachment_reservations",
+    "sql_sha256": "8cc79596edbdf792159de118fa481c24e26b84d898fefdc0733aa4243f3174a8"
+   },
+   {
+    "type": "index",
+    "name": "idx_attachment_reservations_user",
+    "tbl_name": "attachment_reservations",
+    "sql_sha256": "084839b2014a99671f65141742e211455a221cb6d4789fd11d0c731c6592564d"
+   },
+   {
+    "type": "index",
+    "name": "idx_avatar_files_charged",
+    "tbl_name": "avatar_files",
+    "sql_sha256": "3914da3fd06da2c81a0793d5ea2fbde827b026bba6f640b183ec8aca47d95a03"
+   },
+   {
+    "type": "index",
+    "name": "idx_conv_privacy_decisions_user",
+    "tbl_name": "conversation_privacy_decisions",
+    "sql_sha256": "98b5fa42b7b9419495bf80e159e20b51c00979b5f3cd6ab09657f78e6bcaa288"
+   },
+   {
+    "type": "index",
+    "name": "idx_conv_privacy_exceptions_user",
+    "tbl_name": "conversation_privacy_exceptions",
+    "sql_sha256": "4d9e34cd4fb4e0e029f3988e625d84e6da3786ef705066beb699178c58280881"
+   },
+   {
+    "type": "index",
+    "name": "idx_conversations_public",
+    "tbl_name": "conversations",
+    "sql_sha256": "d4bf57931583d5f8290be8d5b8c9a32e7ddab6a8ba191fcc65a7497db4c5b828"
+   },
+   {
+    "type": "index",
+    "name": "idx_conversations_slug_unique",
+    "tbl_name": "conversations",
+    "sql_sha256": "816e29be3f99f38ce7c6435d72e066c5924c6fe90dcc91a14edce124722ecf2b"
+   },
+   {
+    "type": "index",
+    "name": "idx_crypto_quotes_tx_signature",
+    "tbl_name": "crypto_quotes",
+    "sql_sha256": "4e3b35a73db1dfec0a6d9f328042db7ad63ee4096deb9555ec9040d1c2e2fa14"
+   },
+   {
+    "type": "index",
+    "name": "idx_crypto_quotes_user_created",
+    "tbl_name": "crypto_quotes",
+    "sql_sha256": "71be53d87e289b1234cac8b804c470ff1c8a5fcfaebabc8613f3a3151413f3c6"
+   },
+   {
+    "type": "index",
+    "name": "idx_deposits_age",
+    "tbl_name": "deposits",
+    "sql_sha256": "73403be26d2be513d694b3ce250fa247d7902bea2230bc24bfd45efaf309ec69"
+   },
+   {
+    "type": "index",
+    "name": "idx_deposits_id",
+    "tbl_name": "deposits",
+    "sql_sha256": "f550043951f740fa5cb455af8d8c970c2b6ac3bcdfc0a132bd8ab8c83e3f3614"
+   },
+   {
+    "type": "index",
+    "name": "idx_deposits_room",
+    "tbl_name": "deposits",
+    "sql_sha256": "6712780a05444d1e26c42bd2ee0cd3283a696b7a48d7c59d0f22cb68d1de123e"
+   },
+   {
+    "type": "index",
+    "name": "idx_device_join_requests_status",
+    "tbl_name": "device_join_requests",
+    "sql_sha256": "eeb87971c5d7a4c5ad62674d420f6efc93465efe62173dec48a105a7ef0050c6"
+   },
+   {
+    "type": "index",
+    "name": "idx_device_mail_created",
+    "tbl_name": "device_mail",
+    "sql_sha256": "9d8b7e44c5598d239ec2c05bba77524389f247a96e4f64808f5112d3ba24250f"
+   },
+   {
+    "type": "index",
+    "name": "idx_device_mail_pair",
+    "tbl_name": "device_mail",
+    "sql_sha256": "b1c4cc0552ceac0d17e7aa392abf163d77ee3099fe7c2039e2d76192e65a977f"
+   },
+   {
+    "type": "index",
+    "name": "idx_device_mail_recipient",
+    "tbl_name": "device_mail",
+    "sql_sha256": "1d880a01ede02a73d4faf4a0b66a8759826590811dce9a9f3b2b5c9a902bb5f7"
+   },
+   {
+    "type": "index",
+    "name": "idx_events_topic_seq",
+    "tbl_name": "events",
+    "sql_sha256": "c73613c0bfc973bdcacb77d595dffc2bebcd211589a08568f41f1e4f9da0c4df"
+   },
+   {
+    "type": "index",
+    "name": "idx_events_ts",
+    "tbl_name": "events",
+    "sql_sha256": "a288ca16f24aa89b99a1fca5f51dbcf1fbfa5f90b16b0a18a6aa1ccaa2a46254"
+   },
+   {
+    "type": "index",
+    "name": "idx_fanout_owed_armed",
+    "tbl_name": "fanout_owed",
+    "sql_sha256": "966df8dd85cf57d888cee3200930bde42072ea1e037f4de45d5bc43e0b5e68e2"
+   },
+   {
+    "type": "index",
+    "name": "idx_fanout_owed_next",
+    "tbl_name": "fanout_owed",
+    "sql_sha256": "c56efa2a7864997b56fd6c8964ce70043bb9c89b73aa32d6f91b7463997cddb0"
+   },
+   {
+    "type": "index",
+    "name": "idx_file_claims_expiry",
+    "tbl_name": "file_claims",
+    "sql_sha256": "25c264b2d9d57f91e8d6884bd968d4542bbdee7aad1692efca387cacbed44bf7"
+   },
+   {
+    "type": "index",
+    "name": "idx_file_claims_user",
+    "tbl_name": "file_claims",
+    "sql_sha256": "25917539f1b6f7573a197c985e3cae6cb9da30d2a768d147ff5612074776c7d4"
+   },
+   {
+    "type": "index",
+    "name": "idx_gift_redemptions_user",
+    "tbl_name": "gift_redemptions",
+    "sql_sha256": "f371dca9a380d1e419518649af93ba709d0b7b8c5e6bd01c48939cbba3401853"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_bans_user",
+    "tbl_name": "group_bans",
+    "sql_sha256": "9bf8eb229cefb9553166ddcf3173050603f3e44334d984a311ae13440f2a6664"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_blocks_conversation",
+    "tbl_name": "group_blocks",
+    "sql_sha256": "20b7dc5c3a3e22fc6fbd928a5c6eddd6c5c63b9532c7368f4ea501f748a2174c"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_call_seats_cap",
+    "tbl_name": "group_call_seats",
+    "sql_sha256": "2aa453e40ec02c59a6a80482a5c591a31ecd06723745ecbfddc28254c8c2f423"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_calls_ended",
+    "tbl_name": "group_calls",
+    "sql_sha256": "ead34ce1b26c59dd23a0d47f9d54239241d6118a524f0d38e2ae0d82f3113b5e"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_calls_live",
+    "tbl_name": "group_calls",
+    "sql_sha256": "236db0c7fafb6b9a7d53e4eb9084aec92aa0f1a941cb459659aa803d679c549f"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_boxes_gen",
+    "tbl_name": "group_log_boxes",
+    "sql_sha256": "d9923eb3321e7a2af2b73b19da662fa076dca568bf320877cab1d6df6bf48aea"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_entries_root",
+    "tbl_name": "group_log_entries",
+    "sql_sha256": "3e3af645f52906c07ecb40019cc797e669a6782bb28f05c8cd3fd75229ca053e"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_issued_day",
+    "tbl_name": "group_log_issued",
+    "sql_sha256": "3996127213111d0a4b0d72798f4b34c58d683956f8643f63ab2ceb74615a07be"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_replay_min",
+    "tbl_name": "group_log_replay",
+    "sql_sha256": "a33db359839e9835eba54cdd5f560725f703e274dcf7520e6c98281b9c12ebcc"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_slots_hash",
+    "tbl_name": "group_log_slots",
+    "sql_sha256": "9badce3a42e3683b7c714c038bc6dec8ea3cb36c1f6ef9687a1c0426c2b1e56e"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_slots_prev_hash",
+    "tbl_name": "group_log_slots_prev",
+    "sql_sha256": "06ac1b906dc7d3ef58dea78f62cbc102c20621f32e2df478f4fe9f906800f201"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_log_spent_day",
+    "tbl_name": "group_log_spent",
+    "sql_sha256": "1b98b7fc23f8b078ff1f6438ee2ff11e742baff42a4e779993d6731dde47b703"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_logs_final",
+    "tbl_name": "group_logs",
+    "sql_sha256": "455a64efe0fe61c6e566c7e238b9c1bbc7e26c6ddaf6447332c40b4fd7107c9e"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_logs_last_seen",
+    "tbl_name": "group_logs",
+    "sql_sha256": "8881150368d37a9eae8757d89398394ba6e215fc029c514239f8421b966c36a7"
+   },
+   {
+    "type": "index",
+    "name": "idx_group_takedowns_created",
+    "tbl_name": "group_takedowns",
+    "sql_sha256": "a55f56fc53d82d9b8b1e274067976341c61701a8bb463341129f13ab842652ca"
+   },
+   {
+    "type": "index",
+    "name": "idx_idempotency_created",
+    "tbl_name": "idempotency_log",
+    "sql_sha256": "0501200059289db17291fb053bb3cd7e52f5da9cdcbe67170baa4de0704ec307"
+   },
+   {
+    "type": "index",
+    "name": "idx_intro_spent_epoch",
+    "tbl_name": "intro_spent",
+    "sql_sha256": "a06848dc14fcb5c254030d7c0b0045c38e5a7d24b66d5b8dc31ef4e45ad31f26"
+   },
+   {
+    "type": "index",
+    "name": "idx_link_rendezvous_expiry",
+    "tbl_name": "link_rendezvous",
+    "sql_sha256": "bb6018933d804be9d4a9426ebb6c312d396c1ba445ee0cfecf6f0d365d5cc3ab"
+   },
+   {
+    "type": "index",
+    "name": "idx_lookup_spent_epoch",
+    "tbl_name": "lookup_spent",
+    "sql_sha256": "183f4aaf1431cfe226193b2b25ca9392c35ee0a9b6284a4fb9b3bc9706940a2a"
+   },
+   {
+    "type": "index",
+    "name": "idx_mailbox_doors_expiry",
+    "tbl_name": "mailbox_doors",
+    "sql_sha256": "20d2ccaa089dcc06a567adf52bdb9847beca6ae61ca6bcdbc5e22763907d4233"
+   },
+   {
+    "type": "index",
+    "name": "idx_mailbox_doors_user",
+    "tbl_name": "mailbox_doors",
+    "sql_sha256": "e2a8fb0c484da4e64ea277d9bf3da68c943e6e85e098a5bec22d5478f51e09bf"
+   },
+   {
+    "type": "index",
+    "name": "idx_mailbox_rings_min",
+    "tbl_name": "mailbox_rings",
+    "sql_sha256": "f32f7fa3faaaa5fcb54a1546e45e091200d3561d6452a7d63b21d73eb0cf42aa"
+   },
+   {
+    "type": "index",
+    "name": "idx_mailboxes_device",
+    "tbl_name": "mailboxes",
+    "sql_sha256": "46b6c0f4e1a070f228f4fafee5c353ea91fe459e5639aa635cc99339c1343b5f"
+   },
+   {
+    "type": "index",
+    "name": "idx_message_attachments_clearing",
+    "tbl_name": "message_attachments",
+    "sql_sha256": "44887e7357c38273af3adeb7395403bfee3cb2bbd5a9b29306e04538e9ac201f"
+   },
+   {
+    "type": "index",
+    "name": "idx_message_attachments_message",
+    "tbl_name": "message_attachments",
+    "sql_sha256": "a93447a62aa4b8411c5ecd10da75557ebf3ab2e384e25d01e98626c44d539ba0"
+   },
+   {
+    "type": "index",
+    "name": "idx_message_pins_conv",
+    "tbl_name": "message_pins",
+    "sql_sha256": "bb61122c999108953cf31f0ee1caf0d13a823a6c1b0477b40b25684848b19745"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_conv_sent",
+    "tbl_name": "messages",
+    "sql_sha256": "96975559a8944735a4442c0e9804d5fedeefd9905a8db225011b7a8946c5d911"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_conversation_created_seq",
+    "tbl_name": "messages",
+    "sql_sha256": "6daae008558d89ba4807e1e2b2ec8cd2f8d375768b5c8fa8a1731ae245bffd9c"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_sender",
+    "tbl_name": "messages",
+    "sql_sha256": "8fc7ce3c07bf6cb509a0b8e0d0eaf746841642d8e70c18917d14e00721ba583a"
+   },
+   {
+    "type": "index",
+    "name": "idx_messages_ts_for_prune",
+    "tbl_name": "messages",
+    "sql_sha256": "1d7d5405c6bc5ca8aac1cad9581aa0e9d0f6865cb85e124642c7bd8ae57f23de"
+   },
+   {
+    "type": "index",
+    "name": "idx_msg_attachments_live",
+    "tbl_name": "message_attachments",
+    "sql_sha256": "0ff5b175f4f17171f0c0664c9e7e37961ea8aaee94b4349cc4a6e13b76c6fe69"
+   },
+   {
+    "type": "index",
+    "name": "idx_one_time_prekeys_available",
+    "tbl_name": "user_one_time_prekeys",
+    "sql_sha256": "51ba959dc52847c0fc91d321baf551512145749ea343e09358e861eb7714e460"
+   },
+   {
+    "type": "index",
+    "name": "idx_pair_budgets_actor",
+    "tbl_name": "pair_budgets",
+    "sql_sha256": "ec387c996885f0978370ad4d8cf540550a3399f28a9d266ab9563eb9417b5c58"
+   },
+   {
+    "type": "index",
+    "name": "idx_pair_budgets_spent",
+    "tbl_name": "pair_budgets",
+    "sql_sha256": "4cd15732cc87229283bf21865020f72dc37822b0c111722ee722af3a06058e30"
+   },
+   {
+    "type": "index",
+    "name": "idx_pair_budgets_target",
+    "tbl_name": "pair_budgets",
+    "sql_sha256": "0924bbe4987dc32460d71671f826135e91850893473d8146f0fe0ce439fe5859"
+   },
+   {
+    "type": "index",
+    "name": "idx_part_conv_active",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": "83e4d585d3b4ae50fd907427caee5d2c29a103d2552a5e62a1390f09577026a7"
+   },
+   {
+    "type": "index",
+    "name": "idx_part_pending",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": "04230deabed59998cb146d24408071b2f00f1676546377db56710c0c85b9be28"
+   },
+   {
+    "type": "index",
+    "name": "idx_part_user_active",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": "1f54f0d87710c692e4ca4deff8ded477fb52dec9408f93efd87e5c37f6a52e4d"
+   },
+   {
+    "type": "index",
+    "name": "idx_payment_intents_status_created",
+    "tbl_name": "payment_intents",
+    "sql_sha256": "ae2d7d39e162f45f1cc9dbc53b0c33d4d174178cb6ade6ae44706356a003228c"
+   },
+   {
+    "type": "index",
+    "name": "idx_reactions_message",
+    "tbl_name": "message_reactions",
+    "sql_sha256": "2565f7222c6baceda6abfe634cf4987b50ba3c318f694e1728f5d626c2f3e2fc"
+   },
+   {
+    "type": "index",
+    "name": "idx_receipts_message",
+    "tbl_name": "message_receipts",
+    "sql_sha256": "fcfb81a59a3291d18879a0e5017b71f3cf181d31f682049248b29f022c165743"
+   },
+   {
+    "type": "index",
+    "name": "idx_receipts_timestamp",
+    "tbl_name": "message_receipts",
+    "sql_sha256": "ae1961934d895db7f7e0a64ffad63b42549ad62bb755fe27bacb6046af7f6541"
+   },
+   {
+    "type": "index",
+    "name": "idx_receipts_user_conv",
+    "tbl_name": "message_receipts",
+    "sql_sha256": "01c61ec01c827e13f10940efa392dc5c2d28f56b1c4b64989c759426617ca6eb"
+   },
+   {
+    "type": "index",
+    "name": "idx_report_budget_hour",
+    "tbl_name": "report_budget",
+    "sql_sha256": "bb76d0f4f0df99431f3a3a88345a7ce906e52161c53268b34059ab04eedd4e14"
+   },
+   {
+    "type": "index",
+    "name": "idx_rooms_parent",
+    "tbl_name": "group_rooms",
+    "sql_sha256": "931b1fe691877d27f864f2a9f0180ee957a6351597accd0263e946c17f89580a"
+   },
+   {
+    "type": "index",
+    "name": "idx_signed_prekey_marks_seq",
+    "tbl_name": "signed_prekey_marks",
+    "sql_sha256": "894cae443962c119496584476a7236fdf0ce210f286c77057be52cbd7ce2baf2"
+   },
+   {
+    "type": "index",
+    "name": "idx_signed_prekeys_current",
+    "tbl_name": "user_signed_prekeys",
+    "sql_sha256": "9e0dc5e15eff1bde464384b76c83fa1152ecd9dc37f8d723601a9659aedd5f90"
+   },
+   {
+    "type": "index",
+    "name": "idx_space_participants_device",
+    "tbl_name": "space_participants",
+    "sql_sha256": "986f776f6d45f3a15080a245f64916205296c14bd4b8ac264e28eaf32839a787"
+   },
+   {
+    "type": "index",
+    "name": "idx_spaces_one_live_per_group",
+    "tbl_name": "spaces",
+    "sql_sha256": "467c92330254e4a7fa8a2ce808b2d6087ecaec68ac1e5026d4884c0ddabf1452"
+   },
+   {
+    "type": "index",
+    "name": "idx_state_decisions_user",
+    "tbl_name": "state_decisions",
+    "sql_sha256": "7e4aee02a2a661ebab3875b0ec7b1936131a2ddac1800ce6449f0c06423efdbd"
+   },
+   {
+    "type": "index",
+    "name": "idx_store_events_received",
+    "tbl_name": "store_events",
+    "sql_sha256": "5d68ea1c0f35c869ae8bd5f0dc46bd11762b1a64c552468f6e1817838c62d3b9"
+   },
+   {
+    "type": "index",
+    "name": "idx_store_purchase_intents_created",
+    "tbl_name": "store_purchase_intents",
+    "sql_sha256": "def4655388e645ba1498d1022284e5442e1b96c61c629d837e4c451994bd5252"
+   },
+   {
+    "type": "index",
+    "name": "idx_store_purchase_intents_user",
+    "tbl_name": "store_purchase_intents",
+    "sql_sha256": "289d91ef1febabed8820af9f2dc12ce9a14cf66558088acb878477c64eeab80a"
+   },
+   {
+    "type": "index",
+    "name": "idx_subscriptions_payment_reference",
+    "tbl_name": "subscriptions",
+    "sql_sha256": "ee61ff936ea78906416ed2b8bb480554e6949631dee515bb2bf5155c2508ef19"
+   },
+   {
+    "type": "index",
+    "name": "idx_subscriptions_payment_tx",
+    "tbl_name": "subscriptions",
+    "sql_sha256": "2a154028234b280c0746106f61ad72b2010907b858896ccb291cdce9e3c2567b"
+   },
+   {
+    "type": "index",
+    "name": "idx_subscriptions_store",
+    "tbl_name": "subscriptions",
+    "sql_sha256": "b71c294ca537ca801f438bbd6f3f189af1c93677a366e99d0990d66e09fa6246"
+   },
+   {
+    "type": "index",
+    "name": "idx_subscriptions_store_verified",
+    "tbl_name": "subscriptions",
+    "sql_sha256": "460fb6974588d6912246447e109baa78777bb56ccd78d29147f5a8f20c90afae"
+   },
+   {
+    "type": "index",
+    "name": "idx_subscriptions_unannounced",
+    "tbl_name": "subscriptions",
+    "sql_sha256": "d9b25c6e95b7c31558142755f2c3c3c3bebf634266f1ff9612ecabd7bc93f995"
+   },
+   {
+    "type": "index",
+    "name": "idx_subscriptions_user_access",
+    "tbl_name": "subscriptions",
+    "sql_sha256": "a0d65674a970d2b0613d4a3fa93c062f89bb5eb5dc1944b7d3665351f970f53a"
+   },
+   {
+    "type": "index",
+    "name": "idx_system_notice_recipients_user",
+    "tbl_name": "system_notice_recipients",
+    "sql_sha256": "20553f31a6447bcf241da61184d9937d8eea971e7f6baaa4f31a942869340e37"
+   },
+   {
+    "type": "index",
+    "name": "idx_user_devices_user",
+    "tbl_name": "user_devices",
+    "sql_sha256": "a49aff49ef486c71d33f68fc550dce4a8471781698c5ca7b49e5e928a68f02be"
+   },
+   {
+    "type": "index",
+    "name": "idx_user_lookups_caller_time",
+    "tbl_name": "user_lookups",
+    "sql_sha256": "7a2aa74be03dc385a2a319250493b6723afe528303740bf399eb23d95c213b82"
+   },
+   {
+    "type": "index",
+    "name": "idx_user_settings_invite_code_tag",
+    "tbl_name": "user_settings",
+    "sql_sha256": "d4b17fb8083c2c45f2066d299b65caf2bb8d7bf217b1e6c5c7ad2b80c9c8c645"
+   },
+   {
+    "type": "index",
+    "name": "idx_users_created_at",
+    "tbl_name": "users",
+    "sql_sha256": "a70ee3da2f3ba6bd95c69c44070cc34ab86e0148f54d5bf238ebf5f006e6c743"
+   },
+   {
+    "type": "index",
+    "name": "idx_users_username_tag",
+    "tbl_name": "users",
+    "sql_sha256": "26ab2283ef6dd5481963625e72ad9837cdf1cae567eb31bd9c28844e8e3fb4d4"
+   },
+   {
+    "type": "index",
+    "name": "idx_wallets_sol_address",
+    "tbl_name": "wallets",
+    "sql_sha256": "2a39312db5abe466662bcb413e3ee9146cddc079e098180c87c2918cb3aa2860"
+   },
+   {
+    "type": "index",
+    "name": "idx_wallets_user_chain",
+    "tbl_name": "wallets",
+    "sql_sha256": "22120095a9f94cf3054b853e12c8503294c27aae6f40c11f564c2fb3726ba19e"
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_abuse_reports_1",
+    "tbl_name": "abuse_reports",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_abuse_reports_2",
+    "tbl_name": "abuse_reports",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_account_identities_1",
+    "tbl_name": "account_identities",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_account_records_1",
+    "tbl_name": "account_records",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_account_suspension_actions_1",
+    "tbl_name": "account_suspension_actions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_account_suspensions_1",
+    "tbl_name": "account_suspensions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_app_min_builds_1",
+    "tbl_name": "app_min_builds",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_archive_key_shares_1",
+    "tbl_name": "archive_key_shares",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_archive_key_wants_1",
+    "tbl_name": "archive_key_wants",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_archive_want_wake_1",
+    "tbl_name": "archive_want_wake",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_attachment_claims_1",
+    "tbl_name": "attachment_claims",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_attachment_files_1",
+    "tbl_name": "attachment_files",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_attachment_reservations_1",
+    "tbl_name": "attachment_reservations",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_avatar_files_1",
+    "tbl_name": "avatar_files",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_commit_marks_1",
+    "tbl_name": "commit_marks",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_participants_1",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_participants_2",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_privacy_decisions_1",
+    "tbl_name": "conversation_privacy_decisions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversation_privacy_exceptions_1",
+    "tbl_name": "conversation_privacy_exceptions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_conversations_1",
+    "tbl_name": "conversations",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_crypto_quotes_1",
+    "tbl_name": "crypto_quotes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_deposits_1",
+    "tbl_name": "deposits",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_device_credentials_1",
+    "tbl_name": "device_credentials",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_device_join_request_log_1",
+    "tbl_name": "device_join_request_log",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_device_join_requests_1",
+    "tbl_name": "device_join_requests",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_device_mail_1",
+    "tbl_name": "device_mail",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_device_rosters_1",
+    "tbl_name": "device_rosters",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_device_session_bindings_1",
+    "tbl_name": "device_session_bindings",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_directory_records_1",
+    "tbl_name": "directory_records",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_event_seq_1",
+    "tbl_name": "event_seq",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_events_1",
+    "tbl_name": "events",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_fanout_owed_1",
+    "tbl_name": "fanout_owed",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_file_claims_1",
+    "tbl_name": "file_claims",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_file_claims_2",
+    "tbl_name": "file_claims",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_gift_codes_1",
+    "tbl_name": "gift_codes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_gift_redemptions_1",
+    "tbl_name": "gift_redemptions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_bans_1",
+    "tbl_name": "group_bans",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_blocks_1",
+    "tbl_name": "group_blocks",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_call_seats_1",
+    "tbl_name": "group_call_seats",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_calls_1",
+    "tbl_name": "group_calls",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_calls_2",
+    "tbl_name": "group_calls",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_index_1",
+    "tbl_name": "group_index",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_index_pins_1",
+    "tbl_name": "group_index_pins",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_index_puts_1",
+    "tbl_name": "group_index_puts",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_boxes_1",
+    "tbl_name": "group_log_boxes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_counters_1",
+    "tbl_name": "group_log_counters",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_entries_1",
+    "tbl_name": "group_log_entries",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_issued_1",
+    "tbl_name": "group_log_issued",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_replay_1",
+    "tbl_name": "group_log_replay",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_slots_1",
+    "tbl_name": "group_log_slots",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_slots_prev_1",
+    "tbl_name": "group_log_slots_prev",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_spent_1",
+    "tbl_name": "group_log_spent",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_log_tokens_1",
+    "tbl_name": "group_log_tokens",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_logs_1",
+    "tbl_name": "group_logs",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_rooms_1",
+    "tbl_name": "group_rooms",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_rooms_2",
+    "tbl_name": "group_rooms",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_state_links_1",
+    "tbl_name": "group_state_links",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_group_takedowns_1",
+    "tbl_name": "group_takedowns",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_held_names_1",
+    "tbl_name": "held_names",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_held_patterns_1",
+    "tbl_name": "held_patterns",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_idempotency_log_1",
+    "tbl_name": "idempotency_log",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_intro_issued_1",
+    "tbl_name": "intro_issued",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_intro_spent_1",
+    "tbl_name": "intro_spent",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_link_rendezvous_1",
+    "tbl_name": "link_rendezvous",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_link_rendezvous_2",
+    "tbl_name": "link_rendezvous",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_link_slots_1",
+    "tbl_name": "link_slots",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_lookup_spent_1",
+    "tbl_name": "lookup_spent",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_mailbox_door_stored_1",
+    "tbl_name": "mailbox_door_stored",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_mailbox_doors_1",
+    "tbl_name": "mailbox_doors",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_mailbox_doors_2",
+    "tbl_name": "mailbox_doors",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_mailbox_rings_1",
+    "tbl_name": "mailbox_rings",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_mailbox_seq_1",
+    "tbl_name": "mailbox_seq",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_mailboxes_1",
+    "tbl_name": "mailboxes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_attachments_1",
+    "tbl_name": "message_attachments",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_pins_1",
+    "tbl_name": "message_pins",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_pins_2",
+    "tbl_name": "message_pins",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_reactions_1",
+    "tbl_name": "message_reactions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_reactions_2",
+    "tbl_name": "message_reactions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_receipts_1",
+    "tbl_name": "message_receipts",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_message_receipts_2",
+    "tbl_name": "message_receipts",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_messages_1",
+    "tbl_name": "messages",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_payment_intents_1",
+    "tbl_name": "payment_intents",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_pending_recoveries_1",
+    "tbl_name": "pending_recoveries",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_prekey_low_wake_1",
+    "tbl_name": "prekey_low_wake",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profile_escrows_1",
+    "tbl_name": "profile_escrows",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profile_keyrings_1",
+    "tbl_name": "profile_keyrings",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profile_signer_keys_1",
+    "tbl_name": "profile_signer_keys",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_profiles_1",
+    "tbl_name": "profiles",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_push_log_1",
+    "tbl_name": "push_log",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_push_quiet_1",
+    "tbl_name": "push_quiet",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_recovery_attempts_1",
+    "tbl_name": "recovery_attempts",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_recovery_vaults_1",
+    "tbl_name": "recovery_vaults",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_report_budget_1",
+    "tbl_name": "report_budget",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_report_reviewers_1",
+    "tbl_name": "report_reviewers",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_request_push_log_1",
+    "tbl_name": "request_push_log",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_reserved_name_grants_1",
+    "tbl_name": "reserved_name_grants",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_reserved_name_operators_1",
+    "tbl_name": "reserved_name_operators",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_revoked_device_keys_1",
+    "tbl_name": "revoked_device_keys",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_revoked_devices_1",
+    "tbl_name": "revoked_devices",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_signed_prekey_marks_1",
+    "tbl_name": "signed_prekey_marks",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_space_mutes_1",
+    "tbl_name": "space_mutes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_space_participants_1",
+    "tbl_name": "space_participants",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_space_video_mutes_1",
+    "tbl_name": "space_video_mutes",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_spaces_1",
+    "tbl_name": "spaces",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_state_decisions_1",
+    "tbl_name": "state_decisions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_store_cursors_1",
+    "tbl_name": "store_cursors",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_store_events_1",
+    "tbl_name": "store_events",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_store_purchase_intents_1",
+    "tbl_name": "store_purchase_intents",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_subscription_reminder_log_1",
+    "tbl_name": "subscription_reminder_log",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_subscriptions_1",
+    "tbl_name": "subscriptions",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_system_notice_recipients_1",
+    "tbl_name": "system_notice_recipients",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_system_notices_1",
+    "tbl_name": "system_notices",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_tier_overrides_1",
+    "tbl_name": "tier_overrides",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_trial_devices_1",
+    "tbl_name": "trial_devices",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_user_devices_1",
+    "tbl_name": "user_devices",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_user_devices_2",
+    "tbl_name": "user_devices",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_user_one_time_prekeys_1",
+    "tbl_name": "user_one_time_prekeys",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_user_settings_1",
+    "tbl_name": "user_settings",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_user_signed_prekeys_1",
+    "tbl_name": "user_signed_prekeys",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_users_1",
+    "tbl_name": "users",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_vanish_nonces_1",
+    "tbl_name": "vanish_nonces",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_vanished_accounts_1",
+    "tbl_name": "vanished_accounts",
+    "sql_sha256": null
+   },
+   {
+    "type": "index",
+    "name": "sqlite_autoindex_wallets_1",
+    "tbl_name": "wallets",
+    "sql_sha256": null
+   },
+   {
+    "type": "table",
+    "name": "abuse_reports",
+    "tbl_name": "abuse_reports",
+    "sql_sha256": "1981521181662e974a9d212094e7b13207ca7797b37c57d4ee62d5d12c503b92"
+   },
+   {
+    "type": "table",
+    "name": "account_identities",
+    "tbl_name": "account_identities",
+    "sql_sha256": "2a355fb3228419eb0f8f92ea7d164de28b4ea134328e14e75ba0b256b37d5a35"
+   },
+   {
+    "type": "table",
+    "name": "account_records",
+    "tbl_name": "account_records",
+    "sql_sha256": "0bfd2d7349c8c4eef5c6955330cf936748427852f4ba9b651af840caeff38ef5"
+   },
+   {
+    "type": "table",
+    "name": "account_suspension_actions",
+    "tbl_name": "account_suspension_actions",
+    "sql_sha256": "273b36f493db5f6fc5af7541268f72433f436a2dbe132a2b8805d2f5daec19e6"
+   },
+   {
+    "type": "table",
+    "name": "account_suspensions",
+    "tbl_name": "account_suspensions",
+    "sql_sha256": "a35d28d8d33ed6dfd1628fd9fce8c0e40b4cacc845614d992878398e9c5b815e"
+   },
+   {
+    "type": "table",
+    "name": "app_min_builds",
+    "tbl_name": "app_min_builds",
+    "sql_sha256": "02f70f886ef874c60bde79feb361da212b39138d9bccd77f434c8ebbc2749d3b"
+   },
+   {
+    "type": "table",
+    "name": "archive_key_shares",
+    "tbl_name": "archive_key_shares",
+    "sql_sha256": "ab7a41933104ef10f716134be47884a9d07783b105a83b9ec3b0f71e6d0fb039"
+   },
+   {
+    "type": "table",
+    "name": "archive_key_wants",
+    "tbl_name": "archive_key_wants",
+    "sql_sha256": "ee7dc78b2e96fc72bf1776fa80178ff35c5bf9d80a353c8c68cfd4398cb292cf"
+   },
+   {
+    "type": "table",
+    "name": "archive_want_wake",
+    "tbl_name": "archive_want_wake",
+    "sql_sha256": "3adff940e569be37f2268b3e83bb9b24cad3c72cb252ee36d75ae6b416b83f12"
+   },
+   {
+    "type": "table",
+    "name": "attachment_claims",
+    "tbl_name": "attachment_claims",
+    "sql_sha256": "e4a22cb90d612a42b785e4c3e544386c87b00314fe90db1e37886c17b9d2cf4c"
+   },
+   {
+    "type": "table",
+    "name": "attachment_files",
+    "tbl_name": "attachment_files",
+    "sql_sha256": "7a5daf17c2a4bd507b3f58c0f8bf85ea176ad9d253e28d13a569ab3aeffd1c2f"
+   },
+   {
+    "type": "table",
+    "name": "attachment_reservations",
+    "tbl_name": "attachment_reservations",
+    "sql_sha256": "d6ffc206a22aec65169f3fd97e1779609acda4931458969cfdb1fa8f21963ed0"
+   },
+   {
+    "type": "table",
+    "name": "avatar_files",
+    "tbl_name": "avatar_files",
+    "sql_sha256": "cbc2a5449226ada69a2b5d39bb0ff1628b0aef238b87e07c4acf89999d69f945"
+   },
+   {
+    "type": "table",
+    "name": "commit_marks",
+    "tbl_name": "commit_marks",
+    "sql_sha256": "bf87908ff3555cc8fb35060c44863da0c23c8f95bd3530436ec36dc524339799"
+   },
+   {
+    "type": "table",
+    "name": "conversation_participants",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": "8a363c45400f943a3692f84070c565218049ce9dc3ae8549c640ac0adc1c2bea"
+   },
+   {
+    "type": "table",
+    "name": "conversation_privacy_decisions",
+    "tbl_name": "conversation_privacy_decisions",
+    "sql_sha256": "084c9f49dbe5f5e1f4b6da0ad4123c621f42c5708d0ca0bf1864ca150d71158a"
+   },
+   {
+    "type": "table",
+    "name": "conversation_privacy_exceptions",
+    "tbl_name": "conversation_privacy_exceptions",
+    "sql_sha256": "8f155dd22129ed4b438b9f4c506089e14a3d7710660b0ef8ba0e1bfd406e280a"
+   },
+   {
+    "type": "table",
+    "name": "conversations",
+    "tbl_name": "conversations",
+    "sql_sha256": "e2d499bfd1729270b0d7288a06126b576775a176e44d8269d43429a499f1fe69"
+   },
+   {
+    "type": "table",
+    "name": "crypto_quotes",
+    "tbl_name": "crypto_quotes",
+    "sql_sha256": "4e3a60951bee711fb397737025df170c0c9805c16378d2d9fb633ba8615a5ed8"
+   },
+   {
+    "type": "table",
+    "name": "deposits",
+    "tbl_name": "deposits",
+    "sql_sha256": "3f757a3b6b0c496327cbe5189175ec78919082decd0bf452bd3f972f3f540dc2"
+   },
+   {
+    "type": "table",
+    "name": "device_credentials",
+    "tbl_name": "device_credentials",
+    "sql_sha256": "44f43c40ee71d2ea1c1c54abf58ef41e9b913025ca5a8f78df71d6d1a38968fd"
+   },
+   {
+    "type": "table",
+    "name": "device_join_request_log",
+    "tbl_name": "device_join_request_log",
+    "sql_sha256": "f3fd11257a72d400bc64b943a25c66c2715e3a4dc20f15174f4e8a97f0f436d2"
+   },
+   {
+    "type": "table",
+    "name": "device_join_requests",
+    "tbl_name": "device_join_requests",
+    "sql_sha256": "6017abbc1e82a78f3da74f5249f23891e8d3e43387dd7f3f462f08cbd06c2ad2"
+   },
+   {
+    "type": "table",
+    "name": "device_mail",
+    "tbl_name": "device_mail",
+    "sql_sha256": "1d420679a51c09ccf99ad5d04d191e6cc182577a15efdc9eaa8d77b96f09dfe4"
+   },
+   {
+    "type": "table",
+    "name": "device_rosters",
+    "tbl_name": "device_rosters",
+    "sql_sha256": "249642f33e14a7c8b888ad540b925a176a986897f2ac8d8ef40b3f58291ccfbb"
+   },
+   {
+    "type": "table",
+    "name": "device_session_bindings",
+    "tbl_name": "device_session_bindings",
+    "sql_sha256": "1de7f99753cfa62795b4f69ca43988bf3d5b9daadb66a61d85ef8d128da57920"
+   },
+   {
+    "type": "table",
+    "name": "directory_records",
+    "tbl_name": "directory_records",
+    "sql_sha256": "f6bfebcb25eb5f4af528f8b0dc10703ad0922c402d8b3253e14f92feb68e0e84"
+   },
+   {
+    "type": "table",
+    "name": "event_seq",
+    "tbl_name": "event_seq",
+    "sql_sha256": "86dd15e9ffba983293469262853debdf96c63dbe050711bd1245005c7fbacf8e"
+   },
+   {
+    "type": "table",
+    "name": "events",
+    "tbl_name": "events",
+    "sql_sha256": "368fa15396c315a5a5bfa011135f8ebbbe751493a945958933e624c90a5e63e9"
+   },
+   {
+    "type": "table",
+    "name": "fanout_owed",
+    "tbl_name": "fanout_owed",
+    "sql_sha256": "885339fccf26d9c5934a89712f7257253c70083820a4d3495bfcd7f889846eb3"
+   },
+   {
+    "type": "table",
+    "name": "file_claims",
+    "tbl_name": "file_claims",
+    "sql_sha256": "d404946455a78d1dd7b484a765aba1227db957b240ea7eb3c7898bb4c31d80e2"
+   },
+   {
+    "type": "table",
+    "name": "gift_codes",
+    "tbl_name": "gift_codes",
+    "sql_sha256": "73474c0554a22095272a1c61053d4de7b9c6c57b57e24da6798e82d4f4482149"
+   },
+   {
+    "type": "table",
+    "name": "gift_redemptions",
+    "tbl_name": "gift_redemptions",
+    "sql_sha256": "b8abee581cb654b741bfe0863d560ad7339b49cedf1a62eeb75c7583e1b3c566"
+   },
+   {
+    "type": "table",
+    "name": "group_bans",
+    "tbl_name": "group_bans",
+    "sql_sha256": "d1ebd4eff4351dd76201af378642cb031d94dea7a521490c6677c8cb5e5a6970"
+   },
+   {
+    "type": "table",
+    "name": "group_blocks",
+    "tbl_name": "group_blocks",
+    "sql_sha256": "30ee7b7d567a5b34affc15632e08aaf42772588f4fa825e94e2379b85610788e"
+   },
+   {
+    "type": "table",
+    "name": "group_call_seats",
+    "tbl_name": "group_call_seats",
+    "sql_sha256": "06337e88d39b6a8d0f965da4ac0c4ce6072e4b30075e5a1fdfc4f1b38da598a6"
+   },
+   {
+    "type": "table",
+    "name": "group_calls",
+    "tbl_name": "group_calls",
+    "sql_sha256": "2dc99a91a3d559419815eb3ea3079c4e6678c44d6659a4356b24443135df2f3f"
+   },
+   {
+    "type": "table",
+    "name": "group_index",
+    "tbl_name": "group_index",
+    "sql_sha256": "8719027746c6d73a5c1a89b561fd436dede5e8f984d4a64b9e460aac0aa441d1"
+   },
+   {
+    "type": "table",
+    "name": "group_index_pins",
+    "tbl_name": "group_index_pins",
+    "sql_sha256": "f2a1227ed1dd634a1fa61b9865cc59bdb183400457a8e234429c3a660204a5c8"
+   },
+   {
+    "type": "table",
+    "name": "group_index_puts",
+    "tbl_name": "group_index_puts",
+    "sql_sha256": "af156f7e161505efef1bbf47b24809ad2db6143c78e502c7cd0dc0542946b149"
+   },
+   {
+    "type": "table",
+    "name": "group_log_boxes",
+    "tbl_name": "group_log_boxes",
+    "sql_sha256": "f142c9d66e8c4b57742def29dac372c595485ff707d466063ac7fc1a7d80175d"
+   },
+   {
+    "type": "table",
+    "name": "group_log_counters",
+    "tbl_name": "group_log_counters",
+    "sql_sha256": "fb96120ae61383a183c7095d7b34b3af8b0c693e6eaf64fc2548b1d6f444d3fd"
+   },
+   {
+    "type": "table",
+    "name": "group_log_entries",
+    "tbl_name": "group_log_entries",
+    "sql_sha256": "d5bc9f2ded7a9b6a2a9b395937ef38c070acbf8c9d4543c25e3190822f5c001f"
+   },
+   {
+    "type": "table",
+    "name": "group_log_issued",
+    "tbl_name": "group_log_issued",
+    "sql_sha256": "0eee93938fa668f0ee22a711d8fdfe48d6bcd3e87be32c02a4cbb1880d600e39"
+   },
+   {
+    "type": "table",
+    "name": "group_log_replay",
+    "tbl_name": "group_log_replay",
+    "sql_sha256": "c471bf8cabf32075f80754edc62b4697dae3679f5f4d53eb54447a5e3b5e293d"
+   },
+   {
+    "type": "table",
+    "name": "group_log_slots",
+    "tbl_name": "group_log_slots",
+    "sql_sha256": "c311f04cf1b833529308ab9bd191f8bcd2e458519bb20f72f8da2a2e6b42d20a"
+   },
+   {
+    "type": "table",
+    "name": "group_log_slots_prev",
+    "tbl_name": "group_log_slots_prev",
+    "sql_sha256": "4c15c94302ea9684d62727c6e1595eac3cd2649c0344cd88662bf4e13e2a730c"
+   },
+   {
+    "type": "table",
+    "name": "group_log_spent",
+    "tbl_name": "group_log_spent",
+    "sql_sha256": "5f825cb96ee4e0cb7800afdff92d1c4bfa126a54ccaaef2e8bff39970046901c"
+   },
+   {
+    "type": "table",
+    "name": "group_log_tokens",
+    "tbl_name": "group_log_tokens",
+    "sql_sha256": "851a87b939cbc6aed2f63eccdac0e337ab7ea7fc42b5f4437f7182bf8584b00c"
+   },
+   {
+    "type": "table",
+    "name": "group_logs",
+    "tbl_name": "group_logs",
+    "sql_sha256": "a0d5292165e8edb79d0b5d472ad1a08c6a68ca7a7cac782232becaa26eb44ccf"
+   },
+   {
+    "type": "table",
+    "name": "group_rooms",
+    "tbl_name": "group_rooms",
+    "sql_sha256": "21af4fd9f3d9877f455ec0711fa4c6b5a7bc23481601abf429bc8ebb778693a1"
+   },
+   {
+    "type": "table",
+    "name": "group_state_links",
+    "tbl_name": "group_state_links",
+    "sql_sha256": "37e9f6b3f8b395977db20b538ce551e5f989ef154632a7816981bb30d6981726"
+   },
+   {
+    "type": "table",
+    "name": "group_takedowns",
+    "tbl_name": "group_takedowns",
+    "sql_sha256": "0c9b2669919de8769630a2670569f6795200fd3d251286a458fb8e76425d2b4f"
+   },
+   {
+    "type": "table",
+    "name": "held_names",
+    "tbl_name": "held_names",
+    "sql_sha256": "4f0767e422ca0a06dcf6336fa7534aa34193559ebd3a36501326e50f997d4f76"
+   },
+   {
+    "type": "table",
+    "name": "held_patterns",
+    "tbl_name": "held_patterns",
+    "sql_sha256": "15cb3d964cde9aa9fcc07911c129cb09cc98348d6fd527b1447bcf562995f29b"
+   },
+   {
+    "type": "table",
+    "name": "idempotency_log",
+    "tbl_name": "idempotency_log",
+    "sql_sha256": "44c9088fdb227a93d336539ced2fc8fd4be3a84ebfd59e9bca571ed1bad30bad"
+   },
+   {
+    "type": "table",
+    "name": "intro_issued",
+    "tbl_name": "intro_issued",
+    "sql_sha256": "5d6487fbc23155e29d1d8b81f9eab8004ce216bb088eade20d7f0c5aad4a5620"
+   },
+   {
+    "type": "table",
+    "name": "intro_keys",
+    "tbl_name": "intro_keys",
+    "sql_sha256": "dbcaacaf8c37a200c3e961b308f8e3ac683cd32153e5abd3dec7350c760d1cc1"
+   },
+   {
+    "type": "table",
+    "name": "intro_spent",
+    "tbl_name": "intro_spent",
+    "sql_sha256": "d357350ffa17643e4f5937f7d0183d9b8e7740ac24c72e1d319946e2a0e81c9f"
+   },
+   {
+    "type": "table",
+    "name": "link_rendezvous",
+    "tbl_name": "link_rendezvous",
+    "sql_sha256": "589491204c4cd4428d2f219feff500b5c8ed59d56e847b793d33bc511eee8316"
+   },
+   {
+    "type": "table",
+    "name": "link_slots",
+    "tbl_name": "link_slots",
+    "sql_sha256": "8243ffaabb63fa7234b4266f336781fe3f16476f4799ec21410332e931c397ab"
+   },
+   {
+    "type": "table",
+    "name": "lookup_spent",
+    "tbl_name": "lookup_spent",
+    "sql_sha256": "dc71fbdb9d4b237c6315ad8fd141f1c8ab7f74893c2601066930819da3e5b254"
+   },
+   {
+    "type": "table",
+    "name": "mailbox_door_stored",
+    "tbl_name": "mailbox_door_stored",
+    "sql_sha256": "4f83b070e91f96a80f0a353740a3e202e36d96b5b7cc40ea9ff1fe0683a2369d"
+   },
+   {
+    "type": "table",
+    "name": "mailbox_doors",
+    "tbl_name": "mailbox_doors",
+    "sql_sha256": "fa176950f752a34389659425d0a21a812f3757d0df2dc9263efe692cf4d10b1a"
+   },
+   {
+    "type": "table",
+    "name": "mailbox_rings",
+    "tbl_name": "mailbox_rings",
+    "sql_sha256": "f9663244997fe69591c188332752a00722f8ab963482468d3944ca26e42fb973"
+   },
+   {
+    "type": "table",
+    "name": "mailbox_seq",
+    "tbl_name": "mailbox_seq",
+    "sql_sha256": "e73dcdf5e1b4e97825bddae167d3011048d35340e784b20cbc0873b412cc8ed2"
+   },
+   {
+    "type": "table",
+    "name": "mailboxes",
+    "tbl_name": "mailboxes",
+    "sql_sha256": "fc80cf67bc31e1cf66ec0f23c0951ee741503d8225c05c149a308a6f1f47b8b6"
+   },
+   {
+    "type": "table",
+    "name": "message_attachments",
+    "tbl_name": "message_attachments",
+    "sql_sha256": "3522948fa954f58946ef7459d2c63276fc2c29797db5f2d2feba5209b83acba6"
+   },
+   {
+    "type": "table",
+    "name": "message_pins",
+    "tbl_name": "message_pins",
+    "sql_sha256": "bed578ae2c8aa0ccc2fda197e6445fedcdcf80a15734f8ec642d8c580381fd68"
+   },
+   {
+    "type": "table",
+    "name": "message_reactions",
+    "tbl_name": "message_reactions",
+    "sql_sha256": "3f21392283a0390160756603b0f18a4d96ba39b5158247b5623cab8063ea11d7"
+   },
+   {
+    "type": "table",
+    "name": "message_receipts",
+    "tbl_name": "message_receipts",
+    "sql_sha256": "4d3d51b5f74364959016934c193717099fb2243084a662a632f5f4e98f0e7875"
+   },
+   {
+    "type": "table",
+    "name": "messages",
+    "tbl_name": "messages",
+    "sql_sha256": "28a549208e4f749545f53ea265fc46147e16dcdad09d2411b3b74da610878f33"
+   },
+   {
+    "type": "table",
+    "name": "pair_budgets",
+    "tbl_name": "pair_budgets",
+    "sql_sha256": "741dce51abbded4636c7daa0beac4cf4a8749798af94f69145f24108f43938a2"
+   },
+   {
+    "type": "table",
+    "name": "payment_intents",
+    "tbl_name": "payment_intents",
+    "sql_sha256": "6ef52eadd1f260c7935357ab78a56107f2c247a90fc2baf67272bd3e88689671"
+   },
+   {
+    "type": "table",
+    "name": "pending_recoveries",
+    "tbl_name": "pending_recoveries",
+    "sql_sha256": "8d9a8396edf2dd5a71634bacf93e2e3ed906cee1c9870cedc3bd7f48c428b3d0"
+   },
+   {
+    "type": "table",
+    "name": "prekey_low_wake",
+    "tbl_name": "prekey_low_wake",
+    "sql_sha256": "21998cad661e28302dee2cd4b0ad47e867ad9a586a4fed9ac92ed3ace1871882"
+   },
+   {
+    "type": "table",
+    "name": "profile_escrows",
+    "tbl_name": "profile_escrows",
+    "sql_sha256": "2f0050263d8d989cee11c8c2081a0b43f09d49affe317ebf0efae080e7829fda"
+   },
+   {
+    "type": "table",
+    "name": "profile_keyrings",
+    "tbl_name": "profile_keyrings",
+    "sql_sha256": "698d2e874447c2fe52f2f4de38f2459b027c023af4a59b6ef526d5280854f4bf"
+   },
+   {
+    "type": "table",
+    "name": "profile_signer_keys",
+    "tbl_name": "profile_signer_keys",
+    "sql_sha256": "0c0327cdf5ea6b769a31368aa9c2eb2fcc4788c78e7097f8e8099e4bfea645f5"
+   },
+   {
+    "type": "table",
+    "name": "profiles",
+    "tbl_name": "profiles",
+    "sql_sha256": "c56890cdb2b05a510d1f6c5c67c0ae15bead9ae4923f46ed4b7d0f2497a7cc9b"
+   },
+   {
+    "type": "table",
+    "name": "push_log",
+    "tbl_name": "push_log",
+    "sql_sha256": "6312d0b2767e5ea51452d930a76ba27ce91ecaa464821265e52cd9cafcfb05ff"
+   },
+   {
+    "type": "table",
+    "name": "push_quiet",
+    "tbl_name": "push_quiet",
+    "sql_sha256": "290e0b530ec9133bd5a0716aa015157347ba08b173afb5d4786c1de64abb2902"
+   },
+   {
+    "type": "table",
+    "name": "recovery_attempts",
+    "tbl_name": "recovery_attempts",
+    "sql_sha256": "5df8011b66f1cbae47b221d921d710cbf66ea2056b4ec766a02da4c4692229d4"
+   },
+   {
+    "type": "table",
+    "name": "recovery_vaults",
+    "tbl_name": "recovery_vaults",
+    "sql_sha256": "1d84d46123adf55773db6ee848e75313622b2f267ed58c63861d491f0ef68737"
+   },
+   {
+    "type": "table",
+    "name": "report_budget",
+    "tbl_name": "report_budget",
+    "sql_sha256": "ee97eb32c1ea0c55c4bcf0ef1af58788c8be18c04149d094f80b5fe0551ab7c4"
+   },
+   {
+    "type": "table",
+    "name": "report_reviewers",
+    "tbl_name": "report_reviewers",
+    "sql_sha256": "cdc91ca1825b9da05497411e7846de1dab1252f21f6c90d6ec760ccb33f7fb5a"
+   },
+   {
+    "type": "table",
+    "name": "request_push_log",
+    "tbl_name": "request_push_log",
+    "sql_sha256": "3e67fae6d3af1196f34ce4df275b86dd163840df7e603558601b792320793c0d"
+   },
+   {
+    "type": "table",
+    "name": "reserved_name_grants",
+    "tbl_name": "reserved_name_grants",
+    "sql_sha256": "9aa38dde9379332f7e6836630736ecd5d7b88012aa88ac6e991def4b50f83d00"
+   },
+   {
+    "type": "table",
+    "name": "reserved_name_operators",
+    "tbl_name": "reserved_name_operators",
+    "sql_sha256": "7c1d111036b34ca71879feddb2a44f9dcd188107eed39826db106ebfcabb7724"
+   },
+   {
+    "type": "table",
+    "name": "revoked_device_keys",
+    "tbl_name": "revoked_device_keys",
+    "sql_sha256": "0fd52a916bb7f08003681a8550383290459b17ef79621a70d4bb80f535ba14d3"
+   },
+   {
+    "type": "table",
+    "name": "revoked_devices",
+    "tbl_name": "revoked_devices",
+    "sql_sha256": "c538a735987dc39ecb4244a2f82aa48e62ee5766d104cd5e0c6446f75a918877"
+   },
+   {
+    "type": "table",
+    "name": "schema_migrations",
+    "tbl_name": "schema_migrations",
+    "sql_sha256": "c600597ccb9c70aba28883e1e4b8e7a3abc10591dbda6658d8344c835620be63"
+   },
+   {
+    "type": "table",
+    "name": "signed_prekey_marks",
+    "tbl_name": "signed_prekey_marks",
+    "sql_sha256": "4992df0f89f586a012031357efa7ebea416d5cbc59c4b2f012d7c53f54689bd5"
+   },
+   {
+    "type": "table",
+    "name": "space_mutes",
+    "tbl_name": "space_mutes",
+    "sql_sha256": "36ee23ea3ad09c44ece4e1ace1c3f5befce1ee49b18b82bdfe66851939cb0270"
+   },
+   {
+    "type": "table",
+    "name": "space_participants",
+    "tbl_name": "space_participants",
+    "sql_sha256": "92138bd00615fbda78cfe27a3a86e7831bed69f8d25833fbe9521186bd9ed1fb"
+   },
+   {
+    "type": "table",
+    "name": "space_video_mutes",
+    "tbl_name": "space_video_mutes",
+    "sql_sha256": "a107138e0800d5d642a4f90fd3ab684c0bf0887198302b45f5a78d9899207da9"
+   },
+   {
+    "type": "table",
+    "name": "spaces",
+    "tbl_name": "spaces",
+    "sql_sha256": "c8d05f25ac26b8aee968481d9fceac1459ad557505f4ffbbcc63aa74832148e0"
+   },
+   {
+    "type": "table",
+    "name": "state_decisions",
+    "tbl_name": "state_decisions",
+    "sql_sha256": "b3ab82b5bfdca7ea537669b33967d2851d4c62230173e5c8a1b69329cda0c13c"
+   },
+   {
+    "type": "table",
+    "name": "store_cursors",
+    "tbl_name": "store_cursors",
+    "sql_sha256": "203b703d32e187c3fb4533e8ab738b16b9e4b7a4ff3a496b23abe5ed7bbe45e8"
+   },
+   {
+    "type": "table",
+    "name": "store_events",
+    "tbl_name": "store_events",
+    "sql_sha256": "ce93654a12c9b0019896235a43015ef060aa03f7b74ab3109dd9a88c897f3600"
+   },
+   {
+    "type": "table",
+    "name": "store_purchase_intents",
+    "tbl_name": "store_purchase_intents",
+    "sql_sha256": "6ea2375eb31fffa2a63e6628941b22a2edb309fcdb08466f127330ee8dacd942"
+   },
+   {
+    "type": "table",
+    "name": "subscription_reminder_log",
+    "tbl_name": "subscription_reminder_log",
+    "sql_sha256": "631f0eb2213e813ea9c2bad097ea104973142145d329335c4fa55d3caf72fed1"
+   },
+   {
+    "type": "table",
+    "name": "subscriptions",
+    "tbl_name": "subscriptions",
+    "sql_sha256": "fc04e03038613d4bff1a2fbc9618d0de2201612d8907f6832ab5eaa4b25733ea"
+   },
+   {
+    "type": "table",
+    "name": "system_notice_recipients",
+    "tbl_name": "system_notice_recipients",
+    "sql_sha256": "40f571a434cf1aa676a5b5dbd7da424516be708464f7c95090902bf7a0073259"
+   },
+   {
+    "type": "table",
+    "name": "system_notices",
+    "tbl_name": "system_notices",
+    "sql_sha256": "16a51444d2fd1801f951618378d0ca3d90ff1acadebcd0c9525d0353e908ceaa"
+   },
+   {
+    "type": "table",
+    "name": "tier_overrides",
+    "tbl_name": "tier_overrides",
+    "sql_sha256": "6f661d5353eef920b3fee4da827be267f8f4b36bbfbe7f1e98a4c030802bc325"
+   },
+   {
+    "type": "table",
+    "name": "trial_devices",
+    "tbl_name": "trial_devices",
+    "sql_sha256": "102053c07154f2ced73ef761ade9672c55855556eb2e9a0b6ad846caed5aabc2"
+   },
+   {
+    "type": "table",
+    "name": "trial_offer",
+    "tbl_name": "trial_offer",
+    "sql_sha256": "09a244125fcfcc950fa49f7a4d0ec98b62a1b43fd417f596b94533cb1030114e"
+   },
+   {
+    "type": "table",
+    "name": "user_devices",
+    "tbl_name": "user_devices",
+    "sql_sha256": "2cd268bc92a9d80ba67f74ddef898efd253fc6c98d1031bf11ed3b08af47a5f7"
+   },
+   {
+    "type": "table",
+    "name": "user_lookups",
+    "tbl_name": "user_lookups",
+    "sql_sha256": "05e87d28df2b00feba890810e081528bdde0864b58e3ce7ec500d04c4b717c11"
+   },
+   {
+    "type": "table",
+    "name": "user_one_time_prekeys",
+    "tbl_name": "user_one_time_prekeys",
+    "sql_sha256": "6deeaf9b14abe13a4a5597dfa740356a220f54b4afcd0617579387050199c351"
+   },
+   {
+    "type": "table",
+    "name": "user_settings",
+    "tbl_name": "user_settings",
+    "sql_sha256": "8419e502b0137f69c5f70526d867374208cd58e2afd644dac0fac5f8c6a1f8bb"
+   },
+   {
+    "type": "table",
+    "name": "user_signed_prekeys",
+    "tbl_name": "user_signed_prekeys",
+    "sql_sha256": "ad39a710dd292ec3d04730249bd8badf3a595a42088b4bcceee7100c67ff2203"
+   },
+   {
+    "type": "table",
+    "name": "users",
+    "tbl_name": "users",
+    "sql_sha256": "e5b7b16d4d2344f1a404987a36974912d8ad3297f19d27084c978b126e1d9498"
+   },
+   {
+    "type": "table",
+    "name": "vanish_nonces",
+    "tbl_name": "vanish_nonces",
+    "sql_sha256": "8e3de0b8281c366d44e1de6e68059eeae001827c118a345ffc1f2ecdb4560609"
+   },
+   {
+    "type": "table",
+    "name": "vanished_accounts",
+    "tbl_name": "vanished_accounts",
+    "sql_sha256": "4928d237222be2686c90d535e2e40513863106891a30a6dc33fd73c5ce8e3da8"
+   },
+   {
+    "type": "table",
+    "name": "wallets",
+    "tbl_name": "wallets",
+    "sql_sha256": "cd493840f2bf7a9c4cbcd10e5f52936ae304b35a53922ace9bb2a3acb5b6955e"
+   },
+   {
+    "type": "trigger",
+    "name": "archive_want_wake_account_gone",
+    "tbl_name": "device_credentials",
+    "sql_sha256": "6bf886a2cbec00e66007eeb223149e3eb01f97c113024220b66de0f5e004ca34"
+   },
+   {
+    "type": "trigger",
+    "name": "device_mail_recipient_removed",
+    "tbl_name": "device_credentials",
+    "sql_sha256": "6ba990ae534677e7a7fe96a9508eef3f6dfec35d3eca96233f631ee40c7f6689"
+   },
+   {
+    "type": "trigger",
+    "name": "no_private_conversation",
+    "tbl_name": "conversations",
+    "sql_sha256": "1ec52114f7da56e030a46970721e057fbb56195fee075b2bf69e86ed6dfa566b"
+   },
+   {
+    "type": "trigger",
+    "name": "no_private_membership",
+    "tbl_name": "conversation_participants",
+    "sql_sha256": "d89e6e56aee44f7fa774ccba20ae9dcbe272a5fb96bfc2f611023ed1603a9fce"
+   },
+   {
+    "type": "trigger",
+    "name": "prekey_low_wake_device_removed",
+    "tbl_name": "device_credentials",
+    "sql_sha256": "1eb18b1c77165155e5409f9a440f8414e21bf84e767c94cf507b89f3bc9f374e"
+   }
+  ],
+  "rows": {
+   "app_min_builds": [
+    {
+     "platform": "ios",
+     "min_build": 0,
+     "updated_at": "2026-10-25T00:00:00.000Z"
+    },
+    {
+     "platform": "android",
+     "min_build": 0,
+     "updated_at": "2026-10-25T00:00:00.000Z"
+    }
+   ],
+   "trial_offer": [
+    {
+     "id": 1,
+     "enabled": 1,
+     "tier": "PREMIUM",
+     "days": 7,
+     "updated_at": "<the time the seed ran>",
+     "one_per_device": 1
+    }
+   ]
+  }
+ },
+ "note": "sql_sha256 is SHA-256 of sqlite_master.sql (exact text). trial_offer.updated_at is the seed time (strftime now), masked."
+}

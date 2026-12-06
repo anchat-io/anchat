@@ -1,0 +1,115 @@
+(* AnChat ProVerif model: post-compromise healing of the DH ratchet
+   (classical adversary).
+
+   The suite-2 root turn with nothing mixed. Not claimed: security against
+   an active adversary who holds the current state. Code:
+   src/data/crypto/v2/ratchetRoot.ts (deriveRootSuite2), ratchetChain.ts,
+   ratchetSessionS2.ts (turnWith).
+
+   B sends m1, A turns and sends m2; then A's whole state is stolen (its root
+   key, its ratchet private key a2, its sending chain). The compromise ends:
+   B turns with a fresh key and sends m3 (lost: its root depends only on what
+   the adversary holds and B's fresh public key); A turns with a FRESH key a4
+   and sends m4, which must be secret again.
+
+   The healing is claimed against an adversary that stops being active once
+   the state is taken: the two ratchet public keys of the healing turns
+   travel on the public channel (the adversary reads them) and reach the
+   peer unchanged (a private channel delivers the same value). Variant
+   ACTIVE_HEALING drops that and is expected to fail: the protocol does not
+   claim it. *)
+
+free c: channel.
+free b3ch, a4ch: channel [private].   (* one per healing key *)
+
+type exponent.
+type G.
+const g: G [data].
+fun exp(G, exponent): G.
+equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+type key.
+fun root(key, G, key, bitstring): bitstring.
+fun rkOf(bitstring): key.
+fun ckOf(bitstring): key.
+fun nck(key): key.
+fun mk(key): key.
+fun aenc(key, bitstring, G): bitstring.
+reduc forall k: key, m: bitstring, h: G; adec(k, aenc(k, m, h), h) = m.
+
+const L_root_s2: bitstring.   (*@label L_root_s2 "anchat-root-ratchet-s2-v1" src/data/crypto/v2/ratchetRoot.ts *)
+const zero: key.
+const epoch0: bitstring.
+
+free m1, m2, m3, m4: bitstring [private].
+
+event BGot4(bitstring).
+
+(*#id S_pcs_m4*)
+query attacker(m4).
+(* the chain B opened with the stolen root is lost, as stated: the model
+   must find this attack, or its adversary is not the one described *)
+(*#id L_pcs_m3*)
+query attacker(m3).
+(*#id R_b_got_m4*)
+query event(BGot4(m4)).
+
+let PartyB(rk0: key, pa1: G) =
+  new b1: exponent;
+  let o1 = root(rk0, exp(pa1, b1), zero, (L_root_s2, epoch0)) in
+  out(c, (exp(g, b1), aenc(mk(ckOf(o1)), m1, exp(g, b1))));
+  in(c, (pa2: G, box2: bitstring));
+  let o2 = root(rkOf(o1), exp(pa2, b1), zero, (L_root_s2, epoch0)) in
+  let x2 = adec(mk(ckOf(o2)), box2, pa2) in
+  phase 1;
+  new b3: exponent;
+  let o3 = root(rkOf(o2), exp(pa2, b3), zero, (L_root_s2, epoch0)) in
+  out(c, (exp(g, b3), aenc(mk(ckOf(o3)), m3, exp(g, b3))));
+  (*#if ACTIVE_HEALING*)
+  out(c, exp(g, b3));
+  in(c, pa4: G);
+  (*#else*)
+  out(b3ch, exp(g, b3));
+  in(a4ch, pa4: G);
+  (*#endif*)
+  in(c, box4: bitstring);
+  let o4 = root(rkOf(o3), exp(pa4, b3), zero, (L_root_s2, epoch0)) in
+  let x4 = adec(mk(ckOf(o4)), box4, pa4) in
+  event BGot4(x4).
+
+let PartyA(rk0: key, a1: exponent) =
+  in(c, (pb1: G, box1: bitstring));
+  let o1 = root(rk0, exp(pb1, a1), zero, (L_root_s2, epoch0)) in
+  let x1 = adec(mk(ckOf(o1)), box1, pb1) in
+  new a2: exponent;
+  let o2 = root(rkOf(o1), exp(pb1, a2), zero, (L_root_s2, epoch0)) in
+  out(c, (exp(g, a2), aenc(mk(ckOf(o2)), m2, exp(g, a2))));
+  (* the compromise: A's whole state, taken once *)
+  phase 1;
+  out(c, (rkOf(o2), a2, nck(ckOf(o2))));
+  (*#if ACTIVE_HEALING*)
+  in(c, pb3: G);
+  (*#else*)
+  in(b3ch, pb3: G);
+  (*#endif*)
+  let o3 = root(rkOf(o2), exp(pb3, a2), zero, (L_root_s2, epoch0)) in
+  (*#if REUSE_RATCHET_KEY*)
+  let a4 = a2 in
+  (*#else*)
+  new a4: exponent;
+  (*#endif*)
+  let o4 = root(rkOf(o3), exp(pb3, a4), zero, (L_root_s2, epoch0)) in
+  let k4 = mk(ckOf(o4)) in
+  (*#if ACTIVE_HEALING*)
+  out(c, exp(g, a4));
+  (*#else*)
+  out(c, exp(g, a4));
+  out(a4ch, exp(g, a4));
+  (*#endif*)
+  out(c, aenc(k4, m4, exp(g, a4))).
+
+process
+  new rk0: key;
+  new a1: exponent;
+  out(c, exp(g, a1));
+  ( PartyA(rk0, a1) | PartyB(rk0, exp(g, a1)) )

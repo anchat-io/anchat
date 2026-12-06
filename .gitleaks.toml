@@ -1,0 +1,14 @@
+# gitleaks: the default rules, plus the paths that hold fixed test material.
+# Each allowed path holds deterministic vectors or fixtures that only look like
+# keys; a code line that only looks like one is marked `gitleaks:allow` inline.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "deterministic test vectors and fixtures"
+paths = [
+  '''^tests/''',
+  '''_test\.go$''',
+  '''(^|/)Cargo\.lock$''',
+  '''^modules/anchat-notify/ios/RingSealSelfTest\.swift$''',
+]

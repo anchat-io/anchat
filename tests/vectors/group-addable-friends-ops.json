@@ -1,0 +1,14 @@
+[
+  {
+    "args": [
+      "caller",
+      "caller",
+      "g1",
+      "g1",
+      "caller",
+      "caller"
+    ],
+    "kind": "query",
+    "sql": "SELECT DISTINCT u.user_id AS user_id\n\t\t FROM users u\n\t\t JOIN conversation_participants cp1\n\t\t   ON cp1.user_id = u.user_id AND cp1.left_at IS NULL\n\t\t JOIN conversation_participants cp2\n\t\t   ON cp2.conversation_id = cp1.conversation_id\n\t\t  AND cp2.user_id = ? AND cp2.left_at IS NULL\n\t\t JOIN conversations c ON c.conversation_id = cp1.conversation_id\n\t\t WHERE c.conversation_type = 'DIRECT'\n\t\t   AND (c.status IS NULL OR c.status = 'ACTIVE')\n\t\t   AND (cp1.acceptance_status IS NULL OR cp1.acceptance_status = 'ACCEPTED')\n\t\t   AND (cp2.acceptance_status IS NULL OR cp2.acceptance_status = 'ACCEPTED')\n\t\t   AND u.user_id != ?\n\t\t   AND u.is_active = 1\n\t\t   AND u.user_id NOT IN (\n\t\t     SELECT user_id FROM conversation_participants\n\t\t     WHERE conversation_id = ?\n\t\t       AND left_at IS NULL\n\t\t       AND acceptance_status = 'ACCEPTED'\n\t\t   )\n\t\t   AND (NOT EXISTS (SELECT 1 FROM group_blocks WHERE conversation_id = ? AND user_id = u.user_id)\n\t\t       AND NOT EXISTS (SELECT 1 FROM user_blocks WHERE blocker_user_id = u.user_id AND blocked_user_id = ?))\n\t\t   AND NOT EXISTS (\n\t\t     SELECT 1 FROM user_blocks\n\t\t     WHERE blocker_user_id = ? AND blocked_user_id = u.user_id\n\t\t   )\n\t\t ORDER BY u.user_id ASC"
+  }
+]

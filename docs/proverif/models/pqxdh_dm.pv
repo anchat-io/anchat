@@ -1,0 +1,171 @@
+(* AnChat ProVerif model: a 1:1 session's first message — the suite-2 PQXDH
+   handshake and the message it carries.
+
+   The prekey signature, RK0, the transcript, key confirmation, the erasure
+   of the signed prekey's private halves (assumed; LEAK_PREKEY drops it) and
+   confidentiality against a passive quantum adversary. Code:
+   src/data/crypto/v2/pqxdh.ts (initiateHandshake, respondToHandshake,
+   transcriptHash, deriveSessionRoot, keyConfirmation), canonical.ts (the
+   anchat-prekey-v5 bytes the device signs).
+
+   Simplifications (README): no one-time prekey (the worst case: the pool is
+   adversary-exhaustible, and a handshake without one is the one that must
+   hold); the first message key is one KDF of RK0 (the chains are
+   ratchet_fs.pv's and ratchet_pcs.pv's; header keys are not modelled); the
+   key confirmation travels in the clear (the code seals it); the signed
+   prekey's bytes are the label, the suite and the two public halves (the
+   code signs more fields); one signed prekey for the responder's whole run
+   (its rotation is a matter of when its private half is erased, which the
+   phases below model). *)
+
+free c: channel.
+
+type exponent.
+type G.
+const g: G [data].
+fun exp(G, exponent): G.
+equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+type kemsk.
+type kempk.
+type coins.
+type key.
+fun kempub(kemsk): kempk.
+fun kemct(kempk, coins): bitstring.
+fun kemss(kempk, coins): key.
+reduc forall sk: kemsk, r: coins; kemdec(sk, kemct(kempub(sk), r)) = kemss(kempub(sk), r).
+
+type sigsk.
+type sigpk.
+fun spk(sigsk): sigpk.
+fun sign(sigsk, bitstring): bitstring.
+reduc forall k: sigsk, m: bitstring; checksig(sign(k, m), spk(k)) = m.
+
+fun sha(bitstring): bitstring.
+fun hkdf(bitstring, bitstring, bitstring): key.
+fun hmac(key, bitstring): bitstring.
+fun kdfmsg(key): key.             (* RK0 -> the first message's key, abstracted *)
+fun kdfkc(key, bitstring): key.     (* RK0 -> the key-confirmation key *)
+fun aenc(key, bitstring, bitstring): bitstring.
+reduc forall k: key, m: bitstring, ad: bitstring; adec(k, aenc(k, m, ad), ad) = m.
+
+const L_pqxdh: bitstring.   (*@label L_pqxdh "anchat-pqxdh-msg-v3" src/data/crypto/v2/pqxdh.ts *)
+const L_kc: bitstring.      (*@label L_kc "anchat-kc-v2" src/data/crypto/v2/pqxdh.ts *)
+const L_prekey: bitstring.  (*@label L_prekey "anchat-prekey-v5" src/data/crypto/v2/canonical.ts *)
+const salt0: bitstring.
+const suite2: bitstring.
+const zero: key.
+
+free A, B, C: bitstring.
+free secretMsg: bitstring [private].
+
+(* the device identity X25519 keys and the device signing keys, as the
+   verified roster lists them (integrity assumed here) *)
+table identities(bitstring, G).
+table devsig(bitstring, sigpk).
+
+event Sent(bitstring, bitstring, bitstring).
+event Accepted(bitstring, bitstring, bitstring).
+event Responded(bitstring, bitstring, key).
+event Confirmed(bitstring, bitstring, key).
+
+(*#id S_msg_secret*)
+query attacker(secretMsg).
+
+(*#id S_msg_auth*)
+query m: bitstring; event(Accepted(B, A, m)) ==> event(Sent(A, B, m)).
+
+(*#id S_kc_agree*)
+query rk: key; event(Confirmed(A, B, rk)) ==> event(Responded(B, A, rk)).
+
+(*#id R_accept*)
+query event(Accepted(B, A, secretMsg)).
+
+(*#id R_confirmed*)
+query rk: key; event(Confirmed(A, B, rk)).
+
+(* initiateHandshake: A, to any peer the roster lists *)
+let Initiator(iA: exponent) =
+  in(c, peer: bitstring);
+  get identities(=peer, ikp) in
+  get devsig(=peer, vk) in
+  in(c, (spkp: G, pqp: kempk, sg: bitstring));
+  if checksig(sg, vk) = (L_prekey, suite2, spkp, pqp) then
+  new ek: exponent;
+  new r: coins;
+  (*#if QUANTUM_ACTIVE*) out(c, ek); (*#endif*)
+  let ct = kemct(pqp, r) in
+  let tr = sha((L_pqxdh, suite2, exp(g, iA), ikp, exp(g, ek), spkp, pqp, ct)) in
+  let rk = hkdf(salt0, (exp(spkp, ek), exp(spkp, iA), exp(ikp, ek), kemss(pqp, r)), (L_pqxdh, tr)) in
+  new fresh: bitstring;
+  (* the secret body only to B; a fresh one to anyone else *)
+  let m = if peer = B then secretMsg else fresh in
+  event Sent(A, peer, m);
+  out(c, (A, exp(g, iA), exp(g, ek), ct, aenc(kdfmsg(rk), m, tr)));
+  in(c, kc: bitstring);
+  (*#if NO_KC_CHECK*)
+  (*#else*)
+  if kc = hmac(kdfkc(rk, L_kc), tr) then
+  (*#endif*)
+  event Confirmed(A, peer, rk);
+  (* phase 1: after the session, the long-term keys leak *)
+  phase 1;
+  (*#if HNDL*) out(c, ek); (*#endif*)
+  0.
+
+(* respondToHandshake: B, with its signed prekey pair (X25519 + ML-KEM) *)
+let Responder(iB: exponent, spkB: exponent, pqB: kemsk) =
+  in(c, (claimed: bitstring, ika: G, epk: G, ct: bitstring, box: bitstring));
+  (*#if NO_IDENTITY_CHECK*)
+  (*#else*)
+  get identities(=claimed, =ika) in
+  (*#endif*)
+  let tr = sha((L_pqxdh, suite2, ika, exp(g, iB), epk, exp(g, spkB), kempub(pqB), ct)) in
+  let rk = hkdf(salt0, (exp(epk, spkB), exp(ika, spkB), exp(epk, iB), kemdec(pqB, ct)), (L_pqxdh, tr)) in
+  let m = adec(kdfmsg(rk), box, tr) in
+  event Accepted(B, claimed, m);
+  event Responded(B, claimed, rk);
+  out(c, hmac(kdfkc(rk, L_kc), tr)).
+
+process
+  new iA: exponent;
+  new iB: exponent;
+  new iC: exponent;
+  new sgA: sigsk;
+  new sgB: sigsk;
+  new sgC: sigsk;
+  new spkB: exponent;
+  new pqB: kemsk;
+  out(c, (exp(g, iA), exp(g, iB), spk(sgA), spk(sgB)));
+  (* C is a device the adversary holds *)
+  out(c, (iC, sgC));
+  (*#if QUANTUM_ACTIVE*)
+  (* a quantum adversary from the start: every discrete-log secret *)
+  out(c, (iA, iB, spkB, sgA, sgB));
+  (*#endif*)
+  insert identities(A, exp(g, iA));
+  insert identities(B, exp(g, iB));
+  insert identities(C, exp(g, iC));
+  insert devsig(A, spk(sgA));
+  insert devsig(B, spk(sgB));
+  insert devsig(C, spk(sgC));
+  out(c, (exp(g, spkB), kempub(pqB), sign(sgB, (L_prekey, suite2, exp(g, spkB), kempub(pqB)))));
+  (
+    !Initiator(iA)
+  | !Responder(iB, spkB, pqB)
+  | (* forward secrecy: after the sessions, the identity and signing keys
+       leak; the signed prekey's private halves were erased *)
+    (phase 1; out(c, (iA, iB, sgA, sgB)))
+  (*#if LEAK_PREKEY*)
+  | (phase 1; out(c, (spkB, pqB)))
+  (*#endif*)
+  (*#if HNDL*)
+  (* harvest now, decrypt later: a quantum computer arrives after the run and
+     recovers every X25519 secret, the signed prekey's included; ML-KEM's
+     private halves stay erased *)
+  | (phase 1; out(c, spkB))
+  (*#endif*)
+  (*#if HNDL_LEAK_MLKEM*)
+  | (phase 1; out(c, pqB))
+  (*#endif*)
+  )

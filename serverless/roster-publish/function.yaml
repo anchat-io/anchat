@@ -1,0 +1,8 @@
+name: roster-publish
+invocable_by: [rpc-router]
+description: Publish an account-signed, version-incremented device roster (protocol B1).
+runtime: tinygo
+memory: 64
+timeout: 10
+invocation_log: minimal
+invocation_log_retention_days: 7

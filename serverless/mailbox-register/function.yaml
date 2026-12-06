@@ -1,0 +1,11 @@
+name: mailbox-register
+description: Gives the calling device its mailbox on the delivery plane, once; a second call answers the same mailbox.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

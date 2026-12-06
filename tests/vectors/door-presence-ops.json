@@ -1,0 +1,12 @@
+[
+  {
+    "name": "door",
+    "kind": "query",
+    "sql": "SELECT user_id, kind, cap_id, expires_min, revoked_min, vanished, shows_presence\n  FROM mailbox_doors WHERE door_id = ?"
+  },
+  {
+    "name": "presence",
+    "kind": "query",
+    "sql": "SELECT COALESCE(status, 'OFFLINE') AS status,\n       CAST(strftime('%s', last_seen) AS INTEGER) / 60 AS last_seen_min,\n       COALESCE((SELECT s.ghost_trail_enabled FROM user_settings s\n                  WHERE s.user_id = users.user_id), 0) AS ghost_trail_enabled\n  FROM users WHERE user_id = ?"
+  }
+]

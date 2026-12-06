@@ -1,0 +1,10 @@
+name: prekey-low-push-handler
+public: false
+internal: true
+memory: 64
+timeout: 15
+retry:
+  count: 1
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

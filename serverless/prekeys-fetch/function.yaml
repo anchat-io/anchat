@@ -1,0 +1,8 @@
+name: prekeys-fetch
+invocable_by: [rpc-router]
+description: Serve a peer device's prekey bundle, atomically consuming one one-time prekey (protocol B1).
+runtime: tinygo
+memory: 96
+timeout: 15
+invocation_log: minimal
+invocation_log_retention_days: 7

@@ -1,0 +1,42 @@
+[
+  {
+    "name": "deposit batch",
+    "kind": "query",
+    "sql": "WITH batch AS (\n\t  SELECT mailbox_id, seq FROM deposits\n\t   WHERE deposited_min \u003c ?\n\t   ORDER BY deposited_min, mailbox_id, seq\n\t   LIMIT ?)\n\tSELECT d.mailbox_id, d.seq, d.deposit_id, d.refund FROM deposits d\n\t WHERE d.mailbox_id IN (SELECT mailbox_id FROM batch)\n\t   AND d.seq \u003c= (SELECT MAX(b.seq) FROM batch b WHERE b.mailbox_id = d.mailbox_id)\n\t ORDER BY d.mailbox_id, d.seq"
+  },
+  {
+    "name": "advance pruned_below",
+    "kind": "exec",
+    "sql": "UPDATE mailbox_seq\n\t   SET pruned_below = MAX(pruned_below,\n\t         (SELECT MAX(json_extract(j.value, '$.s')) + 1 FROM json_each(?) j\n\t           WHERE json_extract(j.value, '$.m') = mailbox_seq.mailbox_id))\n\t WHERE mailbox_id IN (SELECT json_extract(value, '$.m') FROM json_each(?))"
+  },
+  {
+    "name": "delete below the line",
+    "kind": "exec",
+    "sql": "DELETE FROM deposits\n\t WHERE mailbox_id IN (SELECT json_extract(value, '$.m') FROM json_each(?))\n\t   AND seq \u003c (SELECT s.pruned_below FROM mailbox_seq s WHERE s.mailbox_id = deposits.mailbox_id)"
+  },
+  {
+    "name": "doors",
+    "kind": "exec",
+    "sql": "DELETE FROM mailbox_doors WHERE rowid IN\n\t   (SELECT rowid FROM mailbox_doors WHERE expires_min \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "intro spends",
+    "kind": "exec",
+    "sql": "DELETE FROM intro_spent WHERE rowid IN\n\t   (SELECT rowid FROM intro_spent WHERE key_epoch \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "lookup spends",
+    "kind": "exec",
+    "sql": "DELETE FROM lookup_spent WHERE rowid IN\n\t   (SELECT rowid FROM lookup_spent WHERE key_epoch \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "intro issued",
+    "kind": "exec",
+    "sql": "DELETE FROM intro_issued WHERE rowid IN\n\t   (SELECT rowid FROM intro_issued WHERE day \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "deposit stamps",
+    "kind": "exec",
+    "sql": "DELETE FROM user_lookups WHERE rowid IN\n\t   (SELECT rowid FROM user_lookups\n\t     WHERE caller_user_id \u003e= 'dep:' AND caller_user_id \u003c 'dep;' AND looked_up_at \u003c= ? LIMIT ?)"
+  }
+]

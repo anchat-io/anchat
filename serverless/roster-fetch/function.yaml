@@ -1,0 +1,11 @@
+name: roster-fetch
+invocable_by: [rpc-router]
+# Open to a device the namespace has yet to admit (device policy
+# `function`): the calls oh.OpOpenToPendingDevice names, and no other.
+open_to_pending_devices: true
+description: Serve a user's current signed device roster (protocol B1).
+runtime: tinygo
+memory: 64
+timeout: 10
+invocation_log: minimal
+invocation_log_retention_days: 7

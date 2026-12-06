@@ -1,0 +1,337 @@
+[
+  {
+    "name": "log",
+    "kind": "sql",
+    "sql": "SELECT log_id, state, genesis_clear, genesis_hash, owner_pub, owner_gen, admin_pub, admin_gen,\n       tail_rev, tail_hash, set_gen, oldest_rev FROM group_logs WHERE log_id = ?"
+  },
+  {
+    "name": "entry_at",
+    "kind": "sql",
+    "sql": "SELECT rev, entry_hash, receipt FROM group_log_entries WHERE log_id = ? AND rev = ?"
+  },
+  {
+    "name": "token_in_set",
+    "kind": "sql",
+    "sql": "SELECT token_pub FROM group_log_tokens WHERE log_id = ? AND token_pub = ?"
+  },
+  {
+    "name": "spent_any",
+    "kind": "sql",
+    "sql": "SELECT token_hash FROM group_log_spent WHERE token_hash IN (SELECT value FROM json_each(?))"
+  },
+  {
+    "name": "day_counts",
+    "kind": "sql",
+    "sql": "SELECT kind, n FROM group_log_counters\n WHERE log_id = ? AND ((kind = 'root_day' AND period = ?) OR (kind = 'admin_day' AND period = ?)\n                       OR (kind = 'full_day' AND period = ?))"
+  },
+  {
+    "name": "owner_counts",
+    "kind": "sql",
+    "sql": "SELECT kind, n FROM group_log_counters\n WHERE log_id = ? AND ((kind = 'owner_min' AND period = ?) OR (kind = 'owner_day' AND period = ?))"
+  },
+  {
+    "name": "replay_read",
+    "kind": "sql",
+    "sql": "SELECT 1 AS taken FROM group_log_replay WHERE sig_hash = ?"
+  },
+  {
+    "name": "replay_take",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_replay (sig_hash, at_min, mark)\n SELECT ?, ?, ?\n  WHERE COALESCE((SELECT n FROM group_log_counters WHERE log_id = ? AND kind = 'owner_min' AND period = ?), 0) \u003c ?\n    AND COALESCE((SELECT n FROM group_log_counters WHERE log_id = ? AND kind = 'owner_day' AND period = ?), 0) \u003c ?\n ON CONFLICT(sig_hash) DO NOTHING"
+  },
+  {
+    "name": "replay_take_plain",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_replay (sig_hash, at_min, mark) VALUES (?, ?, ?)\n ON CONFLICT(sig_hash) DO NOTHING"
+  },
+  {
+    "name": "counter_if_mark",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_counters (log_id, kind, period, n)\n SELECT ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM group_log_replay WHERE sig_hash = ? AND mark = ?)\n ON CONFLICT(log_id, kind, period) DO UPDATE SET n = n + 1"
+  },
+  {
+    "name": "replay_prune",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_replay WHERE rowid IN\n   (SELECT rowid FROM group_log_replay WHERE at_min \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "last_seen",
+    "kind": "sql",
+    "sql": "UPDATE group_logs SET last_seen_day = ? WHERE log_id = ? AND last_seen_day \u003c ?"
+  },
+  {
+    "name": "append_head",
+    "kind": "sql",
+    "sql": "UPDATE group_logs\n   SET tail_rev = ?, tail_hash = ?, set_gen = ?, admin_pub = ?, admin_gen = ?, owner_pub = ?, owner_gen = ?,\n       state = ?, final_day = ?, commit_mark = ?, last_seen_day = ?\n WHERE log_id = ? AND state = 'live' AND tail_rev = ? AND tail_hash = ?\n   AND (? = 0 OR EXISTS (SELECT 1 FROM group_log_tokens WHERE log_id = ? AND token_pub = ?))\n   AND NOT EXISTS (SELECT 1 FROM group_log_spent WHERE token_hash IN (SELECT value FROM json_each(?)))\n   AND (? = 0 OR COALESCE((SELECT n FROM group_log_counters WHERE log_id = ? AND kind = 'root_day' AND period = ?), 0) \u003c ?)\n   AND (? = 0 OR COALESCE((SELECT n FROM group_log_counters WHERE log_id = ? AND kind = 'admin_day' AND period = ?), 0) \u003c ?)\n   AND (? = 0 OR COALESCE((SELECT n FROM group_log_counters WHERE log_id = ? AND kind = 'full_day' AND period = ?), 0) \u003c ?)"
+  },
+  {
+    "name": "entry_insert",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_entries (log_id, rev, clear, sealed, removal_sealed, prev_hash, entry_hash,\n       sealed_hash, removal_hash, token_pub, sig_token, receipt, size, clear_size, has_removal, is_rekey,\n       is_root, is_keychain, is_owner_change, whole, at_day)\n SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?\n  WHERE EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "spend",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_spent (token_hash, day)\n SELECT value, ? FROM json_each(?) WHERE EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)\n ON CONFLICT(token_hash) DO NOTHING"
+  },
+  {
+    "name": "count_landed",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_counters (log_id, kind, period, n)\n SELECT ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)\n ON CONFLICT(log_id, kind, period) DO UPDATE SET n = n + 1"
+  },
+  {
+    "name": "slots_prev_clear",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_slots_prev WHERE log_id = ? AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "slots_to_prev",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_slots_prev (log_id, token_pub, set_gen, blob, put_count, blob_hash, receipt, at_day)\n SELECT log_id, token_pub, set_gen, blob, put_count, blob_hash, receipt, at_day FROM group_log_slots\n  WHERE log_id = ? AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "slots_clear",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_slots WHERE log_id = ? AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "tokens_clear",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_tokens WHERE log_id = ? AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "tokens_insert",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_tokens (log_id, token_pub, set_gen)\n SELECT ?, value, ? FROM json_each(?) WHERE EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "boxes_age",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_boxes WHERE log_id = ? AND set_gen \u003c ? AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "token_drop",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_tokens WHERE log_id = ? AND token_pub = ? AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "final_entries",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_entries WHERE log_id = ? AND rev \u003c\u003e ? AND is_owner_change = 0 AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "final_tokens",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_tokens WHERE log_id = ? AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "final_slots",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_slots WHERE log_id = ? AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "final_slots_prev",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_slots_prev WHERE log_id = ? AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "final_boxes",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_boxes WHERE log_id = ? AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "create",
+    "kind": "sql",
+    "sql": "INSERT INTO group_logs (log_id, genesis_clear, genesis_hash, owner_pub, owner_gen, admin_pub,\n       admin_gen, tail_rev, tail_hash, set_gen, oldest_rev, state, final_day, commit_mark, last_seen_day, created_day)\n SELECT ?, ?, ?, ?, 0, ?, 0, 0, ?, 0, 0, 'live', NULL, ?, ?, ?\n  WHERE NOT EXISTS (SELECT 1 FROM group_log_spent WHERE token_hash IN (SELECT value FROM json_each(?)))\n ON CONFLICT(log_id) DO NOTHING"
+  },
+  {
+    "name": "charge_one",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_spent (token_hash, day) VALUES (?, ?) ON CONFLICT(token_hash) DO NOTHING"
+  },
+  {
+    "name": "count_refused",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_counters (log_id, kind, period, n) VALUES (?, 'admin_day', ?, 1)\n ON CONFLICT(log_id, kind, period) DO UPDATE SET n = n + 1"
+  },
+  {
+    "name": "slot",
+    "kind": "sql",
+    "sql": "SELECT put_count, blob_hash, receipt, set_gen FROM group_log_slots WHERE log_id = ? AND token_pub = ?"
+  },
+  {
+    "name": "slot_head",
+    "kind": "sql",
+    "sql": "UPDATE group_logs SET commit_mark = ?, last_seen_day = ?\n WHERE log_id = ? AND state = 'live' AND set_gen = ?\n   AND EXISTS (SELECT 1 FROM group_log_tokens WHERE log_id = ? AND token_pub = ?)\n   AND COALESCE((SELECT put_count FROM group_log_slots WHERE log_id = ? AND token_pub = ?), 0) = ?\n   AND NOT EXISTS (SELECT 1 FROM group_log_spent WHERE token_hash IN (SELECT value FROM json_each(?)))"
+  },
+  {
+    "name": "slot_put",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_slots (log_id, token_pub, set_gen, blob, put_count, blob_hash, receipt, at_day)\n SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)\n ON CONFLICT(log_id, token_pub) DO UPDATE SET set_gen = excluded.set_gen, blob = excluded.blob,\n   put_count = excluded.put_count, blob_hash = excluded.blob_hash, receipt = excluded.receipt, at_day = excluded.at_day"
+  },
+  {
+    "name": "slot_index",
+    "kind": "sql",
+    "sql": "SELECT token_pub, set_gen, put_count, blob_hash, receipt FROM group_log_slots\n WHERE log_id = ? ORDER BY token_pub"
+  },
+  {
+    "name": "slot_prev_index",
+    "kind": "sql",
+    "sql": "SELECT token_pub, set_gen, put_count, blob_hash, receipt FROM group_log_slots_prev\n WHERE log_id = ? ORDER BY token_pub"
+  },
+  {
+    "name": "slot_get",
+    "kind": "sql",
+    "sql": "SELECT token_pub, set_gen, put_count, blob_hash, blob FROM group_log_slots\n WHERE log_id = ? AND blob_hash IN (SELECT value FROM json_each(?))\n UNION ALL\n SELECT token_pub, set_gen, put_count, blob_hash, blob FROM group_log_slots_prev\n WHERE log_id = ? AND blob_hash IN (SELECT value FROM json_each(?))"
+  },
+  {
+    "name": "box_held",
+    "kind": "sql",
+    "sql": "SELECT box_id, set_gen FROM group_log_boxes WHERE log_id = ? AND box_id = ?"
+  },
+  {
+    "name": "boxes_count",
+    "kind": "sql",
+    "sql": "SELECT COUNT(*) AS n FROM group_log_boxes WHERE log_id = ? AND set_gen = ?"
+  },
+  {
+    "name": "box_head",
+    "kind": "sql",
+    "sql": "UPDATE group_logs SET commit_mark = ?, last_seen_day = ?\n WHERE log_id = ? AND state = 'live' AND set_gen = ?\n   AND EXISTS (SELECT 1 FROM group_log_tokens WHERE log_id = ? AND token_pub = ?)\n   AND NOT EXISTS (SELECT 1 FROM group_log_spent WHERE token_hash IN (SELECT value FROM json_each(?)))\n   AND (SELECT COUNT(*) FROM group_log_boxes WHERE log_id = ? AND set_gen = ?) + ? \u003c= ?"
+  },
+  {
+    "name": "box_put",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_boxes (log_id, set_gen, box_id, blob, size, at_day)\n SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)\n ON CONFLICT(log_id, box_id) DO NOTHING"
+  },
+  {
+    "name": "box_index",
+    "kind": "sql",
+    "sql": "SELECT box_id, set_gen, size AS bytes FROM group_log_boxes WHERE log_id = ? AND box_id \u003e ?\n ORDER BY box_id LIMIT ?"
+  },
+  {
+    "name": "box_get",
+    "kind": "sql",
+    "sql": "SELECT box_id, set_gen, blob FROM group_log_boxes WHERE log_id = ? AND box_id IN (SELECT value FROM json_each(?))"
+  },
+  {
+    "name": "spend_read",
+    "kind": "sql",
+    "sql": "INSERT INTO group_log_spent (token_hash, day) VALUES (?, ?) ON CONFLICT(token_hash) DO NOTHING"
+  },
+  {
+    "name": "genesis_row",
+    "kind": "sql",
+    "sql": "SELECT e.rev, e.prev_hash, e.entry_hash, e.clear, e.sealed_hash, e.removal_hash, e.receipt, e.at_day\n  FROM group_log_entries e WHERE e.log_id = ? AND e.rev = 0"
+  },
+  {
+    "name": "page",
+    "kind": "sql",
+    "sql": "SELECT e.rev, e.prev_hash, e.entry_hash, e.clear, e.sealed, e.removal_sealed, e.sealed_hash,\n       e.removal_hash, e.token_pub, e.sig_token, e.receipt, e.at_day, e.whole, e.has_removal\n  FROM group_log_entries e\n  JOIN (SELECT rev, SUM(size) OVER (ORDER BY rev) AS run, ROW_NUMBER() OVER (ORDER BY rev) AS n\n          FROM group_log_entries WHERE log_id = ? AND rev \u003e= ?) w ON w.rev = e.rev\n WHERE e.log_id = ? AND (w.n = 1 OR w.run \u003c= ?)\n ORDER BY e.rev LIMIT ?"
+  },
+  {
+    "name": "kept_page",
+    "kind": "sql",
+    "sql": "SELECT e.rev, e.prev_hash, e.entry_hash, e.clear, e.sealed_hash, e.removal_hash, e.receipt, e.at_day\n  FROM group_log_entries e\n  JOIN (SELECT rev, SUM(clear_size) OVER (ORDER BY rev) AS run, ROW_NUMBER() OVER (ORDER BY rev) AS n\n          FROM group_log_entries WHERE log_id = ? AND rev \u003e= ? AND (is_root = 1 OR is_keychain = 1)) w ON w.rev = e.rev\n WHERE e.log_id = ? AND (w.n = 1 OR w.run \u003c= ?)\n ORDER BY e.rev LIMIT ?"
+  },
+  {
+    "name": "kept_more",
+    "kind": "sql",
+    "sql": "SELECT EXISTS (SELECT 1 FROM group_log_entries\n  WHERE log_id = ? AND rev \u003e ? AND (is_root = 1 OR is_keychain = 1)) AS more"
+  },
+  {
+    "name": "final_entry",
+    "kind": "sql",
+    "sql": "SELECT e.rev, e.prev_hash, e.entry_hash, e.clear, e.sealed, e.removal_sealed, e.sealed_hash,\n       e.removal_hash, e.token_pub, e.sig_token, e.receipt, e.at_day, e.whole, e.has_removal\n  FROM group_log_entries e WHERE e.log_id = ? ORDER BY e.rev DESC LIMIT 1"
+  },
+  {
+    "name": "owner_chain",
+    "kind": "sql",
+    "sql": "SELECT e.rev, e.prev_hash, e.entry_hash, e.clear, e.sealed_hash, e.removal_hash, e.receipt, e.at_day\n  FROM group_log_entries e\n WHERE e.log_id = ? AND e.is_owner_change = 1 AND e.rev \u003e 0\n   AND e.rev \u003c (SELECT MAX(m.rev) FROM group_log_entries m WHERE m.log_id = ?)\n ORDER BY e.rev LIMIT ?"
+  },
+  {
+    "name": "final_strip_chain",
+    "kind": "sql",
+    "sql": "UPDATE group_log_entries SET sealed = NULL, removal_sealed = NULL, whole = 0\n WHERE log_id = ? AND rev \u003c\u003e ? AND is_owner_change = 1 AND EXISTS (SELECT 1 FROM group_logs WHERE log_id = ? AND commit_mark = ?)"
+  },
+  {
+    "name": "index_pin",
+    "kind": "sql",
+    "sql": "SELECT user_id, index_sign_pub FROM group_index_pins WHERE index_id = ?"
+  },
+  {
+    "name": "index_facts",
+    "kind": "sql",
+    "sql": "SELECT (SELECT COUNT(*) FROM group_index WHERE index_id = ?) AS entries,\n       EXISTS (SELECT 1 FROM group_index WHERE index_id = ? AND entry_id = ?) AS present,\n       COALESCE((SELECT puts FROM group_index_puts WHERE user_id = ? AND day = ?), 0) AS puts"
+  },
+  {
+    "name": "index_pin_insert",
+    "kind": "sql",
+    "sql": "INSERT INTO group_index_pins (index_id, user_id, index_sign_pub, created_day) VALUES (?, ?, ?, ?)\n ON CONFLICT(index_id) DO NOTHING"
+  },
+  {
+    "name": "index_put",
+    "kind": "sql",
+    "sql": "INSERT INTO group_index (index_id, entry_id, blob, mark, at_day)\n SELECT ?, ?, ?, ?, ?\n  WHERE EXISTS (SELECT 1 FROM group_index_pins WHERE index_id = ? AND user_id = ?)\n    AND (SELECT COUNT(*) FROM group_index WHERE index_id = ?) \u003c ?\n    AND COALESCE((SELECT puts FROM group_index_puts WHERE user_id = ? AND day = ?), 0) \u003c ?\n    AND NOT EXISTS (SELECT 1 FROM group_index WHERE index_id = ? AND entry_id = ?)"
+  },
+  {
+    "name": "index_count",
+    "kind": "sql",
+    "sql": "INSERT INTO group_index_puts (user_id, day, puts)\n SELECT ?, ?, 1 WHERE EXISTS (SELECT 1 FROM group_index WHERE index_id = ? AND entry_id = ? AND mark = ?)\n ON CONFLICT(user_id, day) DO UPDATE SET puts = puts + 1"
+  },
+  {
+    "name": "index_page",
+    "kind": "sql",
+    "sql": "SELECT entry_id, blob, at_day FROM group_index WHERE index_id = ? ORDER BY entry_id LIMIT ? OFFSET ?"
+  },
+  {
+    "name": "index_count_all",
+    "kind": "sql",
+    "sql": "SELECT COUNT(*) AS n FROM group_index WHERE index_id = ?"
+  },
+  {
+    "name": "index_prune",
+    "kind": "sql",
+    "sql": "DELETE FROM group_index\n WHERE index_id = ? AND entry_id IN (SELECT value FROM json_each(?))\n   AND EXISTS (SELECT 1 FROM group_log_replay WHERE sig_hash = ? AND mark = ?)"
+  },
+  {
+    "name": "advance_oldest",
+    "kind": "sql",
+    "sql": "UPDATE group_logs\n   SET oldest_rev = (SELECT MAX(e.rev) FROM group_log_entries e\n                      WHERE e.log_id = group_logs.log_id AND e.is_rekey = 1 AND e.at_day \u003c= ?)\n WHERE rowid IN (SELECT g.rowid FROM group_logs g\n                  WHERE g.state = 'live' AND EXISTS (SELECT 1 FROM group_log_entries e\n                         WHERE e.log_id = g.log_id AND e.is_rekey = 1 AND e.at_day \u003c= ? AND e.rev \u003e g.oldest_rev)\n                  LIMIT ?)"
+  },
+  {
+    "name": "prune_entries",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_entries WHERE rowid IN\n   (SELECT e.rowid FROM group_log_entries e JOIN group_logs g ON g.log_id = e.log_id\n     WHERE g.state = 'live' AND e.rev \u003c g.oldest_rev AND e.is_root = 0 AND e.is_keychain = 0\n     LIMIT ?)"
+  },
+  {
+    "name": "strip_kept",
+    "kind": "sql",
+    "sql": "UPDATE group_log_entries SET sealed = NULL, removal_sealed = NULL, whole = 0\n WHERE rowid IN\n   (SELECT e.rowid FROM group_log_entries e JOIN group_logs g ON g.log_id = e.log_id\n     WHERE g.state = 'live' AND e.rev \u003c g.oldest_rev AND e.whole = 1 AND (e.is_root = 1 OR e.is_keychain = 1)\n       AND (e.is_root = 0 OR e.rev \u003c COALESCE((SELECT r.rev FROM group_log_entries r\n                                                WHERE r.log_id = e.log_id AND r.is_root = 1\n                                                ORDER BY r.rev DESC LIMIT 1 OFFSET 15), -1))\n     LIMIT ?)"
+  },
+  {
+    "name": "prune_spent",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_spent WHERE rowid IN\n   (SELECT rowid FROM group_log_spent WHERE day \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "prune_issued",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_issued WHERE rowid IN\n   (SELECT rowid FROM group_log_issued WHERE key_day \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "prune_replay",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_replay WHERE rowid IN\n   (SELECT rowid FROM group_log_replay WHERE at_min \u003c ? LIMIT ?)"
+  },
+  {
+    "name": "prune_counters",
+    "kind": "sql",
+    "sql": "DELETE FROM group_log_counters WHERE rowid IN\n   (SELECT rowid FROM group_log_counters\n     WHERE (kind = 'owner_min' AND period \u003c ?) OR (kind \u003c\u003e 'owner_min' AND period \u003c ?) LIMIT ?)"
+  },
+  {
+    "name": "prune_index_puts",
+    "kind": "sql",
+    "sql": "DELETE FROM group_index_puts WHERE rowid IN\n   (SELECT rowid FROM group_index_puts WHERE day \u003c ? LIMIT ?)"
+  }
+]

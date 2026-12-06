@@ -1,0 +1,14 @@
+name: abuse-report-admin
+public: false
+# The reports people made: listed and closed by the operator,
+# never read here (each is a sealed file only the operator's key opens, in
+# `pnpm reports`), and the accounts named to review them. An admin only; no
+# client can reach it.
+internal: true
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

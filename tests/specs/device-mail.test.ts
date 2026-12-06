@@ -1,0 +1,298 @@
+/**
+ * This device's mail: what is taken, what waits, and
+ * that each envelope is opened and saved in one transaction.
+ */
+jest.mock("@react-native-async-storage/async-storage", () => ({}));
+jest.mock("@/infrastructure/CompositionRoot", () => ({ getLocalFirstInfra: () => ({}) }));
+
+import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
+import { drainDeviceMail } from "@/infrastructure/sync/deviceMail";
+import { logger } from "@/infrastructure/logger";
+import { toBase64 } from "@/data/crypto/utils/encoding";
+import { LABEL_SESSION_CONFIRM, sealLabelled } from "@/data/crypto/v2/boundPlaintext";
+
+const enc = (text: string) => new TextEncoder().encode(text);
+
+let f: LocalDbFixture;
+beforeEach(async () => {
+  f = await makeLocalDb();
+});
+afterEach(() => f.close());
+
+/** A CONFIRM envelope (kind 3) whose second byte names the mail in the fakes. */
+const mail = (id: string, kind = "session.confirm", envelopeKind = 3) => ({
+  mail_id: id,
+  sender_user_id: "alice",
+  sender_device_id: "ios-a",
+  kind,
+  envelope: toBase64(new Uint8Array([envelopeKind, id.length])),
+});
+
+type Opened =
+  | { ok: true; plaintext: string; confirmed?: boolean }
+  | { ok: false; reason: string; recover?: boolean; detail?: string }
+  | "throws";
+
+function infra(
+  pages: Array<{ mail: unknown[]; has_more?: boolean }>,
+  open: (id: number) => Opened,
+) {
+  const acked: string[][] = [];
+  const committed: number[] = [];
+  const recovered: number[] = [];
+  const value = {
+    db: f.db,
+    devicePrekeySecretRepo: { findIdentity: async () => ({ device_id: "pixel-b" }) },
+    // Profile mail is its own spec (profile-mail.test.ts); a confirm drain has none to hand on.
+    profileDistribution: { afterDrain: () => undefined },
+    rpc: {
+      invoke: async (op: string, payload: Record<string, unknown>) => {
+        if (op === "device-mail.fetch") {
+          expect(payload.device_id).toBe("pixel-b");
+          const page = pages.shift();
+          if (!page) throw new Error("fetched a page nobody serves");
+          return page;
+        }
+        if (op === "device-mail.ack") {
+          acked.push(payload.mail_ids as string[]);
+          return { deleted: (payload.mail_ids as string[]).length };
+        }
+        throw new Error(`unexpected op ${op}`);
+      },
+    },
+    directCrypto: {
+      openEnvelopeRaw: async ({ envelope }: { envelope: Uint8Array }) => {
+        const n = envelope[1];
+        const o = open(n);
+        if (o === "throws") throw new Error("a row that will not open");
+        if (o.ok) {
+          return {
+            ok: true,
+            suite: 1,
+            // "" is a confirm: content-free, and labelled as one.
+            plaintext:
+              o.plaintext === "" ? sealLabelled(LABEL_SESSION_CONFIRM, "", 1) : enc(o.plaintext),
+            senderDeviceId: "ios-a",
+            confirmed: o.confirmed ?? true,
+            commit: async () => {
+              committed.push(n);
+              return async () => undefined;
+            },
+          };
+        }
+        return {
+          ok: false,
+          reason: o.reason,
+          ...(o.detail ? { detail: o.detail } : {}),
+          ...(o.recover ? { recover: async () => void recovered.push(n) } : {}),
+        };
+      },
+    },
+  };
+  return { infra: value as never, acked, committed, recovered };
+}
+
+it("opens each confirm, saves its session, and acknowledges what it took", async () => {
+  const {
+    infra: i,
+    acked,
+    committed,
+  } = infra([{ mail: [mail("m1"), mail("m22")], has_more: false }], () => ({
+    ok: true,
+    suite: 1,
+    plaintext: "",
+  }));
+  await drainDeviceMail(i);
+  expect(committed).toEqual([2, 3]);
+  expect(acked).toEqual([["m1", "m22"]]);
+});
+
+it("keeps mail from a device it cannot judge yet, and takes the rest", async () => {
+  const { infra: i, acked } = infra(
+    [{ mail: [mail("m1"), mail("m22"), mail("m333")], has_more: false }],
+    n =>
+      n === 3
+        ? { ok: false, reason: "initiator-unverified" }
+        : n === 4
+          ? { ok: false, reason: "no-session" }
+          : { ok: true, plaintext: "" },
+  );
+  await drainDeviceMail(i);
+  // MUTATION: everything acknowledged — a confirm from a device a roster
+  // refresh would list is lost.
+  // MUTATION: nothing refused acknowledged — a dead one served forever.
+  expect(acked).toEqual([["m1", "m333"]]);
+});
+
+it("runs the recovery a refusal owes", async () => {
+  const {
+    infra: i,
+    recovered,
+    acked,
+  } = infra([{ mail: [mail("m1")] }], () => ({
+    ok: false,
+    reason: "key-confirmation-failed",
+    recover: true,
+  }));
+  await drainDeviceMail(i);
+  expect(recovered).toEqual([2]);
+  expect(acked).toEqual([["m1"]]);
+});
+
+it("acknowledges a kind it does not know without opening it", async () => {
+  const {
+    infra: i,
+    acked,
+    committed,
+  } = infra([{ mail: [mail("m1", "something-newer")] }], () => {
+    throw new Error("must not be opened");
+  });
+  await drainDeviceMail(i);
+  expect(committed).toEqual([]);
+  expect(acked).toEqual([["m1"]]);
+});
+
+it("stops at a page that is all waiting rather than fetching it again", async () => {
+  const { infra: i, acked } = infra([{ mail: [mail("m1")], has_more: true }], () => ({
+    ok: false,
+    reason: "initiator-unlisted",
+  }));
+  // MUTATION: has_more followed anyway — the same page fetched forever.
+  await drainDeviceMail(i);
+  expect(acked).toEqual([]);
+});
+
+it("stops when its infra is torn down", async () => {
+  let live = true;
+  const { infra: i, committed } = infra([{ mail: [mail("m1"), mail("m22")] }], () => {
+    live = false;
+    return { ok: true, plaintext: "" };
+  });
+  await drainDeviceMail(i, () => live);
+  expect(committed).toEqual([2]);
+});
+
+it("takes a CONFIRM and nothing else", async () => {
+  const {
+    infra: i,
+    acked,
+    committed,
+  } = infra(
+    [{ mail: [mail("m1", "session.confirm", 4), mail("m22", "session.confirm", 2)] }],
+    () => {
+      throw new Error("must not be opened");
+    },
+  );
+  await drainDeviceMail(i);
+  // MUTATION: any envelope opened — a mailed handshake answered outside every
+  // conversation guard, spending a one-time prekey.
+  expect(committed).toEqual([]);
+  expect(acked).toEqual([["m1", "m22"]]);
+});
+
+it("saves nothing for a confirm no session of ours was waiting for", async () => {
+  const {
+    infra: i,
+    acked,
+    committed,
+  } = infra([{ mail: [mail("m1")] }], () => ({
+    ok: true,
+    suite: 1,
+    plaintext: "",
+    confirmed: false,
+  }));
+  await drainDeviceMail(i);
+  // MUTATION: committed anyway — a chain stepped for a message shown nowhere.
+  expect(committed).toEqual([]);
+  expect(acked).toEqual([["m1"]]);
+});
+
+it("leaves a mail that throws and takes the rest", async () => {
+  const {
+    infra: i,
+    acked,
+    committed,
+  } = infra([{ mail: [mail("m1"), mail("m22"), mail("m333")], has_more: false }], n =>
+    n === 3 ? "throws" : { ok: true, plaintext: "" },
+  );
+  // MUTATION: no per-mail guard — the drain stops at m22 and acknowledges
+  // nothing, on every connect.
+  await drainDeviceMail(i);
+  expect(committed).toEqual([2, 4]);
+  expect(acked).toEqual([["m1", "m333"]]);
+});
+
+it("takes only a labelled confirm, and commits nothing for anything else", async () => {
+  const {
+    infra: i,
+    acked,
+    committed,
+  } = infra([{ mail: [mail("m1")] }], () => ({ ok: true, plaintext: "a message body" }));
+  await drainDeviceMail(i);
+  // MUTATION: any plaintext accepted with the proof — a chain stepped for
+  // content shown nowhere, and the initiator settled by something not a confirm.
+  expect(committed).toEqual([]);
+  expect(acked).toEqual([["m1"]]);
+});
+
+describe("a mail that waits for a verdict", () => {
+  const waitingInfra = (reason: string, detail?: string) =>
+    infra([{ mail: [mail("m1", "profile.grant")], has_more: false }], () => ({
+      ok: false,
+      reason,
+      detail,
+    }));
+
+  it("says each waiting take at info with its outcome, why, mail, kind and sender device", async () => {
+    const info = jest.spyOn(logger, "info");
+    const { infra: i, acked } = waitingInfra("initiator-unlisted", "ios-a: not in roster v7");
+    await drainDeviceMail(i);
+    // MUTATION: the waiting take not logged — a mail kept on the server for good, and the log silent.
+    expect(info).toHaveBeenCalledWith("device_mail.waiting", {
+      mailId: "m1",
+      kind: "profile.grant",
+      senderDeviceId: "ios-a",
+      outcome: "initiator-unlisted",
+      detail: "ios-a: not in roster v7",
+    });
+    // The two facts stay apart: a roster that lacks the device, and no roster at all.
+    const { infra: j } = waitingInfra(
+      "initiator-unverified",
+      "ios-a: no verified roster for the account",
+    );
+    await drainDeviceMail(j);
+    expect(info).toHaveBeenCalledWith(
+      "device_mail.waiting",
+      expect.objectContaining({
+        outcome: "initiator-unverified",
+        detail: "ios-a: no verified roster for the account",
+      }),
+    );
+    expect(acked).toEqual([]);
+    info.mockRestore();
+  });
+
+  it("asks again about an unlisted sender on the first fetch of a connection, once", async () => {
+    const asked: string[] = [];
+    const { infra: i } = waitingInfra("initiator-unlisted", "ios-a: not in roster v7");
+    await drainDeviceMail(i, () => true, { onConnect: { recheckSender: u => void asked.push(u) } });
+    // MUTATION: no recheck on a connect — the sender stays unlisted for the life of the process.
+    expect(asked).toEqual(["alice"]);
+  });
+
+  it("asks nothing on a drain that is not a connect's", async () => {
+    const { infra: i } = waitingInfra("initiator-unlisted", "ios-a: not in roster v7");
+    // The wake and the refresh's own follow-up take the mail without a connect: a loop otherwise.
+    await expect(drainDeviceMail(i)).resolves.toBeUndefined();
+  });
+
+  it("does not ask about a sender that is only unverified (its refresh is already queued)", async () => {
+    const asked: string[] = [];
+    const { infra: i } = waitingInfra(
+      "initiator-unverified",
+      "ios-a: no verified roster for the account",
+    );
+    await drainDeviceMail(i, () => true, { onConnect: { recheckSender: u => void asked.push(u) } });
+    expect(asked).toEqual([]);
+  });
+});

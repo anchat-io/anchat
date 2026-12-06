@@ -1,0 +1,60 @@
+{
+  "_about": "V4: RK', CK, NHK = HKDF-SHA256(ikm LP(dh_out) || LP(x), salt RK, info 'anchat-root-ratchet-s2-v1' || u32be(mix_epoch), 96), x = s_mix_epoch or 0^32. suite1_out is suite 1's turn (label 'anchat-root-ratchet-v2', no epoch) on the same bytes: other keys.",
+  "labels": {
+    "suite2": "anchat-root-ratchet-s2-v1",
+    "suite1": "anchat-root-ratchet-v2"
+  },
+  "cases": [
+    {
+      "name": "nothing mixed: mix_epoch 0, x the zero block",
+      "root_key_in": "03d7a148d5a067cf3f77c5da5b3c7d43f7a7d856d0c6c5a82d01659f843139d3",
+      "dh_out": "3b4926c5df7ead705080e6a8486d3012bdbe5dae0fbb3304865e430fb70484fb",
+      "mix_epoch": 0,
+      "x": "0000000000000000000000000000000000000000000000000000000000000000",
+      "out": {
+        "root_key": "cf4e5cef6f6f514502104f61702658fdb869245eae8a594fa759e39653d72b6c",
+        "chain_key": "4e640a4172ef0794aaed306aeaed851727203f96d42929b1bbc79ea35a0b8e93",
+        "next_header_key": "bc3cb120a09e9255df69f07ea24a3e79432c71355fb4866067ceee7289b27fe4"
+      },
+      "suite1_out": {
+        "root_key": "e398ac51ef18a16499dc61af5cc38bbb400a6fba2c9d27e66109a541f4cba848",
+        "chain_key": "e12db7c64633bd4ec353daf8afb9ec7576aaa6f2f45108b139f04ea00d3be0be",
+        "next_header_key": "6771b3b03be9cd1b61210ee3214c7771a20200fd8f815e4c3ca042026376b389"
+      }
+    },
+    {
+      "name": "epoch 3 mixed: x = s_3 of V3",
+      "root_key_in": "03d7a148d5a067cf3f77c5da5b3c7d43f7a7d856d0c6c5a82d01659f843139d3",
+      "dh_out": "3b4926c5df7ead705080e6a8486d3012bdbe5dae0fbb3304865e430fb70484fb",
+      "mix_epoch": 3,
+      "x": "4da757d2c3370df0dcc876622d3785d67431f8c1575a2a98a959758105f5c06e",
+      "out": {
+        "root_key": "192bab54bd113de6e191a2a4a0d457852980bfbb9faf1eda84919ca38fad9c40",
+        "chain_key": "4396d66c72f7748dff5c475d423f43d3cf04a0a743c4654c8ca29e488cb309fe",
+        "next_header_key": "7c18770695d67b1804370bde6c47a22a1f96b1be7d3b54f13ff8dbb81ddf9591"
+      },
+      "suite1_out": {
+        "root_key": "a4833fab433cfa9904f18f3c04789a049f75e57bf6267fcac950b355b9e22472",
+        "chain_key": "82059d1f5dfb077626663e2a8c28c4f6aa8fe6b180208f4d103bccd53e4049f8",
+        "next_header_key": "4b0a1f636c439828f969fd84bb860f4050652acc0dc926ca47c23561f92911e5"
+      }
+    },
+    {
+      "name": "the same secret named as epoch 4: the epoch is in info",
+      "root_key_in": "03d7a148d5a067cf3f77c5da5b3c7d43f7a7d856d0c6c5a82d01659f843139d3",
+      "dh_out": "3b4926c5df7ead705080e6a8486d3012bdbe5dae0fbb3304865e430fb70484fb",
+      "mix_epoch": 4,
+      "x": "4da757d2c3370df0dcc876622d3785d67431f8c1575a2a98a959758105f5c06e",
+      "out": {
+        "root_key": "08d279724a4141ec8aaca7d90e9ce5de37e87e0483e4f05ab9716b2e145c1c23",
+        "chain_key": "b4afdd3b89be66a564ff85ce6fa8d133cba5d1d36b35d90e44b9e6e71c9b4002",
+        "next_header_key": "3687c896ca6fcae7f10713d684e6e76be16820e2d38c0ca539a7a01da2d2af91"
+      },
+      "suite1_out": {
+        "root_key": "a4833fab433cfa9904f18f3c04789a049f75e57bf6267fcac950b355b9e22472",
+        "chain_key": "82059d1f5dfb077626663e2a8c28c4f6aa8fe6b180208f4d103bccd53e4049f8",
+        "next_header_key": "4b0a1f636c439828f969fd84bb860f4050652acc0dc926ca47c23561f92911e5"
+      }
+    }
+  ]
+}

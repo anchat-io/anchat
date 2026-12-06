@@ -1,0 +1,14 @@
+name: group-call-leave
+# Public: the router calls it from a call-cap
+# socket, which carries no account; `invocable_by` keeps every other caller
+# out, and the router hands it the socket's grant (`__cap`) from the gateway.
+public: true
+invocable_by: [rpc-router]
+description: Leaves a group call's seat bound to the caller's call cap.
+memory: 64
+timeout: 15
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

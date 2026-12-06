@@ -1,0 +1,8 @@
+name: device-session-ended
+invocable_by: [rpc-router]
+description: Record that a removed device's session was ended at the gateway.
+runtime: tinygo
+memory: 64
+timeout: 10
+invocation_log: minimal
+invocation_log_retention_days: 7

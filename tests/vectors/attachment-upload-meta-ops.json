@@ -1,0 +1,1522 @@
+[
+  {
+    "name": "att-own for m1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-own",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-own",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b",
+          "attachment.upload-meta",
+          "2b5f1382ba82ebbab2bda2a2f20e060e6b85ef83fd1448ea00b7d99402bab638",
+          "c1",
+          "U",
+          "att-own",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "c1",
+          "U",
+          "att-own",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-own",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "{\"result\":{\"attachment_id\":\"att-own\"}}",
+          "{\"result\":{\"attachment_id\":\"att-own\"}}",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-own",
+          "U",
+          "att-own",
+          "U",
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_claims (attachment_id, message_id, conversation_id)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE NOT EXISTS (SELECT 1 FROM attachment_claims WHERE attachment_id = ? AND message_id = ?)\n\t\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-own",
+          "m1",
+          "c1",
+          "att-own",
+          "m1",
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO message_attachments\n\t\t\t\t    (attachment_id, message_id, attachment_type,\n\t\t\t\t     encrypted_file_url, file_size, mime_type, uploaded_at, file_id, pinned_at, thumbnail_file_id,\n\t\t\t\t     thumbnail_size)\n\t\t\t\t SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?\n\t\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-own",
+          "m1",
+          "IMAGE",
+          "11112222333344445555666677778888",
+          1105,
+          "image/jpeg",
+          "2026-10-23T14:00:00.000Z",
+          "11112222333344445555666677778888",
+          1792764000000,
+          "fedcba9876543210fedcba9876543210",
+          2048,
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE attachment_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-own",
+          "U",
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object(\n\t          'attachment_id', a.attachment_id,\n\t          'message_id', a.message_id,\n\t          'conversation_id', m.conversation_id,\n\t          'file_id', a.file_id,\n\t          'mime_type', a.mime_type,\n\t          'size_bytes', a.file_size,\n\t          'attachment_type', a.attachment_type,\n\t          'created_seq', m.created_seq,\n\t          'server_timestamp', (unixepoch('now') * 1000)) AS data FROM message_attachments a JOIN messages m ON m.message_id = a.message_id\n\t\t\t WHERE a.attachment_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/c1",
+          "conversation/c1",
+          "attachment.uploaded",
+          "conversation/c1",
+          "att-own",
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b",
+          "#home",
+          "conversation/c1",
+          "attachment.uploaded",
+          "{\"attachment_id\":\"att-own\",\"attachment_type\":\"IMAGE\",\"conversation_id\":\"c1\",\"file_id\":\"11112222333344445555666677778888\",\"message_id\":\"m1\"}",
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b",
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b",
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b",
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "att-legacy for m-old",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-legacy",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-legacy",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84",
+          "attachment.upload-meta",
+          "d187a3a980a998337f3ca228384b0e9ee2581e566717b8bc2cd3d8e668d66e31",
+          "c1",
+          "U",
+          "att-legacy",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "c1",
+          "U",
+          "att-legacy",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-legacy",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "{\"result\":{\"attachment_id\":\"att-legacy\"}}",
+          "{\"result\":{\"attachment_id\":\"att-legacy\"}}",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-legacy",
+          "U",
+          "att-legacy",
+          "U",
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_claims (attachment_id, message_id, conversation_id)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE NOT EXISTS (SELECT 1 FROM attachment_claims WHERE attachment_id = ? AND message_id = ?)\n\t\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-legacy",
+          "m-old",
+          "c1",
+          "att-legacy",
+          "m-old",
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO message_attachments\n\t\t\t\t    (attachment_id, message_id, attachment_type,\n\t\t\t\t     encrypted_file_url, file_size, mime_type, uploaded_at, file_id, pinned_at, thumbnail_file_id,\n\t\t\t\t     thumbnail_size)\n\t\t\t\t SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?\n\t\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-legacy",
+          "m-old",
+          "IMAGE",
+          "11112222333344445555666677778888",
+          1105,
+          "image/jpeg",
+          "2026-10-23T14:00:00.000Z",
+          "11112222333344445555666677778888",
+          1792764000000,
+          "fedcba9876543210fedcba9876543210",
+          2048,
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE attachment_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-legacy",
+          "U",
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object(\n\t          'attachment_id', a.attachment_id,\n\t          'message_id', a.message_id,\n\t          'conversation_id', m.conversation_id,\n\t          'file_id', a.file_id,\n\t          'mime_type', a.mime_type,\n\t          'size_bytes', a.file_size,\n\t          'attachment_type', a.attachment_type,\n\t          'created_seq', m.created_seq,\n\t          'server_timestamp', (unixepoch('now') * 1000)) AS data FROM message_attachments a JOIN messages m ON m.message_id = a.message_id\n\t\t\t WHERE a.attachment_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/c1",
+          "conversation/c1",
+          "attachment.uploaded",
+          "conversation/c1",
+          "att-legacy",
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84",
+          "#home",
+          "conversation/c1",
+          "attachment.uploaded",
+          "{\"attachment_id\":\"att-legacy\",\"attachment_type\":\"IMAGE\",\"conversation_id\":\"c1\",\"file_id\":\"11112222333344445555666677778888\",\"message_id\":\"m-old\"}",
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84",
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84",
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84",
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "att-alice for m1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-alice",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-alice",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea",
+          "attachment.upload-meta",
+          "db88dc407f83d383072593f7fcfb952c18ffc3b9dc8dea7beac3ca93a772817a",
+          "c1",
+          "U",
+          "att-alice",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "c1",
+          "U",
+          "att-alice",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-alice",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "{\"result\":{\"attachment_id\":\"att-alice\"}}",
+          "{\"result\":{\"attachment_id\":\"att-alice\"}}",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-alice",
+          "U",
+          "att-alice",
+          "U",
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_claims (attachment_id, message_id, conversation_id)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE NOT EXISTS (SELECT 1 FROM attachment_claims WHERE attachment_id = ? AND message_id = ?)\n\t\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-alice",
+          "m1",
+          "c1",
+          "att-alice",
+          "m1",
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO message_attachments\n\t\t\t\t    (attachment_id, message_id, attachment_type,\n\t\t\t\t     encrypted_file_url, file_size, mime_type, uploaded_at, file_id, pinned_at, thumbnail_file_id,\n\t\t\t\t     thumbnail_size)\n\t\t\t\t SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?\n\t\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-alice",
+          "m1",
+          "IMAGE",
+          "11112222333344445555666677778888",
+          1105,
+          "image/jpeg",
+          "2026-10-23T14:00:00.000Z",
+          "11112222333344445555666677778888",
+          1792764000000,
+          "fedcba9876543210fedcba9876543210",
+          2048,
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE attachment_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-alice",
+          "U",
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object(\n\t          'attachment_id', a.attachment_id,\n\t          'message_id', a.message_id,\n\t          'conversation_id', m.conversation_id,\n\t          'file_id', a.file_id,\n\t          'mime_type', a.mime_type,\n\t          'size_bytes', a.file_size,\n\t          'attachment_type', a.attachment_type,\n\t          'created_seq', m.created_seq,\n\t          'server_timestamp', (unixepoch('now') * 1000)) AS data FROM message_attachments a JOIN messages m ON m.message_id = a.message_id\n\t\t\t WHERE a.attachment_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/c1",
+          "conversation/c1",
+          "attachment.uploaded",
+          "conversation/c1",
+          "att-alice",
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea",
+          "#home",
+          "conversation/c1",
+          "attachment.uploaded",
+          "{\"attachment_id\":\"att-alice\",\"attachment_type\":\"IMAGE\",\"conversation_id\":\"c1\",\"file_id\":\"11112222333344445555666677778888\",\"message_id\":\"m1\"}",
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea",
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea",
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea",
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "att-row for m1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-row",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-row",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2",
+          "attachment.upload-meta",
+          "31c5f6f8621039e8754ba254fc7138cfd5f0e8064f4ebb4e3bd4ceebf62f9167",
+          "c1",
+          "U",
+          "att-row",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "c1",
+          "U",
+          "att-row",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-row",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "{\"result\":{\"attachment_id\":\"att-row\"}}",
+          "{\"result\":{\"attachment_id\":\"att-row\"}}",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-row",
+          "U",
+          "att-row",
+          "U",
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_claims (attachment_id, message_id, conversation_id)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE NOT EXISTS (SELECT 1 FROM attachment_claims WHERE attachment_id = ? AND message_id = ?)\n\t\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-row",
+          "m1",
+          "c1",
+          "att-row",
+          "m1",
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO message_attachments\n\t\t\t\t    (attachment_id, message_id, attachment_type,\n\t\t\t\t     encrypted_file_url, file_size, mime_type, uploaded_at, file_id, pinned_at, thumbnail_file_id,\n\t\t\t\t     thumbnail_size)\n\t\t\t\t SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?\n\t\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-row",
+          "m1",
+          "IMAGE",
+          "11112222333344445555666677778888",
+          1105,
+          "image/jpeg",
+          "2026-10-23T14:00:00.000Z",
+          "11112222333344445555666677778888",
+          1792764000000,
+          "fedcba9876543210fedcba9876543210",
+          2048,
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE attachment_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-row",
+          "U",
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object(\n\t          'attachment_id', a.attachment_id,\n\t          'message_id', a.message_id,\n\t          'conversation_id', m.conversation_id,\n\t          'file_id', a.file_id,\n\t          'mime_type', a.mime_type,\n\t          'size_bytes', a.file_size,\n\t          'attachment_type', a.attachment_type,\n\t          'created_seq', m.created_seq,\n\t          'server_timestamp', (unixepoch('now') * 1000)) AS data FROM message_attachments a JOIN messages m ON m.message_id = a.message_id\n\t\t\t WHERE a.attachment_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/c1",
+          "conversation/c1",
+          "attachment.uploaded",
+          "conversation/c1",
+          "att-row",
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2",
+          "#home",
+          "conversation/c1",
+          "attachment.uploaded",
+          "{\"attachment_id\":\"att-row\",\"attachment_type\":\"IMAGE\",\"conversation_id\":\"c1\",\"file_id\":\"11112222333344445555666677778888\",\"message_id\":\"m1\"}",
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2",
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2",
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2",
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "att-unreserved for m1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-unreserved",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-unreserved",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575",
+          "attachment.upload-meta",
+          "53aca8027b0387dde46eea34577d7301529b8a1e61b011e8420a91724f9687c5",
+          "c1",
+          "U",
+          "att-unreserved",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "c1",
+          "U",
+          "att-unreserved",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-unreserved",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "{\"result\":{\"attachment_id\":\"att-unreserved\"}}",
+          "{\"result\":{\"attachment_id\":\"att-unreserved\"}}",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-unreserved",
+          "U",
+          "att-unreserved",
+          "U",
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_claims (attachment_id, message_id, conversation_id)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE NOT EXISTS (SELECT 1 FROM attachment_claims WHERE attachment_id = ? AND message_id = ?)\n\t\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-unreserved",
+          "m1",
+          "c1",
+          "att-unreserved",
+          "m1",
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO message_attachments\n\t\t\t\t    (attachment_id, message_id, attachment_type,\n\t\t\t\t     encrypted_file_url, file_size, mime_type, uploaded_at, file_id, pinned_at, thumbnail_file_id,\n\t\t\t\t     thumbnail_size)\n\t\t\t\t SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?\n\t\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-unreserved",
+          "m1",
+          "IMAGE",
+          "11112222333344445555666677778888",
+          1105,
+          "image/jpeg",
+          "2026-10-23T14:00:00.000Z",
+          "11112222333344445555666677778888",
+          1792764000000,
+          "fedcba9876543210fedcba9876543210",
+          2048,
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE attachment_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-unreserved",
+          "U",
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object(\n\t          'attachment_id', a.attachment_id,\n\t          'message_id', a.message_id,\n\t          'conversation_id', m.conversation_id,\n\t          'file_id', a.file_id,\n\t          'mime_type', a.mime_type,\n\t          'size_bytes', a.file_size,\n\t          'attachment_type', a.attachment_type,\n\t          'created_seq', m.created_seq,\n\t          'server_timestamp', (unixepoch('now') * 1000)) AS data FROM message_attachments a JOIN messages m ON m.message_id = a.message_id\n\t\t\t WHERE a.attachment_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/c1",
+          "conversation/c1",
+          "attachment.uploaded",
+          "conversation/c1",
+          "att-unreserved",
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575",
+          "#home",
+          "conversation/c1",
+          "attachment.uploaded",
+          "{\"attachment_id\":\"att-unreserved\",\"attachment_type\":\"IMAGE\",\"conversation_id\":\"c1\",\"file_id\":\"11112222333344445555666677778888\",\"message_id\":\"m1\"}",
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575",
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575",
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575",
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "att-expired for m1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-expired",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-expired",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e",
+          "attachment.upload-meta",
+          "3245d667743a8a7b59223db962a1c4eaed67593fc60575444dc502b3178229de",
+          "c1",
+          "U",
+          "att-expired",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "c1",
+          "U",
+          "att-expired",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-expired",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "{\"result\":{\"attachment_id\":\"att-expired\"}}",
+          "{\"result\":{\"attachment_id\":\"att-expired\"}}",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-expired",
+          "U",
+          "att-expired",
+          "U",
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_claims (attachment_id, message_id, conversation_id)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE NOT EXISTS (SELECT 1 FROM attachment_claims WHERE attachment_id = ? AND message_id = ?)\n\t\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-expired",
+          "m1",
+          "c1",
+          "att-expired",
+          "m1",
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO message_attachments\n\t\t\t\t    (attachment_id, message_id, attachment_type,\n\t\t\t\t     encrypted_file_url, file_size, mime_type, uploaded_at, file_id, pinned_at, thumbnail_file_id,\n\t\t\t\t     thumbnail_size)\n\t\t\t\t SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?\n\t\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-expired",
+          "m1",
+          "IMAGE",
+          "11112222333344445555666677778888",
+          1105,
+          "image/jpeg",
+          "2026-10-23T14:00:00.000Z",
+          "11112222333344445555666677778888",
+          1792764000000,
+          "fedcba9876543210fedcba9876543210",
+          2048,
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE attachment_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-expired",
+          "U",
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object(\n\t          'attachment_id', a.attachment_id,\n\t          'message_id', a.message_id,\n\t          'conversation_id', m.conversation_id,\n\t          'file_id', a.file_id,\n\t          'mime_type', a.mime_type,\n\t          'size_bytes', a.file_size,\n\t          'attachment_type', a.attachment_type,\n\t          'created_seq', m.created_seq,\n\t          'server_timestamp', (unixepoch('now') * 1000)) AS data FROM message_attachments a JOIN messages m ON m.message_id = a.message_id\n\t\t\t WHERE a.attachment_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/c1",
+          "conversation/c1",
+          "attachment.uploaded",
+          "conversation/c1",
+          "att-expired",
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e",
+          "#home",
+          "conversation/c1",
+          "attachment.uploaded",
+          "{\"attachment_id\":\"att-expired\",\"attachment_type\":\"IMAGE\",\"conversation_id\":\"c1\",\"file_id\":\"11112222333344445555666677778888\",\"message_id\":\"m1\"}",
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e",
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e",
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e",
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "att-resized for m1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-resized",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-resized",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89",
+          "attachment.upload-meta",
+          "6f2ff894c407b90e48beb9d4c7884eb4082fc4f9120c3f653d3b72816682579e",
+          "c1",
+          "U",
+          "att-resized",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "c1",
+          "U",
+          "att-resized",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-resized",
+          "U",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "{\"result\":{\"attachment_id\":\"att-resized\"}}",
+          "{\"result\":{\"attachment_id\":\"att-resized\"}}",
+          "conversation/c1",
+          "c1",
+          "U",
+          "att-resized",
+          "U",
+          "att-resized",
+          "U",
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_claims (attachment_id, message_id, conversation_id)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE NOT EXISTS (SELECT 1 FROM attachment_claims WHERE attachment_id = ? AND message_id = ?)\n\t\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-resized",
+          "m1",
+          "c1",
+          "att-resized",
+          "m1",
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO message_attachments\n\t\t\t\t    (attachment_id, message_id, attachment_type,\n\t\t\t\t     encrypted_file_url, file_size, mime_type, uploaded_at, file_id, pinned_at, thumbnail_file_id,\n\t\t\t\t     thumbnail_size)\n\t\t\t\t SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?\n\t\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-resized",
+          "m1",
+          "IMAGE",
+          "11112222333344445555666677778888",
+          1105,
+          "image/jpeg",
+          "2026-10-23T14:00:00.000Z",
+          "11112222333344445555666677778888",
+          1792764000000,
+          "fedcba9876543210fedcba9876543210",
+          2048,
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE attachment_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-resized",
+          "U",
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object(\n\t          'attachment_id', a.attachment_id,\n\t          'message_id', a.message_id,\n\t          'conversation_id', m.conversation_id,\n\t          'file_id', a.file_id,\n\t          'mime_type', a.mime_type,\n\t          'size_bytes', a.file_size,\n\t          'attachment_type', a.attachment_type,\n\t          'created_seq', m.created_seq,\n\t          'server_timestamp', (unixepoch('now') * 1000)) AS data FROM message_attachments a JOIN messages m ON m.message_id = a.message_id\n\t\t\t WHERE a.attachment_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/c1",
+          "conversation/c1",
+          "attachment.uploaded",
+          "conversation/c1",
+          "att-resized",
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89",
+          "#home",
+          "conversation/c1",
+          "attachment.uploaded",
+          "{\"attachment_id\":\"att-resized\",\"attachment_type\":\"IMAGE\",\"conversation_id\":\"c1\",\"file_id\":\"11112222333344445555666677778888\",\"message_id\":\"m1\"}",
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89",
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89",
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89",
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "att-r for m-r by R",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "R",
+          "att-r",
+          "R",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "args": [
+          "conversation/c1",
+          "c1",
+          "R",
+          "att-r",
+          "R",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc",
+          "attachment.upload-meta",
+          "3b70b6ef3a81783ce39c294f58b78cb94c7492a7174848ffca25e984f3dd4653",
+          "c1",
+          "R",
+          "att-r",
+          "R",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "c1",
+          "R",
+          "att-r",
+          "R",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "c1",
+          "R",
+          "att-r",
+          "R",
+          1105,
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "conversation/c1",
+          "{\"result\":{\"attachment_id\":\"att-r\"}}",
+          "{\"result\":{\"attachment_id\":\"att-r\"}}",
+          "conversation/c1",
+          "c1",
+          "R",
+          "att-r",
+          "R",
+          "att-r",
+          "R",
+          1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_claims (attachment_id, message_id, conversation_id)\n\t\t\t\t SELECT ?, ?, ?\n\t\t\t\t WHERE NOT EXISTS (SELECT 1 FROM attachment_claims WHERE attachment_id = ? AND message_id = ?)\n\t\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-r",
+          "m-r",
+          "c1",
+          "att-r",
+          "m-r",
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO message_attachments\n\t\t\t\t    (attachment_id, message_id, attachment_type,\n\t\t\t\t     encrypted_file_url, file_size, mime_type, uploaded_at, file_id, pinned_at, thumbnail_file_id,\n\t\t\t\t     thumbnail_size)\n\t\t\t\t SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?\n\t\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-r",
+          "m-r",
+          "IMAGE",
+          "11112222333344445555666677778888",
+          1105,
+          "image/jpeg",
+          "2026-10-23T14:00:00.000Z",
+          "11112222333344445555666677778888",
+          1792764000000,
+          "fedcba9876543210fedcba9876543210",
+          2048,
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE attachment_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "att-r",
+          "R",
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object(\n\t          'attachment_id', a.attachment_id,\n\t          'message_id', a.message_id,\n\t          'conversation_id', m.conversation_id,\n\t          'file_id', a.file_id,\n\t          'mime_type', a.mime_type,\n\t          'size_bytes', a.file_size,\n\t          'attachment_type', a.attachment_type,\n\t          'created_seq', m.created_seq,\n\t          'server_timestamp', (unixepoch('now') * 1000)) AS data FROM message_attachments a JOIN messages m ON m.message_id = a.message_id\n\t\t\t WHERE a.attachment_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/c1",
+          "conversation/c1",
+          "attachment.uploaded",
+          "conversation/c1",
+          "att-r",
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc",
+          "#home",
+          "conversation/c1",
+          "attachment.uploaded",
+          "{\"attachment_id\":\"att-r\",\"attachment_type\":\"IMAGE\",\"conversation_id\":\"c1\",\"file_id\":\"11112222333344445555666677778888\",\"message_id\":\"m-r\"}",
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc",
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc",
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc",
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc"
+        ]
+      }
+    ]
+  }
+]

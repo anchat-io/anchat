@@ -1,0 +1,17 @@
+[
+  {
+    "name": "hidden in",
+    "kind": "query",
+    "sql": "SELECT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = ?), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = ? AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = ?), ?))) AS hidden"
+  },
+  {
+    "name": "ghost trail on",
+    "kind": "query",
+    "sql": "SELECT (COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = ?), 0) = 1) AS ghost"
+  },
+  {
+    "name": "mentionable",
+    "kind": "query",
+    "sql": "SELECT j.value AS user_id FROM json_each(?) j\n WHERE EXISTS (SELECT 1 FROM conversation_participants mp\n                WHERE mp.conversation_id = ? AND mp.user_id = j.value\n                  AND mp.left_at IS NULL AND COALESCE(mp.acceptance_status, 'ACCEPTED') = 'ACCEPTED')\n   AND NOT ((COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs\n\t                    WHERE gs.user_id = j.value), 0) = 1)\n\t  AND NOT EXISTS (SELECT 1 FROM conversation_participants gx\n\t                   WHERE gx.user_id = j.value AND gx.ghost_trail_exempt = 1\n\t                     AND gx.left_at IS NULL\n\t                     AND gx.conversation_id = COALESCE(\n\t                       (SELECT gr.parent_group_id FROM group_rooms gr\n\t                         WHERE gr.conversation_id = ?), ?))) ORDER BY j.key"
+  }
+]

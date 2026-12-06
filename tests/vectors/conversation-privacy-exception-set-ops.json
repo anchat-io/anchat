@@ -1,0 +1,1443 @@
+[
+  {
+    "name": "old build revokes ghost and voice",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)))",
+        "args": [
+          "user/user-1/feed",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))),\n\t\t         CASE WHEN ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE ? END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set",
+          "f5fb322a0b7904161a407523001909cb4402dcc8e008e5ab1de1bcac2a7a12e5",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          "user/user-1/feed",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "user/user-1/feed",
+          "{\"result\":null,\"error\":{\"code\":\"CONFLICT\",\"message\":\"decided_on_another_device\",\"retryable\":false,\"details\":{\"reason\":\"decided_on_another_device\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      SELECT DISTINCT ?, ?, r.ref, 'conversation/' || r.ref FROM (SELECT ? AS ref) r\n\t\t      WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt",
+          "conv-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq)\n\t\t      SELECT topic, 0 FROM commit_marks WHERE key = ? AND name = ?\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1\n\t\t      WHERE topic IN (SELECT topic FROM commit_marks WHERE key = ? AND name = ?)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_privacy_exceptions\n\t\t\t   (conversation_id, user_id, ghost_trail_exempt, voice_mask_exempt, wallet_cloak_exempt, updated_at, member_seq)\n\t\t\t SELECT ?, ?, COALESCE(?, 0), COALESCE(?, 0), COALESCE(?, 0), ?, COALESCE((SELECT server_seq FROM conversation_participants\n\t                             WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL), 0)\n\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n\t\t\t   ghost_trail_exempt = COALESCE(?, ghost_trail_exempt),\n\t\t\t   voice_mask_exempt = COALESCE(?, voice_mask_exempt),\n\t\t\t   wallet_cloak_exempt = COALESCE(?, wallet_cloak_exempt),\n\t\t\t   updated_at = excluded.updated_at,\n\t\t\t   member_seq = excluded.member_seq",
+        "args": [
+          "conv-1",
+          "user-1",
+          0,
+          0,
+          null,
+          "2026-09-15T12:00:00.000Z",
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          0,
+          0,
+          null
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_privacy_exceptions\n\t\t\t WHERE conversation_id = ? AND user_id = ?\n\t\t\t   AND ghost_trail_exempt = 0 AND voice_mask_exempt = 0 AND wallet_cloak_exempt = 0\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_privacy_decisions\n\t\t   (conversation_id, user_id, flag, granted, device_id, server_seq)\n\t\t SELECT ?, ?, f.flag, f.granted, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM (SELECT 'ghost_trail_exempt' AS flag, ? AS granted\n\t\t         UNION ALL SELECT 'voice_mask_exempt', ?\n\t\t         UNION ALL SELECT 'wallet_cloak_exempt', ?) f\n\t\t  WHERE f.granted IS NOT NULL AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(conversation_id, user_id, flag) DO UPDATE SET\n\t\t   granted = excluded.granted,\n\t\t   device_id = excluded.device_id,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conv-1",
+          "user-1",
+          "ios-b",
+          "user/user-1/feed",
+          0,
+          0,
+          null,
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants SET ghost_trail_exempt = ?\n\t\t\t WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', k.conversation_id, 'user_id', k.user_id,\n\t\t\t             'ghost_trail_exempt', COALESCE(e.ghost_trail_exempt, 0),\n\t\t\t             'voice_mask_exempt', COALESCE(e.voice_mask_exempt, 0),\n\t\t\t             'wallet_cloak_exempt', COALESCE(e.wallet_cloak_exempt, 0),\n\t\t\t             'member_seq', COALESCE(e.member_seq, 0),\n\t\t\t             'updated_at', k.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM (SELECT ? AS conversation_id, ? AS user_id, ? AS updated_at) k\n\t\t\t LEFT JOIN conversation_privacy_exceptions e\n\t\t\t   ON e.conversation_id = k.conversation_id AND e.user_id = k.user_id) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.privacy-exception-set",
+          "user/user-1/feed",
+          "conv-1",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT t.topic, t.seq, ?, json_set(t.data, '$.server_seq', t.seq), (unixepoch('now') * 1000)\n\t\t      FROM (SELECT m.topic AS topic, s.next_seq AS seq, json_object('conversation_id', m.ref, 'user_id', p.user_id,\n\t\t\t                   'ghost_trail_exempt', p.ghost_trail_exempt, 'updated_at', k.updated_at,\n\t\t\t                   'server_timestamp', (unixepoch('now') * 1000)) AS data FROM commit_marks m JOIN event_seq s ON s.topic = m.topic JOIN conversation_participants p ON p.conversation_id = m.ref AND p.user_id = ?\n\t\t\t        CROSS JOIN (SELECT ? AS updated_at) k\n\t        WHERE m.key = ? AND m.name = ?) t",
+        "args": [
+          "participant.ghost-trail-exempt-changed",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t      SELECT ?, ?, m.topic, 'wake', ?, '{}', json_object('conversation_id', m.ref), (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t      FROM commit_marks m JOIN event_seq s ON s.topic = m.topic JOIN conversation_participants p ON p.conversation_id = m.ref AND p.user_id = ?\n\t\t\t        CROSS JOIN (SELECT ? AS updated_at) k\n\t        WHERE m.key = ? AND m.name = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt",
+          "participant.ghost-trail-exempt-changed",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "#home",
+          "user/user-1/feed",
+          "conversation.privacy-exception-set",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "revoke wallet",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)))",
+        "args": [
+          "user/user-1/feed",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))),\n\t\t         CASE WHEN ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE ? END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set",
+          "6e0f531228cdc38073450c1db0280b9a3f5c85a324195850965c5a7c60281116",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          "user/user-1/feed",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "user/user-1/feed",
+          "{\"result\":null,\"error\":{\"code\":\"CONFLICT\",\"message\":\"decided_on_another_device\",\"retryable\":false,\"details\":{\"reason\":\"decided_on_another_device\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_privacy_exceptions\n\t\t\t   (conversation_id, user_id, ghost_trail_exempt, voice_mask_exempt, wallet_cloak_exempt, updated_at, member_seq)\n\t\t\t SELECT ?, ?, COALESCE(?, 0), COALESCE(?, 0), COALESCE(?, 0), ?, COALESCE((SELECT server_seq FROM conversation_participants\n\t                             WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL), 0)\n\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n\t\t\t   ghost_trail_exempt = COALESCE(?, ghost_trail_exempt),\n\t\t\t   voice_mask_exempt = COALESCE(?, voice_mask_exempt),\n\t\t\t   wallet_cloak_exempt = COALESCE(?, wallet_cloak_exempt),\n\t\t\t   updated_at = excluded.updated_at,\n\t\t\t   member_seq = excluded.member_seq",
+        "args": [
+          "conv-1",
+          "user-1",
+          null,
+          null,
+          0,
+          "2026-09-15T12:00:00.000Z",
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          null,
+          null,
+          0
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_privacy_exceptions\n\t\t\t WHERE conversation_id = ? AND user_id = ?\n\t\t\t   AND ghost_trail_exempt = 0 AND voice_mask_exempt = 0 AND wallet_cloak_exempt = 0\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_privacy_decisions\n\t\t   (conversation_id, user_id, flag, granted, device_id, server_seq)\n\t\t SELECT ?, ?, f.flag, f.granted, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM (SELECT 'ghost_trail_exempt' AS flag, ? AS granted\n\t\t         UNION ALL SELECT 'voice_mask_exempt', ?\n\t\t         UNION ALL SELECT 'wallet_cloak_exempt', ?) f\n\t\t  WHERE f.granted IS NOT NULL AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(conversation_id, user_id, flag) DO UPDATE SET\n\t\t   granted = excluded.granted,\n\t\t   device_id = excluded.device_id,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conv-1",
+          "user-1",
+          "ios-b",
+          "user/user-1/feed",
+          null,
+          null,
+          0,
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', k.conversation_id, 'user_id', k.user_id,\n\t\t\t             'ghost_trail_exempt', COALESCE(e.ghost_trail_exempt, 0),\n\t\t\t             'voice_mask_exempt', COALESCE(e.voice_mask_exempt, 0),\n\t\t\t             'wallet_cloak_exempt', COALESCE(e.wallet_cloak_exempt, 0),\n\t\t\t             'member_seq', COALESCE(e.member_seq, 0),\n\t\t\t             'updated_at', k.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM (SELECT ? AS conversation_id, ? AS user_id, ? AS updated_at) k\n\t\t\t LEFT JOIN conversation_privacy_exceptions e\n\t\t\t   ON e.conversation_id = k.conversation_id AND e.user_id = k.user_id) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.privacy-exception-set",
+          "user/user-1/feed",
+          "conv-1",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "#home",
+          "user/user-1/feed",
+          "conversation.privacy-exception-set",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant voice",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)))",
+        "args": [
+          "user/user-1/feed",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))),\n\t\t         CASE WHEN ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE ? END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set",
+          "9d66ced1fa2593f1b395e93d8c242c524ad76ed74645350dc3f70f47c18be92b",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          "user/user-1/feed",
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "user/user-1/feed",
+          "{\"result\":null,\"error\":{\"code\":\"CONFLICT\",\"message\":\"decided_on_another_device\",\"retryable\":false,\"details\":{\"reason\":\"decided_on_another_device\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_privacy_exceptions\n\t\t\t   (conversation_id, user_id, ghost_trail_exempt, voice_mask_exempt, wallet_cloak_exempt, updated_at, member_seq)\n\t\t\t SELECT ?, ?, COALESCE(?, 0), COALESCE(?, 0), COALESCE(?, 0), ?, COALESCE((SELECT server_seq FROM conversation_participants\n\t                             WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL), 0)\n\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n\t\t\t   ghost_trail_exempt = COALESCE(?, ghost_trail_exempt),\n\t\t\t   voice_mask_exempt = COALESCE(?, voice_mask_exempt),\n\t\t\t   wallet_cloak_exempt = COALESCE(?, wallet_cloak_exempt),\n\t\t\t   updated_at = excluded.updated_at,\n\t\t\t   member_seq = excluded.member_seq",
+        "args": [
+          "conv-1",
+          "user-1",
+          null,
+          1,
+          null,
+          "2026-09-15T12:00:00.000Z",
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          null,
+          1,
+          null
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_privacy_exceptions\n\t\t\t WHERE conversation_id = ? AND user_id = ?\n\t\t\t   AND ghost_trail_exempt = 0 AND voice_mask_exempt = 0 AND wallet_cloak_exempt = 0\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_privacy_decisions\n\t\t   (conversation_id, user_id, flag, granted, device_id, server_seq)\n\t\t SELECT ?, ?, f.flag, f.granted, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM (SELECT 'ghost_trail_exempt' AS flag, ? AS granted\n\t\t         UNION ALL SELECT 'voice_mask_exempt', ?\n\t\t         UNION ALL SELECT 'wallet_cloak_exempt', ?) f\n\t\t  WHERE f.granted IS NOT NULL AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(conversation_id, user_id, flag) DO UPDATE SET\n\t\t   granted = excluded.granted,\n\t\t   device_id = excluded.device_id,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conv-1",
+          "user-1",
+          "ios-b",
+          "user/user-1/feed",
+          null,
+          1,
+          null,
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', k.conversation_id, 'user_id', k.user_id,\n\t\t\t             'ghost_trail_exempt', COALESCE(e.ghost_trail_exempt, 0),\n\t\t\t             'voice_mask_exempt', COALESCE(e.voice_mask_exempt, 0),\n\t\t\t             'wallet_cloak_exempt', COALESCE(e.wallet_cloak_exempt, 0),\n\t\t\t             'member_seq', COALESCE(e.member_seq, 0),\n\t\t\t             'updated_at', k.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM (SELECT ? AS conversation_id, ? AS user_id, ? AS updated_at) k\n\t\t\t LEFT JOIN conversation_privacy_exceptions e\n\t\t\t   ON e.conversation_id = k.conversation_id AND e.user_id = k.user_id) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.privacy-exception-set",
+          "user/user-1/feed",
+          "conv-1",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "#home",
+          "user/user-1/feed",
+          "conversation.privacy-exception-set",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant ghost",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)))",
+        "args": [
+          "user/user-1/feed",
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))),\n\t\t         CASE WHEN ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE ? END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set",
+          "6e33818224e78cc35238476d2e08a400eff2871988281e27487e5719df9018c0",
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          "user/user-1/feed",
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "user/user-1/feed",
+          "{\"result\":null,\"error\":{\"code\":\"CONFLICT\",\"message\":\"decided_on_another_device\",\"retryable\":false,\"details\":{\"reason\":\"decided_on_another_device\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      SELECT DISTINCT ?, ?, r.ref, 'conversation/' || r.ref FROM (SELECT ? AS ref) r\n\t\t      WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt",
+          "conv-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq)\n\t\t      SELECT topic, 0 FROM commit_marks WHERE key = ? AND name = ?\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1\n\t\t      WHERE topic IN (SELECT topic FROM commit_marks WHERE key = ? AND name = ?)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_privacy_exceptions\n\t\t\t   (conversation_id, user_id, ghost_trail_exempt, voice_mask_exempt, wallet_cloak_exempt, updated_at, member_seq)\n\t\t\t SELECT ?, ?, COALESCE(?, 0), COALESCE(?, 0), COALESCE(?, 0), ?, COALESCE((SELECT server_seq FROM conversation_participants\n\t                             WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL), 0)\n\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n\t\t\t   ghost_trail_exempt = COALESCE(?, ghost_trail_exempt),\n\t\t\t   voice_mask_exempt = COALESCE(?, voice_mask_exempt),\n\t\t\t   wallet_cloak_exempt = COALESCE(?, wallet_cloak_exempt),\n\t\t\t   updated_at = excluded.updated_at,\n\t\t\t   member_seq = excluded.member_seq",
+        "args": [
+          "conv-1",
+          "user-1",
+          1,
+          null,
+          null,
+          "2026-09-15T12:00:00.000Z",
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          1,
+          null,
+          null
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_privacy_exceptions\n\t\t\t WHERE conversation_id = ? AND user_id = ?\n\t\t\t   AND ghost_trail_exempt = 0 AND voice_mask_exempt = 0 AND wallet_cloak_exempt = 0\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_privacy_decisions\n\t\t   (conversation_id, user_id, flag, granted, device_id, server_seq)\n\t\t SELECT ?, ?, f.flag, f.granted, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM (SELECT 'ghost_trail_exempt' AS flag, ? AS granted\n\t\t         UNION ALL SELECT 'voice_mask_exempt', ?\n\t\t         UNION ALL SELECT 'wallet_cloak_exempt', ?) f\n\t\t  WHERE f.granted IS NOT NULL AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(conversation_id, user_id, flag) DO UPDATE SET\n\t\t   granted = excluded.granted,\n\t\t   device_id = excluded.device_id,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conv-1",
+          "user-1",
+          "ios-b",
+          "user/user-1/feed",
+          1,
+          null,
+          null,
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants SET ghost_trail_exempt = ?\n\t\t\t WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          1,
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', k.conversation_id, 'user_id', k.user_id,\n\t\t\t             'ghost_trail_exempt', COALESCE(e.ghost_trail_exempt, 0),\n\t\t\t             'voice_mask_exempt', COALESCE(e.voice_mask_exempt, 0),\n\t\t\t             'wallet_cloak_exempt', COALESCE(e.wallet_cloak_exempt, 0),\n\t\t\t             'member_seq', COALESCE(e.member_seq, 0),\n\t\t\t             'updated_at', k.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM (SELECT ? AS conversation_id, ? AS user_id, ? AS updated_at) k\n\t\t\t LEFT JOIN conversation_privacy_exceptions e\n\t\t\t   ON e.conversation_id = k.conversation_id AND e.user_id = k.user_id) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.privacy-exception-set",
+          "user/user-1/feed",
+          "conv-1",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT t.topic, t.seq, ?, json_set(t.data, '$.server_seq', t.seq), (unixepoch('now') * 1000)\n\t\t      FROM (SELECT m.topic AS topic, s.next_seq AS seq, json_object('conversation_id', m.ref, 'user_id', p.user_id,\n\t\t\t                   'ghost_trail_exempt', p.ghost_trail_exempt, 'updated_at', k.updated_at,\n\t\t\t                   'server_timestamp', (unixepoch('now') * 1000)) AS data FROM commit_marks m JOIN event_seq s ON s.topic = m.topic JOIN conversation_participants p ON p.conversation_id = m.ref AND p.user_id = ?\n\t\t\t        CROSS JOIN (SELECT ? AS updated_at) k\n\t        WHERE m.key = ? AND m.name = ?) t",
+        "args": [
+          "participant.ghost-trail-exempt-changed",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t      SELECT ?, ?, m.topic, 'wake', ?, '{}', json_object('conversation_id', m.ref), (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t      FROM commit_marks m JOIN event_seq s ON s.topic = m.topic JOIN conversation_participants p ON p.conversation_id = m.ref AND p.user_id = ?\n\t\t\t        CROSS JOIN (SELECT ? AS updated_at) k\n\t        WHERE m.key = ? AND m.name = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt",
+          "participant.ghost-trail-exempt-changed",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "#home",
+          "user/user-1/feed",
+          "conversation.privacy-exception-set",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "grant ghost and revoke voice",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/feed",
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)))",
+        "args": [
+          "user/user-1/feed",
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))),\n\t\t         CASE WHEN ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'ghost_trail_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND voice_mask_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'voice_mask_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?)) AND (? = 0\n\t   OR EXISTS (SELECT 1 FROM conversation_privacy_exceptions\n\t               WHERE conversation_id = ? AND user_id = ? AND wallet_cloak_exempt = 1)\n\t   OR NOT EXISTS (SELECT 1 FROM conversation_privacy_decisions\n\t                   WHERE conversation_id = ? AND user_id = ? AND flag = 'wallet_cloak_exempt' AND device_id \u003c\u003e ? AND server_seq \u003e ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE ? END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set",
+          "ebca4a39a90d5d3d84a969b52a8cbcf1e06c428eaa10e1fb21e6a331837494a7",
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          "user/user-1/feed",
+          1,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          0,
+          "conv-1",
+          "user-1",
+          "conv-1",
+          "user-1",
+          "ios-b",
+          10,
+          "user/user-1/feed",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "{\"result\":{\"conversation_id\":\"conv-1\"}}",
+          "user/user-1/feed",
+          "{\"result\":null,\"error\":{\"code\":\"CONFLICT\",\"message\":\"decided_on_another_device\",\"retryable\":false,\"details\":{\"reason\":\"decided_on_another_device\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      SELECT DISTINCT ?, ?, r.ref, 'conversation/' || r.ref FROM (SELECT ? AS ref) r\n\t\t      WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt",
+          "conv-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq)\n\t\t      SELECT topic, 0 FROM commit_marks WHERE key = ? AND name = ?\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1\n\t\t      WHERE topic IN (SELECT topic FROM commit_marks WHERE key = ? AND name = ?)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_privacy_exceptions\n\t\t\t   (conversation_id, user_id, ghost_trail_exempt, voice_mask_exempt, wallet_cloak_exempt, updated_at, member_seq)\n\t\t\t SELECT ?, ?, COALESCE(?, 0), COALESCE(?, 0), COALESCE(?, 0), ?, COALESCE((SELECT server_seq FROM conversation_participants\n\t                             WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL), 0)\n\t\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t ON CONFLICT(conversation_id, user_id) DO UPDATE SET\n\t\t\t   ghost_trail_exempt = COALESCE(?, ghost_trail_exempt),\n\t\t\t   voice_mask_exempt = COALESCE(?, voice_mask_exempt),\n\t\t\t   wallet_cloak_exempt = COALESCE(?, wallet_cloak_exempt),\n\t\t\t   updated_at = excluded.updated_at,\n\t\t\t   member_seq = excluded.member_seq",
+        "args": [
+          "conv-1",
+          "user-1",
+          1,
+          0,
+          null,
+          "2026-09-15T12:00:00.000Z",
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          1,
+          0,
+          null
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_privacy_exceptions\n\t\t\t WHERE conversation_id = ? AND user_id = ?\n\t\t\t   AND ghost_trail_exempt = 0 AND voice_mask_exempt = 0 AND wallet_cloak_exempt = 0\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversation_privacy_decisions\n\t\t   (conversation_id, user_id, flag, granted, device_id, server_seq)\n\t\t SELECT ?, ?, f.flag, f.granted, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM (SELECT 'ghost_trail_exempt' AS flag, ? AS granted\n\t\t         UNION ALL SELECT 'voice_mask_exempt', ?\n\t\t         UNION ALL SELECT 'wallet_cloak_exempt', ?) f\n\t\t  WHERE f.granted IS NOT NULL AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(conversation_id, user_id, flag) DO UPDATE SET\n\t\t   granted = excluded.granted,\n\t\t   device_id = excluded.device_id,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conv-1",
+          "user-1",
+          "ios-b",
+          "user/user-1/feed",
+          1,
+          0,
+          null,
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants SET ghost_trail_exempt = ?\n\t\t\t WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          1,
+          "conv-1",
+          "user-1",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', k.conversation_id, 'user_id', k.user_id,\n\t\t\t             'ghost_trail_exempt', COALESCE(e.ghost_trail_exempt, 0),\n\t\t\t             'voice_mask_exempt', COALESCE(e.voice_mask_exempt, 0),\n\t\t\t             'wallet_cloak_exempt', COALESCE(e.wallet_cloak_exempt, 0),\n\t\t\t             'member_seq', COALESCE(e.member_seq, 0),\n\t\t\t             'updated_at', k.updated_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM (SELECT ? AS conversation_id, ? AS user_id, ? AS updated_at) k\n\t\t\t LEFT JOIN conversation_privacy_exceptions e\n\t\t\t   ON e.conversation_id = k.conversation_id AND e.user_id = k.user_id) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/feed",
+          "user/user-1/feed",
+          "conversation.privacy-exception-set",
+          "user/user-1/feed",
+          "conv-1",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT t.topic, t.seq, ?, json_set(t.data, '$.server_seq', t.seq), (unixepoch('now') * 1000)\n\t\t      FROM (SELECT m.topic AS topic, s.next_seq AS seq, json_object('conversation_id', m.ref, 'user_id', p.user_id,\n\t\t\t                   'ghost_trail_exempt', p.ghost_trail_exempt, 'updated_at', k.updated_at,\n\t\t\t                   'server_timestamp', (unixepoch('now') * 1000)) AS data FROM commit_marks m JOIN event_seq s ON s.topic = m.topic JOIN conversation_participants p ON p.conversation_id = m.ref AND p.user_id = ?\n\t\t\t        CROSS JOIN (SELECT ? AS updated_at) k\n\t        WHERE m.key = ? AND m.name = ?) t",
+        "args": [
+          "participant.ghost-trail-exempt-changed",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t      SELECT ?, ?, m.topic, 'wake', ?, '{}', json_object('conversation_id', m.ref), (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t      FROM commit_marks m JOIN event_seq s ON s.topic = m.topic JOIN conversation_participants p ON p.conversation_id = m.ref AND p.user_id = ?\n\t\t\t        CROSS JOIN (SELECT ? AS updated_at) k\n\t        WHERE m.key = ? AND m.name = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt",
+          "participant.ghost-trail-exempt-changed",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "user-1",
+          "2026-09-15T12:00:00.000Z",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "ghost-trail-exempt"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "#home",
+          "user/user-1/feed",
+          "conversation.privacy-exception-set",
+          "{\"conversation_id\":\"conv-1\"}",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36",
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "conversation.privacy-exception-set:dc1a7c73146f12c468f17ada8371975a8cc3c2a7203eefc906c8aafcb7df6d36"
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,37 @@
+{
+  "rqliteBodyBytes": 4194304,
+  "maxBatchOps": 100,
+  "controlBytes": {
+    "1": 2048,
+    "2": 1408
+  },
+  "sealedHeaderBytes": {
+    "1": 2438,
+    "2": 366
+  },
+  "aeadOverheadBytes": 16,
+  "envelopeFramingBytes": 5,
+  "sealedHandshakeBytes": {
+    "1": 5055,
+    "2": 5057
+  },
+  "sealedConfirmationBytes": 72,
+  "requestOverheadBytes": 256,
+  "perEntryOverheadBytes": 1536,
+  "archiveOpsPerEntry": 1,
+  "maxDevicesPerAccount": 5,
+  "messageMaxChars": 4000,
+  "messageMaxAttachments": 5,
+  "linkPreviewMaxBytes": 8192,
+  "messageBodyMaxFramedBytes": 55086,
+  "payloadEntryOverheadBytes": 96,
+  "depositHeaderBytes": 1150,
+  "depositClassBytes": {
+    "1": 12288,
+    "2": 8192
+  },
+  "depositSuite": 2,
+  "depositMaxClasses": 8,
+  "thumbnailMaxBytes": 524288,
+  "avatarMaxBytes": 1048576
+}

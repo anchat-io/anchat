@@ -1,0 +1,52 @@
+[
+  {
+    "name": "door",
+    "kind": "query",
+    "sql": "SELECT user_id, kind, cap_id, expires_min, revoked_min, vanished, shows_presence\n  FROM mailbox_doors WHERE door_id = ?"
+  },
+  {
+    "name": "intro bind",
+    "kind": "exec",
+    "sql": "INSERT INTO intro_spent (token_hash, key_epoch, door_id, uses, first_spent_min)\n\t VALUES (?, ?, ?, 0, ?) ON CONFLICT(token_hash) DO NOTHING"
+  },
+  {
+    "name": "intro spend",
+    "kind": "query",
+    "sql": "SELECT door_id, uses, first_spent_min FROM intro_spent WHERE token_hash = ?"
+  },
+  {
+    "name": "roster links",
+    "kind": "query",
+    "sql": "SELECT roster_version, roster_blob, account_sig, cosig\n\t   FROM device_rosters WHERE user_id = ? AND roster_version \u003e ?\n\t  ORDER BY roster_version ASC LIMIT ?"
+  },
+  {
+    "name": "devices",
+    "kind": "query",
+    "sql": "SELECT device_id FROM device_credentials WHERE user_id = ?"
+  },
+  {
+    "name": "mailboxes",
+    "kind": "query",
+    "sql": "SELECT device_id, mailbox_id FROM mailboxes WHERE user_id = ?"
+  },
+  {
+    "name": "credential",
+    "kind": "query",
+    "sql": "SELECT suite, ed25519_pub, x25519_pub, mlkem_pub, account_sig, created_at, expires_at,\n\t\t        delivery_x25519_pub, delivery_mlkem_pub,\n\t\t        (expires_at \u003c= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS lapsed\n\t\t   FROM device_credentials WHERE user_id = ? AND device_id = ?\n\t\t    AND NOT EXISTS (SELECT 1 FROM users u\n\t\t                     WHERE u.user_id = device_credentials.user_id AND u.deleted_at IS NOT NULL)\n\t\t  LIMIT 1"
+  },
+  {
+    "name": "signed prekey",
+    "kind": "query",
+    "sql": "SELECT m.spk_id, m.spk_seq, m.accepted_at, s.suite, s.session_suites, s.x25519_spk_pub, s.mlkem_spk_pub,\n\t\t        s.device_sig, s.created_at\n\t\t   FROM signed_prekey_marks m\n\t\t   JOIN user_signed_prekeys s\n\t\t     ON s.user_id = m.user_id AND s.device_id = m.device_id AND s.spk_id = m.spk_id\n\t\t  WHERE m.user_id = ? AND m.device_id = ?\n\t\t  LIMIT 1"
+  },
+  {
+    "name": "prekey candidates",
+    "kind": "query",
+    "sql": "SELECT opk_id, x25519_opk_pub, mlkem_opk_pub\n\t\t\t   FROM user_one_time_prekeys\n\t\t\t  WHERE user_id = ? AND device_id = ? AND pool = ? AND used = 0\n\t\t\t  ORDER BY created_at LIMIT ?"
+  },
+  {
+    "name": "prekey claim",
+    "kind": "exec",
+    "sql": "UPDATE user_one_time_prekeys SET used = 1\n\t\t\t\t  WHERE user_id = ? AND device_id = ? AND opk_id = ? AND used = 0"
+  }
+]

@@ -1,0 +1,6 @@
+[
+  {
+    "kind": "query",
+    "sql": "SELECT epoch, version, suite, ciphertext FROM profile_keyrings WHERE user_id = ? LIMIT 1"
+  }
+]

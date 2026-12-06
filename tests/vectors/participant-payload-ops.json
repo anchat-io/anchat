@@ -1,0 +1,17 @@
+[
+  {
+    "args": [
+      "conv-1",
+      "user-2"
+    ],
+    "name": "participant row",
+    "sql": "SELECT json_object('conversation_id', p.conversation_id, 'user_id', p.user_id, 'participant_id', COALESCE(p.participant_id, ''), 'role', COALESCE(p.role, ''), 'acceptance_status', COALESCE(p.acceptance_status, ''), 'joined_at', COALESCE(p.joined_at, ''), 'left_at', p.left_at, 'invited_by', p.invited_by, 'requested_by', p.requested_by, 'last_read_message_id', p.published_read_message_id, 'last_read_seq', p.published_read_seq, 'join_seq', COALESCE(p.join_seq, 0), 'ghost_trail_exempt', COALESCE(p.ghost_trail_exempt, 0), 'server_seq', p.server_seq, 'server_timestamp', (unixepoch('now') * 1000)) AS payload\n\t\t\t          FROM conversation_participants p WHERE p.conversation_id = ? AND p.user_id = ?"
+  },
+  {
+    "args": [
+      "conv-1"
+    ],
+    "name": "admitted participants",
+    "sql": "SELECT json((SELECT json_group_array(json_object(\n\t          'participant_id', cs.participant_id, 'conversation_id', cs.conversation_id,\n\t          'user_id', cs.user_id, 'role', cs.role,\n\t          'acceptance_status', COALESCE(cs.acceptance_status, 'ACCEPTED'),\n\t          'joined_at', cs.joined_at, 'left_at', NULL,\n\t          'invited_by', cs.invited_by, 'requested_by', cs.requested_by,\n\t          'ghost_trail_exempt', COALESCE(cs.ghost_trail_exempt, 0)))\n\t        FROM conversation_participants cs\n\t        WHERE cs.conversation_id = ? AND cs.left_at IS NULL\n\t          AND NOT (COALESCE(cs.acceptance_status, 'ACCEPTED') = 'PENDING' AND cs.requested_by IS NOT NULL))) AS payload"
+  }
+]

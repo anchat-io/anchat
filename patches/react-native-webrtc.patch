@@ -1,0 +1,365 @@
+diff --git a/android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java b/android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java
+index 996648c..5d60f74 100644
+--- a/android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java
++++ b/android/src/main/java/com/oney/WebRTCModule/WebRTCModule.java
+@@ -51,6 +51,14 @@ public class WebRTCModule extends ReactContextBaseJavaModule {
+ 
+     private final GetUserMediaImpl getUserMediaImpl;
+ 
++    // anchat: whether the factory's audio device module may
++    // record. libwebrtc keeps this on the factory (AudioState::recording_enabled_),
++    // not on a connection, so it outlives every PeerConnection: a connection
++    // created while it is false starts with the module stopped. The flag is the
++    // module's record of what the factory was last told, and is applied to each
++    // new connection. Touched only on the executor.
++    private boolean microphoneCaptureEnabled = true;
++
+     public WebRTCModule(ReactApplicationContext reactContext) {
+         super(reactContext);
+ 
+@@ -384,6 +392,9 @@ public class WebRTCModule extends ReactContextBaseJavaModule {
+                         if (peerConnection == null) {
+                             return false;
+                         }
++                        // anchat: a connection never starts with a
++                        // factory state the module did not choose.
++                        peerConnection.setAudioRecording(microphoneCaptureEnabled);
+                         observer.setPeerConnection(peerConnection);
+                         mPeerConnectionObservers.put(id, observer);
+                         return true;
+@@ -395,7 +406,11 @@ public class WebRTCModule extends ReactContextBaseJavaModule {
+         }
+     }
+ 
+-    MediaStream getStreamForReactTag(String streamReactTag) {
++    // anchat: made public so the native PiP overlay (expo.modules.anchatntfy)
++    // can resolve the remote MediaStream by its react tag and render its
++    // VideoTrack in a dedicated SurfaceViewRenderer while the RN Activity is
++    // paused in Picture-in-Picture. Same UI-thread contract as WebRTCView.
++    public MediaStream getStreamForReactTag(String streamReactTag) {
+         // This function _only_ gets called from WebRTCView, in the UI thread.
+         // Hence make sure we run this code in the executor or we run at the risk
+         // of being out of sync.
+@@ -1331,6 +1346,41 @@ public class WebRTCModule extends ReactContextBaseJavaModule {
+         });
+     }
+ 
++    /**
++     * anchat: a mute must turn the OS microphone indicator
++     * off. Freeing the track is not enough: the audio device module keeps the
++     * AudioRecord open while the factory may record. PeerConnection.setAudioRecording
++     * flips the factory-wide flag, stops the module and releases the AudioRecord
++     * (true starts it again when a send stream exists).
++     *
++     * Resolves {applied}: true when at least one open connection was told, false
++     * when there is none. With no connection nothing is recording and nothing
++     * could be stopped; the choice is kept and applied to the next connection
++     * that is created.
++     */
++    @ReactMethod
++    public void setMicrophoneCaptureEnabled(boolean enabled, Promise promise) {
++        ThreadUtils.runOnExecutor(() -> {
++            try {
++                microphoneCaptureEnabled = enabled;
++                int applied = 0;
++                for (int i = 0, size = mPeerConnectionObservers.size(); i < size; i++) {
++                    PeerConnection peerConnection = mPeerConnectionObservers.valueAt(i).getPeerConnection();
++                    if (peerConnection != null) {
++                        peerConnection.setAudioRecording(enabled);
++                        applied++;
++                    }
++                }
++                WritableMap result = Arguments.createMap();
++                result.putBoolean("applied", applied > 0);
++                promise.resolve(result);
++            } catch (Exception e) {
++                Log.e(TAG, "setMicrophoneCaptureEnabled: " + e.getMessage());
++                promise.reject(e);
++            }
++        });
++    }
++
+     @ReactMethod
+     public void peerConnectionDispose(int id) {
+         ThreadUtils.runOnExecutor(() -> {
+diff --git a/ios/RCTWebRTC/SerializeUtils.h b/ios/RCTWebRTC/SerializeUtils.h
+index 1b7f136..cd5f21a 100644
+--- a/ios/RCTWebRTC/SerializeUtils.h
++++ b/ios/RCTWebRTC/SerializeUtils.h
+@@ -1,5 +1,6 @@
+ #import <WebRTC/RTCMediaStreamTrack.h>
+ #import <WebRTC/RTCPeerConnectionFactory.h>
++#import <WebRTC/RTCRtpParameters.h>
+ #import <WebRTC/RTCRtpReceiver.h>
+ #import <WebRTC/RTCRtpTransceiver.h>
+ #import <WebRTC/RTCVideoCodecInfo.h>
+@@ -20,6 +21,10 @@
+ + (RTCRtpTransceiverDirection)parseDirection:(NSString *_Nonnull)direction;
+ + (RTCRtpTransceiverInit *_Nonnull)parseTransceiverOptions:(NSDictionary *_Nonnull)parameters;
+ + (NSDictionary *_Nonnull)parametersToJSON:(RTCRtpParameters *_Nonnull)parameters;
++// anchat: RTCRtpParameters.degradationPreference is an NSNumber
++// holding an RTCDegradationPreference; JS speaks its native names.
+++ (NSNumber *_Nullable)parseDegradationPreference:(id _Nonnull)preference;
+++ (NSString *_Nonnull)serializeDegradationPreference:(NSNumber *_Nonnull)preference;
+ + (NSMutableArray *_Nonnull)constructTransceiversInfoArrayWithPeerConnection:
+     (RTCPeerConnection *_Nonnull)peerConnection;
+ + (NSDictionary *_Nonnull)streamToJSONWithPeerConnectionId:(NSNumber *_Nonnull)id
+diff --git a/ios/RCTWebRTC/SerializeUtils.m b/ios/RCTWebRTC/SerializeUtils.m
+index c4deef1..08c5093 100644
+--- a/ios/RCTWebRTC/SerializeUtils.m
++++ b/ios/RCTWebRTC/SerializeUtils.m
+@@ -143,7 +143,9 @@
+     paramsDictionary[@"codecs"] = codecs;
+ 
+     if (params.degradationPreference) {
+-        paramsDictionary[@"degradationPreference"] = params.degradationPreference;
++        // anchat: the property is an NSNumber; JS reads the name.
++        paramsDictionary[@"degradationPreference"] =
++            [SerializeUtils serializeDegradationPreference:params.degradationPreference];
+     }
+ 
+     return paramsDictionary;
+@@ -211,6 +213,49 @@
+     return [parts componentsJoinedByString:@";"];
+ }
+ 
++/**
++ * anchat: the names JS sends (RTCRtpSendParameters.toNative:
++ * "maintain-framerate" -> "MAINTAIN_FRAMERATE") to the RTCDegradationPreference
++ * of the bundled framework (JitsiWebRTC 124, WebRTC.framework/Headers/
++ * RTCRtpParameters.h: Disabled, MaintainFramerate, MaintainResolution, Balanced).
++ * The property is an NSNumber: assigning the string itself made libwebrtc read
++ * its intValue, 0, which is Disabled, and turned every adaptation off.
++ * Anything else is nil: the caller refuses it, it never becomes a default.
++ */
+++ (NSNumber *)parseDegradationPreference:(id)preference {
++    if (![preference isKindOfClass:[NSString class]]) {
++        return nil;
++    }
++    if ([preference isEqualToString:@"DISABLED"]) {
++        return @(RTCDegradationPreferenceDisabled);
++    } else if ([preference isEqualToString:@"MAINTAIN_FRAMERATE"]) {
++        return @(RTCDegradationPreferenceMaintainFramerate);
++    } else if ([preference isEqualToString:@"MAINTAIN_RESOLUTION"]) {
++        return @(RTCDegradationPreferenceMaintainResolution);
++    } else if ([preference isEqualToString:@"BALANCED"]) {
++        return @(RTCDegradationPreferenceBalanced);
++    }
++    return nil;
++}
++
++/** anchat: the inverse; a value outside the enum is a framework change, said aloud. */
+++ (NSString *)serializeDegradationPreference:(NSNumber *)preference {
++    switch ((RTCDegradationPreference)[preference integerValue]) {
++        case RTCDegradationPreferenceDisabled:
++            return @"DISABLED";
++        case RTCDegradationPreferenceMaintainFramerate:
++            return @"MAINTAIN_FRAMERATE";
++        case RTCDegradationPreferenceMaintainResolution:
++            return @"MAINTAIN_RESOLUTION";
++        case RTCDegradationPreferenceBalanced:
++            return @"BALANCED";
++    }
++    @throw [NSException exceptionWithName:NSInternalInconsistencyException
++                                   reason:[NSString stringWithFormat:@"unknown RTCDegradationPreference %@",
++                                                                     preference]
++                                 userInfo:nil];
++}
++
+ + (NSString *)serializeDirection:(RTCRtpTransceiverDirection)direction {
+     if (direction == RTCRtpTransceiverDirectionInactive) {
+         return @"inactive";
+diff --git a/ios/RCTWebRTC/WebRTCModule+Transceivers.m b/ios/RCTWebRTC/WebRTCModule+Transceivers.m
+index 7cc1439..5fe186d 100644
+--- a/ios/RCTWebRTC/WebRTCModule+Transceivers.m
++++ b/ios/RCTWebRTC/WebRTCModule+Transceivers.m
+@@ -88,7 +88,14 @@
+ 
+     RTCRtpSender *sender = transceiver.sender;
+     RTCRtpParameters *parameters = sender.parameters;
+-    [sender setParameters:[self updateParametersWithOptions:options params:parameters]];
++    // anchat: parameters that cannot be built are refused, never set as nil.
++    NSString *refusal = nil;
++    RTCRtpParameters *updated = [self updateParametersWithOptions:options params:parameters refusal:&refusal];
++    if (updated == nil) {
++        reject(@"E_INVALID", refusal, nil);
++        return;
++    }
++    [sender setParameters:updated];
+ 
+     resolve([SerializeUtils parametersToJSON:sender.parameters]);
+ }
+@@ -222,11 +229,16 @@
+     return nil;
+ }
+ 
+-- (RTCRtpParameters *)updateParametersWithOptions:(NSDictionary *)options params:(RTCRtpParameters *)params {
++- (RTCRtpParameters *)updateParametersWithOptions:(NSDictionary *)options
++                                          params:(RTCRtpParameters *)params
++                                         refusal:(NSString **)refusal {
+     NSArray *encodingsArray = options[@"encodings"];
+     NSArray *encodings = params.encodings;
+ 
+     if ([encodingsArray count] != [encodings count]) {
++        *refusal = [NSString stringWithFormat:@"setParameters: %lu encodings for a sender that has %lu",
++                                              (unsigned long)[encodingsArray count],
++                                              (unsigned long)[encodings count]];
+         return nil;
+     }
+ 
+@@ -241,8 +253,16 @@
+         encoding.scaleResolutionDownBy = encodingUpdate[@"scaleResolutionDownBy"];
+     }
+ 
+-    if ([options objectForKey:@"degradationPreference"]) {
+-        params.degradationPreference = [options objectForKey:@"degradationPreference"];
++    // anchat: the property is an NSNumber (RTCDegradationPreference).
++    // The string itself was assigned here, read by libwebrtc as 0 = Disabled.
++    id degradation = [options objectForKey:@"degradationPreference"];
++    if (degradation) {
++        NSNumber *preference = [SerializeUtils parseDegradationPreference:degradation];
++        if (preference == nil) {
++            *refusal = [NSString stringWithFormat:@"setParameters: unknown degradationPreference %@", degradation];
++            return nil;
++        }
++        params.degradationPreference = preference;
+     }
+ 
+     return params;
+diff --git a/ios/RCTWebRTC/PIPController.h b/ios/RCTWebRTC/PIPController.h
+--- a/ios/RCTWebRTC/PIPController.h
++++ b/ios/RCTWebRTC/PIPController.h
+@@ -20,5 +20,11 @@
+ - (void)stopPIP;
+ - (void)insertFallbackView:(UIView *)subview;
+ - (void)setObjectFit:(RTCVideoViewObjectFit)fit;
++/**
++ * AnChat: what the window draws while it has no video track (the other side's
++ * camera is off): the person's picture from `imagePath` (a local, decrypted file
++ * the app holds), or their initials from `name` when there is none.
++ */
++- (void)setPlaceholderName:(NSString *)name imagePath:(NSString *)imagePath;
+ 
+ @end
+diff --git a/ios/RCTWebRTC/PIPController.m b/ios/RCTWebRTC/PIPController.m
+--- a/ios/RCTWebRTC/PIPController.m
++++ b/ios/RCTWebRTC/PIPController.m
+@@ -10,6 +10,9 @@
+ @property(nonnull, nonatomic, strong) SampleBufferVideoCallView *sampleView;
+ 
+ @property(nonnull, nonatomic, strong) UIView *fallbackView;
++@property(nonnull, nonatomic, strong) UIImageView *placeholderImage;
++@property(nonnull, nonatomic, strong) UILabel *placeholderInitials;
++@property(nonatomic, copy) NSString *placeholderPath;
+ 
+ @end
+ 
+@@ -21,6 +24,7 @@
+ 
+         _fallbackView = [[UIView alloc] initWithFrame:CGRectZero];
+         _fallbackView.translatesAutoresizingMaskIntoConstraints = false;
++        [self buildPlaceholder];
+ 
+         SampleBufferVideoCallView *subview = [[SampleBufferVideoCallView alloc] initWithFrame:CGRectZero];
+         _sampleView = subview;
+@@ -101,7 +105,81 @@
+         if (_sampleView.superview) {
+             [_sampleView removeFromSuperview];
+         }
++        [_fallbackView layoutIfNeeded];
++        [self layoutPlaceholderCorners];
+     }
++}
++
++// AnChat: the avatar the window shows while it has no video track, centred, a
++// circle of half the window's shorter side: the picture when the app handed one,
++// else the initials on the call screen's avatar colour. Built natively and laid
++// out by constraints, so it fits whatever size the PiP window is.
++- (void)buildPlaceholder {
++    _fallbackView.backgroundColor = [UIColor colorWithRed:0x1a / 255.0 green:0x1a / 255.0 blue:0x2e / 255.0 alpha:1];
++
++    _placeholderInitials = [[UILabel alloc] initWithFrame:CGRectZero];
++    _placeholderInitials.translatesAutoresizingMaskIntoConstraints = false;
++    _placeholderInitials.textAlignment = NSTextAlignmentCenter;
++    _placeholderInitials.textColor = UIColor.whiteColor;
++    _placeholderInitials.font = [UIFont systemFontOfSize:28 weight:UIFontWeightSemibold];
++    _placeholderInitials.adjustsFontSizeToFitWidth = YES;
++    _placeholderInitials.backgroundColor = [UIColor colorWithRed:0x2a / 255.0 green:0x2a / 255.0 blue:0x40 / 255.0 alpha:1];
++    _placeholderInitials.clipsToBounds = YES;
++    [_fallbackView addSubview:_placeholderInitials];
++
++    _placeholderImage = [[UIImageView alloc] initWithFrame:CGRectZero];
++    _placeholderImage.translatesAutoresizingMaskIntoConstraints = false;
++    _placeholderImage.contentMode = UIViewContentModeScaleAspectFill;
++    _placeholderImage.clipsToBounds = YES;
++    _placeholderImage.hidden = YES;
++    [_fallbackView addSubview:_placeholderImage];
++
++    for (UIView *v in @[ _placeholderInitials, _placeholderImage ]) {
++        NSLayoutConstraint *wide = [v.widthAnchor constraintEqualToAnchor:_fallbackView.widthAnchor multiplier:0.5];
++        wide.priority = UILayoutPriorityDefaultHigh;
++        [NSLayoutConstraint activateConstraints:@[
++            [v.centerXAnchor constraintEqualToAnchor:_fallbackView.centerXAnchor],
++            [v.centerYAnchor constraintEqualToAnchor:_fallbackView.centerYAnchor],
++            [v.widthAnchor constraintEqualToAnchor:v.heightAnchor],
++            [v.widthAnchor constraintLessThanOrEqualToAnchor:_fallbackView.widthAnchor multiplier:0.5],
++            [v.heightAnchor constraintLessThanOrEqualToAnchor:_fallbackView.heightAnchor multiplier:0.5],
++            wide,
++        ]];
++    }
++}
++
++- (void)layoutPlaceholderCorners {
++    _placeholderInitials.layer.cornerRadius = _placeholderInitials.bounds.size.width / 2;
++    _placeholderImage.layer.cornerRadius = _placeholderImage.bounds.size.width / 2;
++}
++
++- (void)setPlaceholderName:(NSString *)name imagePath:(NSString *)imagePath {
++    _placeholderInitials.text = [PIPController initialsOf:name];
++    if ([imagePath isEqualToString:_placeholderPath]) return;
++    _placeholderPath = [imagePath copy];
++    // Read into memory now: the decrypted file is protected while the phone is
++    // locked (NSFileProtectionComplete), and the window keeps the picture.
++    NSString *path = imagePath ? ([NSURL URLWithString:imagePath].isFileURL ? [NSURL URLWithString:imagePath].path : imagePath) : nil;
++    UIImage *image = path ? [UIImage imageWithContentsOfFile:path] : nil;
++    if (path && !image) NSLog(@"[PIPController] placeholder picture did not decode; initials");
++    _placeholderImage.image = image;
++    _placeholderImage.hidden = image == nil;
++    _placeholderInitials.hidden = image != nil;
++    [_fallbackView setNeedsLayout];
++    [_fallbackView layoutIfNeeded];
++    [self layoutPlaceholderCorners];
++}
++
+++ (NSString *)initialsOf:(NSString *)name {
++    NSArray<NSString *> *parts = [[(name ?: @"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
++        componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
++    NSMutableString *out = [NSMutableString string];
++    for (NSString *p in parts) {
++        if (p.length == 0) continue;
++        [out appendString:[[p substringToIndex:[p rangeOfComposedCharacterSequenceAtIndex:0].length] uppercaseString]];
++        if (out.length >= 2) break;
++    }
++    return out.length > 0 ? out : @"?";
+ }
+ 
+ - (void)insertFallbackView:(UIView *)view {
+diff --git a/ios/RCTWebRTC/RTCVideoViewManager.m b/ios/RCTWebRTC/RTCVideoViewManager.m
+--- a/ios/RCTWebRTC/RTCVideoViewManager.m
++++ b/ios/RCTWebRTC/RTCVideoViewManager.m
+@@ -201,6 +201,15 @@
+     _pipController.stopAutomatically = stopAutomatically;
+     _pipController.objectFit = _objectFit;
+     _pipController.preferredSize = preferredSize;
++
++    // AnChat: what the window draws while it has no video track.
++    NSDictionary *placeholder = pipOptions[@"placeholder"];
++    if ([placeholder isKindOfClass:[NSDictionary class]]) {
++        id name = placeholder[@"name"];
++        id imagePath = placeholder[@"imagePath"];
++        [_pipController setPlaceholderName:([name isKindOfClass:[NSString class]] ? name : nil)
++                                 imagePath:([imagePath isKindOfClass:[NSString class]] ? imagePath : nil)];
++    }
+ }
+ 
+ - (void)API_AVAILABLE(ios(15.0))startPIP {

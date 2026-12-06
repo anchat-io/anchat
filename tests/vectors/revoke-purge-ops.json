@@ -1,0 +1,252 @@
+[
+  {
+    "name": "purge pixel-carol",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT OR IGNORE INTO revoked_devices (user_id, device_id, revoked_at) VALUES (?, ?, ?)",
+        "args": [
+          "carol",
+          "pixel-carol",
+          "2026-10-31T00:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_one_time_prekeys WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_signed_prekeys WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM signed_prekey_marks WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT OR IGNORE INTO revoked_device_keys (user_id, device_id, ed25519_pub, x25519_pub, mlkem_pub, suite)\n\t\t      SELECT c.user_id, c.device_id, c.ed25519_pub, c.x25519_pub, c.mlkem_pub, c.suite\n\t\t        FROM device_credentials c\n\t\t       WHERE c.user_id = ? AND c.device_id = ?\n\t\t         AND EXISTS (SELECT 1 FROM device_session_bindings b\n\t\t                      WHERE b.user_id = c.user_id AND b.device_id = c.device_id\n\t\t                        AND b.session_ended_at IS NULL)",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_credentials WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM archive_key_shares WHERE recipient_device_id = ?",
+        "args": [
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM archive_key_shares WHERE sender_user_id = ? AND sender_device_id = ?",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM mailbox_door_stored WHERE mailbox_id IN\n\t\t        (SELECT mailbox_id FROM mailboxes WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM deposits WHERE mailbox_id IN\n\t\t        (SELECT mailbox_id FROM mailboxes WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM mailbox_seq WHERE mailbox_id IN\n\t\t        (SELECT mailbox_id FROM mailboxes WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM mailboxes WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM intro_spent WHERE door_id IN\n\t\t        (SELECT door_id FROM mailbox_doors WHERE user_id = ? AND issued_by_device = ?)",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups\n  WHERE caller_user_id \u003e= 'dep:' AND caller_user_id \u003c 'dep;'\n    AND substr(caller_user_id, -32) IN (SELECT door_id FROM mailbox_doors WHERE user_id = ? AND issued_by_device = ?)",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM mailbox_doors WHERE user_id = ? AND issued_by_device = ?",
+        "args": [
+          "carol",
+          "pixel-carol"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "purge ios-carol",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT OR IGNORE INTO revoked_devices (user_id, device_id, revoked_at) VALUES (?, ?, ?)",
+        "args": [
+          "carol",
+          "ios-carol",
+          "2026-10-31T00:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_one_time_prekeys WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_signed_prekeys WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM signed_prekey_marks WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT OR IGNORE INTO revoked_device_keys (user_id, device_id, ed25519_pub, x25519_pub, mlkem_pub, suite)\n\t\t      SELECT c.user_id, c.device_id, c.ed25519_pub, c.x25519_pub, c.mlkem_pub, c.suite\n\t\t        FROM device_credentials c\n\t\t       WHERE c.user_id = ? AND c.device_id = ?\n\t\t         AND EXISTS (SELECT 1 FROM device_session_bindings b\n\t\t                      WHERE b.user_id = c.user_id AND b.device_id = c.device_id\n\t\t                        AND b.session_ended_at IS NULL)",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM device_credentials WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM archive_key_shares WHERE recipient_device_id = ?",
+        "args": [
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM archive_key_shares WHERE sender_user_id = ? AND sender_device_id = ?",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM mailbox_door_stored WHERE mailbox_id IN\n\t\t        (SELECT mailbox_id FROM mailboxes WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM deposits WHERE mailbox_id IN\n\t\t        (SELECT mailbox_id FROM mailboxes WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM mailbox_seq WHERE mailbox_id IN\n\t\t        (SELECT mailbox_id FROM mailboxes WHERE user_id = ? AND device_id = ?)",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM mailboxes WHERE user_id = ? AND device_id = ?",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM intro_spent WHERE door_id IN\n\t\t        (SELECT door_id FROM mailbox_doors WHERE user_id = ? AND issued_by_device = ?)",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups\n  WHERE caller_user_id \u003e= 'dep:' AND caller_user_id \u003c 'dep;'\n    AND substr(caller_user_id, -32) IN (SELECT door_id FROM mailbox_doors WHERE user_id = ? AND issued_by_device = ?)",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM mailbox_doors WHERE user_id = ? AND issued_by_device = ?",
+        "args": [
+          "carol",
+          "ios-carol"
+        ]
+      }
+    ]
+  }
+]

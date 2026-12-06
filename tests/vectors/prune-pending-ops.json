@@ -1,0 +1,26 @@
+[
+  {
+    "name": "wallets",
+    "sql": "DELETE FROM wallets\n\t\t WHERE user_id IN (SELECT user_id FROM users WHERE is_active = 0 AND deleted_at IS NULL AND created_at \u003c strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'))"
+  },
+  {
+    "name": "profiles",
+    "sql": "DELETE FROM profiles\n\t\t WHERE user_id IN (SELECT user_id FROM users WHERE is_active = 0 AND deleted_at IS NULL AND created_at \u003c strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'))"
+  },
+  {
+    "name": "keyrings",
+    "sql": "DELETE FROM profile_keyrings\n\t\t WHERE user_id IN (SELECT user_id FROM users WHERE is_active = 0 AND deleted_at IS NULL AND created_at \u003c strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'))"
+  },
+  {
+    "name": "escrows",
+    "sql": "DELETE FROM profile_escrows\n\t\t WHERE user_id IN (SELECT user_id FROM users WHERE is_active = 0 AND deleted_at IS NULL AND created_at \u003c strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'))"
+  },
+  {
+    "name": "signer_keys",
+    "sql": "DELETE FROM profile_signer_keys\n\t\t WHERE user_id IN (SELECT user_id FROM users WHERE is_active = 0 AND deleted_at IS NULL AND created_at \u003c strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'))"
+  },
+  {
+    "name": "users",
+    "sql": "DELETE FROM users WHERE is_active = 0 AND deleted_at IS NULL AND created_at \u003c strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day')"
+  }
+]

@@ -1,0 +1,11 @@
+name: attachment-claim
+description: Claims a DM's stored file for its uploader, consuming the upload's reservation.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

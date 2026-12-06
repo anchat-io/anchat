@@ -1,0 +1,111 @@
+[
+  {
+    "name": "the check for a taken tag",
+    "ops": [
+      {
+        "args": [
+          "cec073c403fd0689b433e6987bfe5093ea0320c988162e95266cab4d8e18edb5",
+          "user-1"
+        ],
+        "kind": "query",
+        "sql": "SELECT user_id FROM users WHERE username_tag = ? AND user_id != ? LIMIT 1"
+      }
+    ]
+  },
+  {
+    "name": "the rename",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, 1,\n\t\t         CASE WHEN 1 THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN 1 THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE NULL END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "username.set",
+          "6526fea7d2679f655425baf652d4e88f77666049866001c12f5636641a60a090",
+          "",
+          "",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO held_names (name, reason, note, created_at)\n\t\t\tSELECT ?, 'refused', NULL, 0\n\t\t\tWHERE (EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1))\n\t\t\t  AND NOT (EXISTS (SELECT 1 FROM reserved_name_grants\n\tWHERE name_key = ? AND kind = ? AND user_id = ? AND expires_at \u003e (unixepoch('now') * 1000))\n\t\t\t        OR NOT (EXISTS (SELECT 1 FROM held_names WHERE name = ?) OR EXISTS (SELECT 1 FROM held_patterns WHERE instr(?, pattern) \u003e 0))\n\t\t\t        OR (EXISTS (SELECT 1 FROM reserved_name_operators WHERE user_id = ?) AND NOT EXISTS (SELECT 1 FROM held_names WHERE name = ? AND reason = 'takedown')))",
+        "args": [
+          "maria_v",
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "cec073c403fd0689b433e6987bfe5093ea0320c988162e95266cab4d8e18edb5",
+          "username",
+          "user-1",
+          "maria_v",
+          "mariav",
+          "user-1",
+          "maria_v"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM reserved_name_grants WHERE name_key = ? AND kind = ? AND user_id = ? AND (EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1))",
+        "args": [
+          "cec073c403fd0689b433e6987bfe5093ea0320c988162e95266cab4d8e18edb5",
+          "username",
+          "user-1",
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE users SET username_tag = ? WHERE user_id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "cec073c403fd0689b433e6987bfe5093ea0320c988162e95266cab4d8e18edb5",
+          "user-1",
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3",
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "username.set:7be24066e27c69395934643484cfa97b11722ad644b1a5ab0eaa6910e82044c3"
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,12 @@
+{
+  "name": "anchat-build-channel",
+  "version": "0.1.0",
+  "description": "The distribution channel the native build was prebuilt for (Info.plist AnChatChannel, manifest meta-data io.anchat.channel; plugins/withChannel.js), so the app can refuse a JS bundle of another channel",
+  "author": "AnChat",
+  "authors": ["AnChat"],
+  "license": "AGPL-3.0-only",
+  "scripts": {},
+  "peerDependencies": {
+    "expo": "*"
+  }
+}

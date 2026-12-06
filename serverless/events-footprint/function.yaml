@@ -1,0 +1,14 @@
+name: events-footprint
+public: false
+# What the events log holds for messages: rows and bytes of each
+# message event type by kind of topic, per message, and the whole log. Counts
+# only, no content. An admin caller only, run by hand to measure before and
+# after a change to what the log carries. No triggers.
+internal: true
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

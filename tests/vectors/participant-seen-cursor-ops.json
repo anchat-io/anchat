@@ -1,0 +1,585 @@
+[
+  {
+    "name": "reaction to T2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?)))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/U/feed",
+          "c1",
+          "U",
+          "T2",
+          "T2",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?)))))",
+        "args": [
+          "user/U/feed",
+          "c1",
+          "U",
+          "T2",
+          "T2",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE ? END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089",
+          "participant.seen-cursor",
+          "e0a9906f73b916cad8a942f57c36e23e0e0e0ab2cad0d9aacc3cfc218b2be508",
+          "c1",
+          "U",
+          "T2",
+          "T2",
+          "",
+          "",
+          "c1",
+          "U",
+          "T2",
+          "T2",
+          "",
+          "",
+          "user/U/feed",
+          "c1",
+          "U",
+          "T2",
+          "T2",
+          "",
+          "",
+          "user/U/feed",
+          "{\"result\":{\"advanced\":true}}",
+          "{\"result\":{\"advanced\":true}}",
+          "user/U/feed",
+          "{\"result\":{\"advanced\":false}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants\n\t\t\t SET last_seen_reaction_at = ?\n\t\t\t WHERE conversation_id = ? AND user_id = ?\n\t\t\t   AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?)\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "T2",
+          "c1",
+          "U",
+          "T2",
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/U/feed",
+          "user/U/feed",
+          "participant.seen-cursor.advanced",
+          "{\"conversation_id\":\"c1\",\"last_seen_reaction_at\":\"T2\",\"server_timestamp\":1792764000000,\"user_id\":\"U\"}",
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089",
+          "#home",
+          "user/U/feed",
+          "participant.seen-cursor.advanced",
+          "{\"conversation_id\":\"c1\",\"last_seen_reaction_at\":\"T2\",\"user_id\":\"U\"}",
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089",
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089",
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089",
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "participant.seen-cursor:ad938930b141d1a450bdd92ad58927cf9a35b8b5cca2df0145c0e9081fe1f089"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "reaction to T0",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?)))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/U/feed",
+          "c1",
+          "U",
+          "T0",
+          "T0",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?)))))",
+        "args": [
+          "user/U/feed",
+          "c1",
+          "U",
+          "T0",
+          "T0",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE ? END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53",
+          "participant.seen-cursor",
+          "8a8412917c37602c2c04b0565bddf1e5f841eb062385a80e0acfe4781a62c7e1",
+          "c1",
+          "U",
+          "T0",
+          "T0",
+          "",
+          "",
+          "c1",
+          "U",
+          "T0",
+          "T0",
+          "",
+          "",
+          "user/U/feed",
+          "c1",
+          "U",
+          "T0",
+          "T0",
+          "",
+          "",
+          "user/U/feed",
+          "{\"result\":{\"advanced\":true}}",
+          "{\"result\":{\"advanced\":true}}",
+          "user/U/feed",
+          "{\"result\":{\"advanced\":false}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants\n\t\t\t SET last_seen_reaction_at = ?\n\t\t\t WHERE conversation_id = ? AND user_id = ?\n\t\t\t   AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?)\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "T0",
+          "c1",
+          "U",
+          "T0",
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/U/feed",
+          "user/U/feed",
+          "participant.seen-cursor.advanced",
+          "{\"conversation_id\":\"c1\",\"last_seen_reaction_at\":\"T0\",\"server_timestamp\":1792764000000,\"user_id\":\"U\"}",
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53",
+          "#home",
+          "user/U/feed",
+          "participant.seen-cursor.advanced",
+          "{\"conversation_id\":\"c1\",\"last_seen_reaction_at\":\"T0\",\"user_id\":\"U\"}",
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53",
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53",
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53",
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "participant.seen-cursor:409ef26b09eb132ec7fdbc3e297c41f8b09b1734fb076a6f97657804b5c9bc53"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "reaction T0 mention T2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?)))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/U/feed",
+          "c1",
+          "U",
+          "T0",
+          "T0",
+          "T2",
+          "T2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?)))))",
+        "args": [
+          "user/U/feed",
+          "c1",
+          "U",
+          "T0",
+          "T0",
+          "T2",
+          "T2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE ? END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302",
+          "participant.seen-cursor",
+          "6e2a05ecc34b472f319ca0cfb175a3a210cfe212ee3ec90ebc6215e5d5d3b411",
+          "c1",
+          "U",
+          "T0",
+          "T0",
+          "T2",
+          "T2",
+          "c1",
+          "U",
+          "T0",
+          "T0",
+          "T2",
+          "T2",
+          "user/U/feed",
+          "c1",
+          "U",
+          "T0",
+          "T0",
+          "T2",
+          "T2",
+          "user/U/feed",
+          "{\"result\":{\"advanced\":true}}",
+          "{\"result\":{\"advanced\":true}}",
+          "user/U/feed",
+          "{\"result\":{\"advanced\":false}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants\n\t\t\t SET last_seen_reaction_at = ?\n\t\t\t WHERE conversation_id = ? AND user_id = ?\n\t\t\t   AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?)\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "T0",
+          "c1",
+          "U",
+          "T0",
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants\n\t\t\t SET last_seen_mention_at = ?\n\t\t\t WHERE conversation_id = ? AND user_id = ?\n\t\t\t   AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?)\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "T2",
+          "c1",
+          "U",
+          "T2",
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/U/feed",
+          "user/U/feed",
+          "participant.seen-cursor.advanced",
+          "{\"conversation_id\":\"c1\",\"last_seen_mention_at\":\"T2\",\"last_seen_reaction_at\":\"T0\",\"server_timestamp\":1792764000000,\"user_id\":\"U\"}",
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302",
+          "#home",
+          "user/U/feed",
+          "participant.seen-cursor.advanced",
+          "{\"conversation_id\":\"c1\",\"last_seen_mention_at\":\"T2\",\"last_seen_reaction_at\":\"T0\",\"user_id\":\"U\"}",
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302",
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302",
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302",
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "participant.seen-cursor:c87ecff240e74c72e369669a780de2fd687bb7e346219cea818bc3d75900c302"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "reaction to T2 in c2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?)))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/U/feed",
+          "c2",
+          "U",
+          "T2",
+          "T2",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?)))))",
+        "args": [
+          "user/U/feed",
+          "c2",
+          "U",
+          "T2",
+          "T2",
+          "",
+          ""
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM conversation_participants\n\t\t       WHERE conversation_id = ? AND user_id = ?\n\t\t         AND ((? \u003c\u003e '' AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?))\n\t\t           OR (? \u003c\u003e '' AND (last_seen_mention_at IS NULL OR last_seen_mention_at \u003c ?))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE ? END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5",
+          "participant.seen-cursor",
+          "03537b6e80083180895e30a4d606c72707e81ac994cc715b1492b4a04e4cd37a",
+          "c2",
+          "U",
+          "T2",
+          "T2",
+          "",
+          "",
+          "c2",
+          "U",
+          "T2",
+          "T2",
+          "",
+          "",
+          "user/U/feed",
+          "c2",
+          "U",
+          "T2",
+          "T2",
+          "",
+          "",
+          "user/U/feed",
+          "{\"result\":{\"advanced\":true}}",
+          "{\"result\":{\"advanced\":true}}",
+          "user/U/feed",
+          "{\"result\":{\"advanced\":false}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants\n\t\t\t SET last_seen_reaction_at = ?\n\t\t\t WHERE conversation_id = ? AND user_id = ?\n\t\t\t   AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at \u003c ?)\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "T2",
+          "c2",
+          "U",
+          "T2",
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/U/feed",
+          "user/U/feed",
+          "participant.seen-cursor.advanced",
+          "{\"conversation_id\":\"c2\",\"last_seen_reaction_at\":\"T2\",\"server_timestamp\":1792764000000,\"user_id\":\"U\"}",
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5",
+          "#home",
+          "user/U/feed",
+          "participant.seen-cursor.advanced",
+          "{\"conversation_id\":\"c2\",\"last_seen_reaction_at\":\"T2\",\"user_id\":\"U\"}",
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5",
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5",
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5",
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "participant.seen-cursor:10e043c839b06897bd74432491a84bc3402f2c5b8bae65fd705f689885f461e5"
+        ]
+      }
+    ]
+  }
+]

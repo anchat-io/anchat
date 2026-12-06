@@ -1,0 +1,41 @@
+[
+  {
+    "name": "group-1 recharges",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE avatar_files\n\t   SET charged_to = (SELECT c.created_by FROM conversations c\n\t                      WHERE c.conversation_id = substr(avatar_files.owner, length('conversation:') + 1)\n\t                        AND c.deleted_at IS NULL)\n\t WHERE avatar_files.owner LIKE 'conversation:%' AND avatar_files.charged_to IS NOT NULL\n\t   AND NOT EXISTS (SELECT 1 FROM conversations c\n\t                    WHERE c.conversation_id = substr(avatar_files.owner, length('conversation:') + 1)\n\t                      AND c.deleted_at IS NULL\n\t                      AND (c.created_by = avatar_files.charged_to\n\t                           OR EXISTS (SELECT 1 FROM conversation_participants p\n\t                                       WHERE p.conversation_id = c.conversation_id\n\t                                         AND p.user_id = avatar_files.charged_to\n\t                                         AND p.left_at IS NULL AND p.role IN ('OWNER', 'ADMIN')\n\t                                         AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'))) AND avatar_files.owner = ? AND ? = 1",
+        "args": [
+          "conversation:group-1",
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "name": "group-1 recharges, refused",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE avatar_files\n\t   SET charged_to = (SELECT c.created_by FROM conversations c\n\t                      WHERE c.conversation_id = substr(avatar_files.owner, length('conversation:') + 1)\n\t                        AND c.deleted_at IS NULL)\n\t WHERE avatar_files.owner LIKE 'conversation:%' AND avatar_files.charged_to IS NOT NULL\n\t   AND NOT EXISTS (SELECT 1 FROM conversations c\n\t                    WHERE c.conversation_id = substr(avatar_files.owner, length('conversation:') + 1)\n\t                      AND c.deleted_at IS NULL\n\t                      AND (c.created_by = avatar_files.charged_to\n\t                           OR EXISTS (SELECT 1 FROM conversation_participants p\n\t                                       WHERE p.conversation_id = c.conversation_id\n\t                                         AND p.user_id = avatar_files.charged_to\n\t                                         AND p.left_at IS NULL AND p.role IN ('OWNER', 'ADMIN')\n\t                                         AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'))) AND avatar_files.owner = ? AND ? = 1",
+        "args": [
+          "conversation:group-1",
+          0
+        ]
+      }
+    ]
+  },
+  {
+    "name": "user-1 recharges",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE avatar_files\n\t   SET charged_to = (SELECT c.created_by FROM conversations c\n\t                      WHERE c.conversation_id = substr(avatar_files.owner, length('conversation:') + 1)\n\t                        AND c.deleted_at IS NULL)\n\t WHERE avatar_files.owner LIKE 'conversation:%' AND avatar_files.charged_to IS NOT NULL\n\t   AND NOT EXISTS (SELECT 1 FROM conversations c\n\t                    WHERE c.conversation_id = substr(avatar_files.owner, length('conversation:') + 1)\n\t                      AND c.deleted_at IS NULL\n\t                      AND (c.created_by = avatar_files.charged_to\n\t                           OR EXISTS (SELECT 1 FROM conversation_participants p\n\t                                       WHERE p.conversation_id = c.conversation_id\n\t                                         AND p.user_id = avatar_files.charged_to\n\t                                         AND p.left_at IS NULL AND p.role IN ('OWNER', 'ADMIN')\n\t                                         AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'))) AND avatar_files.charged_to = ? AND ? = 1",
+        "args": [
+          "user-1",
+          1
+        ]
+      }
+    ]
+  }
+]

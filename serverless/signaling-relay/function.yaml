@@ -1,0 +1,8 @@
+name: signaling-relay
+invocable_by: [rpc-router]
+description: Ephemeral pub/sub relay for live call signaling (SDP, ICE, accept/reject, etc.)
+runtime: tinygo
+entrypoint: handle
+secrets: []
+invocation_log: minimal
+invocation_log_retention_days: 7

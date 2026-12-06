@@ -1,0 +1,1503 @@
+/**
+ * The group call on this phone, between CallManager and the server (anonymous seats): Add (the escalation of a 1:1 call, or an add to
+ * a group call) with its veto round, the ring, the join, the decline, the
+ * leave, the heartbeat and the re-bind. The pairs are MeshCallHandler's; an
+ * added person's ring is MeshRing's.
+ *
+ * THE SERVER'S CALL NAMES NOBODY. It holds seats — an id, the hash of a secret,
+ * the cap that joined it — and answers every seat op with the whole call. Whose
+ * each seat is, is the roster the parties seal among themselves
+ * (`group.roster`): the adder writes it, hands it in every ring and to the
+ * origin peer with its seat, and any party re-sends its own when the server
+ * shows a seat its roster does not name. Every seat op goes on the call's cap
+ * (`GroupCallSeats`), never on the account's own socket.
+ *
+ * THE ESCALATION. The adder asks the 1:1 peer's veto, creates the call
+ * (its seat joined, the peer's and the invitees' ringing), hands the peer its
+ * seat over the 1:1 call, and waits for the peer's seat to be joined: only
+ * then do both phones take the 1:1 connection over as the group call's first
+ * pair (`adoptFromDirect`: nothing is closed, the media never stops) and only
+ * then are the invitees rung. The 1:1 call stays the 1:1 call until both
+ * origin seats are joined: a peer that does not join in time leaves the adder
+ * where it was, its group call left and nobody rung (`EscalationLapsedError`).
+ * Two parties adding at once: the second create is told the first's call
+ * (`origin_call_escalated`), takes the seat the first handed it, and adds to
+ * that call.
+ *
+ * The heartbeat (15 s) is how this phone learns the call: every answer is the
+ * call's state, reconciled with what it holds (`reconcileMesh`). Its own seat
+ * gone SILENT (its beats did not reach the server) is taken again with its
+ * secret (a re-bind); so is a seat whose cap cannot be presented any
+ * more, on a fresh cap. A party that hangs up tells each joined party
+ * (`group.leave`), and each beats at once (`onPartyLeaving`): the server's
+ * answer, not the frame, says who is still in.
+ *
+ * The call's history is this device's own: `GroupCallRepository`, written
+ * from the roster and the states.
+ */
+
+import { logger } from "@/infrastructure/logger";
+import { RpcError } from "@/infrastructure/sync/types";
+import type { GroupRosterSeat } from "@/data/crypto/v2/callEvent";
+import { DoorSocketError } from "@/infrastructure/delivery/DoorSocketPool";
+import { NoCallCapError } from "@/calling/delivery/CallCapPool";
+import {
+  GROUP_CALL_REASONS,
+  GROUP_CALL_REFUSALS,
+  GROUP_CALL_REBIND_MS,
+  escalatedTo,
+  isRefusal,
+  seatOf,
+  stateOfRefusal,
+  type GroupCallState,
+  type LeftReason,
+} from "@/calling/mesh/groupCallWire";
+import {
+  drawSeat,
+  newGroupCallId,
+  type DrawnSeat,
+  type GroupCallSeats,
+  type HeldSeat,
+} from "@/calling/mesh/groupCallSeats";
+import {
+  AddNeedsPaidTierError,
+  CallAddRefusedError,
+  VetoRound,
+  adderMayAdd,
+  answerVetoAsk,
+  newAskId,
+  type AddJudge,
+  type VetoAsk,
+  type VetoLedger,
+} from "@/calling/mesh/addVeto";
+import { EscalationLapsedError, type AddAnswer } from "@/calling/mesh/addPicker";
+import {
+  noteMeshDecline,
+  onMeshDecline,
+  settleMeshDecline,
+  takeMeshDecline,
+} from "@/calling/mesh/meshDeclines";
+import {
+  isNewer,
+  reconcileMesh,
+  type MeshAction,
+  type RosterEntry,
+} from "@/calling/mesh/meshReconcile";
+import type { MeshParty, MeshSignaling } from "@/calling/mesh/MeshSignaling";
+import type { LocalCallView } from "@/data/repositories/GroupCallRepository";
+import { MESH_MAX_PEER_CONNECTIONS } from "@/calling/media/meshVideoBudget";
+import { MeshCallHandler, type DirectRelease, type MeshHost } from "./handlers/MeshCallHandler";
+import { MeshRing, type RingPerson, type RingSeat } from "./meshRing";
+import type { GroupCallEvent, GroupCallRing } from "./CallSignaling";
+import { STALE_INVITE_MS } from "./constants";
+import {
+  CallEndReason,
+  CallState,
+  isDepartingTile,
+  type Call,
+  type CallInvitePayload,
+} from "../types/CallTypes";
+
+/** What a group call needs of the infra: the seat ops, the judge, the ledger, the history. */
+export interface GroupCallKit {
+  seats: Pick<
+    GroupCallSeats,
+    "create" | "add" | "join" | "decline" | "leave" | "heartbeat" | "joinOnFreshCap"
+  >;
+  judge: AddJudge;
+  vetoLedger: VetoLedger;
+  history: {
+    record(view: LocalCallView): Promise<void>;
+    endOwnPart(callId: string, reason: LeftReason): Promise<void>;
+    forget(callId: string): Promise<void>;
+  };
+  /** This account's active contacts (the Add picker's candidates). */
+  contacts(): Promise<string[]>;
+  /**
+   * Ask the mailbox for what came: a ring a decline or an answer waits for opens at it.
+   * Settles once a pull that started at or after this call has finished (a pull already
+   * running runs once more, `MailboxPuller.pull`); rejects when that pull failed.
+   */
+  pull(): Promise<void>;
+  now(): number;
+}
+
+/** What MeshCalls needs of CallManager beyond the mesh handler's and the ring's. */
+export interface MeshCallsHost extends MeshHost, RingSeat {
+  groupCalls(): GroupCallKit;
+  direct(): DirectRelease;
+  endCallInternal(reason: CallEndReason, opts?: { fromServer?: boolean }): Promise<void>;
+  clearRingTimeout(): void;
+  /** A ring this device refused or could not seat: the native surface stops it. */
+  nativeRingEnded(callId: string): void;
+  /**
+   * A tick every `intervalMs` that keeps running in picture-in-picture and in
+   * the background (`startCallTick`: JS timers stop on a paused Android
+   * Activity). The answer stops it.
+   */
+  startCallTick(intervalMs: number, onTick: () => void): () => void;
+}
+
+/** A call holds 4 people: this phone and three others. */
+const MAX_PARTIES = MESH_MAX_PEER_CONNECTIONS + 1;
+/** Every party heartbeats this often: the server leaves a seat silent for 90 s. */
+export const HEARTBEAT_MS = 15_000;
+/** The server's silence window (GroupCallSilentSeconds): a seat quiet this long goes SILENT. */
+export const SERVER_SILENCE_MS = 90_000;
+/** How long an escalation waits for the 1:1 peer's seat to be joined. */
+export const ESCALATION_JOIN_WAIT_MS = 10_000;
+/** How often the adder reads the call while it waits for the peer's seat. */
+export const ESCALATION_POLL_MS = 1_000;
+
+/**
+ * An answer to a ring whose sealed deposit never opened here: the pull the answer asked for
+ * settled, every ring it opened was judged, and none was this one's seat. A fact, not a
+ * timeout (the rule: "A step that holds something must be bounded by a fact").
+ */
+export class RingNeverOpenedError extends Error {
+  constructor(readonly why: "pulled_without_it" | "pull_failed") {
+    super(`[MeshCalls] the ring's seat never opened here (${why})`);
+    this.name = "RingNeverOpenedError";
+  }
+}
+
+/** Why Add cannot be tapped now, or null when it can. */
+export type AddBlocked = "not_in_call" | "full" | null;
+
+/** The group call this device holds a seat in. */
+interface Session {
+  callId: string;
+  media: "AUDIO" | "VIDEO";
+  seat: HeldSeat;
+  joinSeq: number;
+  /** Whose each seat is (seat id → person), as this phone holds it. */
+  roster: Map<string, RosterEntry>;
+  /** The newest state applied. */
+  last: GroupCallState | null;
+  /** The version this phone last re-sent its roster at. */
+  rosterSentAt: number;
+  /**
+   * The seats this phone took out of its call because the device on them was removed from its
+   * roster: never reconciled again, whatever the server says of them.
+   */
+  dropped: Set<string>;
+  /** For the history: the DM the entry hangs on, when its part began, who rang this device. */
+  conversationId: string | null;
+  startedAtIso: string;
+  addedBy: string | null;
+  /** The 1:1 call it grew from (an origin party's), for the veto asks. */
+  originCallId: string | null;
+}
+
+/** A ring this device opened and holds, not answered yet. */
+interface HeldRing {
+  callId: string;
+  seat: HeldSeat;
+  from: string;
+  conversationId: string;
+  media: "AUDIO" | "VIDEO";
+  startedAtMs: number;
+  roster: GroupRosterSeat[];
+}
+
+const wireAsk = (a: VetoAsk) => ({
+  ask_id: a.askId,
+  origin_call_id: a.originCallId,
+  invitees: a.invitees,
+  adder_tier_cert: a.adderTierCert,
+});
+
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
+export class MeshCalls {
+  readonly handler: MeshCallHandler;
+  private readonly ring: MeshRing;
+  private readonly veto = new VetoRound();
+  private heartbeat: {
+    callId: string;
+    stop: () => void;
+    /** When the last beat the server answered left (or the beating started). */
+    lastOkAt: number;
+    lastOkFrom: "beat" | "start";
+    rebinding: boolean;
+  } | null = null;
+  private session: Session | null = null;
+  /** Rings opened here, by call, not answered yet. */
+  private readonly rings = new Map<string, HeldRing>();
+  /** Answers waiting for a ring's sealed deposit to open (a ring seated from its push). */
+  private readonly ringWaiters = new Map<string, Set<(ring: HeldRing) => void>>();
+  /** Rings being opened and judged (`onRing`), by call: an answer waits for them too. */
+  private readonly opening = new Map<string, Set<Promise<void>>>();
+  /** Escalations lost to the peer's, waiting for the seat the winner hands over (by 1:1 call). */
+  private readonly originWaiters = new Map<
+    string,
+    (seat: { from: string; body: Record<string, unknown> }) => void
+  >();
+  /** A refresh of the call's state already on its way (an unannounced join's). */
+  private refreshing: Promise<void> | null = null;
+
+  constructor(private readonly host: MeshCallsHost) {
+    this.handler = new MeshCallHandler(host);
+    this.ring = new MeshRing(host);
+    // A ring declined on the native surface while this device holds it opened (and did
+    // not seat it: busy). For the life of the manager, as its signaling's listeners.
+    onMeshDecline(d => {
+      const ring = this.rings.get(d.callId);
+      if (!ring || ring.seat.seatId !== d.seatId) return;
+      if (!takeMeshDecline(d.callId, d.seatId, this.host.getUserId())) return;
+      void this.declineHeldRing(ring);
+    });
+  }
+
+  /** Add is offered on a live 1:1 or group call with fewer than 4 joined and rung. */
+  addBlocked(call: Call | null): AddBlocked {
+    if (!call || call.isGroupCall || call.state !== CallState.CONNECTED) return "not_in_call";
+    const others = [...call.participants.values()].filter(
+      p => p.userId !== this.host.getUserId() && !isDepartingTile(p.meshStatus),
+    );
+    return others.length + 1 >= MAX_PARTIES ? "full" : null;
+  }
+
+  /**
+   * Whom this account may add: its active contacts that handed it a ring key, with
+   * no block either way, not in the call. This phone's own list: no server call.
+   */
+  async addable(call: Call): Promise<string[]> {
+    const { judge, contacts } = this.host.groupCalls();
+    const self = this.host.getUserId();
+    const out: string[] = [];
+    for (const userId of await contacts()) {
+      if (userId === self || call.participants.has(userId)) continue;
+      if ((await judge.hasRingKey(userId)) && !(await judge.blockedEitherWay(userId))) {
+        out.push(userId);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Ring `invitees` into the call: the escalation of a 1:1 call, or an add to a
+   * group call — each after the veto round. `CALL_ADD_REFUSED` (one opaque name)
+   * when this device's own check or any party says no.
+   */
+  async add(call: Call, invitees: readonly string[]): Promise<AddAnswer> {
+    const kit = this.host.groupCalls();
+    const self = this.host.getUserId();
+    if (invitees.length === 0 || invitees.includes(self)) throw new CallAddRefusedError();
+    const mine = await adderMayAdd(invitees, kit.judge);
+    if (!mine.ok) {
+      throw mine.why === "unpaid" ? new AddNeedsPaidTierError() : new CallAddRefusedError();
+    }
+    if (call.mesh) return this.addTo(call, invitees, mine.cert);
+    return this.escalate(call, invitees, mine.cert);
+  }
+
+  // ── The escalation ────────────────────────────────────────────────────────
+
+  private async escalate(
+    origin: Call,
+    invitees: readonly string[],
+    cert: string,
+  ): Promise<AddAnswer> {
+    const signaling = this.requireSignaling();
+    const kit = this.host.groupCalls();
+    const peer = origin.direction === "OUTGOING" ? origin.calleeId : origin.callerId;
+    if (!peer || invitees.includes(peer)) throw new CallAddRefusedError();
+    const peerDevice = signaling.boundDeviceOf(origin.callId);
+    if (!peerDevice) throw new Error("[MeshCalls] the 1:1 call is bound to no device of the peer");
+    // 1. The peer's veto, over the 1:1 call.
+    const ask: VetoAsk = {
+      askId: newAskId(),
+      originCallId: origin.callId,
+      invitees: [...invitees],
+      adderTierCert: cert,
+    };
+    await this.veto.ask(ask, [peer], (_p, a) =>
+      signaling.sendOriginGroupEvent(origin.callId, "group.veto-ask", wireAsk(a)),
+    );
+    if (!this.host.isLive(origin)) throw new Error("[MeshCalls] the call ended during the add");
+    // 2. The call, this device's seat joined and the peer's ringing. The invitees' seats are
+    // added only when they are rung (step 5): a seat's 30 s ring window starts at
+    // its creation, and the peer's join can take up to ESCALATION_JOIN_WAIT_MS. MUTATION: the
+    // invitees' seats in the create — they ring for as little as 20 s before the reaper's MISSED.
+    const callId = newGroupCallId();
+    const mine = drawSeat();
+    const peerSeat = drawSeat();
+    const inviteeSeats = invitees.map(userId => ({ userId, seat: drawSeat() }));
+    const self = this.host.getUserId();
+    const roster: GroupRosterSeat[] = [
+      { seat_id: mine.seatId, user_id: self, device_id: await signaling.selfDeviceId() },
+      { seat_id: peerSeat.seatId, user_id: peer, device_id: peerDevice },
+    ];
+    const media = origin.callType === "VIDEO" ? "VIDEO" : "AUDIO";
+    try {
+      // The call as the create left it is read again below (the peer's seat).
+      await kit.seats.create({
+        callId,
+        originCallId: origin.callId,
+        media,
+        mine,
+        seats: [peerSeat],
+      });
+    } catch (err) {
+      const winner = escalatedTo(err);
+      if (!winner) throw err;
+      logger.info("call.mesh.escalation_lost_to_peer", {});
+      return this.addThroughWinner(origin, winner, invitees, cert);
+    }
+    // 3. The peer's seat, over the 1:1 call; then wait for it to be joined.
+    await signaling.sendOriginGroupEvent(origin.callId, "group.seat", {
+      call_id: callId,
+      seat_id: peerSeat.seatId,
+      seat_secret: peerSeat.secret,
+      media,
+      started_at_ms: origin.startedAt,
+      origin_call_id: origin.callId,
+      r_hash: null,
+      roster,
+      adder_tier_cert: cert,
+    });
+    const state = await this.waitSeatJoined(origin, callId, mine.seatId, peerSeat.seatId);
+    const peerSeatNow = state ? seatOf(state, peerSeat.seatId) : null;
+    const mineNow = state ? seatOf(state, mine.seatId) : null;
+    if (!state || peerSeatNow?.state !== "joined" || mineNow?.state !== "joined") {
+      // MUTATION: the 1:1 connection taken over before the peer joined — a peer that
+      // never takes its seat is closed as a group call party that left, and the
+      // two people talking lose each other.
+      logger.warn("call.mesh.escalation_lapsed", {});
+      await this.leaveQuietly(callId, mine.seatId);
+      throw new EscalationLapsedError();
+    }
+    // 4. Both origin seats joined: the 1:1 connection is the group call's first pair.
+    this.session = {
+      callId,
+      media,
+      seat: mine,
+      joinSeq: mineNow.joinSeq,
+      roster: rosterMap(roster),
+      last: null,
+      rosterSentAt: 0,
+      dropped: new Set<string>(),
+      conversationId: origin.conversationId,
+      startedAtIso: new Date(origin.startedAt).toISOString(),
+      addedBy: null,
+      originCallId: origin.callId,
+    };
+    const call = await this.handler.adoptFromDirect(this.host.direct(), origin, callId, invitees, {
+      self: mineNow.joinSeq,
+      peer: peerSeatNow.joinSeq,
+    });
+    this.startHeartbeat(call);
+    await this.applyState(call, state);
+    // 5. Only now are the invitees' seats made and rung, as an add to a live call is.
+    const session = this.session;
+    const added = await kit.seats.add(
+      callId,
+      mine,
+      inviteeSeats.map(i => i.seat),
+    );
+    for (const i of inviteeSeats)
+      setRoster(session.roster, i.seat.seatId, { userId: i.userId, deviceId: null });
+    await this.applyState(call, added);
+    const rung = await this.ringAll(session, inviteeSeats, cert);
+    await this.sendRoster(session, true);
+    return { callId, rung };
+  }
+
+  /**
+   * Read the call until `peerSeatId` is joined, gone, or the wait is over: the
+   * server's word, never the peer's. The last state read, or null when none could
+   * be read.
+   */
+  private async waitSeatJoined(
+    origin: Call,
+    callId: string,
+    mySeatId: string,
+    peerSeatId: string,
+  ): Promise<GroupCallState | null> {
+    const kit = this.host.groupCalls();
+    const deadline = kit.now() + ESCALATION_JOIN_WAIT_MS;
+    let last: GroupCallState | null = null;
+    for (;;) {
+      try {
+        last = await kit.seats.heartbeat(callId, mySeatId);
+      } catch (err) {
+        logger.warn("call.mesh.escalation_read_failed", {
+          error: err instanceof Error ? err.name : "unknown",
+        });
+      }
+      const seat = last ? seatOf(last, peerSeatId) : null;
+      if (seat && seat.state !== "ringing") return last;
+      if (last?.ended || !this.host.isLive(origin) || kit.now() >= deadline) return last;
+      await sleep(ESCALATION_POLL_MS);
+    }
+  }
+
+  /**
+   * The other origin party escalated the same 1:1 call first: this device takes the
+   * seat the winner hands it over the 1:1 call (it may already be here) and adds to
+   * that call.
+   */
+  private async addThroughWinner(
+    origin: Call,
+    winner: string,
+    invitees: readonly string[],
+    cert: string,
+  ): Promise<AddAnswer> {
+    const seat = await new Promise<{ from: string; body: Record<string, unknown> } | null>(
+      resolve => {
+        const timer = setTimeout(() => {
+          this.originWaiters.delete(origin.callId);
+          resolve(null);
+        }, ESCALATION_JOIN_WAIT_MS);
+        this.originWaiters.set(origin.callId, s => {
+          clearTimeout(timer);
+          this.originWaiters.delete(origin.callId);
+          resolve(s);
+        });
+      },
+    );
+    if (!seat || seat.body.call_id !== winner) throw new EscalationLapsedError();
+    await this.takeOriginSeat(origin, seat.from, seat.body);
+    const call = this.host.getCurrentCall();
+    if (!call?.mesh || call.callId !== winner) throw new EscalationLapsedError();
+    return this.addTo(call, invitees, cert);
+  }
+
+  /**
+   * This device's seat in the group call the 1:1 call grows into, handed over by
+   * the other party (the adder): joined on a cap of this device's own; once both
+   * origin seats are joined, the 1:1 connection becomes the group call's first
+   * pair. A seat that cannot be joined leaves this device in the 1:1 call.
+   */
+  private async takeOriginSeat(
+    origin: Call,
+    adder: string,
+    body: Record<string, unknown>,
+  ): Promise<void> {
+    const kit = this.host.groupCalls();
+    const callId = String(body.call_id);
+    const seat: HeldSeat = { seatId: String(body.seat_id), secret: String(body.seat_secret) };
+    const roster = rosterMap(body.roster as GroupRosterSeat[]);
+    const adderSeatId = [...roster].find(([, e]) => e.userId === adder)?.[0];
+    if (!adderSeatId) {
+      logger.warn("call.mesh.origin_seat_dropped", { why: "the adder is not on its roster" });
+      return;
+    }
+    let state: GroupCallState;
+    try {
+      state = await kit.seats.join(callId, seat);
+    } catch (err) {
+      logger.warn("call.mesh.origin_seat_not_joined", {
+        error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
+      });
+      return;
+    }
+    const mine = seatOf(state, seat.seatId);
+    const theirs = seatOf(state, adderSeatId);
+    if (!this.host.isLive(origin) || mine?.state !== "joined" || theirs?.state !== "joined") {
+      // The adder gave up, or this call ended meanwhile: the 1:1 call goes on.
+      logger.info("call.mesh.origin_seat_lapsed", {});
+      await this.leaveQuietly(callId, seat.seatId);
+      return;
+    }
+    this.session = {
+      callId,
+      media: body.media === "VIDEO" ? "VIDEO" : "AUDIO",
+      seat,
+      joinSeq: mine.joinSeq,
+      roster,
+      last: null,
+      rosterSentAt: 0,
+      dropped: new Set<string>(),
+      conversationId: origin.conversationId,
+      startedAtIso: new Date(origin.startedAt).toISOString(),
+      addedBy: null,
+      originCallId: origin.callId,
+    };
+    const rung = [...roster]
+      .filter(([id, e]) => e.userId !== adder && seatOf(state, id)?.state === "ringing")
+      .map(([, e]) => e.userId)
+      .filter(u => u !== this.host.getUserId());
+    const call = await this.handler.adoptFromDirect(this.host.direct(), origin, callId, rung, {
+      self: mine.joinSeq,
+      peer: theirs.joinSeq,
+    });
+    this.startHeartbeat(call);
+    await this.applyState(call, state);
+  }
+
+  // ── An add to a group call ────────────────────────────────────────────────
+
+  private async addTo(call: Call, invitees: readonly string[], cert: string): Promise<AddAnswer> {
+    const session = this.sessionOf(call);
+    const mesh = this.requireSignaling().meshOf(call.callId);
+    if (!session || !mesh) throw new Error("[MeshCalls] no seat in this call to add from");
+    const kit = this.host.groupCalls();
+    const inCall = new Set(
+      (session.last?.seats ?? [])
+        .filter(s => s.state !== "gone")
+        .map(s => session.roster.get(s.seatId)?.userId)
+        .filter((u): u is string => u !== undefined),
+    );
+    if (invitees.some(u => inCall.has(u))) throw new CallAddRefusedError();
+    const parties = mesh.partyIds().filter(u => mesh.party(u)?.joinSeq !== null);
+    const ask: VetoAsk = {
+      askId: newAskId(),
+      originCallId: session.originCallId ?? call.callId,
+      invitees: [...invitees],
+      adderTierCert: cert,
+    };
+    await this.veto.ask(ask, parties, (p, a) =>
+      mesh.send(p, { type: "group.veto-ask", body: wireAsk(a) }),
+    );
+    const drawn = invitees.map(userId => ({ userId, seat: drawSeat() }));
+    const state = await kit.seats.add(
+      call.callId,
+      session.seat,
+      drawn.map(d => d.seat),
+    );
+    for (const d of drawn)
+      setRoster(session.roster, d.seat.seatId, { userId: d.userId, deviceId: null });
+    await this.applyState(call, state);
+    const rung = await this.ringAll(session, drawn, cert);
+    await this.sendRoster(session, true);
+    return { callId: call.callId, rung };
+  }
+
+  /** Ring each invitee through its door with its seat; whom it rang. A failure is said per invitee. */
+  private async ringAll(
+    session: Session,
+    invitees: ReadonlyArray<{ userId: string; seat: DrawnSeat }>,
+    cert: string,
+  ): Promise<string[]> {
+    const signaling = this.requireSignaling();
+    const self = this.host.getUserId();
+    const roster = this.rosterWire(session);
+    const everyone = roster.map(r => r.user_id);
+    const rung: string[] = [];
+    for (const { userId, seat } of invitees) {
+      try {
+        await signaling.ringIntoMesh({
+          callId: session.callId,
+          invitee: userId,
+          seatId: seat.seatId,
+          seatSecret: seat.secret,
+          media: session.media,
+          startedAtMs: this.host.groupCalls().now(),
+          roster,
+          adderTierCert: cert,
+          partyUserIds: everyone.filter(u => u !== userId && u !== self),
+        });
+        rung.push(userId);
+      } catch (err) {
+        // Its seat rings on the server until its window ends (MISSED): the tile says so.
+        logger.warn("call.mesh.ring_failed", {
+          error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
+        });
+      }
+    }
+    return rung;
+  }
+
+  // ── The invitee's side ────────────────────────────────────────────────────
+
+  /**
+   * A push ring (the app was not running, or locked): seated from the push alone,
+   * and the mailbox asked for at once. The push carries only the ring seal; the
+   * seat's secret, which a decline (and an answer) must present, is in the sealed
+   * deposit. Pulled at the tap, a decline waited for the account socket to come
+   * back, the pull and the open before it could leave (seconds);
+   * pulled now, the ring has opened by the time it is tapped, and the decline goes
+   * at once (`decline` → `declineHeldRing`).
+   * MUTATION: no pull here — "a group ring seated from its push asks for its deposit
+   * at once" fails.
+   */
+  async ringFromPush(payload: CallInvitePayload): Promise<{ busy: boolean; call?: Call }> {
+    const seated = await this.ring.fromPush(payload);
+    // Not awaited: the ring is seated whatever the mailbox does. A pull that cannot run
+    // (no infra yet on a cold start) is said; the answer or the decline asks again.
+    if (seated.call) {
+      void Promise.resolve()
+        .then(() => this.host.groupCalls().pull())
+        .catch((err: unknown) =>
+          logger.warn("call.mesh.ring_pull_failed", {
+            error: err instanceof Error ? err.name : "unknown",
+          }),
+        );
+    }
+    return seated;
+  }
+
+  /**
+   * A ring opened from its sealed deposit (`group.seat`): judged
+   * again here — the adder paid, every person of the roster an active contact with
+   * no block either way — else declined (the native ring, already shown by the
+   * push, ends at once). A decline the user tapped before it opened is sent now.
+   */
+  onRing(ring: GroupCallRing): Promise<void> {
+    // Tracked from its first line (the signaling emits synchronously, in the pull that
+    // brought it): an answer waiting on that pull waits for the judgement too.
+    const run = this.openRing(ring);
+    const set = this.opening.get(ring.callId) ?? new Set<Promise<void>>();
+    this.opening.set(ring.callId, set);
+    set.add(run);
+    const done = () => {
+      set.delete(run);
+      if (set.size === 0 && this.opening.get(ring.callId) === set) this.opening.delete(ring.callId);
+    };
+    run.then(done, done);
+    return run;
+  }
+
+  private async openRing(ring: GroupCallRing): Promise<void> {
+    const kit = this.host.groupCalls();
+    const self = this.host.getUserId();
+    const body = ring.body;
+    const held: HeldRing = {
+      callId: ring.callId,
+      seat: { seatId: body.seat_id, secret: body.seat_secret },
+      from: ring.from,
+      conversationId: ring.conversationId,
+      media: body.media,
+      startedAtMs: body.started_at_ms,
+      roster: body.roster,
+    };
+    if (!body.roster.some(s => s.user_id === self && s.seat_id === body.seat_id)) {
+      logger.warn("call.mesh.ring_dropped", { why: "its seat is not this account's" });
+      this.forgetRing(ring.callId);
+      return;
+    }
+    if (takeMeshDecline(ring.callId, body.seat_id, self)) {
+      await this.declineHeldRing(held);
+      return;
+    }
+    if (kit.now() - body.started_at_ms > STALE_INVITE_MS) {
+      logger.info("call.mesh.ring_stale", {});
+      this.forgetRing(ring.callId);
+      return;
+    }
+    // MUTATION: the invitee's own judgement skipped — a modified adder rings a person
+    // into a call with someone that person blocks, or who is no contact of theirs.
+    if (!(await this.ringAcceptable(ring))) {
+      logger.info("call.mesh.ring_refused_here", {});
+      await this.declineHeldRing(held);
+      this.host.nativeRingEnded(ring.callId);
+      return;
+    }
+    // A decline tapped while the ring was judged (its call seated from the push, not held
+    // here yet): taken now, or it waited for a ring that had already opened — sent never, the
+    // server's MISSED at 30 s, and the ring seated again under the screen that ended it.
+    // MUTATION: not asked again — "a decline tapped while its ring is judged is sent as the
+    // judgement ends, never rung again" fails.
+    if (takeMeshDecline(ring.callId, body.seat_id, self)) {
+      await this.declineHeldRing(held);
+      return;
+    }
+    this.rings.set(ring.callId, held);
+    for (const waiter of this.ringWaiters.get(ring.callId) ?? []) waiter(held);
+    await this.recordRing(held, "ringing");
+    const people: RingPerson[] = body.roster
+      .filter(s => s.user_id !== self)
+      .map(s => ({ userId: s.user_id, phase: s.device_id === null ? "ringing" : "joined" }));
+    const call = await this.ring.fromRing(
+      {
+        callId: ring.callId,
+        addedBy: ring.from,
+        ringConversationId: ring.conversationId,
+        ringId: body.seat_id,
+        media: body.media,
+      },
+      people,
+    );
+    // Busy in another call: it rings out on the server (one call per phone).
+    if (!call) logger.info("call.mesh.ring_not_seated", {});
+  }
+
+  private async ringAcceptable(ring: GroupCallRing): Promise<boolean> {
+    const { judge } = this.host.groupCalls();
+    if (!judge.paidCertOf(ring.body.adder_tier_cert, ring.from)) return false;
+    const self = this.host.getUserId();
+    for (const s of ring.body.roster) {
+      if (s.user_id === self) continue;
+      if (!(await judge.isActiveContact(s.user_id))) return false;
+      if (await judge.blockedEitherWay(s.user_id)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The ring `seatId` of `callId` as opened here, waited for when the push seated it first.
+   *
+   * Bounded by a fact, never a timer: the answer asks for a pull, and the wait ends when the
+   * ring opens, or when that pull has settled and every ring it brought has been judged
+   * (`opening`) without this one — the deposit was not in the mailbox, or did not open as this
+   * seat's ring. A pull that failed is said apart from one that came back without it. The
+   * seat, not the call, is the ring: a group call keeps its id across
+   * re-invitations, and an earlier ring of it held here is not the one answered.
+   * MUTATION: waited for by call alone — "an answer takes the ring it answers, not an earlier
+   * one of the same call" fails; a 10 s timer — "an answer waits for the pull it asked for,
+   * however long it takes" fails.
+   */
+  private async heldRing(callId: string, seatId: string): Promise<HeldRing> {
+    const opened = (): HeldRing | null => {
+      const held = this.rings.get(callId);
+      return held?.seat.seatId === seatId ? held : null;
+    };
+    const now = opened();
+    if (now) return now;
+    const waiters = this.ringWaiters.get(callId) ?? new Set<(ring: HeldRing) => void>();
+    this.ringWaiters.set(callId, waiters);
+    let onOpen!: (ring: HeldRing) => void;
+    const arrived = new Promise<HeldRing>(resolve => {
+      onOpen = ring => {
+        if (ring.seat.seatId === seatId) resolve(ring);
+      };
+    });
+    waiters.add(onOpen);
+    const pulled = this.host
+      .groupCalls()
+      .pull()
+      .then(
+        async () => {
+          // The rings that pull handed over are judged before "not there" is said.
+          for (;;) {
+            const judging = [...(this.opening.get(callId) ?? [])];
+            if (judging.length === 0) break;
+            await Promise.allSettled(judging);
+          }
+          return opened() ?? new RingNeverOpenedError("pulled_without_it");
+        },
+        (err: unknown) => {
+          logger.warn("call.mesh.ring_pull_failed", {
+            error: err instanceof Error ? err.name : "unknown",
+          });
+          return opened() ?? new RingNeverOpenedError("pull_failed");
+        },
+      );
+    try {
+      const outcome = await Promise.race([arrived, pulled]);
+      if (outcome instanceof RingNeverOpenedError) throw outcome;
+      return outcome;
+    } finally {
+      waiters.delete(onOpen);
+      if (waiters.size === 0 && this.ringWaiters.get(callId) === waiters) {
+        this.ringWaiters.delete(callId);
+      }
+    }
+  }
+
+  /** Answer the ring `call` on this device: take its seat, then offer to everyone joined. */
+  async accept(call: Call): Promise<void> {
+    const signaling = this.requireSignaling();
+    this.host.clearRingTimeout();
+    this.host.updateCallState(CallState.CONNECTING);
+    const seatId = call.mesh?.ringId;
+    if (!seatId) throw new Error("[MeshCalls] a group call's ring names no seat");
+    let ring: HeldRing;
+    try {
+      ring = await this.heldRing(call.callId, seatId);
+    } catch (err) {
+      // The call ended meanwhile (its ring refused here, the caller's end): nothing to answer.
+      if (!this.host.isLive(call)) return;
+      throw err;
+    }
+    if (!this.host.isLive(call)) return;
+    await this.ring.initializeMedia(call);
+    if (!this.host.isLive(call)) return;
+    let state: GroupCallState;
+    try {
+      state = await this.host.groupCalls().seats.join(call.callId, ring.seat);
+    } catch (err) {
+      const ended = this.joinRefusalEnd(err);
+      if (!ended) throw err;
+      logger.info("call.mesh.join_refused", { reason: ended });
+      this.rings.delete(call.callId);
+      this.forgetRing(call.callId);
+      const history = this.host.groupCalls().history;
+      // Answered on another device: the call was there, nothing of it here.
+      if (ended === CallEndReason.ANSWERED_ELSEWHERE) await history.forget(call.callId);
+      else await history.endOwnPart(call.callId, "MISSED");
+      await this.host.endCallInternal(ended, { fromServer: true });
+      return;
+    }
+    if (!this.host.isLive(call)) return;
+    const mine = seatOf(state, ring.seat.seatId);
+    if (mine?.state !== "joined")
+      throw new Error("[MeshCalls] the join's answer shows the seat not joined");
+    this.rings.delete(call.callId);
+    this.session = {
+      callId: call.callId,
+      media: ring.media,
+      seat: ring.seat,
+      joinSeq: mine.joinSeq,
+      roster: rosterMap(ring.roster),
+      last: null,
+      rosterSentAt: 0,
+      dropped: new Set<string>(),
+      conversationId: ring.conversationId,
+      startedAtIso: new Date(ring.startedAtMs).toISOString(),
+      addedBy: ring.from,
+      originCallId: null,
+    };
+    // This device is the one on its seat now: the roster it sends says so.
+    const own = this.session.roster.get(ring.seat.seatId);
+    if (own) own.deviceId = await signaling.selfDeviceId();
+    const mesh = signaling.startMesh(call.callId);
+    void signaling.tellOwnDevicesMeshTaken(call.callId, {
+      seatId: ring.seat.seatId,
+      media: ring.media,
+      startedAtMs: ring.startedAtMs,
+      partyUserIds: ring.roster.map(r => r.user_id).filter(u => u !== this.host.getUserId()),
+    });
+    const joined = this.joinedParties(this.session, state);
+    await this.handler.startAsJoiner(call, mesh, mine.joinSeq, joined);
+    this.startHeartbeat(call);
+    await this.applyState(call, state);
+    // Its own seat and device, to everyone joined: a party that never saw the add learns it.
+    await this.sendRoster(this.session, true);
+  }
+
+  /** The end a refused join means here, or null when it is no refusal of the seat. */
+  private joinRefusalEnd(err: unknown): CallEndReason | null {
+    if (isRefusal(err, GROUP_CALL_REFUSALS.seatTaken)) return CallEndReason.ANSWERED_ELSEWHERE;
+    if (isRefusal(err, "CONFLICT", GROUP_CALL_REASONS.callNotLive))
+      return CallEndReason.REMOTE_HANGUP;
+    if (isRefusal(err, "CONFLICT", GROUP_CALL_REASONS.seatGone)) return CallEndReason.NO_ANSWER;
+    if (isRefusal(err, GROUP_CALL_REFUSALS.full)) return CallEndReason.ERROR;
+    return null;
+  }
+
+  /** Decline the ring `call`: on a cap, with its seat's secret; the ring ends here. */
+  async decline(call: Call): Promise<void> {
+    const held = this.rings.get(call.callId);
+    // The ring declined is the one the call shows (its seat), never an earlier one held here.
+    if (held && held.seat.seatId === call.mesh?.ringId) void this.declineHeldRing(held);
+    else if (call.mesh?.ringId) {
+      // Its sealed ring has not opened here yet: the decline waits for it.
+      noteMeshDecline(call.callId, call.mesh.ringId, this.host.getUserId());
+      void this.host
+        .groupCalls()
+        .pull()
+        .catch((err: unknown) =>
+          logger.warn("call.mesh.decline_pull_failed", {
+            error: err instanceof Error ? err.name : "unknown",
+          }),
+        );
+    }
+    await this.host.endCallInternal(CallEndReason.DECLINED, { fromServer: true });
+  }
+
+  /** Send the decline of a ring this device holds, and say when it is settled. */
+  private async declineHeldRing(ring: HeldRing): Promise<void> {
+    this.rings.delete(ring.callId);
+    this.forgetRing(ring.callId);
+    try {
+      await this.host.groupCalls().seats.decline(ring.callId, ring.seat);
+      settleMeshDecline(ring.callId, ring.seat.seatId, "sent");
+    } catch (err) {
+      // A decline that never reached the server is its MISSED at the ring window.
+      const refused = err instanceof RpcError && !err.retryable;
+      if (refused) settleMeshDecline(ring.callId, ring.seat.seatId, "refused");
+      logger.warn("call.mesh.decline_failed", {
+        error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
+      });
+    }
+    await this.recordRing(ring, "gone", "DECLINED");
+  }
+
+  /**
+   * The ring `call` timed out here, unanswered: it ends. Nothing is sent: the
+   * server's ring window is the phone's own (30 s), and marks the seat MISSED.
+   */
+  async missRing(call: Call): Promise<void> {
+    const held = this.rings.get(call.callId);
+    this.rings.delete(call.callId);
+    this.forgetRing(call.callId);
+    if (held) await this.recordRing(held, "gone", "MISSED");
+    await this.host.endCallInternal(CallEndReason.NO_ANSWER, { fromServer: true });
+  }
+
+  // ── The end ───────────────────────────────────────────────────────────────
+
+  /**
+   * This phone's part of the call ended (hang-up, error, a teardown, the server's
+   * end): the pairs go, the rings this device sent that still ring end, and — an
+   * end made here — the seat leaves. A lost leave is the server's SILENT at 90 s.
+   */
+  async ended(call: Call, opts: { fromServer?: boolean }): Promise<void> {
+    const session = this.session?.callId === call.callId ? this.session : null;
+    const ringingInvitees = session ? this.ringingUsers(session) : [];
+    // Started first, while the call's signaling still holds the rings it sent.
+    const cancelling =
+      ringingInvitees.length > 0
+        ? (this.host.getSignaling()?.cancelMeshRings(call.callId, ringingInvitees) ??
+          Promise.resolve())
+        : Promise.resolve();
+    // The parties to tell of a leave made here, held before the pairs go (`leaveAndTell`).
+    const mesh = this.host.getSignaling()?.meshOf(call.callId) ?? null;
+    this.stopHeartbeat(call.callId);
+    this.handler.end();
+    const kit = this.host.groupCalls();
+    if (!session) {
+      const held = this.rings.get(call.callId);
+      this.rings.delete(call.callId);
+      this.forgetRing(call.callId);
+      if (held && call.endReason === CallEndReason.ANSWERED_ELSEWHERE) {
+        // The call was on another device of this account: nothing of it here.
+        await kit.history.forget(call.callId);
+      }
+      await cancelling;
+      return;
+    }
+    this.session = null;
+    const leaving = opts.fromServer ? Promise.resolve() : this.leaveAndTell(session, mesh);
+    const recording = kit.history
+      .endOwnPart(call.callId, opts.fromServer ? "ENDED" : "LEFT")
+      .catch((err: unknown) => logger.warn("call.mesh.history_failed", { error: String(err) }));
+    await Promise.all([cancelling, leaving, recording]);
+  }
+
+  /**
+   * This phone hung up: its seat leaves, and only once the server answered (or
+   * failed) is each joined party sent `group.leave` — a wake to read the call now,
+   * which then shows the seat gone (without it, the others
+   * learned the leave at their next beat, or when their pair to this phone died of
+   * `reconnect_timeout`). Sent after the leave, never beside it: a party woken
+   * before the server's commit reads the seat still joined and learns nothing.
+   * MUTATION: the frame sent beside the leave — "a hang-up here leaves the seat
+   * first, then tells each joined party" fails; not sent — the same case fails.
+   */
+  private async leaveAndTell(session: Session, mesh: MeshSignaling | null): Promise<void> {
+    await this.leaveQuietly(session.callId, session.seat.seatId);
+    if (!mesh) return;
+    try {
+      await mesh.broadcast({ type: "group.leave", joinSeq: session.joinSeq });
+    } catch (err) {
+      // The others learn it at their next beat (15 s), as before the frame.
+      logger.warn("call.mesh.leave_frame_unsent", {
+        error: err instanceof Error ? err.name : "unknown",
+      });
+    }
+  }
+
+  /** The seat leaves; a failure is said (the server's SILENT is its backstop). */
+  private async leaveQuietly(callId: string, seatId: string): Promise<void> {
+    try {
+      await this.host.groupCalls().seats.leave(callId, seatId);
+    } catch (err) {
+      logger.warn("call.mesh.leave_failed", {
+        error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
+      });
+    }
+  }
+
+  // ── Control frames ────────────────────────────────────────────────────────
+
+  /** A group call's control frame (the veto round, the roster, an origin seat). */
+  async onGroupEvent(evt: GroupCallEvent): Promise<void> {
+    switch (evt.type) {
+      case "group.veto-ask":
+        return this.onVetoAsk(evt);
+      case "group.veto-answer":
+        this.veto.answered(String(evt.body.ask_id), evt.from, evt.body.ok === true);
+        return;
+      case "group.roster":
+        return this.onRoster(evt);
+      case "group.seat":
+        return this.onOriginSeat(evt);
+    }
+  }
+
+  private async onVetoAsk(evt: GroupCallEvent): Promise<void> {
+    // Only a party of a call that is live here is asked: the group call this
+    // phone is in, or the answered 1:1 call it rides on. Anything else is answered nothing.
+    const current = this.host.getCurrentCall();
+    const ownMesh = this.requireSignaling().meshOf(evt.callId) !== null;
+    const answered =
+      current?.callId === evt.callId &&
+      this.host.isLive(current) &&
+      current.state !== CallState.CALLING &&
+      current.state !== CallState.RINGING;
+    if (!ownMesh && !answered) {
+      logger.info("call.mesh.veto_ask_unanswered", { why: "no_live_call" });
+      return;
+    }
+    const kit = this.host.groupCalls();
+    const ask: VetoAsk = {
+      askId: String(evt.body.ask_id),
+      originCallId: String(evt.body.origin_call_id),
+      invitees: (evt.body.invitees as string[]) ?? [],
+      adderTierCert: String(evt.body.adder_tier_cert),
+    };
+    const ok = await answerVetoAsk(
+      { adder: evt.from, callKey: evt.callId, ask, selfUserId: this.host.getUserId() },
+      { judge: kit.judge, ledger: kit.vetoLedger, now: () => kit.now() },
+    );
+    const signaling = this.requireSignaling();
+    const mesh = signaling.meshOf(evt.callId);
+    const answer = { ask_id: ask.askId, ok };
+    try {
+      if (mesh) await mesh.send(evt.from, { type: "group.veto-answer", body: answer });
+      else await signaling.sendOriginGroupEvent(evt.callId, "group.veto-answer", answer);
+    } catch (err) {
+      logger.warn("call.mesh.veto_answer_unsent", {
+        error: err instanceof Error ? err.name : "unknown",
+      });
+    }
+  }
+
+  /** A party's roster: the seats this phone did not know, and the devices it learned. */
+  private async onRoster(evt: GroupCallEvent): Promise<void> {
+    const session = this.session;
+    const call = this.host.getCurrentCall();
+    if (!session || session.callId !== evt.callId || !call) return;
+    const theirs = new Set((evt.body.seats as GroupRosterSeat[]).map(s => s.seat_id));
+    // A roster that lacks a seat of the call this phone knows is answered with this phone's
+    // own, once per version: the exchange converges on what every party knows.
+    const lacking = (session.last?.seats ?? []).some(
+      s => s.state !== "gone" && session.roster.has(s.seatId) && !theirs.has(s.seatId),
+    );
+    for (const s of evt.body.seats as GroupRosterSeat[]) {
+      const known = session.roster.get(s.seat_id);
+      if (known && known.userId !== s.user_id) {
+        logger.warn("call.mesh.roster_conflict", {});
+        continue;
+      }
+      if (!known)
+        setRoster(session.roster, s.seat_id, { userId: s.user_id, deviceId: s.device_id });
+      else if (known.deviceId === null && s.device_id !== null) known.deviceId = s.device_id;
+    }
+    if (lacking) await this.sendRoster(session, false);
+    if (session.last) await this.reconcile(call, session, session.last);
+  }
+
+  /** The seat the other origin party handed over the 1:1 call (it escalated). */
+  private async onOriginSeat(evt: GroupCallEvent): Promise<void> {
+    const waiting = this.originWaiters.get(evt.callId);
+    if (waiting) {
+      waiting({ from: evt.from, body: evt.body });
+      return;
+    }
+    const current = this.host.getCurrentCall();
+    const peer =
+      current && (current.direction === "OUTGOING" ? current.calleeId : current.callerId);
+    if (
+      !current ||
+      current.mesh ||
+      current.callId !== evt.callId ||
+      evt.body.origin_call_id !== evt.callId ||
+      peer !== evt.from ||
+      current.state !== CallState.CONNECTED
+    ) {
+      logger.info("call.mesh.origin_seat_dropped", { why: "not this 1:1 call's" });
+      return;
+    }
+    // An honest party takes no seat an unpaid adder hands it.
+    if (!this.host.groupCalls().judge.paidCertOf(String(evt.body.adder_tier_cert), evt.from)) {
+      logger.info("call.mesh.origin_seat_dropped", { why: "adder_unpaid" });
+      return;
+    }
+    await this.takeOriginSeat(current, evt.from, evt.body);
+  }
+
+  /**
+   * A party's handshake under a join this phone has not seen (`MeshSignaling`):
+   * the call is read now, and the join confirmed or not by the server's state.
+   */
+  onUnannounced(callId: string): void {
+    const call = this.host.getCurrentCall();
+    const session = this.session;
+    if (!call || !session || session.callId !== callId) return;
+    this.refreshing ??= (async () => {
+      try {
+        const state = await this.host.groupCalls().seats.heartbeat(callId, session.seat.seatId);
+        await this.applyState(call, state);
+      } catch (err) {
+        logger.warn("call.mesh.unannounced_unconfirmed", {
+          error: err instanceof Error ? err.name : "unknown",
+        });
+      } finally {
+        this.refreshing = null;
+      }
+    })();
+  }
+
+  /**
+   * `userId`'s device in this call was removed from their verified roster (`CallSignaling.removedFromRoster` has refused that device's frames already). The
+   * gateway keeps its cap sockets open and its seat may beat on, so the server's word is not
+   * waited for: its pair is closed now, its tile goes, and every seat the roster names for that
+   * person is dropped from this phone's call for good (a person added again sits on a new seat).
+   * A call left with nobody joined or ringing here ends, by name.
+   * MUTATION: the seats not dropped — the removed device's next beat puts it back as a party.
+   */
+  async partyDeviceRemoved(callId: string, userId: string): Promise<void> {
+    const call = this.host.getCurrentCall();
+    const session = this.session;
+    if (!call || !session || session.callId !== callId) return;
+    if (!this.handler.heldParties().has(userId)) return;
+    for (const [seatId, entry] of session.roster) {
+      if (entry.userId === userId) session.dropped.add(seatId);
+    }
+    logger.warn("call.mesh.party_device_removed", { dropped_seats: session.dropped.size });
+    await this.handler.partyLeft(userId, true, null);
+    if (this.handler.heldParties().size === 0 && this.host.isLive(call)) {
+      await this.host.endCallInternal(CallEndReason.PEER_DEVICE_REMOVED);
+    }
+  }
+
+  /**
+   * A party said it left (`group.leave`, sealed from the device that joined under
+   * `joinSeq`, sent once the server answered its leave): its pair goes now and the
+   * call is read now — a beat out of turn, whose state is reconciled as every
+   * beat's is. The frame is a wake, never a verdict: the party leaves the call
+   * here only if the server's state says its seat is gone, and a phone left alone
+   * ends only if the server ended the call (its end rule). A leave of a join this
+   * phone does not hold is dropped by name.
+   * MUTATION: no beat at the frame — "a party's leave is read at once" fails; the
+   * party removed on the frame's word — "a leave frame alone removes nobody" fails.
+   */
+  onPartyLeaving(callId: string, userId: string, joinSeq: number): void {
+    const call = this.host.getCurrentCall();
+    const session = this.session;
+    if (!call || !session || session.callId !== callId) return;
+    if (!this.handler.partyLeaving(userId, joinSeq)) {
+      logger.info("call.mesh.leave_frame_dropped", { why: "no such join held here" });
+      return;
+    }
+    logger.info("call.mesh.party_leaving", {});
+    this.beat(call).catch((err: unknown) =>
+      logger.warn("call.mesh.leave_read_failed", {
+        error: err instanceof Error ? err.name : "unknown",
+      }),
+    );
+  }
+
+  // ── State ─────────────────────────────────────────────────────────────────
+
+  /** A state the server answered: recorded, then reconciled with what this phone holds. */
+  private async applyState(call: Call, state: GroupCallState): Promise<void> {
+    const session = this.session;
+    if (!session || session.callId !== state.callId) return;
+    if (!isNewer(session.last?.version, state)) return;
+    session.last = state;
+    await this.recordSession(session, state);
+    await this.reconcile(call, session, state);
+  }
+
+  private async reconcile(call: Call, session: Session, state: GroupCallState): Promise<void> {
+    const actions = reconcileMesh({
+      selfSeatId: session.seat.seatId,
+      roster: session.roster,
+      held: this.handler.heldParties(),
+      state,
+      dropped: session.dropped,
+    });
+    for (const action of actions) {
+      if (action.kind === "end") {
+        await this.host.endCallInternal(action.reason, { fromServer: true });
+        return;
+      }
+      await this.act(call, session, action);
+    }
+  }
+
+  private async act(
+    call: Call,
+    session: Session,
+    action: Exclude<MeshAction, { kind: "end" }>,
+  ): Promise<void> {
+    const mesh = this.host.getSignaling()?.meshOf(call.callId);
+    switch (action.kind) {
+      case "rung":
+        if (mesh) await this.handler.partyRung(mesh, action.userId);
+        return;
+      case "joined":
+        return this.handler.partyJoined({
+          userId: action.userId,
+          deviceId: null,
+          joinSeq: action.joinSeq,
+        });
+      case "left":
+        return this.handler.partyLeft(action.userId, action.answered, action.reason);
+      case "rebind":
+        return this.rebind(call, session, false);
+      case "roster_unknown":
+        return this.sendRoster(session, false);
+    }
+  }
+
+  /**
+   * Take this device's own seat again: its seat went SILENT, or its cap
+   * can no longer be presented (`freshCap`). A new join: every pair is made again,
+   * this phone offering.
+   */
+  private async rebind(call: Call, session: Session, freshCap: boolean): Promise<void> {
+    const hb = this.heartbeat;
+    if (hb?.rebinding) return;
+    if (hb) hb.rebinding = true;
+    try {
+      const seats = this.host.groupCalls().seats;
+      const state = freshCap
+        ? await seats.joinOnFreshCap(call.callId, session.seat)
+        : await seats.join(call.callId, session.seat);
+      const mine = seatOf(state, session.seat.seatId);
+      if (mine?.state !== "joined" || !this.host.isLive(call)) return;
+      logger.info("call.mesh.rebound", { fresh_cap: freshCap });
+      session.joinSeq = mine.joinSeq;
+      const mesh = this.requireSignaling().meshOf(call.callId);
+      if (mesh) await this.handler.rejoined(mesh, mine.joinSeq, this.joinedParties(session, state));
+      if (hb) {
+        hb.lastOkAt = this.host.groupCalls().now();
+        hb.lastOkFrom = "beat";
+      }
+      await this.applyState(call, state);
+    } catch (err) {
+      const ended = this.joinRefusalEnd(err);
+      if (ended && this.host.isLive(call)) {
+        await this.host.endCallInternal(ended, { fromServer: true });
+        return;
+      }
+      logger.warn("call.mesh.rebind_failed", {
+        error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
+      });
+    } finally {
+      if (hb) hb.rebinding = false;
+    }
+  }
+
+  /** This phone's roster to every joined party: once per version, or now (`force`). */
+  private async sendRoster(session: Session, force: boolean): Promise<void> {
+    const version = session.last?.version ?? 0;
+    if (!force && session.rosterSentAt >= version) return;
+    session.rosterSentAt = version;
+    const mesh = this.host.getSignaling()?.meshOf(session.callId);
+    if (!mesh) return;
+    try {
+      await mesh.broadcast({
+        type: "group.roster",
+        body: { version: Math.max(1, version), seats: this.rosterWire(session) },
+      });
+    } catch (err) {
+      logger.warn("call.mesh.roster_unsent", {
+        error: err instanceof Error ? err.name : "unknown",
+      });
+    }
+  }
+
+  /** The roster as sealed: whose each seat is, and the device this phone knows joined it. */
+  private rosterWire(session: Session): GroupRosterSeat[] {
+    const held = this.handler.heldParties();
+    const self = this.host.getUserId();
+    return [...session.roster].map(([seatId, e]) => ({
+      seat_id: seatId,
+      user_id: e.userId,
+      device_id: e.userId === self ? e.deviceId : (held.get(e.userId)?.deviceId ?? e.deviceId),
+    }));
+  }
+
+  /** The parties joined in `state`, with the device the roster names (or none yet). */
+  private joinedParties(session: Session, state: GroupCallState): MeshParty[] {
+    const self = this.host.getUserId();
+    return state.seats.flatMap(s => {
+      const e = session.roster.get(s.seatId);
+      if (!e || e.userId === self || s.state !== "joined") return [];
+      return [{ userId: e.userId, deviceId: e.deviceId, joinSeq: s.joinSeq }];
+    });
+  }
+
+  /** The people whose seats ring in the last state. */
+  private ringingUsers(session: Session): string[] {
+    return (session.last?.seats ?? [])
+      .filter(s => s.state === "ringing")
+      .map(s => session.roster.get(s.seatId)?.userId)
+      .filter((u): u is string => u !== undefined);
+  }
+
+  // ── The history (this device's own) ───────────────────────────────────
+
+  private async recordSession(session: Session, state: GroupCallState): Promise<void> {
+    const self = this.host.getUserId();
+    const view: LocalCallView = {
+      callId: session.callId,
+      media: session.media,
+      conversationId: session.conversationId,
+      startedAt: session.startedAtIso,
+      version: state.version,
+      ended: state.ended,
+      endReason: state.endReason,
+      parties: state.seats.flatMap(s => {
+        const e = session.roster.get(s.seatId);
+        if (!e) return [];
+        return [
+          {
+            userId: e.userId,
+            seatId: s.seatId,
+            addedBy: e.userId === self ? session.addedBy : null,
+            state: s.state,
+            leftReason: s.leftReason,
+          },
+        ];
+      }),
+    };
+    try {
+      await this.host.groupCalls().history.record(view);
+    } catch (err) {
+      logger.warn("call.mesh.history_failed", { error: String(err) });
+    }
+  }
+
+  private async recordRing(
+    ring: HeldRing,
+    phase: "ringing" | "gone",
+    reason: LeftReason | null = null,
+  ): Promise<void> {
+    const self = this.host.getUserId();
+    const view: LocalCallView = {
+      callId: ring.callId,
+      media: ring.media,
+      conversationId: ring.conversationId,
+      startedAt: new Date(ring.startedAtMs).toISOString(),
+      version: 0,
+      ended: false,
+      endReason: null,
+      parties: ring.roster.map(s =>
+        s.user_id === self
+          ? {
+              userId: self,
+              seatId: s.seat_id,
+              addedBy: ring.from,
+              state: phase,
+              leftReason: reason,
+            }
+          : {
+              userId: s.user_id,
+              seatId: s.seat_id,
+              addedBy: null,
+              state: s.device_id === null ? "ringing" : "joined",
+              leftReason: null,
+            },
+      ),
+    };
+    try {
+      await this.host.groupCalls().history.record(view);
+      if (reason) await this.host.groupCalls().history.endOwnPart(ring.callId, reason);
+    } catch (err) {
+      logger.warn("call.mesh.history_failed", { error: String(err) });
+    }
+  }
+
+  // ── The heartbeat ─────────────────────────────────────────────────────────
+
+  private startHeartbeat(call: Call): void {
+    this.stopHeartbeat();
+    const stop = this.host.startCallTick(HEARTBEAT_MS, () => void this.beat(call));
+    this.heartbeat = {
+      callId: call.callId,
+      stop,
+      lastOkAt: this.host.groupCalls().now(),
+      lastOkFrom: "start",
+      rebinding: false,
+    };
+  }
+
+  /**
+   * One beat: the state it answers is reconciled. A beat that could not reach the
+   * server is not a leave: the next one asks again — unless the seat has been
+   * quiet past the re-bind window, when its cap is given up for a fresh one (a cap
+   * the gateway no longer opens a socket for). Every outcome is said with its round
+   * trip and the gap since the last beat the server took.
+   */
+  private async beat(call: Call): Promise<void> {
+    const session = this.session;
+    if (!this.host.isLive(call) || !session || session.callId !== call.callId) {
+      this.stopHeartbeat(call.callId);
+      return;
+    }
+    const kit = this.host.groupCalls();
+    const sentAt = kit.now();
+    try {
+      const state = await kit.seats.heartbeat(call.callId, session.seat.seatId);
+      this.noteBeat(call.callId, "answered", sentAt);
+      await this.applyState(call, state);
+    } catch (err) {
+      const state = stateOfRefusal(err);
+      if (state) {
+        this.noteBeat(call.callId, "refused", sentAt);
+        await this.applyState(call, state);
+        return;
+      }
+      const unreached = err instanceof DoorSocketError || !(err instanceof RpcError);
+      this.noteBeat(call.callId, unreached ? "unreached" : "refused", sentAt);
+      logger.warn(unreached ? "call.mesh.heartbeat_unreached" : "call.mesh.heartbeat_refused", {
+        error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
+      });
+      const hb = this.heartbeat;
+      const quiet = hb ? sentAt - hb.lastOkAt : 0;
+      // MUTATION: the seat never taken again — a phone whose cap the gateway stopped
+      // opening sockets for, or whose seat a sibling holds, beats into nothing.
+      if (err instanceof NoCallCapError || isRefusal(err, GROUP_CALL_REFUSALS.seatRefused)) {
+        await this.rebind(call, session, true);
+      } else if (unreached && quiet > GROUP_CALL_REBIND_MS) {
+        await this.rebind(call, session, true);
+      }
+    }
+  }
+
+  private noteBeat(
+    callId: string,
+    outcome: "answered" | "refused" | "unreached",
+    sentAt: number,
+  ): void {
+    const hb = this.heartbeat?.callId === callId ? this.heartbeat : null;
+    if (!hb) return;
+    const gapMs = sentAt - hb.lastOkAt;
+    const fields = {
+      outcome,
+      rtt_ms: this.host.groupCalls().now() - sentAt,
+      gap_ms: gapMs,
+      gap_from: hb.lastOkFrom,
+    };
+    logger.debug("call.mesh.heartbeat", fields);
+    if (gapMs > SERVER_SILENCE_MS / 2) logger.warn("call.mesh.heartbeat_gap", fields);
+    if (outcome === "answered") {
+      hb.lastOkAt = sentAt;
+      hb.lastOkFrom = "beat";
+    }
+  }
+
+  stopHeartbeat(callId?: string): void {
+    if (!this.heartbeat || (callId && this.heartbeat.callId !== callId)) return;
+    this.heartbeat.stop();
+    this.heartbeat = null;
+  }
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  private sessionOf(call: Call): Session | null {
+    return this.session?.callId === call.callId ? this.session : null;
+  }
+
+  private forgetRing(callId: string): void {
+    this.host.getSignaling()?.forgetMeshRing(callId);
+  }
+
+  private requireSignaling() {
+    const signaling = this.host.getSignaling();
+    if (!signaling) throw new Error("[MeshCalls] no signaling");
+    return signaling;
+  }
+}
+
+/** A roster as this phone holds it: seat → person; a person sits on one seat (the newest). */
+function rosterMap(seats: readonly GroupRosterSeat[]): Map<string, RosterEntry> {
+  const roster = new Map<string, RosterEntry>();
+  for (const s of seats) setRoster(roster, s.seat_id, { userId: s.user_id, deviceId: s.device_id });
+  return roster;
+}
+
+/** Put `entry` on `seatId`; a person added again leaves the seat they had. */
+function setRoster(roster: Map<string, RosterEntry>, seatId: string, entry: RosterEntry): void {
+  for (const [id, e] of roster) if (e.userId === entry.userId && id !== seatId) roster.delete(id);
+  roster.set(seatId, entry);
+}

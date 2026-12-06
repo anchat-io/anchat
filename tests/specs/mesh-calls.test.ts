@@ -1,0 +1,1249 @@
+/**
+ * The group call between this phone and the server, on anonymous seats:
+ * the escalation of a 1:1 call and its media hand-off, the race of two adders,
+ * the origin peer's side, an invitee's ring, judgement, answer and decline, the
+ * heartbeat and its re-bind, the leave, and the veto and roster frames.
+ *
+ * The REAL MeshCalls, MeshCallHandler, MeshRing, MeshSignaling, VetoRound and
+ * answerVetoAsk (its ledger the REAL `call_veto_asks` on node:sqlite), over a
+ * scripted seat server, a scripted signaling (the doors) and a fake WebRTC.
+ *
+ * MUTATIONS (each fails the named case, on a Jest-mapped copy):
+ *   - the 1:1 connection taken over before the peer's seat joined     → "the 1:1 media stays until both origin seats are joined, then is taken over, never closed"
+ *   - the invitees rung before the peer's seat joined                  → "the 1:1 media stays until both origin seats are joined, then is taken over, never closed"
+ *   - a peer that never joins left in a half-made group call           → "a peer that never takes its seat leaves the 1:1 call as it was, nobody rung"
+ *   - the peer's veto skipped                                          → "the peer's no refuses the add: nothing created, nobody rung"
+ *   - origin_call_escalated thrown instead of joining the winner       → "a lost escalation race takes the winner's seat and adds to the winner's call"
+ *   - the peer takes a seat an unpaid adder handed it                  → "the origin peer takes its seat, and the 1:1 connection once both seats are joined"
+ *   - the invitee's own judgement skipped                              → "an invitee refuses a ring it would not take: declined, never rung"
+ *   - a decline tapped before the ring opened lost                     → "a decline tapped before the ring opened is sent as it opens, never rung"
+ *   - SEAT_TAKEN read as a failure                                     → "a seat taken on another device ends the ring here as answered elsewhere"
+ *   - the joiner offering only to parties with a known device          → "an invitee answers: takes its seat, offers to everyone joined, its siblings told"
+ *   - the heartbeat on a JS setInterval, or not 15 s                   → "beats every 15 s on the call's tick, and reconciles every answer"
+ *   - a seat gone SILENT ended instead of taken again                  → "a seat gone SILENT is taken again with its secret, and every pair offered anew"
+ *   - an unreachable cap kept past the re-bind window                  → "a cap that cannot be reached past 20 s is given up for a fresh one"
+ *   - a leave sent for an end the server made, or none for one made here → "the leave goes on the call's cap for an end made here, never for the server's"
+ *   - the rings still ringing left to ring                             → "the leave goes on the call's cap for an end made here, never for the server's"
+ *   - a ring timing out sends a server op                              → "a ring that times out here sends nothing: the server's window is the same"
+ *   - a veto ask from a party left unanswered                          → "a party answers a veto ask of the call it is in, to the asker alone"
+ *   - a seat the roster does not name kept silent                      → "a seat the roster does not name asks for the rosters; a roster that names it rings its tile"
+ *   - the held ring taken by call alone, not by its seat                → "an answer takes the ring it answers, not an earlier one of the same call"
+ *   - the answer's wait bounded by a timer, not by the pull it asked for → "an answer waits for the pull it asked for, however long it takes"
+ *   - "not there" said before the rings the pull brought were judged    → "an answer's pull that came back without its ring fails by name, after the rings it brought were judged"
+ *   - no pull when a group ring is seated from its push                 → "a group ring seated from its push asks for its deposit at once"
+ *   - a decline tapped while its ring is judged not asked for again     → "a decline tapped while its ring is judged is sent as the judgement ends, never rung again"
+ *   - the leave frame sent beside the leave, or not sent                → "a hang-up here leaves the seat first, then tells each joined party"
+ *   - no beat at a party's leave frame                                  → "a party's leave is read at once: its pair goes, and the server's state takes it out"
+ *   - a party removed on the leave frame's word                         → "a leave frame alone removes nobody"
+ *   - a leave of a join not held here acted on                          → "a leave of a join this phone does not hold is dropped"
+ *   - a removed device's pair left open                → "a party whose device left its roster is dropped now: its pair, its tile, its seat"
+ *   - its seat reconciled again                                        → "a party whose device left its roster is dropped now: its pair, its tile, its seat"
+ *   - a call left with nobody in it kept                               → "a call left with nobody but this phone ends, by name"
+ *   - a removed device's frames still admitted                         → "a removed device's handshake under a new join is dropped, never confirmed"
+ */
+const TILE_EVENTS = new Set([
+  "call:participant_joined",
+  "call:participant_left",
+  "call:state_changed",
+]);
+jest.mock("@/infrastructure/logger", () => ({
+  logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+}));
+jest.mock("@/calling/native/CallKeepService", () => ({
+  getCallKeepService: () => ({ updatePipStream: jest.fn(), startCallMediaService: jest.fn() }),
+}));
+jest.mock("@/calling/managers/WebRTCManager", () => ({
+  WebRTCManager: jest.fn(),
+  ensureMediaPermissions: async () => undefined,
+}));
+jest.mock("@/infrastructure/turn", () => ({ TurnUnavailableError: class extends Error {} }));
+
+import {
+  HEARTBEAT_MS,
+  MeshCalls,
+  RingNeverOpenedError,
+  type MeshCallsHost,
+} from "@/calling/managers/meshCalls";
+import { WebRTCManager } from "@/calling/managers/WebRTCManager";
+import { MeshSignaling, toMeshEvent } from "@/calling/mesh/MeshSignaling";
+import { CallSessionStore } from "@/core/use-cases/calls/callSessions";
+import { CallAddRefusedError } from "@/calling/mesh/addVeto";
+import { EscalationLapsedError } from "@/calling/mesh/addPicker";
+import { clearMeshDeclines, noteMeshDecline } from "@/calling/mesh/meshDeclines";
+import { DoorSocketError } from "@/infrastructure/delivery/DoorSocketPool";
+import { RpcError } from "@/infrastructure/sync/types";
+import type { GroupCallRing, GroupCallEvent } from "@/calling/managers/CallSignaling";
+import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
+import {
+  CallDirection,
+  CallEndReason,
+  CallState,
+  CallType,
+  type Call,
+} from "@/calling/types/CallTypes";
+
+const CALL = "9".repeat(32);
+const seatOfUser = (u: string) => u.repeat(32).slice(0, 32);
+const seat = (seatId: string, state: string, joinSeq: number, left_reason?: string) => ({
+  seat_id: seatId,
+  state,
+  join_seq: joinSeq,
+  ...(left_reason ? { left_reason } : {}),
+});
+const wire = (version: number, seats: unknown[], over: Record<string, unknown> = {}) => ({
+  call_id: CALL,
+  version,
+  ended: false,
+  seats,
+  ...over,
+});
+
+function fakeWebRTC() {
+  return {
+    on: () => undefined,
+    removeAllListeners: () => undefined,
+    createPeerConnection: jest.fn(async () => undefined),
+    closePeerConnection: jest.fn(),
+    getPeerConnection: () => undefined,
+    createOffer: jest.fn(async () => ({ type: "offer", sdp: "o" })),
+    resetIceRestartAttempts: () => undefined,
+    applySendBudget: jest.fn(async () => undefined),
+    getConnectionStats: async () => null,
+    markVideoDeferred: () => undefined,
+    initializeLocalMedia: async () => ({}),
+    captureConstraints: () => ({}),
+    startQualityMonitoring: () => undefined,
+  };
+}
+
+let f: LocalDbFixture;
+beforeEach(async () => {
+  f = await makeLocalDb();
+});
+
+/** Every MeshCalls a case made: its heartbeat and pairs end with the case. */
+const live: MeshCalls[] = [];
+afterEach(async () => {
+  for (const c of live.splice(0)) {
+    c.stopHeartbeat();
+    c.handler.end();
+  }
+  clearMeshDeclines();
+  jest.clearAllMocks();
+  await f.close();
+});
+
+type SeatOp = "create" | "add" | "join" | "decline" | "leave" | "heartbeat" | "joinOnFreshCap";
+
+function setup(self = "a", opts: { peer?: string; origin?: Partial<Call>; idle?: boolean } = {}) {
+  const peer = opts.peer ?? (self === "a" ? "b" : "a");
+  const webrtc = fakeWebRTC();
+  (WebRTCManager as unknown as jest.Mock).mockImplementation(() => webrtc);
+  // The seat server: each op's answers in order; an Error is a refusal.
+  const answers: Partial<Record<SeatOp, unknown[]>> = {};
+  const ops: Array<{ op: SeatOp; args: unknown[] }> = [];
+  const seatOp =
+    (op: SeatOp) =>
+    async (...args: unknown[]) => {
+      ops.push({ op, args });
+      const next = answers[op]?.shift();
+      if (next instanceof Error) throw next;
+      if (next === undefined) throw new Error(`no ${op} answer scripted`);
+      const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+      return parseGroupCallState(next, op);
+    };
+  const sealed: Array<{ to: string; data: Record<string, unknown> }> = [];
+  const crypto = {
+    targetsFor: async (u: string) => [{ userId: u, deviceId: `${u}-dev` }],
+    seal: async () => ({ frame: {}, refused: [] }),
+  };
+  let mesh: MeshSignaling | null = null;
+  const open = (id: string) =>
+    (mesh = new MeshSignaling(
+      id,
+      new CallSessionStore(),
+      () => crypto as never,
+      async (to, _type, data) => {
+        sealed.push({ to, data });
+      },
+    ));
+  const origin: Array<{ type: string; body: Record<string, unknown> }> = [];
+  let onOrigin: ((type: string, body: Record<string, unknown>) => void) | null = null;
+  const signaling = {
+    selfDeviceId: async () => `${self}-dev`,
+    boundDeviceOf: () => `${peer}-dev`,
+    handOverToMesh: jest.fn((_o: string, id: string, peerJoin: number) => {
+      const m = open(id);
+      void m.partyJoined({ userId: peer, deviceId: `${peer}-dev`, joinSeq: peerJoin });
+      return m;
+    }),
+    startMesh: jest.fn((id: string) => open(id)),
+    meshOf: (id: string) => (mesh?.callId === id ? mesh : null),
+    sendOriginGroupEvent: jest.fn(
+      async (_c: string, type: string, body: Record<string, unknown>) => {
+        origin.push({ type, body });
+        onOrigin?.(type, body);
+      },
+    ),
+    ringIntoMesh: jest.fn(async () => 1),
+    cancelMeshRings: jest.fn(async () => undefined),
+    tellOwnDevicesMeshTaken: jest.fn(async () => undefined),
+    forgetMeshRing: jest.fn(),
+  };
+  let current: Call | null = opts.idle
+    ? null
+    : {
+        callId: "c1",
+        conversationId: "dm",
+        callType: CallType.VIDEO,
+        direction: self === "a" ? CallDirection.OUTGOING : CallDirection.INCOMING,
+        state: CallState.CONNECTED,
+        callerId: "a",
+        calleeId: "b",
+        isGroupCall: false,
+        participants: new Map([[peer, { userId: peer } as never]]),
+        startedAt: 1_000,
+        connectedAt: 1_000,
+        duration: 0,
+        isLocalAudioMuted: false,
+        isLocalVideoEnabled: true,
+        isSpeakerEnabled: true,
+        networkQuality: 5,
+        ...opts.origin,
+      };
+  const ended: Array<{ reason: CallEndReason; fromServer?: boolean }> = [];
+  const ticks: Array<{ ms: number; onTick: () => void; stopped: boolean }> = [];
+  const nativeEnded: string[] = [];
+  let clock = Date.now();
+  const history = {
+    record: jest.fn(async () => undefined),
+    endOwnPart: jest.fn(async () => undefined),
+    forget: jest.fn(async () => undefined),
+  };
+  const judge = {
+    isActiveContact: jest.fn(async (u: string) => u !== "stranger"),
+    hasRingKey: jest.fn(async () => true),
+    blockedEitherWay: jest.fn(async (u: string) => u === "blocked"),
+    ownTierCert: jest.fn(async () => ({ encoded: `cert-of-${self}`, paid: true })),
+    paidCertOf: jest.fn((encoded: string, userId: string) => encoded === `cert-of-${userId}`),
+  };
+  const kit = {
+    seats: {
+      create: jest.fn(seatOp("create")),
+      add: jest.fn(seatOp("add")),
+      join: jest.fn(seatOp("join")),
+      decline: jest.fn(seatOp("decline")),
+      leave: jest.fn(seatOp("leave")),
+      heartbeat: jest.fn(seatOp("heartbeat")),
+      joinOnFreshCap: jest.fn(seatOp("joinOnFreshCap")),
+    },
+    judge,
+    vetoLedger: f.db,
+    history,
+    contacts: async () => ["c", "d"],
+    pull: jest.fn(async (): Promise<void> => undefined),
+    now: () => clock,
+  };
+  const self_: { calls: MeshCalls | null } = { calls: null };
+  const host: MeshCallsHost = {
+    getUserId: () => self,
+    getCurrentCall: () => current,
+    setCurrentCall: c => {
+      current = c;
+    },
+    updateCallState: s => {
+      if (current) current.state = s;
+    },
+    emit: (event: string) => TILE_EVENTS.has(event),
+    getWebRTCManager: () => webrtc as never,
+    setWebRTCManager: () => undefined,
+    getSignaling: () => signaling as never,
+    resolveUserProfile: async () => ({}),
+    clearCallTimers: () => undefined,
+    getTurnService: () =>
+      ({ ensureFresh: async () => ({ ok: true }), getWebRTCConfig: async () => ({}) }) as never,
+    groupCalls: () => kit as never,
+    direct: () => ({ releaseToMesh: () => undefined }),
+    nativeRingEnded: callId => nativeEnded.push(callId),
+    isInCall: () => current !== null,
+    isLive: c => c === current,
+    endCallInternal: async (reason, o) => {
+      ended.push({ reason, fromServer: o?.fromServer });
+      const c = current;
+      current = null;
+      if (c) {
+        c.endReason = reason;
+        await self_.calls!.ended(c, o ?? {});
+      }
+    },
+    startRingTimeout: () => undefined,
+    clearRingTimeout: () => undefined,
+    startCallTick: (ms, onTick) => {
+      ticks.push({ ms, onTick, stopped: false });
+      const tick = ticks[ticks.length - 1]!;
+      return () => {
+        tick.stopped = true;
+      };
+    },
+  };
+  const calls = new MeshCalls(host);
+  self_.calls = calls;
+  live.push(calls);
+  return {
+    calls,
+    kit,
+    judge,
+    history,
+    answers,
+    ops,
+    signaling,
+    origin,
+    sealed,
+    ended,
+    ticks,
+    nativeEnded,
+    webrtc,
+    advance: (ms: number) => {
+      clock += ms;
+    },
+    setOnOrigin: (fn: typeof onOrigin) => {
+      onOrigin = fn;
+    },
+    current: () => current,
+    mesh: () => mesh,
+  };
+}
+
+/** The peer says yes to every veto ask it is sent over the 1:1 call. */
+function peerAgrees(t: ReturnType<typeof setup>, ok = true) {
+  t.setOnOrigin((type, body) => {
+    if (type === "group.veto-ask") {
+      void t.calls.onGroupEvent({
+        callId: "c1",
+        from: "b",
+        type: "group.veto-answer",
+        body: { ask_id: body.ask_id, ok },
+      });
+    }
+  });
+}
+
+/**
+ * The seats an escalation drew, read from what it sent: its own and the peer's in the create, the
+ * invitee's in the add that rings it — null before that add.
+ */
+function drawnSeats(t: ReturnType<typeof setup>) {
+  const created = t.ops.find(o => o.op === "create")!.args[0] as {
+    mine: { seatId: string };
+    seats: Array<{ seatId: string }>;
+  };
+  const added = t.ops.find(o => o.op === "add")?.args[2] as Array<{ seatId: string }> | undefined;
+  return {
+    mine: created.mine.seatId,
+    peer: created.seats[0]!.seatId,
+    createdSeats: created.seats.length,
+    invitee: added?.[0]?.seatId ?? null,
+  };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+};
+
+describe("the escalation of a 1:1 call", () => {
+  it("the 1:1 media stays until both origin seats are joined, then is taken over, never closed", async () => {
+    const t = setup();
+    peerAgrees(t);
+    // The create answers whatever seats were drawn: the server's state, read from the request.
+    t.kit.seats.create.mockImplementationOnce(async (...args: unknown[]) => {
+      const req = args[0] as {
+        callId: string;
+        mine: { seatId: string };
+        seats: Array<{ seatId: string }>;
+      };
+      t.ops.push({ op: "create", args: [req] });
+      const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+      return parseGroupCallState(
+        wire(
+          1,
+          [seat(req.mine.seatId, "joined", 1), ...req.seats.map(s => seat(s.seatId, "ringing", 0))],
+          { call_id: req.callId },
+        ),
+        "create",
+      );
+    });
+    let reads = 0;
+    // What had happened by each read of the call: nothing taken over, nobody rung.
+    const seenAtRead: Array<[number, number]> = [];
+    t.kit.seats.heartbeat.mockImplementation(async (...args: unknown[]) => {
+      const callId = args[0] as string;
+      reads++;
+      const s = drawnSeats(t);
+      seenAtRead.push([
+        t.signaling.handOverToMesh.mock.calls.length,
+        t.signaling.ringIntoMesh.mock.calls.length,
+      ]);
+      const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+      return parseGroupCallState(
+        wire(
+          reads === 1 ? 1 : 2,
+          [
+            seat(s.mine, "joined", 1),
+            seat(s.peer, reads === 1 ? "ringing" : "joined", reads === 1 ? 0 : 2),
+            ...(s.invitee ? [seat(s.invitee, "ringing", 0)] : []),
+          ],
+          { call_id: callId },
+        ),
+        "heartbeat",
+      );
+    });
+    // The add answers the call with the invitee's seat ringing from now.
+    t.kit.seats.add.mockImplementationOnce(async (...args: unknown[]) => {
+      t.ops.push({ op: "add", args });
+      const [callId, , fresh] = args as [string, unknown, Array<{ seatId: string }>];
+      const s = drawnSeats(t);
+      const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+      return parseGroupCallState(
+        wire(
+          3,
+          [
+            seat(s.mine, "joined", 1),
+            seat(s.peer, "joined", 2),
+            ...fresh.map(x => seat(x.seatId, "ringing", 0)),
+          ],
+          { call_id: callId },
+        ),
+        "add",
+      );
+    });
+    const answer = await t.calls.add(t.current()!, ["c"]);
+    // MUTATION: the invitee's seat in the create — its 30 s window runs while the peer joins.
+    expect(drawnSeats(t).createdSeats).toBe(1);
+    const opOrder = t.ops.map(o => o.op).filter(o => o !== "heartbeat");
+    expect(opOrder.slice(0, 2)).toEqual(["create", "add"]);
+    // The peer had not joined at the first read, it had at the second: the 1:1 call was
+    // the 1:1 call, and nobody was rung, until then.
+    expect(seenAtRead.slice(0, 2)).toEqual([
+      [0, 0],
+      [0, 0],
+    ]);
+    // The veto asked over the 1:1 call, then the peer's seat handed over it.
+    expect(t.origin.map(o => o.type)).toEqual(["group.veto-ask", "group.seat"]);
+    const seatBody = t.origin[1]!.body;
+    const s = drawnSeats(t);
+    expect(seatBody).toMatchObject({
+      seat_id: s.peer,
+      origin_call_id: "c1",
+      r_hash: null,
+      adder_tier_cert: "cert-of-a",
+    });
+    // The peer's seat names the two seats that exist; the invitee comes with the add's roster.
+    expect(seatBody.roster).toEqual([
+      { seat_id: s.mine, user_id: "a", device_id: "a-dev" },
+      { seat_id: s.peer, user_id: "b", device_id: "b-dev" },
+    ]);
+    // Both seats joined: the 1:1 connection is the group call's, under the peer's seat's join.
+    expect(t.signaling.handOverToMesh).toHaveBeenCalledWith("c1", answer.callId, 2);
+    expect(t.webrtc.createPeerConnection).not.toHaveBeenCalled();
+    expect(t.webrtc.closePeerConnection).not.toHaveBeenCalled();
+    expect(t.current()).toMatchObject({ callId: answer.callId, mesh: { originCallId: "c1" } });
+    // Only now the invitee is rung, through its door, with its seat and the roster.
+    expect(t.signaling.ringIntoMesh).toHaveBeenCalledWith(
+      expect.objectContaining({ invitee: "c", seatId: s.invitee, adderTierCert: "cert-of-a" }),
+    );
+    expect(answer.rung).toEqual(["c"]);
+    expect(t.calls.handler.heldParties().get("c")).toEqual({
+      userId: "c",
+      deviceId: null,
+      joinSeq: null,
+    });
+  });
+
+  it("a peer that never takes its seat leaves the 1:1 call as it was, nobody rung", async () => {
+    const t = setup();
+    peerAgrees(t);
+    t.kit.seats.create.mockImplementationOnce(async (...args: unknown[]) => {
+      const req = args[0] as {
+        callId: string;
+        mine: { seatId: string };
+        seats: Array<{ seatId: string }>;
+      };
+      t.ops.push({ op: "create", args: [req] });
+      const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+      return parseGroupCallState(
+        wire(
+          1,
+          [seat(req.mine.seatId, "joined", 1), ...req.seats.map(x => seat(x.seatId, "ringing", 0))],
+          {
+            call_id: req.callId,
+          },
+        ),
+        "create",
+      );
+    });
+    t.kit.seats.heartbeat.mockImplementation(async (...args: unknown[]) => {
+      const callId = args[0] as string;
+      const s = drawnSeats(t);
+      // Past the wait at once: the clock moves with every read.
+      t.advance(11_000);
+      const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+      return parseGroupCallState(
+        wire(1, [seat(s.mine, "joined", 1), seat(s.peer, "ringing", 0)], {
+          call_id: callId,
+        }),
+        "heartbeat",
+      );
+    });
+    t.answers.leave = [wire(2, [])];
+    const origin = t.current();
+    await expect(t.calls.add(origin!, ["c"])).rejects.toBeInstanceOf(EscalationLapsedError);
+    expect(t.current()).toBe(origin);
+    expect(t.signaling.handOverToMesh).not.toHaveBeenCalled();
+    expect(t.signaling.ringIntoMesh).not.toHaveBeenCalled();
+    expect(t.ops.map(o => o.op).filter(o => o !== "heartbeat")).toEqual(["create", "leave"]);
+  });
+
+  it("the peer's no refuses the add: nothing created, nobody rung", async () => {
+    const t = setup();
+    peerAgrees(t, false);
+    await expect(t.calls.add(t.current()!, ["c"])).rejects.toBeInstanceOf(CallAddRefusedError);
+    expect(t.ops).toEqual([]);
+    expect(t.signaling.ringIntoMesh).not.toHaveBeenCalled();
+  });
+
+  it("this device's own check refuses an invitee it could not ring: nothing is asked", async () => {
+    const t = setup();
+    await expect(t.calls.add(t.current()!, ["blocked"])).rejects.toBeInstanceOf(
+      CallAddRefusedError,
+    );
+    expect(t.origin).toEqual([]);
+  });
+
+  it("a lost escalation race takes the winner's seat and adds to the winner's call", async () => {
+    const t = setup();
+    peerAgrees(t);
+    const winner = "7".repeat(32);
+    t.answers.create = [
+      new RpcError({
+        code: "CONFLICT",
+        message: "origin_call_escalated",
+        retryable: false,
+        details: { reason: "origin_call_escalated", call_id: winner },
+      }),
+    ];
+    const mySeat = seatOfUser("a");
+    const theirs = seatOfUser("b");
+    t.answers.join = [
+      wire(2, [seat(theirs, "joined", 1), seat(mySeat, "joined", 2)], { call_id: winner }),
+    ];
+    t.answers.add = [
+      wire(
+        3,
+        [seat(theirs, "joined", 1), seat(mySeat, "joined", 2), seat("c".repeat(32), "ringing", 0)],
+        {
+          call_id: winner,
+        },
+      ),
+    ];
+    const adding = t.calls.add(t.current()!, ["c"]);
+    await flush();
+    // The winner's seat for this device arrives over the 1:1 call.
+    await t.calls.onGroupEvent({
+      callId: "c1",
+      from: "b",
+      type: "group.seat",
+      body: {
+        call_id: winner,
+        seat_id: mySeat,
+        seat_secret: "1".repeat(64),
+        media: "VIDEO",
+        started_at_ms: 1_000,
+        origin_call_id: "c1",
+        r_hash: null,
+        roster: [
+          { seat_id: theirs, user_id: "b", device_id: "b-dev" },
+          { seat_id: mySeat, user_id: "a", device_id: "a-dev" },
+        ],
+        adder_tier_cert: "cert-of-b",
+      },
+    });
+    await flush();
+    // The add to the winner's call asks the winner's veto over the group call.
+    const ask = t.sealed.find(s => s.data.type === "group.veto-ask");
+    expect(ask?.to).toBe("b");
+    await t.calls.onGroupEvent({
+      callId: winner,
+      from: "b",
+      type: "group.veto-answer",
+      body: { ask_id: (ask!.data.body as { ask_id: string }).ask_id, ok: true },
+    });
+    const answer = await adding;
+    expect(answer.callId).toBe(winner);
+    expect(t.current()?.callId).toBe(winner);
+    expect(t.ops.map(o => o.op).filter(o => o !== "heartbeat")).toEqual(["create", "join", "add"]);
+    expect(t.signaling.handOverToMesh).toHaveBeenCalledWith("c1", winner, 1);
+  });
+});
+
+describe("the origin peer's side", () => {
+  const seatEvent = (cert = "cert-of-a"): GroupCallEvent => ({
+    callId: "c1",
+    from: "a",
+    type: "group.seat",
+    body: {
+      call_id: CALL,
+      seat_id: seatOfUser("b"),
+      seat_secret: "2".repeat(64),
+      media: "VIDEO",
+      started_at_ms: 1_000,
+      origin_call_id: "c1",
+      r_hash: null,
+      roster: [
+        { seat_id: seatOfUser("a"), user_id: "a", device_id: "a-dev" },
+        { seat_id: seatOfUser("b"), user_id: "b", device_id: "b-dev" },
+        { seat_id: seatOfUser("c"), user_id: "c", device_id: null },
+      ],
+      adder_tier_cert: cert,
+    },
+  });
+
+  it("the origin peer takes its seat, and the 1:1 connection once both seats are joined", async () => {
+    const t = setup("b");
+    t.answers.join = [
+      wire(2, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+    ];
+    await t.calls.onGroupEvent(seatEvent());
+    expect(t.kit.seats.join).toHaveBeenCalledWith(CALL, {
+      seatId: seatOfUser("b"),
+      secret: "2".repeat(64),
+    });
+    expect(t.signaling.handOverToMesh).toHaveBeenCalledWith("c1", CALL, 1);
+    expect(t.current()?.callId).toBe(CALL);
+    expect(t.webrtc.createPeerConnection).not.toHaveBeenCalled();
+    expect(t.calls.handler.heldParties().get("c")?.joinSeq).toBeNull();
+    expect(t.ticks.map(x => x.ms)).toEqual([HEARTBEAT_MS]);
+  });
+
+  it("takes no seat an unpaid adder hands it, and stays in the 1:1 call", async () => {
+    const t = setup("b");
+    t.judge.paidCertOf.mockReturnValue(false);
+    await t.calls.onGroupEvent(seatEvent("cert-of-nobody"));
+    expect(t.kit.seats.join).not.toHaveBeenCalled();
+    expect(t.current()?.callId).toBe("c1");
+  });
+});
+
+describe("an invitee", () => {
+  const ring = (over: Partial<GroupCallRing["body"]> = {}, from = "a"): GroupCallRing => ({
+    callId: CALL,
+    from,
+    fromDeviceId: `${from}-dev`,
+    conversationId: "dm-ac",
+    body: {
+      call_id: CALL,
+      seat_id: seatOfUser("c"),
+      seat_secret: "3".repeat(64),
+      media: "AUDIO",
+      started_at_ms: Date.now(),
+      origin_call_id: null,
+      r_hash: "4".repeat(64),
+      roster: [
+        { seat_id: seatOfUser("a"), user_id: "a", device_id: "a-dev" },
+        { seat_id: seatOfUser("b"), user_id: "b", device_id: "b-dev" },
+        { seat_id: seatOfUser("c"), user_id: "c", device_id: null },
+      ],
+      adder_tier_cert: `cert-of-${from}`,
+      ...over,
+    },
+  });
+
+  it("an invitee answers: takes its seat, offers to everyone joined, its siblings told", async () => {
+    const t = setup("c", { idle: true });
+    t.answers.join = [
+      wire(4, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "joined", 3),
+      ]),
+    ];
+    await t.calls.onRing(ring());
+    const call = t.current()!;
+    expect(call).toMatchObject({
+      callId: CALL,
+      state: CallState.RINGING,
+      mesh: { ringId: seatOfUser("c") },
+    });
+    expect([...call.participants.keys()].sort()).toEqual(["a", "b"]);
+    await t.calls.accept(call);
+    expect(t.kit.seats.join).toHaveBeenCalledWith(CALL, {
+      seatId: seatOfUser("c"),
+      secret: "3".repeat(64),
+    });
+    expect(t.signaling.startMesh).toHaveBeenCalledWith(CALL);
+    expect(t.signaling.tellOwnDevicesMeshTaken).toHaveBeenCalledWith(
+      CALL,
+      expect.objectContaining({ seatId: seatOfUser("c") }),
+    );
+    // The later joiner offers to everyone joined, under its join; then its roster (its
+    // own seat and device) to the same parties.
+    expect(t.sealed.map(s => [s.to, s.data.type, s.data.joinSeq])).toEqual([
+      ["a", "call.mesh.offer", 3],
+      ["b", "call.mesh.offer", 3],
+      ["a", "group.roster", undefined],
+      ["b", "group.roster", undefined],
+    ]);
+    const roster = t.sealed[2]!.data.body as { seats: Array<Record<string, unknown>> };
+    expect(roster.seats).toContainEqual({
+      seat_id: seatOfUser("c"),
+      user_id: "c",
+      device_id: "c-dev",
+    });
+    expect(t.ticks.map(x => x.ms)).toEqual([HEARTBEAT_MS]);
+  });
+
+  it("an invitee refuses a ring it would not take: declined, never rung", async () => {
+    for (const bad of [
+      ring({ adder_tier_cert: "cert-of-nobody" }),
+      ring({
+        roster: [
+          { seat_id: seatOfUser("a"), user_id: "a", device_id: "a-dev" },
+          { seat_id: seatOfUser("s"), user_id: "stranger", device_id: "s-dev" },
+          { seat_id: seatOfUser("c"), user_id: "c", device_id: null },
+        ],
+      }),
+    ]) {
+      const t = setup("c", { idle: true });
+      t.answers.decline = [wire(2, [])];
+      await t.calls.onRing(bad);
+      expect(t.current()).toBeNull();
+      expect(t.kit.seats.decline).toHaveBeenCalledWith(CALL, {
+        seatId: seatOfUser("c"),
+        secret: "3".repeat(64),
+      });
+      expect(t.nativeEnded).toEqual([CALL]);
+    }
+  });
+
+  it("a decline tapped before the ring opened is sent as it opens, never rung", async () => {
+    const t = setup("c", { idle: true });
+    noteMeshDecline(CALL, seatOfUser("c"), "c");
+    t.answers.decline = [wire(2, [])];
+    await t.calls.onRing(ring());
+    expect(t.current()).toBeNull();
+    expect(t.kit.seats.decline).toHaveBeenCalledTimes(1);
+    expect(t.history.endOwnPart).toHaveBeenCalledWith(CALL, "DECLINED");
+  });
+
+  it("a seat taken on another device ends the ring here as answered elsewhere", async () => {
+    const t = setup("c", { idle: true });
+    t.answers.join = [
+      new RpcError({
+        code: "SEAT_TAKEN",
+        message: "seat_taken",
+        retryable: false,
+        details: { reason: "seat_taken", state: wire(4, [seat(seatOfUser("c"), "joined", 3)]) },
+      }),
+    ];
+    await t.calls.onRing(ring());
+    await t.calls.accept(t.current()!);
+    expect(t.ended).toEqual([{ reason: CallEndReason.ANSWERED_ELSEWHERE, fromServer: true }]);
+    expect(t.history.forget).toHaveBeenCalledWith(CALL);
+  });
+
+  /** The push's ring of `seatId` (the app was not running): seated before its deposit opens. */
+  const pushRing = (seatId: string) => ({
+    callId: CALL,
+    conversationId: "",
+    callerId: "a",
+    callType: CallType.AUDIO,
+    isGroupCall: false,
+    timestamp: Date.now(),
+    callKind: "mesh" as const,
+    ringId: seatId,
+  });
+  const joinedAs = (seatId: string) =>
+    wire(4, [seat(seatOfUser("a"), "joined", 1), seat(seatId, "joined", 3)]);
+  const ringOn = (seatId: string) =>
+    ring({
+      seat_id: seatId,
+      roster: [
+        { seat_id: seatOfUser("a"), user_id: "a", device_id: "a-dev" },
+        { seat_id: seatId, user_id: "c", device_id: null },
+      ],
+    });
+
+  it("an answer takes the ring it answers, not an earlier one of the same call", async () => {
+    // Declined, then added again into the same call — a new seat. The earlier
+    // ring is held here; the push rings the new one, whose deposit opens at the answer's pull.
+    const t = setup("c", { idle: true });
+    const OLD = seatOfUser("e");
+    const NEW = seatOfUser("f");
+    await t.calls.onRing(ringOn(OLD));
+    await t.calls.ringFromPush(pushRing(NEW));
+    expect(t.current()?.mesh?.ringId).toBe(NEW);
+    t.kit.pull.mockImplementation(async () => {
+      await t.calls.onRing(ringOn(NEW));
+    });
+    t.answers.join = [joinedAs(NEW)];
+    await t.calls.accept(t.current()!);
+    expect(t.kit.seats.join).toHaveBeenCalledWith(CALL, { seatId: NEW, secret: "3".repeat(64) });
+  });
+
+  it("an answer waits for the pull it asked for, however long it takes", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate", "nextTick"] });
+    try {
+      const t = setup("c", { idle: true });
+      const SEAT = seatOfUser("c");
+      await t.calls.ringFromPush(pushRing(SEAT));
+      let pulled!: () => void;
+      t.kit.pull.mockImplementation(
+        () =>
+          new Promise<void>(resolve => {
+            pulled = resolve;
+          }),
+      );
+      t.answers.join = [joinedAs(SEAT)];
+      const answering = t.calls.accept(t.current()!);
+      // A slow mailbox: longer than any timer the answer could have held.
+      jest.advanceTimersByTime(60_000);
+      await flush();
+      expect(t.kit.seats.join).not.toHaveBeenCalled();
+      await t.calls.onRing(ringOn(SEAT));
+      pulled();
+      await answering;
+      expect(t.kit.seats.join).toHaveBeenCalledWith(CALL, { seatId: SEAT, secret: "3".repeat(64) });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("an answer's pull that came back without its ring fails by name, after the rings it brought were judged", async () => {
+    const t = setup("c", { idle: true });
+    const SEAT = seatOfUser("c");
+    await t.calls.ringFromPush(pushRing(SEAT));
+    // The pull hands its ring to the signaling, which opens it without waiting (an emit): the
+    // judgement (reads of this phone's database) is still running when the pull settles.
+    t.judge.isActiveContact.mockImplementation(async (u: string) => {
+      await new Promise(r => setImmediate(r));
+      return u !== "stranger";
+    });
+    t.kit.pull.mockImplementation(async () => {
+      void t.calls.onRing(ringOn(SEAT));
+    });
+    t.answers.join = [joinedAs(SEAT)];
+    await t.calls.accept(t.current()!);
+    expect(t.kit.seats.join).toHaveBeenCalledTimes(1);
+
+    // A pull with nothing of this ring in it: the answer fails as that, not as a timeout.
+    const u = setup("c", { idle: true });
+    await u.calls.ringFromPush(pushRing(SEAT));
+    await expect(u.calls.accept(u.current()!)).rejects.toEqual(
+      new RingNeverOpenedError("pulled_without_it"),
+    );
+    // A pull that failed is said apart.
+    const v = setup("c", { idle: true });
+    await v.calls.ringFromPush(pushRing(SEAT));
+    v.kit.pull.mockImplementation(async () => {
+      throw new Error("offline");
+    });
+    await expect(v.calls.accept(v.current()!)).rejects.toMatchObject({ why: "pull_failed" });
+  });
+
+  it("a group ring seated from its push asks for its deposit at once", async () => {
+    // The decline waited for the pull it asked for at the tap — the account
+    // socket back, the page read, the ring opened — seconds before it could leave.
+    const t = setup("c", { idle: true });
+    await t.calls.ringFromPush(pushRing(seatOfUser("c")));
+    expect(t.current()?.state).toBe(CallState.RINGING);
+    expect(t.kit.pull).toHaveBeenCalledTimes(1);
+  });
+
+  it("a decline tapped while its ring is judged is sent as the judgement ends, never rung again", async () => {
+    const t = setup("c", { idle: true });
+    const SEAT = seatOfUser("c");
+    await t.calls.ringFromPush(pushRing(SEAT));
+    let judged!: () => void;
+    t.judge.isActiveContact.mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          judged = () => resolve(true);
+        }),
+    );
+    t.answers.decline = [wire(2, [])];
+    const opening = t.calls.onRing(ringOn(SEAT));
+    await flush();
+    await t.calls.decline(t.current()!);
+    expect(t.current()).toBeNull();
+    judged();
+    await opening;
+    expect(t.kit.seats.decline).toHaveBeenCalledWith(CALL, {
+      seatId: SEAT,
+      secret: "3".repeat(64),
+    });
+    expect(t.current()).toBeNull();
+  });
+
+  it("a ring that times out here sends nothing: the server's window is the same", async () => {
+    const t = setup("c", { idle: true });
+    await t.calls.onRing(ring());
+    await t.calls.missRing(t.current()!);
+    expect(t.ops).toEqual([]);
+    expect(t.ended).toEqual([{ reason: CallEndReason.NO_ANSWER, fromServer: true }]);
+    expect(t.history.endOwnPart).toHaveBeenCalledWith(CALL, "MISSED");
+  });
+});
+
+describe("in the call", () => {
+  /** This phone (b), the origin peer, in a call with a and c. */
+  async function inCall() {
+    const t = setup("b");
+    t.answers.join = [
+      wire(2, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+    ];
+    await t.calls.onGroupEvent({
+      callId: "c1",
+      from: "a",
+      type: "group.seat",
+      body: {
+        call_id: CALL,
+        seat_id: seatOfUser("b"),
+        seat_secret: "2".repeat(64),
+        media: "VIDEO",
+        started_at_ms: 1_000,
+        origin_call_id: "c1",
+        r_hash: null,
+        roster: [
+          { seat_id: seatOfUser("a"), user_id: "a", device_id: "a-dev" },
+          { seat_id: seatOfUser("b"), user_id: "b", device_id: "b-dev" },
+          { seat_id: seatOfUser("c"), user_id: "c", device_id: null },
+        ],
+        adder_tier_cert: "cert-of-a",
+      },
+    });
+    return t;
+  }
+
+  it("beats every 15 s on the call's tick, and reconciles every answer", async () => {
+    const t = await inCall();
+    expect(t.ticks).toHaveLength(1);
+    expect(t.ticks[0]!.ms).toBe(HEARTBEAT_MS);
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "joined", 3),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    expect(t.kit.seats.heartbeat).toHaveBeenCalledWith(CALL, seatOfUser("b"));
+    expect(t.calls.handler.heldParties().get("c")).toEqual({
+      userId: "c",
+      deviceId: null,
+      joinSeq: 3,
+    });
+  });
+
+  it("a seat gone SILENT is taken again with its secret, and every pair offered anew", async () => {
+    const t = await inCall();
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "gone", 2, "SILENT"),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+    ];
+    t.answers.join = [
+      wire(4, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 4),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    expect(t.kit.seats.join).toHaveBeenLastCalledWith(CALL, {
+      seatId: seatOfUser("b"),
+      secret: "2".repeat(64),
+    });
+    expect(t.ended).toEqual([]);
+    expect(t.sealed.map(s => [s.to, s.data.type, s.data.joinSeq])).toEqual([
+      ["a", "call.mesh.offer", 4],
+    ]);
+  });
+
+  it("a cap that cannot be reached past 20 s is given up for a fresh one", async () => {
+    const t = await inCall();
+    t.answers.heartbeat = [new DoorSocketError("unopened", "the socket failed")];
+    t.answers.joinOnFreshCap = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 3),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+    ];
+    t.advance(21_000);
+    t.ticks[0]!.onTick();
+    await flush();
+    expect(t.kit.seats.joinOnFreshCap).toHaveBeenCalledTimes(1);
+    expect(t.ended).toEqual([]);
+  });
+
+  it("the leave goes on the call's cap for an end made here, never for the server's", async () => {
+    const t = await inCall();
+    t.answers.leave = [wire(3, [])];
+    const call = t.current()!;
+    await t.calls.ended(call, {});
+    expect(t.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("b"));
+    // The ring this phone did not send is not its to end; one it sent is ended (its signaling knows).
+    expect(t.signaling.cancelMeshRings).toHaveBeenCalledWith(CALL, ["c"]);
+    expect(t.history.endOwnPart).toHaveBeenCalledWith(CALL, "LEFT");
+
+    const s = await inCall();
+    await s.calls.ended(s.current()!, { fromServer: true });
+    expect(s.kit.seats.leave).not.toHaveBeenCalled();
+  });
+
+  it("a hang-up here leaves the seat first, then tells each joined party", async () => {
+    const t = await inCall();
+    t.answers.leave = [wire(3, [seat(seatOfUser("a"), "joined", 1)])];
+    const leave = t.kit.seats.leave.getMockImplementation()!;
+    let answer!: () => void;
+    t.kit.seats.leave.mockImplementationOnce(async (...args: unknown[]) => {
+      await new Promise<void>(resolve => {
+        answer = resolve;
+      });
+      return leave(...args);
+    });
+    const ending = t.calls.ended(t.current()!, {});
+    await flush();
+    // Nothing told while the server has not answered the leave.
+    expect(t.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("b"));
+    expect(t.sealed.filter(s => s.data.type === "group.leave")).toEqual([]);
+    answer();
+    await ending;
+    // To the joined party under this phone's join; the one still ringing is no party.
+    expect(t.sealed.filter(s => s.data.type === "group.leave")).toEqual([
+      { to: "a", data: { type: "group.leave", joinSeq: 2 } },
+    ]);
+
+    const s = await inCall();
+    await s.calls.ended(s.current()!, { fromServer: true });
+    expect(s.sealed.filter(x => x.data.type === "group.leave")).toEqual([]);
+  });
+
+  it("a party's leave is read at once: its pair goes, and the server's state takes it out", async () => {
+    const t = await inCall();
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "gone", 1, "LEFT"),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+    ];
+    t.calls.onPartyLeaving(CALL, "a", 1);
+    expect(t.webrtc.closePeerConnection).toHaveBeenCalledWith("a");
+    await flush();
+    // Out of turn: no tick of the 15 s beat fired.
+    expect(t.kit.seats.heartbeat).toHaveBeenCalledTimes(1);
+    expect(t.calls.handler.heldParties().has("a")).toBe(false);
+    expect(t.ended).toEqual([]);
+
+    // Left alone with nobody ringing: the server ended the call, and so does this phone.
+    const u = await inCall();
+    u.answers.heartbeat = [
+      wire(
+        3,
+        [
+          seat(seatOfUser("a"), "gone", 1, "LEFT"),
+          seat(seatOfUser("b"), "gone", 2, "ENDED"),
+          seat(seatOfUser("c"), "gone", 0, "MISSED"),
+        ],
+        { ended: true, end_reason: "EMPTY" },
+      ),
+    ];
+    u.calls.onPartyLeaving(CALL, "a", 1);
+    await flush();
+    expect(u.ended).toEqual([{ reason: CallEndReason.REMOTE_HANGUP, fromServer: true }]);
+  });
+
+  it("a leave frame alone removes nobody", async () => {
+    const t = await inCall();
+    // The server still holds the seat joined (the leave did not reach it): the party stays.
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+    ];
+    t.calls.onPartyLeaving(CALL, "a", 1);
+    await flush();
+    expect(t.kit.seats.heartbeat).toHaveBeenCalledTimes(1);
+    expect(t.calls.handler.heldParties().get("a")).toMatchObject({ joinSeq: 1 });
+    // Its tile stays, its pair gone: never taken out and put back as a new join.
+    expect(t.current()?.participants.get("a")?.meshStatus).toBe("reconnecting");
+    expect(t.ended).toEqual([]);
+  });
+
+  it("a party whose device left its roster is dropped now: its pair, its tile, its seat", async () => {
+    const t = await inCall();
+    // a's device (a-dev, joined under 1) is removed from a's roster: CallSignaling refused it
+    // (`deviceRemoved`) and hands the call the party.
+    t.mesh()!.deviceRemoved("a", "a-dev");
+    await t.calls.partyDeviceRemoved(CALL, "a");
+    // MUTATION: the pair left open — the removed phone's media runs on.
+    expect(t.webrtc.closePeerConnection).toHaveBeenCalledWith("a");
+    expect(t.calls.handler.heldParties().has("a")).toBe(false);
+    expect(t.current()?.participants.has("a")).toBe(false);
+    // c still rings: the call goes on.
+    expect(t.ended).toEqual([]);
+    // The removed phone keeps its cap and beats on, and may re-bind its seat with its secret:
+    // whatever the server says of that seat, it is nobody's here.
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 4),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    // MUTATION: the seat reconciled — the removed device is a party again on its next beat.
+    expect(t.calls.handler.heldParties().has("a")).toBe(false);
+    expect(t.sealed.filter(x => x.to === "a")).toEqual([]);
+    // Nothing is sealed to the removed device, even to a party of that person.
+    expect(t.mesh()!.isRemoved("a", "a-dev")).toBe(true);
+  });
+
+  it("a removed device's handshake under a new join is dropped, never confirmed", async () => {
+    const onUnannounced = jest.fn();
+    const mesh = new MeshSignaling(
+      CALL,
+      new CallSessionStore(),
+      () => ({}) as never,
+      async () => undefined,
+      onUnannounced,
+    );
+    await mesh.partyJoined({ userId: "a", deviceId: "a-dev", joinSeq: 1 });
+    mesh.deviceRemoved("a", "a-dev");
+    // The removed phone re-binds its seat (join 2) with its secret and offers again.
+    const offer = toMeshEvent(CALL, 1, {
+      type: "call.mesh.offer",
+      joinSeq: 2,
+      offerSeq: 1,
+      sdp: "o",
+    }) as unknown as Record<string, unknown>;
+    expect(await mesh.receiveStranger("a", "a-dev", offer, new CallSessionStore())).toEqual([]);
+    // MUTATION: the removed set left out of `admit` — the new join is asked of the server and,
+    // confirmed, its offer answered.
+    expect(onUnannounced).not.toHaveBeenCalled();
+    // Another device of the same person is not refused.
+    expect(await mesh.receiveStranger("a", "a-dev2", offer, new CallSessionStore())).toEqual([]);
+    expect(onUnannounced).toHaveBeenCalledWith("a", 2);
+  });
+
+  it("a call left with nobody but this phone ends, by name", async () => {
+    const t = await inCall();
+    // c's ring is over first: a is the only party left.
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "gone", 0, "MISSED"),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    t.answers.leave = [wire(4, [])];
+    t.mesh()!.deviceRemoved("a", "a-dev");
+    await t.calls.partyDeviceRemoved(CALL, "a");
+    // MUTATION: kept — this phone sits alone in a call its last party's removed device holds open.
+    expect(t.ended).toEqual([{ reason: CallEndReason.PEER_DEVICE_REMOVED, fromServer: undefined }]);
+  });
+
+  it("a leave of a join this phone does not hold is dropped", async () => {
+    const t = await inCall();
+    t.calls.onPartyLeaving(CALL, "a", 7);
+    await flush();
+    expect(t.kit.seats.heartbeat).not.toHaveBeenCalled();
+    expect(t.webrtc.closePeerConnection).not.toHaveBeenCalledWith("a");
+  });
+
+  it("a party answers a veto ask of the call it is in, to the asker alone", async () => {
+    const t = await inCall();
+    await t.calls.onGroupEvent({
+      callId: CALL,
+      from: "a",
+      type: "group.veto-ask",
+      body: {
+        ask_id: "5".repeat(32),
+        origin_call_id: "c1",
+        invitees: ["d"],
+        adder_tier_cert: "cert-of-a",
+      },
+    });
+    expect(t.sealed.filter(s => s.data.type === "group.veto-answer")).toEqual([
+      {
+        to: "a",
+        data: { type: "group.veto-answer", body: { ask_id: "5".repeat(32), ok: true } },
+      },
+    ]);
+  });
+
+  it("a veto ask of a call this phone is not live in is answered nothing", async () => {
+    const t = await inCall();
+    await t.calls.onGroupEvent({
+      callId: "f".repeat(32),
+      from: "a",
+      type: "group.veto-ask",
+      body: {
+        ask_id: "6".repeat(32),
+        origin_call_id: "c9",
+        invitees: ["d"],
+        adder_tier_cert: "cert-of-a",
+      },
+    });
+    // MUTATION: answered whatever the call — an oracle on whom this account calls contacts.
+    expect(t.sealed.filter(s => s.data.type === "group.veto-answer")).toEqual([]);
+  });
+
+  it("a seat the roster does not name asks for the rosters; a roster that names it rings its tile", async () => {
+    const t = await inCall();
+    const unknown = "d".repeat(32);
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "ringing", 0),
+        seat(unknown, "ringing", 0),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    const rosters = t.sealed.filter(s => s.data.type === "group.roster");
+    expect(rosters.map(r => r.to)).toEqual(["a"]);
+    await t.calls.onGroupEvent({
+      callId: CALL,
+      from: "a",
+      type: "group.roster",
+      body: {
+        version: 3,
+        seats: [{ seat_id: unknown, user_id: "d", device_id: null }],
+      },
+    });
+    expect(t.calls.handler.heldParties().get("d")).toEqual({
+      userId: "d",
+      deviceId: null,
+      joinSeq: null,
+    });
+  });
+});

@@ -1,0 +1,129 @@
+{
+  "about": "Every model, query and variant run by scripts/proverif-check.mjs, and the verdict each must give. Verdicts are ProVerif's words: a security query 'true' = proved; 'false' = a trace was found; a reachability query is ProVerif's 'not event(E)', so 'false' = the honest run reaches E. Kinds: base (the model as built), break (a planted fault that MUST make its query false), strength (a leak the property is claimed to survive), assumption (the model's stated assumption dropped; expected to fail, not claimed), residual (a stated residual the model must show), reach (an equivalence model's two sides, projected, reaching the honest run).",
+  "models": [
+    {
+      "file": "deposit.pv",
+      "title": "The sealed deposit and its sender certificate",
+      "queries": [
+        { "id": "S_body_secret", "role": "security", "reach": "R_accept", "claim": "A body A deposits for B stays secret (the outer hybrid seal, inside it the session)." },
+        { "id": "S_sender_auth", "role": "security", "reach": "R_accept", "claim": "B accepts a body as A's only if A sent it to B (verification order: hint, session, credential signature, recipient binding)." },
+        { "id": "R_accept", "role": "reachability", "claim": "B accepts A's secret body: the honest run completes." }
+      ],
+      "variants": [
+        { "name": "base", "kind": "base", "flags": [], "expect": { "S_body_secret": "true", "S_sender_auth": "true", "R_accept": "false" }, "why": "The deposit as built: delivery key, session and credential all secret." },
+        { "name": "delivery_key_leaked", "kind": "strength", "flags": ["LEAK_DELIVERY_KEY"], "expect": { "S_body_secret": "true", "S_sender_auth": "true", "R_accept": "false" }, "why": "The outer seal hides metadata; the content's secrecy and the sender's authentication rest on the session inside it, so B's delivery key alone leaks neither." },
+        { "name": "session_leaked", "kind": "strength", "flags": ["LEAK_SESSION_AB"], "expect": { "S_body_secret": "true", "S_sender_auth": "true", "R_accept": "false" }, "why": "With the A-B session key leaked, the outer seal still hides the body and the certificate (A's signature, bound to B) still stops a forged body." },
+        { "name": "delivery_and_session_leaked", "kind": "break", "flags": ["LEAK_DELIVERY_KEY", "LEAK_SESSION_AB"], "expect": { "S_body_secret": "false", "S_sender_auth": "false", "R_accept": "false" }, "why": "Both layers gone: the body is read, and A's certificate, read out of a genuine deposit, is reused on a forged body (the certificate binds no body digest)." },
+        { "name": "session_leaked_no_sig_check", "kind": "break", "flags": ["LEAK_SESSION_AB", "NO_SIG_CHECK"], "expect": { "S_body_secret": "true", "S_sender_auth": "false", "R_accept": "false" }, "why": "SENDER_CERT_BAD_SIGNATURE removed: once the session is not secret, the signature is what authenticated the sender." },
+        { "name": "session_leaked_no_binding_check", "kind": "break", "flags": ["LEAK_SESSION_AB", "NO_BINDING_CHECK"], "expect": { "S_body_secret": "true", "S_sender_auth": "false", "R_accept": "false" }, "why": "SENDER_CERT_MISBOUND removed: a certificate A minted for C (a contact the adversary holds) is replayed to B." },
+        { "name": "session_leaked_no_hint_check", "kind": "break", "flags": ["LEAK_SESSION_AB", "NO_HINT_CHECK"], "expect": { "S_body_secret": "true", "S_sender_auth": "false", "R_accept": "false" }, "why": "SENDER_HINT_MISMATCH removed: C's own valid certificate rides a deposit hinted as A's." },
+        { "name": "no_sig_check", "kind": "strength", "flags": ["NO_SIG_CHECK"], "expect": { "S_body_secret": "true", "S_sender_auth": "true", "R_accept": "false" }, "why": "Stated honestly: while the session is secret the signature check is defence in depth, not what authenticates (the planted break above shows when it is)." },
+        { "name": "no_binding_check", "kind": "strength", "flags": ["NO_BINDING_CHECK"], "expect": { "S_body_secret": "true", "S_sender_auth": "true", "R_accept": "false" }, "why": "Same: redundant while the session holds." },
+        { "name": "no_hint_check", "kind": "strength", "flags": ["NO_HINT_CHECK"], "expect": { "S_body_secret": "true", "S_sender_auth": "true", "R_accept": "false" }, "why": "Same: redundant while the session holds." },
+        { "name": "quantum_session_leaked", "kind": "assumption", "flags": ["PQ_ADVERSARY", "LEAK_SESSION_AB"], "expect": { "S_body_secret": "true", "S_sender_auth": "false", "R_accept": "false" }, "why": "A quantum adversary (every X25519 and Ed25519 secret) with the session leaked: the hybrid outer seal still hides the body (ML-KEM leg), but Ed25519 authenticates nothing against it. Post-quantum sender authentication is not claimed." },
+        { "name": "quantum_mlkem_leaked", "kind": "break", "flags": ["PQ_ADVERSARY", "LEAK_SESSION_AB", "PQ_LEAK_MLKEM"], "expect": { "S_body_secret": "false", "S_sender_auth": "false", "R_accept": "false" }, "why": "The ML-KEM delivery key leaked too: the hybrid seal is then classical-only and the quantum adversary opens it." }
+      ]
+    },
+    {
+      "file": "sender_anonymity.pv",
+      "title": "The server cannot tell which contact deposits through a door",
+      "equivalence": "A deposit through a door does not name the contact holding it (diff-equivalence: A or C behind door d1).",
+      "queries": [
+        { "id": "R_accept_A", "role": "reachability", "claim": "B accepts a deposit from A (projected run)." },
+        { "id": "R_accept_C", "role": "reachability", "claim": "B accepts a deposit from C (projected run)." }
+      ],
+      "variants": [
+        { "name": "base", "kind": "base", "flags": [], "expect": {}, "equivalence": "true", "why": "Sealed sender + per-contact doors handed inside the session, as built." },
+        { "name": "quantum", "kind": "strength", "flags": ["PQ_ADVERSARY"], "expect": {}, "equivalence": "true", "why": "A quantum adversary (every X25519 and Ed25519 secret, every deposit's ephemeral) still cannot open the hybrid seal." },
+        { "name": "hint_in_clear", "kind": "break", "flags": ["HINT_IN_CLEAR"], "expect": {}, "equivalence": "false (trace found)", "why": "The sender hint outside the seal names the sender." },
+        { "name": "delivery_key_leaked", "kind": "break", "flags": ["LEAK_DELIVERY_KEY"], "expect": {}, "equivalence": "false (trace found)", "why": "B's delivery keys leaked: the server opens the seal and reads the hint." },
+        { "name": "handover_in_clear", "kind": "break", "flags": ["HANDOVER_IN_CLEAR"], "expect": {}, "equivalence": "false (trace found)", "why": "The door hand-over names its holder outside any seal." },
+        { "name": "quantum_mlkem_leaked", "kind": "break", "flags": ["PQ_ADVERSARY", "PQ_LEAK_MLKEM"], "expect": {}, "equivalence": "false (trace found)", "why": "With the ML-KEM delivery key leaked, the quantum adversary opens the seal." },
+        { "name": "reach_left", "kind": "reach", "flags": ["REACH"], "project": "left", "expect": { "R_accept_A": "false", "R_accept_C": "false" }, "why": "The left side's honest run: B accepts A's and C's deposits." },
+        { "name": "reach_right", "kind": "reach", "flags": ["REACH"], "project": "right", "expect": { "R_accept_A": "false", "R_accept_C": "false" }, "why": "The right side's honest run: B accepts A's and C's deposits." }
+      ]
+    },
+    {
+      "file": "intro_token.pv",
+      "title": "A spent intro token cannot be tied to the account it was issued to",
+      "equivalence": "The issuer, holding the root key, cannot tell whether U1's or U2's token is spent.",
+      "queries": [
+        { "id": "R_spent", "role": "reachability", "claim": "A token is issued, unblinded and spent (projected run)." }
+      ],
+      "variants": [
+        { "name": "base", "kind": "base", "flags": [], "expect": {}, "equivalence": "true", "why": "POPRF blinding with a fresh blind, the DLEQ proof checked against the pinned root and the month's info." },
+        { "name": "no_proof_check", "kind": "break", "flags": ["NO_PROOF_CHECK"], "expect": {}, "equivalence": "false (trace found)", "why": "finishIntroIssue without the proof: the server evaluates U1 under a key of its own and recognises U1's token at the spend." },
+        { "name": "reused_blind", "kind": "break", "flags": ["REUSED_BLIND"], "expect": {}, "equivalence": "false (trace found)", "why": "A blind the server can know (reused, constant): it unblinds the issuance and links the spend." },
+        { "name": "server_steers_month", "kind": "residual", "flags": ["SERVER_STEERS_MONTH"], "expect": {}, "equivalence": "false (trace found)", "why": "correctedIntroKeyEpoch takes a month the server names once, if next to the device's own: a server that puts two accounts in different months tells their spends apart. The anonymity set is the accounts of one month; the code bounds the steering to ±1 month." },
+        { "name": "reach_left", "kind": "reach", "flags": ["REACH"], "project": "left", "expect": { "R_spent": "false" }, "why": "U1's token is spent on the left." },
+        { "name": "reach_right", "kind": "reach", "flags": ["REACH"], "project": "right", "expect": { "R_spent": "false" }, "why": "U2's token is spent on the right." }
+      ]
+    },
+    {
+      "file": "pqxdh_dm.pv",
+      "title": "A 1:1 session's first message: suite-2 PQXDH",
+      "queries": [
+        { "id": "S_msg_secret", "role": "security", "reach": "R_accept", "claim": "A's first message to B stays secret, also after both identity keys and signing keys leak (forward secrecy)." },
+        { "id": "S_msg_auth", "role": "security", "reach": "R_accept", "claim": "B accepts a first message as A's only if A sent it to B (implicit authentication through DH2/DH3)." },
+        { "id": "S_kc_agree", "role": "security", "reach": "R_confirmed", "claim": "A takes the session as confirmed only if B derived the same RK0 for A." },
+        { "id": "R_accept", "role": "reachability", "claim": "B accepts A's secret first message." },
+        { "id": "R_confirmed", "role": "reachability", "claim": "A confirms a session with B." }
+      ],
+      "variants": [
+        { "name": "base", "kind": "base", "flags": [], "expect": { "S_msg_secret": "true", "S_msg_auth": "true", "S_kc_agree": "true", "R_accept": "false", "R_confirmed": "false" }, "why": "The handshake as built, long-term keys leaked after the run, the signed prekey's private halves erased." },
+        { "name": "prekey_kept", "kind": "break", "flags": ["LEAK_PREKEY"], "expect": { "S_msg_secret": "false", "S_msg_auth": "true", "S_kc_agree": "true", "R_accept": "false", "R_confirmed": "false" }, "why": "The signed prekey's private halves not erased and stolen later: no forward secrecy." },
+        { "name": "hndl", "kind": "strength", "flags": ["HNDL"], "expect": { "S_msg_secret": "true", "S_msg_auth": "true", "S_kc_agree": "true", "R_accept": "false", "R_confirmed": "false" }, "why": "Harvest now, decrypt later: a quantum computer after the run recovers every X25519 secret (prekey and ephemerals included); the ML-KEM leg keeps the message secret." },
+        { "name": "hndl_mlkem_kept", "kind": "break", "flags": ["HNDL", "HNDL_LEAK_MLKEM"], "expect": { "S_msg_secret": "false", "S_msg_auth": "true", "S_kc_agree": "true", "R_accept": "false", "R_confirmed": "false" }, "why": "The ML-KEM prekey's private half not erased: the quantum adversary then has every leg." },
+        { "name": "no_identity_check", "kind": "break", "flags": ["NO_IDENTITY_CHECK"], "expect": { "S_msg_secret": "true", "S_msg_auth": "false", "S_kc_agree": "false", "R_accept": "false", "R_confirmed": "false" }, "why": "B does not hold the initiator's identity key to the roster: anyone claims to be A." },
+        { "name": "no_kc_check", "kind": "break", "flags": ["NO_KC_CHECK"], "expect": { "S_msg_secret": "true", "S_msg_auth": "true", "S_kc_agree": "false", "R_accept": "false", "R_confirmed": "false" }, "why": "A takes any confirmation: keyConfirmationMatches removed." },
+        { "name": "quantum_active", "kind": "assumption", "flags": ["QUANTUM_ACTIVE"], "expect": { "S_msg_secret": "false", "S_msg_auth": "false", "S_kc_agree": "false", "R_accept": "false", "R_confirmed": "false" }, "why": "A quantum adversary DURING the run forges B's Ed25519 prekey signature and A's DH: PQXDH claims post-quantum confidentiality against a passive (HNDL) adversary only, no post-quantum authentication." }
+      ]
+    },
+    {
+      "file": "ratchet_fs.pv",
+      "title": "Forward secrecy of the DH ratchet (suite 2, nothing mixed)",
+      "queries": [
+        { "id": "S_fs_m1", "role": "security", "reach": "R_a_got_m3", "claim": "m1 stays secret after A's current state is stolen." },
+        { "id": "S_fs_m2", "role": "security", "reach": "R_a_got_m3", "claim": "m2 stays secret after A's current state is stolen." },
+        { "id": "S_fs_m3", "role": "security", "reach": "R_a_got_m3", "claim": "m3, already opened, stays secret after A's current state is stolen." },
+        { "id": "R_a_got_m3", "role": "reachability", "claim": "A opens m3: three turns complete." }
+      ],
+      "variants": [
+        { "name": "base", "kind": "base", "flags": [], "expect": { "S_fs_m1": "true", "S_fs_m2": "true", "S_fs_m3": "true", "R_a_got_m3": "false" }, "why": "Every used key erased; the stolen state is the root, the ratchet private key and the next chain key." },
+        { "name": "message_key_kept", "kind": "break", "flags": ["KEEP_MESSAGE_KEY"], "expect": { "S_fs_m1": "true", "S_fs_m2": "true", "S_fs_m3": "false", "R_a_got_m3": "false" }, "why": "m3's message key kept after use (the erasure of used keys violated)." },
+        { "name": "old_root_kept", "kind": "break", "flags": ["KEEP_OLD_ROOT"], "expect": { "S_fs_m1": "true", "S_fs_m2": "false", "S_fs_m3": "false", "R_a_got_m3": "false" }, "why": "An older root key kept: every chain derived after it is exposed." },
+        { "name": "first_turn_kept", "kind": "break", "flags": ["KEEP_FIRST_TURN"], "expect": { "S_fs_m1": "false", "S_fs_m2": "false", "S_fs_m3": "false", "R_a_got_m3": "false" }, "why": "RK0 and the first ratchet private key never erased." }
+      ]
+    },
+    {
+      "file": "ratchet_pcs.pv",
+      "title": "Post-compromise healing of the DH ratchet (classical)",
+      "queries": [
+        { "id": "S_pcs_m4", "role": "security", "reach": "R_b_got_m4", "claim": "After A's whole state is stolen once, the message A sends after its next fresh turn is secret again." },
+        { "id": "L_pcs_m3", "role": "stated-loss", "claim": "The chain B opens from the stolen root is lost: the adversary described must find it." },
+        { "id": "R_b_got_m4", "role": "reachability", "claim": "B opens m4." }
+      ],
+      "variants": [
+        { "name": "base", "kind": "base", "flags": [], "expect": { "S_pcs_m4": "true", "L_pcs_m3": "false", "R_b_got_m4": "false" }, "why": "Fresh ratchet keys on both sides after the compromise; the adversary passive from then on." },
+        { "name": "ratchet_key_reused", "kind": "break", "flags": ["REUSE_RATCHET_KEY"], "expect": { "S_pcs_m4": "false", "L_pcs_m3": "false", "R_b_got_m4": "false" }, "why": "A turns with the stolen ratchet key instead of a fresh one: nothing heals." },
+        { "name": "active_healing", "kind": "assumption", "flags": ["ACTIVE_HEALING"], "expect": { "S_pcs_m4": "false", "L_pcs_m3": "false", "R_b_got_m4": "false" }, "why": "The adversary stays active with the state it stole (it replaces the healing turns' keys): not claimed by any ratchet." }
+      ]
+    },
+    {
+      "file": "suite2_braid.pv",
+      "title": "Suite 2: the ML-KEM braid composed with the root",
+      "queries": [
+        { "id": "S_pq_pcs", "role": "security", "reach": "R_a_got_e2", "claim": "Against a quantum adversary that stole A's whole state, the message sent after epoch 2 (drawn after the compromise) is mixed is secret (post-quantum PCS)." },
+        { "id": "S_pq_auth", "role": "security", "reach": "R_a_got_e2", "claim": "A accepts that message only as B sent it." },
+        { "id": "L_epoch1_lost", "role": "stated-loss", "claim": "The epoch in flight at the compromise is lost: its message is found." },
+        { "id": "R_a_got_e2", "role": "reachability", "claim": "A opens the message after epoch 2's mix: both epochs complete, mixed once each, by the mutual-knowledge rule." }
+      ],
+      "variants": [
+        { "name": "base", "kind": "base", "flags": [], "expect": { "S_pq_pcs": "true", "S_pq_auth": "true", "L_epoch1_lost": "false", "R_a_got_e2": "false" }, "why": "Two epochs, roles alternating, epoch 2 sampled after epoch 1 is mixed (the gate), each mixed by the side that turns first once both hold it." },
+        { "name": "no_mix", "kind": "break", "flags": ["NO_MIX"], "expect": { "S_pq_pcs": "false", "S_pq_auth": "false", "L_epoch1_lost": "false", "R_a_got_e2": "false" }, "why": "The epoch secret never enters the root (x = 0): only the DH half heals it, and the quantum adversary holds that." },
+        { "name": "stale_encaps_coins", "kind": "break", "flags": ["STALE_ENCAPS_COINS"], "expect": { "S_pq_pcs": "false", "S_pq_auth": "false", "L_epoch1_lost": "false", "R_a_got_e2": "false" }, "why": "E(2)'s randomness drawn before the compromise and stolen with the state: epoch 2 is not fresh." },
+        { "name": "dk2_leaked", "kind": "break", "flags": ["LEAK_DK2"], "expect": { "S_pq_pcs": "false", "S_pq_auth": "false", "L_epoch1_lost": "false", "R_a_got_e2": "false" }, "why": "K(2)'s ML-KEM key leaked: epoch 2's secret is the adversary's." }
+      ]
+    }
+  ]
+}

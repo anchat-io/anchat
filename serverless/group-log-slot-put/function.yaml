@@ -1,0 +1,11 @@
+name: group-log-slot-put
+# Public: a private group's log is reached with no
+# session and no capability, so no call names an account. The signatures and
+# the blind VOPRF tokens are the whole credential (oramahost/glog*.go).
+public: true
+description: Puts a member's slot in a private group's log, CAS on its put count, signed by its write token, answered with a slot receipt.
+runtime: tinygo
+memory: 64
+timeout: 30
+invocation_log: minimal
+invocation_log_retention_days: 7

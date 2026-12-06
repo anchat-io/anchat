@@ -1,0 +1,11 @@
+name: mailbox-ack
+description: Deletes the deposits the calling device has taken from its mailbox, through a position it names.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

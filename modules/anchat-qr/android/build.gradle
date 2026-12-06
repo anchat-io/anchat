@@ -1,0 +1,46 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.anchat.qr'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.anchatqr"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+// CameraX 1.6.0 needs ListenableFuture (com.google.guava:listenablefuture:1.0) at compile time,
+// but the React Native Gradle plugin pulls in full Guava, which resolves listenablefuture to
+// 9999.0-empty (an intentionally empty jar): `ProcessCameraProvider.getInstance` then does not
+// compile. expo-camera 57 forces the real artifact in its own configurations; this module
+// compiles apart from it and does the same (SDK 57 device build).
+configurations.configureEach {
+  resolutionStrategy.force "com.google.guava:listenablefuture:1.0"
+}
+
+dependencies {
+  // The same CameraX release expo-camera resolves (node_modules/expo-camera/
+  // android/build.gradle `camerax_version`; read it again at each SDK), so every
+  // build, which links both, holds one copy. CameraX is androidx: no Google Play
+  // Services, no ML Kit (the analyzer adapter expo-camera adds for its own
+  // scanner is NOT here).
+  def camerax_version = "1.6.0"
+  implementation "androidx.camera:camera-core:${camerax_version}"
+  implementation "androidx.camera:camera-camera2:${camerax_version}"
+  implementation "androidx.camera:camera-lifecycle:${camerax_version}"
+  implementation "androidx.camera:camera-view:${camerax_version}"
+  // LifecycleOwner, which the camera is bound to. Floor pin; Gradle resolves up to
+  // the app's version (as modules/anchat-ntfy does for lifecycle-process).
+  implementation 'androidx.lifecycle:lifecycle-common:2.6.2'
+  // The decoder. ZXing core is Apache-2.0 pure Java with no dependency (its pom
+  // lists junit, test scope): it needs no Google Play Services and talks to
+  // nothing. `com.google.zxing` is the project's own namespace; the APK check
+  // (scripts/push-channel-scan.cjs) judges Play Services, ML Kit and the
+  // push and telemetry libraries, none of which this brings.
+  implementation 'com.google.zxing:core:3.5.3'
+}

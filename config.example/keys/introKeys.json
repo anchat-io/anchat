@@ -1,0 +1,30 @@
+{
+  "devnet/example-ns": {
+    "intro": {
+      "key_id": "024b7123936ad555",
+      "public_key": "ah0miKz5lM/pknpUHRcGhoIe92C2tFuedbkacT/RwBs="
+    },
+    "lookup": {
+      "key_id": "7914cec1898ef205",
+      "public_key": "0Oyt3f3aESAL8F+0FkKmwQneAIXoQrm5rd6zUAbajWg="
+    },
+    "link": {
+      "key_id": "878b20e356307bb3",
+      "public_key": "IL5kI8nextpyKz1v6f0g1j73QQ6Ma7LuZd+8JuSF1Ws="
+    }
+  },
+  "testnet/example-ns": {
+    "intro": {
+      "key_id": "c4e602c988d56cf3",
+      "public_key": "7JnCki6NctwdC8H2v8SnoUQAxjop1CogEy9ytkk9AUo="
+    },
+    "lookup": {
+      "key_id": "4a4981772ea48d7f",
+      "public_key": "bLTrlzXt48O4CIPe7ZucyOb/qpkOsPu6yGkbl+2MIBc="
+    },
+    "link": {
+      "key_id": "c1135a2246f3cdcd",
+      "public_key": "xJ1wL3NlXBjmi8499+dEgzZtM4ow89x9KVSScd4mp1s="
+    }
+  }
+}

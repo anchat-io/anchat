@@ -1,0 +1,11 @@
+name: call-cap-mint
+public: false
+invocable_by: [rpc-router]
+description: Spends a device's call-cap batch budget before the router mints its concealed call caps; stores nothing.
+memory: 64
+timeout: 15
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

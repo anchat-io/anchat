@@ -1,0 +1,6 @@
+[
+  {
+    "kind": "term",
+    "sql": "ever_member = MAX(conversation_participants.ever_member,\n\t\t     CASE WHEN conversation_participants.acceptance_status IS NULL\n\t\t            OR conversation_participants.acceptance_status = 'ACCEPTED' THEN 1 ELSE 0 END)"
+  }
+]

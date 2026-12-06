@@ -1,0 +1,569 @@
+[
+  {
+    "name": "Q1 paid with A",
+    "quote_id": "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+    "signature": "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/carol/account",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?))",
+        "args": [
+          "user/carol/account",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?)),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_NOT_FOUND', 'message', 'not_found',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_found')))\n\t    WHEN EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND status = 'PAID')\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_SETTLED', 'message', 'settled',\n\t          'retryable', json('false'), 'details', json_object('reason', 'settled')))\n\t    WHEN EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND status = 'REFUSED')\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_REFUSED', 'message', 'refused',\n\t          'retryable', json('false'), 'details', json_object('reason', 'refused')))\n\t    WHEN EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND ? \u003e ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_EXPIRED', 'message', 'expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'expired')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'SIGNATURE_USED', 'message', 'used',\n\t          'retryable', json('false'), 'details', json_object('reason', 'used'))) END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "subscription.crypto-confirm",
+          "3ef5e35799ec7bc1b6c5cfac61e286ff88906ff2576c5d86c0b643f34248a480",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "user/carol/account",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "user/carol/account",
+          "{\"result\":{\"currency\":\"USDC\",\"days\":30,\"period\":\"1mo\",\"source\":\"CRYPTO\",\"subscription_id\":\"sub_crypto_3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b\",\"tier\":\"VIP\"}}",
+          "{\"result\":{\"currency\":\"USDC\",\"days\":30,\"period\":\"1mo\",\"source\":\"CRYPTO\",\"subscription_id\":\"sub_crypto_3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b\",\"tier\":\"VIP\"}}",
+          "user/carol/account",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          1800000120000,
+          1800005400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE crypto_quotes SET status = 'PAID', tx_signature = ?, settled_at = ?\n\t\t\t          WHERE quote_id = ? AND status = 'OPEN' AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          1800000120000,
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t\t\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until,\n\t\t\t     payment_tx_signature, payment_reference, payment_token, payment_amount, payment_period,\n\t\t\t     created_at, updated_at)\n\t\t\t SELECT ?, ?, ?, 'CRYPTO', ?, e.at, datetime(e.at, '+7 days'), ?, ?, ?, ?, ?, ?, ?\n\t\t\t FROM (SELECT datetime(MAX(datetime('now'), datetime(COALESCE((SELECT MAX(expires_at) FROM subscriptions\n\t\t WHERE user_id = ? AND tier = ? AND source NOT IN ('APPLE', 'GOOGLE')\n\t\t   AND expires_at IS NOT NULL AND (access_until IS NULL OR access_until \u003e datetime('now'))), datetime('now')))), '+' || ? || ' days') AS at) e\n\t\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "sub_crypto_3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          "VIP",
+          "2027-01-15T08:02:00.000Z",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "USDC",
+          "20000000",
+          "MONTH",
+          "2027-01-15T08:02:00.000Z",
+          "2027-01-15T08:02:00.000Z",
+          "carol",
+          "VIP",
+          30,
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data FROM subscriptions s WHERE s.subscription_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/carol/account",
+          "user/carol/account",
+          "subscription.created",
+          "user/carol/account",
+          "sub_crypto_3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "carol",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"carol\"}",
+          "{\"user_id\":\"carol\"}",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "carol",
+          "carol",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "#home",
+          "user/carol/account",
+          "subscription.created",
+          "{\"source\":\"CRYPTO\",\"subscription_id\":\"sub_crypto_3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b\",\"tier\":\"VIP\",\"user_id\":\"carol\"}",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Q2 paid with A",
+    "quote_id": "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+    "signature": "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/carol/account",
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?))",
+        "args": [
+          "user/carol/account",
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?)),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_NOT_FOUND', 'message', 'not_found',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_found')))\n\t    WHEN EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND status = 'PAID')\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_SETTLED', 'message', 'settled',\n\t          'retryable', json('false'), 'details', json_object('reason', 'settled')))\n\t    WHEN EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND status = 'REFUSED')\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_REFUSED', 'message', 'refused',\n\t          'retryable', json('false'), 'details', json_object('reason', 'refused')))\n\t    WHEN EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND ? \u003e ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_EXPIRED', 'message', 'expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'expired')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'SIGNATURE_USED', 'message', 'used',\n\t          'retryable', json('false'), 'details', json_object('reason', 'used'))) END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e",
+          "subscription.crypto-confirm",
+          "bc7d4a48a7446d5265bc941bac3ca432d518760afe97f7536ae93cc34139f136",
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "user/carol/account",
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "user/carol/account",
+          "{\"result\":{\"currency\":\"USDC\",\"days\":30,\"period\":\"1mo\",\"source\":\"CRYPTO\",\"subscription_id\":\"sub_crypto_7a1c2d3e-4f50-4617-8899-aabbccddeeff\",\"tier\":\"VIP\"}}",
+          "{\"result\":{\"currency\":\"USDC\",\"days\":30,\"period\":\"1mo\",\"source\":\"CRYPTO\",\"subscription_id\":\"sub_crypto_7a1c2d3e-4f50-4617-8899-aabbccddeeff\",\"tier\":\"VIP\"}}",
+          "user/carol/account",
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "carol",
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          1800000120000,
+          1800005400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE crypto_quotes SET status = 'PAID', tx_signature = ?, settled_at = ?\n\t\t\t          WHERE quote_id = ? AND status = 'OPEN' AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          1800000120000,
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t\t\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until,\n\t\t\t     payment_tx_signature, payment_reference, payment_token, payment_amount, payment_period,\n\t\t\t     created_at, updated_at)\n\t\t\t SELECT ?, ?, ?, 'CRYPTO', ?, e.at, datetime(e.at, '+7 days'), ?, ?, ?, ?, ?, ?, ?\n\t\t\t FROM (SELECT datetime(MAX(datetime('now'), datetime(COALESCE((SELECT MAX(expires_at) FROM subscriptions\n\t\t WHERE user_id = ? AND tier = ? AND source NOT IN ('APPLE', 'GOOGLE')\n\t\t   AND expires_at IS NOT NULL AND (access_until IS NULL OR access_until \u003e datetime('now'))), datetime('now')))), '+' || ? || ' days') AS at) e\n\t\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "sub_crypto_7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "carol",
+          "VIP",
+          "2027-01-15T08:02:00.000Z",
+          "2JszaUG7fiqamEVcbBuPUik6mzQpfVgLsa99iC816L5HQeXuLyhn6M8XzLP3BoW1ng28CyppSPHst4Qq24JuNL46",
+          "7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "USDC",
+          "20000000",
+          "MONTH",
+          "2027-01-15T08:02:00.000Z",
+          "2027-01-15T08:02:00.000Z",
+          "carol",
+          "VIP",
+          30,
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data FROM subscriptions s WHERE s.subscription_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/carol/account",
+          "user/carol/account",
+          "subscription.created",
+          "user/carol/account",
+          "sub_crypto_7a1c2d3e-4f50-4617-8899-aabbccddeeff",
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e",
+          "carol",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"carol\"}",
+          "{\"user_id\":\"carol\"}",
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e",
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e",
+          "carol",
+          "carol",
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e",
+          "#home",
+          "user/carol/account",
+          "subscription.created",
+          "{\"source\":\"CRYPTO\",\"subscription_id\":\"sub_crypto_7a1c2d3e-4f50-4617-8899-aabbccddeeff\",\"tier\":\"VIP\",\"user_id\":\"carol\"}",
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e",
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e",
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e",
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "subscription.crypto-confirm:91dc8bd7be5259ad1e2b83a0adfbdc5976be74c56d7b4b89750b79df8680e83e"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "Q1 paid with B",
+    "quote_id": "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+    "signature": "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/carol/account",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?))",
+        "args": [
+          "user/carol/account",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?)),\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ? AND status = 'OPEN' AND ? \u003c= ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE tx_signature = ?)\n\t\t\t      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE payment_tx_signature = ?)) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_NOT_FOUND', 'message', 'not_found',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_found')))\n\t    WHEN EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND status = 'PAID')\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_SETTLED', 'message', 'settled',\n\t          'retryable', json('false'), 'details', json_object('reason', 'settled')))\n\t    WHEN EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND status = 'REFUSED')\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_REFUSED', 'message', 'refused',\n\t          'retryable', json('false'), 'details', json_object('reason', 'refused')))\n\t    WHEN EXISTS (SELECT 1 FROM crypto_quotes WHERE quote_id = ? AND ? \u003e ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'QUOTE_EXPIRED', 'message', 'expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'expired')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'SIGNATURE_USED', 'message', 'used',\n\t          'retryable', json('false'), 'details', json_object('reason', 'used'))) END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "subscription.crypto-confirm",
+          "cbcc1953adac9f4f6d1b5684f40596b33b2d62881207c80b6767414c125f0d6f",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+          "user/carol/account",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          1800000120000,
+          1800005400000,
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+          "user/carol/account",
+          "{\"result\":{\"currency\":\"USDC\",\"days\":30,\"period\":\"1mo\",\"source\":\"CRYPTO\",\"subscription_id\":\"sub_crypto_3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b\",\"tier\":\"VIP\"}}",
+          "{\"result\":{\"currency\":\"USDC\",\"days\":30,\"period\":\"1mo\",\"source\":\"CRYPTO\",\"subscription_id\":\"sub_crypto_3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b\",\"tier\":\"VIP\"}}",
+          "user/carol/account",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          1800000120000,
+          1800005400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE crypto_quotes SET status = 'PAID', tx_signature = ?, settled_at = ?\n\t\t\t          WHERE quote_id = ? AND status = 'OPEN' AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+          1800000120000,
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t\t\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until,\n\t\t\t     payment_tx_signature, payment_reference, payment_token, payment_amount, payment_period,\n\t\t\t     created_at, updated_at)\n\t\t\t SELECT ?, ?, ?, 'CRYPTO', ?, e.at, datetime(e.at, '+7 days'), ?, ?, ?, ?, ?, ?, ?\n\t\t\t FROM (SELECT datetime(MAX(datetime('now'), datetime(COALESCE((SELECT MAX(expires_at) FROM subscriptions\n\t\t WHERE user_id = ? AND tier = ? AND source NOT IN ('APPLE', 'GOOGLE')\n\t\t   AND expires_at IS NOT NULL AND (access_until IS NULL OR access_until \u003e datetime('now'))), datetime('now')))), '+' || ? || ' days') AS at) e\n\t\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "sub_crypto_3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "carol",
+          "VIP",
+          "2027-01-15T08:02:00.000Z",
+          "3Pyu4uQxBG46xRrUNiR1EK4dSdzjS7BnXQt1Q9hY5Ldqa6HpWJLFD7LhJ45aVX7hqf3CGjrCcvkXv7F4wnG7hswr",
+          "3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "USDC",
+          "20000000",
+          "MONTH",
+          "2027-01-15T08:02:00.000Z",
+          "2027-01-15T08:02:00.000Z",
+          "carol",
+          "VIP",
+          30,
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data FROM subscriptions s WHERE s.subscription_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/carol/account",
+          "user/carol/account",
+          "subscription.created",
+          "user/carol/account",
+          "sub_crypto_3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "carol",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"carol\"}",
+          "{\"user_id\":\"carol\"}",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "carol",
+          "carol",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "#home",
+          "user/carol/account",
+          "subscription.created",
+          "{\"source\":\"CRYPTO\",\"subscription_id\":\"sub_crypto_3f2b8c1e-4a5d-4e6f-8a7b-9c0d1e2f3a4b\",\"tier\":\"VIP\",\"user_id\":\"carol\"}",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381",
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "subscription.crypto-confirm:e9759ed43b07463262586b8cab5d89b52b8718040d5477887124971e9c05b381"
+        ]
+      }
+    ]
+  }
+]

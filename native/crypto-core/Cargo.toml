@@ -1,0 +1,76 @@
+[package]
+name = "anchat-crypto-core"
+version = "0.12.2"
+edition = "2021"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+publish = false
+description = "The one native crypto core of AnChat: protocol primitives behind a uniffi surface."
+
+[lib]
+# staticlib: what the iOS xcframework and the Android turbo-module link. cdylib: the
+# Node addon the tests
+# load. lib: `cargo test`.
+crate-type = ["lib", "staticlib", "cdylib"]
+name = "anchat_crypto_core"
+
+[dependencies]
+uniffi = "=0.31"
+thiserror = "2"
+zeroize = { version = "1", features = ["zeroize_derive"] }
+getrandom = "0.3"
+futures-channel = { version = "0.3", default-features = false, features = ["std"] }
+
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets"] }
+# `hazmat`: signing with an expanded secret that is not a seed's own expansion, the
+# blinded token keys of the group log (glog_blind.rs, Tor rend-spec-v3 A.2).
+# `zeroize`: that expanded secret (scalar and nonce prefix) is wiped when it drops.
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast", "hazmat", "zeroize"] }
+# ML-KEM-768 (FIPS 203). Apache-2.0. Pinned exactly since suite 2:
+# `incremental` is the split encapsulation of the ML-KEM Braid
+# (mlkem_incremental.rs), a non-standard API, so a new
+# release is a protocol review, never an update. V2 holds it to @noble/post-quantum.
+libcrux-ml-kem = { version = "=0.0.11", default-features = false, features = ["mlkem768", "incremental"] }
+# SHA3-256 for the braid's H(ek): the SHA-3 libcrux-ml-kem itself runs,
+# already in the tree beneath it. Apache-2.0. Pinned with it.
+libcrux-sha3 = "=0.0.11"
+crypto_secretbox = { version = "0.1.1", default-features = false, features = ["alloc", "salsa20"] }
+hkdf = "0.12"
+hmac = "0.12"
+# `asm`: the ARMv8 SHA-2 instructions on aarch64 (sha2's own `aarch64` backend,
+# chosen at run time through `cpufeatures`, the soft one where the CPU lacks
+# them). The feature also builds `sha2-asm`, which only x86 uses.
+sha2 = { version = "0.10", features = ["asm"] }
+scrypt = { version = "0.11", default-features = false }
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
+# The STREAM construction (aead::stream) over XChaCha20-Poly1305 for every encrypted
+# file (stream.rs).
+chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc", "stream"] }
+subtle = "2"
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "hash2curve", "std"] }
+# RFC 9497 VOPRF over ristretto255-SHA512, the intro tokens (voprf.rs). Pinned
+# exactly: a VOPRF output is a token the server must recompute, so a new release is a
+# protocol review, never an update. `danger` is the deterministic blind: the core draws
+# the blind itself from its gated CSPRNG (voprf_blind) and hands it in, and the RFC's
+# vectors hand in theirs (voprf_blind_derand). Nothing else of `danger` is used.
+voprf = { version = "=0.5.0", default-features = false, features = ["ristretto255-ciphersuite", "danger"] }
+# The ristretto255 scalar the blind is drawn as (voprf's own group backend, already in
+# the tree under x25519-dalek and ed25519-dalek).
+curve25519-dalek = { version = "4", default-features = false }
+# The group payload's `group_id`, read by `deposit_peek` (deposit.rs) as `parseGroupPayload` reads it.
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+# The RngCore the voprf crate's server side takes, in the tests that evaluate.
+rand_core = { version = "0.6", default-features = false }
+serde = { version = "1", features = ["derive"] }
+base64 = "0.22"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+# Never strip: ubrn reads the uniffi metadata out of the built library's symbols.
+strip = "none"
+debug = false

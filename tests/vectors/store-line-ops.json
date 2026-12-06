@@ -1,0 +1,731 @@
+[
+  {
+    "name": "carol buys VIP (apple), answer 1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until, auto_renew, state,\n\t     revoked_at, revoke_reason, store_id, store_product_id, store_period, store_environment,\n\t     store_offer, pending_product_id, pending_tier, linked_store_id, last_verified_at,\n\t     notified_state, created_at, updated_at, end_announced_at)\n\t VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,\n\t         CASE WHEN ? \u003e datetime('now') THEN NULL ELSE ? END)\n\t ON CONFLICT(subscription_id) DO UPDATE SET\n\t     tier = excluded.tier, expires_at = excluded.expires_at, access_until = excluded.access_until,\n\t     auto_renew = excluded.auto_renew, state = excluded.state, revoked_at = excluded.revoked_at,\n\t     revoke_reason = excluded.revoke_reason, store_product_id = excluded.store_product_id,\n\t     store_period = excluded.store_period, store_environment = excluded.store_environment,\n\t     store_offer = excluded.store_offer, pending_product_id = excluded.pending_product_id,\n\t     pending_tier = excluded.pending_tier,\n\t     linked_store_id = COALESCE(excluded.linked_store_id, subscriptions.linked_store_id),\n\t     last_verified_at = excluded.last_verified_at, notified_state = excluded.notified_state,\n\t     updated_at = excluded.updated_at,\n\t     end_announced_at = CASE WHEN excluded.access_until \u003e datetime('now') THEN NULL\n\t                             ELSE COALESCE(subscriptions.end_announced_at, excluded.end_announced_at) END\n\t WHERE subscriptions.user_id = excluded.user_id\n\t   AND (subscriptions.last_verified_at IS NULL OR subscriptions.last_verified_at \u003c excluded.last_verified_at)",
+        "args": [
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          "carol",
+          "VIP",
+          "APPLE",
+          "2020-01-01 00:00:00",
+          "2098-01-01 00:00:00",
+          "2098-01-01 00:00:00",
+          1,
+          "ACTIVE",
+          null,
+          null,
+          "2000000111",
+          "com.example.anchat.dev.vip.1m",
+          "1mo",
+          "Sandbox",
+          null,
+          null,
+          null,
+          null,
+          1800000000000,
+          null,
+          "2027-01-15T08:00:00.000Z",
+          "2027-01-15T08:00:00.000Z",
+          "2098-01-01 00:00:00",
+          "2027-01-15T08:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, t.data, t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || s.user_id || '/account' AS topic, json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              json_object('subscription_id', s.subscription_id, 'user_id', s.user_id, 'tier', s.tier, 'source', s.source) AS ids FROM subscriptions s WHERE s.subscription_id = ? AND s.last_verified_at = ?) t\n\t\t WHERE 1",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000",
+          "event",
+          "subscription.updated",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          1800000000000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM subscriptions WHERE subscription_id = ? AND last_verified_at = ?)",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000",
+          "carol",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"carol\"}",
+          "{\"user_id\":\"carol\"}",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000",
+          "carol",
+          "carol",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          1800000000000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000000000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE store_purchase_intents SET consumed_store_hash = ?\n\t  WHERE ref = ? AND user_id = ? AND consumed_store_hash IS NULL",
+        "args": [
+          "ea6678bb8a5b6421c018b958082c08ab",
+          "6f9619ff-8b86-d011-b42d-00c04fc964ff",
+          "carol"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT last_verified_at FROM subscriptions WHERE subscription_id = ?",
+        "args": [
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "renewed, answer 2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until, auto_renew, state,\n\t     revoked_at, revoke_reason, store_id, store_product_id, store_period, store_environment,\n\t     store_offer, pending_product_id, pending_tier, linked_store_id, last_verified_at,\n\t     notified_state, created_at, updated_at, end_announced_at)\n\t VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,\n\t         CASE WHEN ? \u003e datetime('now') THEN NULL ELSE ? END)\n\t ON CONFLICT(subscription_id) DO UPDATE SET\n\t     tier = excluded.tier, expires_at = excluded.expires_at, access_until = excluded.access_until,\n\t     auto_renew = excluded.auto_renew, state = excluded.state, revoked_at = excluded.revoked_at,\n\t     revoke_reason = excluded.revoke_reason, store_product_id = excluded.store_product_id,\n\t     store_period = excluded.store_period, store_environment = excluded.store_environment,\n\t     store_offer = excluded.store_offer, pending_product_id = excluded.pending_product_id,\n\t     pending_tier = excluded.pending_tier,\n\t     linked_store_id = COALESCE(excluded.linked_store_id, subscriptions.linked_store_id),\n\t     last_verified_at = excluded.last_verified_at, notified_state = excluded.notified_state,\n\t     updated_at = excluded.updated_at,\n\t     end_announced_at = CASE WHEN excluded.access_until \u003e datetime('now') THEN NULL\n\t                             ELSE COALESCE(subscriptions.end_announced_at, excluded.end_announced_at) END\n\t WHERE subscriptions.user_id = excluded.user_id\n\t   AND (subscriptions.last_verified_at IS NULL OR subscriptions.last_verified_at \u003c excluded.last_verified_at)",
+        "args": [
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          "carol",
+          "VIP",
+          "APPLE",
+          "2020-01-01 00:00:00",
+          "2099-01-01 00:00:00",
+          "2099-01-01 00:00:00",
+          1,
+          "ACTIVE",
+          null,
+          null,
+          "2000000111",
+          "com.example.anchat.dev.vip.1m",
+          "1mo",
+          "Sandbox",
+          null,
+          null,
+          null,
+          null,
+          1800000060000,
+          null,
+          "2027-01-15T08:00:00.000Z",
+          "2027-01-15T08:00:00.000Z",
+          "2099-01-01 00:00:00",
+          "2027-01-15T08:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, t.data, t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || s.user_id || '/account' AS topic, json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              json_object('subscription_id', s.subscription_id, 'user_id', s.user_id, 'tier', s.tier, 'source', s.source) AS ids FROM subscriptions s WHERE s.subscription_id = ? AND s.last_verified_at = ?) t\n\t\t WHERE 1",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000060000",
+          "event",
+          "subscription.updated",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000060000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000060000",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          1800000060000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000060000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000060000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000060000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000060000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000060000"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT last_verified_at FROM subscriptions WHERE subscription_id = ?",
+        "args": [
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an older answer finishing late",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until, auto_renew, state,\n\t     revoked_at, revoke_reason, store_id, store_product_id, store_period, store_environment,\n\t     store_offer, pending_product_id, pending_tier, linked_store_id, last_verified_at,\n\t     notified_state, created_at, updated_at, end_announced_at)\n\t VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,\n\t         CASE WHEN ? \u003e datetime('now') THEN NULL ELSE ? END)\n\t ON CONFLICT(subscription_id) DO UPDATE SET\n\t     tier = excluded.tier, expires_at = excluded.expires_at, access_until = excluded.access_until,\n\t     auto_renew = excluded.auto_renew, state = excluded.state, revoked_at = excluded.revoked_at,\n\t     revoke_reason = excluded.revoke_reason, store_product_id = excluded.store_product_id,\n\t     store_period = excluded.store_period, store_environment = excluded.store_environment,\n\t     store_offer = excluded.store_offer, pending_product_id = excluded.pending_product_id,\n\t     pending_tier = excluded.pending_tier,\n\t     linked_store_id = COALESCE(excluded.linked_store_id, subscriptions.linked_store_id),\n\t     last_verified_at = excluded.last_verified_at, notified_state = excluded.notified_state,\n\t     updated_at = excluded.updated_at,\n\t     end_announced_at = CASE WHEN excluded.access_until \u003e datetime('now') THEN NULL\n\t                             ELSE COALESCE(subscriptions.end_announced_at, excluded.end_announced_at) END\n\t WHERE subscriptions.user_id = excluded.user_id\n\t   AND (subscriptions.last_verified_at IS NULL OR subscriptions.last_verified_at \u003c excluded.last_verified_at)",
+        "args": [
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          "carol",
+          "VIP",
+          "APPLE",
+          "2020-01-01 00:00:00",
+          "2098-01-01 00:00:00",
+          "2098-01-01 00:00:00",
+          1,
+          "CANCELED",
+          null,
+          null,
+          "2000000111",
+          "com.example.anchat.dev.vip.1m",
+          "1mo",
+          "Sandbox",
+          null,
+          null,
+          null,
+          null,
+          1800000030000,
+          null,
+          "2027-01-15T08:00:00.000Z",
+          "2027-01-15T08:00:00.000Z",
+          "2098-01-01 00:00:00",
+          "2027-01-15T08:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, t.data, t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || s.user_id || '/account' AS topic, json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              json_object('subscription_id', s.subscription_id, 'user_id', s.user_id, 'tier', s.tier, 'source', s.source) AS ids FROM subscriptions s WHERE s.subscription_id = ? AND s.last_verified_at = ?) t\n\t\t WHERE 1",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000030000",
+          "event",
+          "subscription.updated",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000030000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000030000",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          1800000030000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000030000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000030000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000030000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000030000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000030000"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT last_verified_at FROM subscriptions WHERE subscription_id = ?",
+        "args": [
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "refunded, answer 3",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until, auto_renew, state,\n\t     revoked_at, revoke_reason, store_id, store_product_id, store_period, store_environment,\n\t     store_offer, pending_product_id, pending_tier, linked_store_id, last_verified_at,\n\t     notified_state, created_at, updated_at, end_announced_at)\n\t VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,\n\t         CASE WHEN ? \u003e datetime('now') THEN NULL ELSE ? END)\n\t ON CONFLICT(subscription_id) DO UPDATE SET\n\t     tier = excluded.tier, expires_at = excluded.expires_at, access_until = excluded.access_until,\n\t     auto_renew = excluded.auto_renew, state = excluded.state, revoked_at = excluded.revoked_at,\n\t     revoke_reason = excluded.revoke_reason, store_product_id = excluded.store_product_id,\n\t     store_period = excluded.store_period, store_environment = excluded.store_environment,\n\t     store_offer = excluded.store_offer, pending_product_id = excluded.pending_product_id,\n\t     pending_tier = excluded.pending_tier,\n\t     linked_store_id = COALESCE(excluded.linked_store_id, subscriptions.linked_store_id),\n\t     last_verified_at = excluded.last_verified_at, notified_state = excluded.notified_state,\n\t     updated_at = excluded.updated_at,\n\t     end_announced_at = CASE WHEN excluded.access_until \u003e datetime('now') THEN NULL\n\t                             ELSE COALESCE(subscriptions.end_announced_at, excluded.end_announced_at) END\n\t WHERE subscriptions.user_id = excluded.user_id\n\t   AND (subscriptions.last_verified_at IS NULL OR subscriptions.last_verified_at \u003c excluded.last_verified_at)",
+        "args": [
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          "carol",
+          "VIP",
+          "APPLE",
+          "2020-01-01 00:00:00",
+          "2099-01-01 00:00:00",
+          "2020-01-01 00:00:00",
+          0,
+          "REVOKED",
+          "2020-01-01 00:00:00",
+          "REFUND",
+          "2000000111",
+          "com.example.anchat.dev.vip.1m",
+          "1mo",
+          "Sandbox",
+          null,
+          null,
+          null,
+          null,
+          1800000120000,
+          "REVOKED",
+          "2027-01-15T08:00:00.000Z",
+          "2027-01-15T08:00:00.000Z",
+          "2020-01-01 00:00:00",
+          "2027-01-15T08:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, t.data, t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || s.user_id || '/account' AS topic, json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              json_object('subscription_id', s.subscription_id, 'user_id', s.user_id, 'tier', s.tier, 'source', s.source) AS ids FROM subscriptions s WHERE s.subscription_id = ? AND s.last_verified_at = ?) t\n\t\t WHERE 1",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000",
+          "event",
+          "subscription.updated",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          1800000120000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM subscriptions WHERE subscription_id = ? AND last_verified_at = ?)",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000",
+          "carol",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"carol\"}",
+          "{\"user_id\":\"carol\"}",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000",
+          "carol",
+          "carol",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          1800000120000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000120000"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT last_verified_at FROM subscriptions WHERE subscription_id = ?",
+        "args": [
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "dave writes carol's line",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until, auto_renew, state,\n\t     revoked_at, revoke_reason, store_id, store_product_id, store_period, store_environment,\n\t     store_offer, pending_product_id, pending_tier, linked_store_id, last_verified_at,\n\t     notified_state, created_at, updated_at, end_announced_at)\n\t VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,\n\t         CASE WHEN ? \u003e datetime('now') THEN NULL ELSE ? END)\n\t ON CONFLICT(subscription_id) DO UPDATE SET\n\t     tier = excluded.tier, expires_at = excluded.expires_at, access_until = excluded.access_until,\n\t     auto_renew = excluded.auto_renew, state = excluded.state, revoked_at = excluded.revoked_at,\n\t     revoke_reason = excluded.revoke_reason, store_product_id = excluded.store_product_id,\n\t     store_period = excluded.store_period, store_environment = excluded.store_environment,\n\t     store_offer = excluded.store_offer, pending_product_id = excluded.pending_product_id,\n\t     pending_tier = excluded.pending_tier,\n\t     linked_store_id = COALESCE(excluded.linked_store_id, subscriptions.linked_store_id),\n\t     last_verified_at = excluded.last_verified_at, notified_state = excluded.notified_state,\n\t     updated_at = excluded.updated_at,\n\t     end_announced_at = CASE WHEN excluded.access_until \u003e datetime('now') THEN NULL\n\t                             ELSE COALESCE(subscriptions.end_announced_at, excluded.end_announced_at) END\n\t WHERE subscriptions.user_id = excluded.user_id\n\t   AND (subscriptions.last_verified_at IS NULL OR subscriptions.last_verified_at \u003c excluded.last_verified_at)",
+        "args": [
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          "dave",
+          "VIP",
+          "APPLE",
+          "2020-01-01 00:00:00",
+          "2099-01-01 00:00:00",
+          "2099-01-01 00:00:00",
+          1,
+          "ACTIVE",
+          null,
+          null,
+          "2000000111",
+          "com.example.anchat.dev.vip.1m",
+          "1mo",
+          "Sandbox",
+          null,
+          null,
+          null,
+          null,
+          1800000180000,
+          null,
+          "2027-01-15T08:00:00.000Z",
+          "2027-01-15T08:00:00.000Z",
+          "2099-01-01 00:00:00",
+          "2027-01-15T08:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, t.data, t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || s.user_id || '/account' AS topic, json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              json_object('subscription_id', s.subscription_id, 'user_id', s.user_id, 'tier', s.tier, 'source', s.source) AS ids FROM subscriptions s WHERE s.subscription_id = ? AND s.last_verified_at = ?) t\n\t\t WHERE 1",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000",
+          "event",
+          "subscription.updated",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          1800000180000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM subscriptions WHERE subscription_id = ? AND last_verified_at = ?)",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000",
+          "dave",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"dave\"}",
+          "{\"user_id\":\"dave\"}",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000",
+          "dave",
+          "dave",
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab",
+          1800000180000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000",
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "store:sub_apple_ea6678bb8a5b6421c018b958082c08ab:1800000180000"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT last_verified_at FROM subscriptions WHERE subscription_id = ?",
+        "args": [
+          "sub_apple_ea6678bb8a5b6421c018b958082c08ab"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "carol buys Premium (google)",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until, auto_renew, state,\n\t     revoked_at, revoke_reason, store_id, store_product_id, store_period, store_environment,\n\t     store_offer, pending_product_id, pending_tier, linked_store_id, last_verified_at,\n\t     notified_state, created_at, updated_at, end_announced_at)\n\t VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,\n\t         CASE WHEN ? \u003e datetime('now') THEN NULL ELSE ? END)\n\t ON CONFLICT(subscription_id) DO UPDATE SET\n\t     tier = excluded.tier, expires_at = excluded.expires_at, access_until = excluded.access_until,\n\t     auto_renew = excluded.auto_renew, state = excluded.state, revoked_at = excluded.revoked_at,\n\t     revoke_reason = excluded.revoke_reason, store_product_id = excluded.store_product_id,\n\t     store_period = excluded.store_period, store_environment = excluded.store_environment,\n\t     store_offer = excluded.store_offer, pending_product_id = excluded.pending_product_id,\n\t     pending_tier = excluded.pending_tier,\n\t     linked_store_id = COALESCE(excluded.linked_store_id, subscriptions.linked_store_id),\n\t     last_verified_at = excluded.last_verified_at, notified_state = excluded.notified_state,\n\t     updated_at = excluded.updated_at,\n\t     end_announced_at = CASE WHEN excluded.access_until \u003e datetime('now') THEN NULL\n\t                             ELSE COALESCE(subscriptions.end_announced_at, excluded.end_announced_at) END\n\t WHERE subscriptions.user_id = excluded.user_id\n\t   AND (subscriptions.last_verified_at IS NULL OR subscriptions.last_verified_at \u003c excluded.last_verified_at)",
+        "args": [
+          "sub_google_ce66814c2150f7baa3d94af8ac36c887",
+          "carol",
+          "PREMIUM",
+          "GOOGLE",
+          "2020-01-01 00:00:00",
+          "2099-01-01 00:00:00",
+          "2099-01-01 00:00:00",
+          1,
+          "ACTIVE",
+          null,
+          null,
+          "old-token-123456",
+          "premium:p1m",
+          "1mo",
+          "Test",
+          null,
+          null,
+          null,
+          null,
+          1800000000000,
+          null,
+          "2027-01-15T08:00:00.000Z",
+          "2027-01-15T08:00:00.000Z",
+          "2099-01-01 00:00:00",
+          "2027-01-15T08:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, t.data, t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || s.user_id || '/account' AS topic, json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              json_object('subscription_id', s.subscription_id, 'user_id', s.user_id, 'tier', s.tier, 'source', s.source) AS ids FROM subscriptions s WHERE s.subscription_id = ? AND s.last_verified_at = ?) t\n\t\t WHERE 1",
+        "args": [
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000",
+          "event",
+          "subscription.updated",
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000",
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000",
+          "sub_google_ce66814c2150f7baa3d94af8ac36c887",
+          "sub_google_ce66814c2150f7baa3d94af8ac36c887",
+          1800000000000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM subscriptions WHERE subscription_id = ? AND last_verified_at = ?)",
+        "args": [
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000",
+          "carol",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"carol\"}",
+          "{\"user_id\":\"carol\"}",
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000",
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000",
+          "carol",
+          "carol",
+          "sub_google_ce66814c2150f7baa3d94af8ac36c887",
+          1800000000000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000",
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "store:sub_google_ce66814c2150f7baa3d94af8ac36c887:1800000000000"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT last_verified_at FROM subscriptions WHERE subscription_id = ?",
+        "args": [
+          "sub_google_ce66814c2150f7baa3d94af8ac36c887"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "carol upgrades on google",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO subscriptions\n\t    (subscription_id, user_id, tier, source, starts_at, expires_at, access_until, auto_renew, state,\n\t     revoked_at, revoke_reason, store_id, store_product_id, store_period, store_environment,\n\t     store_offer, pending_product_id, pending_tier, linked_store_id, last_verified_at,\n\t     notified_state, created_at, updated_at, end_announced_at)\n\t VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,\n\t         CASE WHEN ? \u003e datetime('now') THEN NULL ELSE ? END)\n\t ON CONFLICT(subscription_id) DO UPDATE SET\n\t     tier = excluded.tier, expires_at = excluded.expires_at, access_until = excluded.access_until,\n\t     auto_renew = excluded.auto_renew, state = excluded.state, revoked_at = excluded.revoked_at,\n\t     revoke_reason = excluded.revoke_reason, store_product_id = excluded.store_product_id,\n\t     store_period = excluded.store_period, store_environment = excluded.store_environment,\n\t     store_offer = excluded.store_offer, pending_product_id = excluded.pending_product_id,\n\t     pending_tier = excluded.pending_tier,\n\t     linked_store_id = COALESCE(excluded.linked_store_id, subscriptions.linked_store_id),\n\t     last_verified_at = excluded.last_verified_at, notified_state = excluded.notified_state,\n\t     updated_at = excluded.updated_at,\n\t     end_announced_at = CASE WHEN excluded.access_until \u003e datetime('now') THEN NULL\n\t                             ELSE COALESCE(subscriptions.end_announced_at, excluded.end_announced_at) END\n\t WHERE subscriptions.user_id = excluded.user_id\n\t   AND (subscriptions.last_verified_at IS NULL OR subscriptions.last_verified_at \u003c excluded.last_verified_at)",
+        "args": [
+          "sub_google_c2d0474a5c50ff0cea2e3206bd80e35e",
+          "carol",
+          "VIP",
+          "GOOGLE",
+          "2020-01-01 00:00:00",
+          "2099-01-01 00:00:00",
+          "2099-01-01 00:00:00",
+          1,
+          "ACTIVE",
+          null,
+          null,
+          "new-token-654321",
+          "vip:p1m",
+          "1mo",
+          "Test",
+          null,
+          null,
+          null,
+          "old-token-123456",
+          1800000060000,
+          null,
+          "2027-01-15T08:00:00.000Z",
+          "2027-01-15T08:00:00.000Z",
+          "2099-01-01 00:00:00",
+          "2027-01-15T08:00:00.000Z"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE subscriptions\n\t    SET access_until = CASE WHEN access_until IS NULL OR access_until \u003e ? THEN ? ELSE access_until END,\n\t        state = 'EXPIRED', auto_renew = 0, pending_product_id = NULL, pending_tier = NULL,\n\t        last_verified_at = ?, updated_at = ?,\n\t        end_announced_at = COALESCE(end_announced_at, ?)\n\t  WHERE source = 'GOOGLE' AND store_id = ? AND user_id = ?\n\t    AND (last_verified_at IS NULL OR last_verified_at \u003c ?)",
+        "args": [
+          "2027-01-15 08:01:00",
+          "2027-01-15 08:01:00",
+          1800000060000,
+          "2027-01-15T08:00:00.000Z",
+          "2027-01-15T08:00:00.000Z",
+          "old-token-123456",
+          "carol",
+          1800000060000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, t.data, t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || s.user_id || '/account' AS topic, json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              json_object('subscription_id', s.subscription_id, 'user_id', s.user_id, 'tier', s.tier, 'source', s.source) AS ids FROM subscriptions s WHERE s.subscription_id = ? AND s.last_verified_at = ?) t\n\t\t WHERE 1",
+        "args": [
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000",
+          "event",
+          "subscription.updated",
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000",
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000",
+          "sub_google_c2d0474a5c50ff0cea2e3206bd80e35e",
+          "sub_google_c2d0474a5c50ff0cea2e3206bd80e35e",
+          1800000060000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, t.data, t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || s.user_id || '/account' AS topic, json_set(json_object('subscription_id', s.subscription_id, 'user_id', s.user_id,\n\t'tier', s.tier, 'source', s.source, 'starts_at', s.starts_at, 'started_at', s.starts_at,\n\t'expires_at', s.expires_at, 'access_until', s.access_until, 'auto_renew', s.auto_renew,\n\t'state', s.state, 'revoked_at', s.revoked_at, 'revoke_reason', s.revoke_reason,\n\t'store_product_id', s.store_product_id, 'store_period', s.store_period,\n\t'store_environment', s.store_environment, 'store_offer', s.store_offer,\n\t'pending_product_id', s.pending_product_id, 'pending_tier', s.pending_tier,\n\t'payment_tx_signature', s.payment_tx_signature, 'payment_token', s.payment_token,\n\t'payment_amount', s.payment_amount, 'payment_period', s.payment_period,\n\t'created_at', s.created_at, 'updated_at', s.updated_at), '$.server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              json_object('subscription_id', s.subscription_id, 'user_id', s.user_id, 'tier', s.tier, 'source', s.source) AS ids FROM subscriptions s WHERE s.subscription_id = ? AND s.last_verified_at = ?) t\n\t\t WHERE 1",
+        "args": [
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000",
+          "event",
+          "subscription.updated",
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000",
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000",
+          "sub_google_ce66814c2150f7baa3d94af8ac36c887",
+          "sub_google_ce66814c2150f7baa3d94af8ac36c887",
+          1800000060000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE EXISTS (SELECT 1 FROM subscriptions WHERE subscription_id = ? AND last_verified_at = ?)",
+        "args": [
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000",
+          "carol",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"carol\"}",
+          "{\"user_id\":\"carol\"}",
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000",
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000",
+          "carol",
+          "carol",
+          "sub_google_c2d0474a5c50ff0cea2e3206bd80e35e",
+          1800000060000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000",
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "store:sub_google_c2d0474a5c50ff0cea2e3206bd80e35e:1800000060000"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT last_verified_at FROM subscriptions WHERE subscription_id = ?",
+        "args": [
+          "sub_google_c2d0474a5c50ff0cea2e3206bd80e35e"
+        ]
+      }
+    ]
+  }
+]

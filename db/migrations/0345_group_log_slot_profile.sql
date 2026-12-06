@@ -1,0 +1,21 @@
+-- @target: local
+--
+-- WHICH PROFILE KEY THIS DEVICE'S SLOT IN A PRIVATE GROUP CARRIES
+-- (`GroupLogReach.writeSlot`, src/infrastructure/grouplog/GroupLogReach.ts).
+--
+-- A member's slot in a private group carries its profile key for the group's
+-- members: the full tier, or the card tier while a block lies between the member
+-- and any co-member of that group. The slot used to be written only when the
+-- group's member set moved, so a profile key that rotated, or a block made or
+-- lifted, left the slot saying what it said before.
+--
+-- `profile_stamp` names what the slot this device last wrote carries — the tier
+-- and the epoch, never the key (`ProfileDistribution.slotProfile`). The slot is
+-- written again when the stamp it would carry now differs, so the rule is read
+-- from the device's own rows: an event that was lost (the app closed between a
+-- rotation and the write) is caught by the next daily pass.
+--
+-- NULL for a slot written before this column existed: what it carries is not
+-- known, so it is written once more.
+
+ALTER TABLE group_log_my_slot ADD COLUMN profile_stamp TEXT;

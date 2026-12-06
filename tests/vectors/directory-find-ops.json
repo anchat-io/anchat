@@ -1,0 +1,17 @@
+[
+  {
+    "name": "the token's evaluate",
+    "kind": "query",
+    "sql": "SELECT evaluated_min, finds FROM lookup_spent WHERE token_hash = ?"
+  },
+  {
+    "name": "the record a tag reaches",
+    "kind": "query",
+    "sql": "SELECT r.blob FROM users u\n\t   JOIN directory_records r ON r.user_id = u.user_id AND r.form = ?\n\t   LEFT JOIN user_settings us ON us.user_id = u.user_id\n\t  WHERE u.username_tag = ?\n\t    AND u.is_active = 1\n\t    AND u.deleted_at IS NULL\n\t    AND (us.invite_only_enabled IS NULL OR us.invite_only_enabled = 0)\n\t    AND NOT EXISTS (SELECT 1 FROM account_suspensions s WHERE s.user_id = u.user_id AND s.lifted_at IS NULL AND (s.until IS NULL OR s.until \u003e (unixepoch('now') * 1000)))\n\t UNION ALL\n\t SELECT r.blob FROM user_settings us\n\t   JOIN users u ON u.user_id = us.user_id\n\t   JOIN directory_records r ON r.user_id = us.user_id AND r.form = ?\n\t  WHERE us.invite_code_tag = ?\n\t    AND u.is_active = 1\n\t    AND u.deleted_at IS NULL\n\t    AND NOT EXISTS (SELECT 1 FROM account_suspensions s WHERE s.user_id = u.user_id AND s.lifted_at IS NULL AND (s.until IS NULL OR s.until \u003e (unixepoch('now') * 1000)))\n\t LIMIT 1"
+  },
+  {
+    "name": "claim the find",
+    "kind": "exec",
+    "sql": "UPDATE lookup_spent SET finds = finds + 1\n\t WHERE token_hash = ? AND finds = 0 AND evaluated_min \u003e ?"
+  }
+]

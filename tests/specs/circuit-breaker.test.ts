@@ -1,0 +1,188 @@
+/**
+ * CircuitBreaker + ResilientRpcClient invariants.
+ *
+ * The breaker exists because the rpc-router is a single-threaded TinyGo reactor:
+ * one wedged invoke (a ~15s cold-WASM fetch) head-of-line-blocks
+ * EVERY other RPC on the connection. Without backpressure the outbox retrying
+ * that op is a self-DoS — interactive reads then time out at 30s.
+ *
+ * Two things are worth pinning here, and they are different:
+ *   1. the breaker's own state machine (pure, clock-injectable)
+ *   2. the CONTRACT it hands the outbox — `details.circuitOpen`. The outbox side
+ *      of that contract is asserted in outbox-flusher.test.ts ("DEFERS on an open
+ *      circuit"). Pinning only one end lets the two drift apart silently.
+ *
+ * RULE FOR THIS FILE: every assertion traces to a shipped bug or to an invariant
+ * stated in the source. Never to inferred behaviour.
+ */
+import { CircuitBreaker } from "@/infrastructure/sync/CircuitBreaker";
+import { ResilientRpcClient } from "@/infrastructure/sync/ResilientRpcClient";
+import { RpcError } from "@/infrastructure/sync/types";
+
+/** Manual clock — the breaker takes `now` precisely so cooldown needs no timers. */
+function makeClock(start = 1_000_000) {
+  let t = start;
+  return { now: () => t, advance: (ms: number) => void (t += ms) };
+}
+
+const OP = "message.create";
+
+describe("state machine", () => {
+  it("opens only at the third consecutive transient failure", () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now });
+
+    cb.recordFailure(OP, "INVOKE_FAILED");
+    cb.recordFailure(OP, "INVOKE_FAILED");
+    // Two is a blip — a gateway hiccup must not cost the user 30s of fail-fast.
+    expect(cb.isOpen(OP)).toBe(false);
+
+    cb.recordFailure(OP, "INVOKE_FAILED");
+    expect(cb.isOpen(OP)).toBe(true);
+  });
+
+  it("half-opens once the cooldown elapses, not before", () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now, cooldownMs: 30_000 });
+    for (let i = 0; i < 3; i++) cb.recordFailure(OP, "TIMEOUT");
+
+    clock.advance(29_999);
+    expect(cb.isOpen(OP)).toBe(true);
+    expect(cb.retryAfterMs(OP)).toBe(1);
+
+    clock.advance(1);
+    // Half-open: one probe is allowed through to test whether the gateway
+    // recovered. Nothing else changes — the failure count is still at threshold.
+    expect(cb.isOpen(OP)).toBe(false);
+  });
+
+  it("re-opens immediately when the half-open probe fails", () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now, cooldownMs: 30_000 });
+    for (let i = 0; i < 3; i++) cb.recordFailure(OP, "SERVER_ERROR");
+    clock.advance(30_000);
+    expect(cb.isOpen(OP)).toBe(false);
+
+    // The streak is NOT reset by half-opening (only recordSuccess clears it), so
+    // a failed probe trips at once instead of granting another two free calls
+    // against a gateway that just proved it is still down.
+    cb.recordFailure(OP, "SERVER_ERROR");
+    expect(cb.isOpen(OP)).toBe(true);
+    expect(cb.retryAfterMs(OP)).toBe(30_000);
+  });
+
+  it("closes on success", () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now });
+    for (let i = 0; i < 3; i++) cb.recordFailure(OP, "STORAGE_ERROR");
+    expect(cb.isOpen(OP)).toBe(true);
+
+    cb.recordSuccess(OP);
+    expect(cb.isOpen(OP)).toBe(false);
+    expect(cb.retryAfterMs(OP)).toBe(0);
+  });
+
+  it("keeps state per-op: one wedged op does not gate the others", () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now });
+    for (let i = 0; i < 3; i++) cb.recordFailure("join-request.create", "INVOKE_FAILED");
+
+    // The whole point of per-op state: a cold rarely-invoked write must not
+    // fail-fast the reads the user is waiting on. A global breaker would.
+    expect(cb.isOpen("join-request.create")).toBe(true);
+    expect(cb.isOpen("discovery.search-groups")).toBe(false);
+  });
+});
+
+describe("business rejections", () => {
+  it("never trip the breaker, however many arrive", () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now });
+    for (let i = 0; i < 10; i++) cb.recordFailure(OP, "VALIDATION_FAILED");
+    for (let i = 0; i < 10; i++) cb.recordFailure(OP, "TIER_GATE");
+
+    // A user on a free tier hitting a paid feature must never be locked out of
+    // an op for 30s — the server answered correctly and fast.
+    expect(cb.isOpen(OP)).toBe(false);
+  });
+
+  it("reset an in-flight failure streak", () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now });
+    cb.recordFailure(OP, "INVOKE_FAILED");
+    cb.recordFailure(OP, "INVOKE_FAILED");
+    // A business answer proves the pipe is healthy: the gateway received, ran
+    // and rejected. Carrying the streak past it would trip on the NEXT infra
+    // blip, conflating "server is wedged" with "server said no".
+    cb.recordFailure(OP, "VALIDATION_FAILED");
+    cb.recordFailure(OP, "INVOKE_FAILED");
+
+    expect(cb.isOpen(OP)).toBe(false);
+  });
+});
+
+describe("ResilientRpcClient contract", () => {
+  function build(cb: CircuitBreaker, invoke: () => Promise<unknown>) {
+    const calls: string[] = [];
+    const inner = {
+      invoke: async (op: string) => {
+        calls.push(op);
+        return invoke();
+      },
+      subscribe: () => () => {},
+      onStateChange: () => () => {},
+      getConnectionState: () => "connected",
+      start: async () => {},
+      stop: async () => {},
+    };
+    return { calls, client: new ResilientRpcClient(inner as never, cb) };
+  }
+
+  it("fails fast without touching the wire, flagged circuitOpen + retryable", async () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now });
+    for (let i = 0; i < 3; i++) cb.recordFailure(OP, "INVOKE_FAILED");
+    const { calls, client } = build(cb, async () => ({ ok: true }));
+
+    const err = await client.invoke(OP, {}).then(
+      () => null,
+      (e: unknown) => e as RpcError,
+    );
+
+    // Not reaching the wire IS the feature — the pipe stays free for reads.
+    expect(calls).toHaveLength(0);
+    expect(err).toBeInstanceOf(RpcError);
+    expect(err!.code).toBe("SERVICE_UNAVAILABLE");
+    // retryable → the outbox schedules rather than fails the write…
+    expect(err!.retryable).toBe(true);
+    // …and circuitOpen → it DEFERS without consuming an attempt. The matching
+    // assertion lives in outbox-flusher.test.ts; this is the producing end.
+    expect((err!.details as { circuitOpen?: boolean }).circuitOpen).toBe(true);
+  });
+
+  it("lets an explicit user retry through with bypassCircuit", async () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now });
+    for (let i = 0; i < 3; i++) cb.recordFailure(OP, "INVOKE_FAILED");
+    const { calls, client } = build(cb, async () => ({ ok: true }));
+
+    // The Retry button in PublicGroupsModal — a person choosing to wait is not
+    // the retry storm the breaker exists to stop.
+    await expect(client.invoke(OP, {}, { bypassCircuit: true })).resolves.toEqual({ ok: true });
+    expect(calls).toEqual([OP]);
+  });
+
+  it("records failures through the decorator, so a real op can trip it", async () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now });
+    const { calls, client } = build(cb, async () => {
+      throw new RpcError({ code: "INVOKE_FAILED", message: "cold wasm", retryable: true });
+    });
+
+    for (let i = 0; i < 3; i++) await client.invoke(OP, {}).catch(() => {});
+
+    // Three real attempts reached the wire; the fourth must not.
+    expect(calls).toHaveLength(3);
+    expect(cb.isOpen(OP)).toBe(true);
+  });
+});

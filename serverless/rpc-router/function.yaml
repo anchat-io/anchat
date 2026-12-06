@@ -1,0 +1,29 @@
+name: rpc-router
+public: false
+# The socket every call rides on, and a pending device's with it (device policy `function`). The router's own gate
+# (oh.ConnectionRefusal) refuses a pending device every op but the ones
+# oh.OpOpenToPendingDevice names, and the gateway checks each hop again: a
+# handler not open to pending devices refuses the router's call on its behalf.
+open_to_pending_devices: true
+# A socket may also be opened with a capability: a door into a
+# mailbox, minted here by `door.mint` and handed to a correspondent.
+# Such a socket carries no account and may send `ping` and `mailbox.deposit`,
+# nothing else (doors.go).
+ws_auth: capability
+memory: 128
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+
+# Persistent WebSocket — the function is bound to a single WS connection
+# for its lifetime; exports ws_open / ws_frame / ws_close instead of _start.
+# Requires gateway support for the matching WASM imports (ws_send,
+# ws_broadcast, ws_pubsub_bridge, ws_pubsub_unbridge) — see the orama
+# patches landed alongside this function.
+ws_persistent: true
+ws_idle_timeout_sec: 300
+ws_max_frame_bytes: 262144
+ws_max_inflight_per_conn: 64
+invocation_log: minimal
+invocation_log_retention_days: 1

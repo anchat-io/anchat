@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.anchat.notify'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.anchatnotify"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // Nothing beyond the Android framework: the store uses the Keystore and
+  // javax.crypto, which ship with the platform.
+}

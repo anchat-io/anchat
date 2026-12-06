@@ -1,0 +1,14 @@
+name: user-find-by-wallet
+public: false
+# The sign-in of a new phone asks it with the restricted session of a device the
+# namespace has yet to admit (device policy `function`): without it the account is never found and the phone never reaches
+# the join. It answers for the caller's OWN wallet only and returns the profile
+# row, nothing the account holds (no conversations, wallets or devices).
+open_to_pending_devices: true
+memory: 96
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

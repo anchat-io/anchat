@@ -1,0 +1,17 @@
+[
+  {
+    "name": "own mailbox",
+    "kind": "query",
+    "sql": "SELECT mailbox_id FROM mailboxes WHERE user_id = ? AND device_id = ?"
+  },
+  {
+    "name": "position",
+    "kind": "query",
+    "sql": "SELECT next_seq, pruned_below FROM mailbox_seq WHERE mailbox_id = ?"
+  },
+  {
+    "name": "page",
+    "kind": "query",
+    "sql": "SELECT seq, blob, size_class, deposited_min, door_kind FROM deposits\n\t WHERE mailbox_id = ? AND seq \u003e ? ORDER BY seq LIMIT ?"
+  }
+]

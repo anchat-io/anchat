@@ -1,0 +1,1 @@
+export { FloatingSearchBar } from "./FloatingSearchBar";

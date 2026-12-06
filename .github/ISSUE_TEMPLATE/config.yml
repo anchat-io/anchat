@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security issue
+    url: https://github.com/anchat-io/anchat/blob/main/SECURITY.md
+    about: Never in a public issue. Write to security@anchat.io; SECURITY.md says how.

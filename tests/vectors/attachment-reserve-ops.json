@@ -1,0 +1,119 @@
+[
+  {
+    "name": "U reserves att-x, 10 bytes",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE user_id = ? AND expires_at \u003c= ?",
+        "args": [
+          "U",
+          1792764000000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations\n\t\t          WHERE attachment_id IN (SELECT attachment_id FROM attachment_reservations\n\t\t                                   WHERE expires_at \u003c= ? LIMIT ?)",
+        "args": [
+          1792764000000,
+          64
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_reservations\n\t\t            (attachment_id, user_id, sealed_bytes, expires_at, created_at)\n\t\t          SELECT ?, ?, ?, ?, ?\n\t\t           WHERE (SELECT\n\t   (SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0)\n\t      FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id\n\t     WHERE m.sender_id = q.u AND ma.unpinned_at IS NULL)\n\t + (SELECT COALESCE(SUM(af.size_bytes), 0) FROM avatar_files af\n\t     WHERE af.charged_to = q.u AND af.owner LIKE 'conversation:%'\n\t       AND NOT EXISTS (SELECT 1 FROM avatar_files o\n\t                        WHERE o.cid = af.cid AND o.charged_to = af.charged_to\n\t                          AND o.owner LIKE 'conversation:%' AND o.owner \u003c af.owner))\n\t  FROM (SELECT ? AS u) q)\n\t\t               + (SELECT COALESCE(SUM(fc.size_bytes), 0) FROM file_claims fc\n\t  WHERE fc.user_id = ? AND fc.released_min IS NULL)\n\t\t               + (SELECT COALESCE(SUM(r.sealed_bytes), 0) FROM attachment_reservations r\n\t\t                  WHERE r.user_id = ? AND r.expires_at \u003e ? AND r.attachment_id \u003c\u003e ?)\n\t\t               + ? \u003c= ?\n\t\t          ON CONFLICT(attachment_id) DO UPDATE SET\n\t\t             sealed_bytes = excluded.sealed_bytes,\n\t\t             expires_at = excluded.expires_at\n\t\t           WHERE attachment_reservations.user_id = excluded.user_id",
+        "args": [
+          "att-x",
+          "U",
+          1105,
+          1793368800000,
+          1792764000000,
+          "U",
+          "U",
+          "U",
+          1792764000000,
+          "att-x",
+          1105,
+          524288000
+        ]
+      }
+    ]
+  },
+  {
+    "name": "U reserves att-x, 25 MiB",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE user_id = ? AND expires_at \u003c= ?",
+        "args": [
+          "U",
+          1792764000000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations\n\t\t          WHERE attachment_id IN (SELECT attachment_id FROM attachment_reservations\n\t\t                                   WHERE expires_at \u003c= ? LIMIT ?)",
+        "args": [
+          1792764000000,
+          64
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_reservations\n\t\t            (attachment_id, user_id, sealed_bytes, expires_at, created_at)\n\t\t          SELECT ?, ?, ?, ?, ?\n\t\t           WHERE (SELECT\n\t   (SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0)\n\t      FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id\n\t     WHERE m.sender_id = q.u AND ma.unpinned_at IS NULL)\n\t + (SELECT COALESCE(SUM(af.size_bytes), 0) FROM avatar_files af\n\t     WHERE af.charged_to = q.u AND af.owner LIKE 'conversation:%'\n\t       AND NOT EXISTS (SELECT 1 FROM avatar_files o\n\t                        WHERE o.cid = af.cid AND o.charged_to = af.charged_to\n\t                          AND o.owner LIKE 'conversation:%' AND o.owner \u003c af.owner))\n\t  FROM (SELECT ? AS u) q)\n\t\t               + (SELECT COALESCE(SUM(fc.size_bytes), 0) FROM file_claims fc\n\t  WHERE fc.user_id = ? AND fc.released_min IS NULL)\n\t\t               + (SELECT COALESCE(SUM(r.sealed_bytes), 0) FROM attachment_reservations r\n\t\t                  WHERE r.user_id = ? AND r.expires_at \u003e ? AND r.attachment_id \u003c\u003e ?)\n\t\t               + ? \u003c= ?\n\t\t          ON CONFLICT(attachment_id) DO UPDATE SET\n\t\t             sealed_bytes = excluded.sealed_bytes,\n\t\t             expires_at = excluded.expires_at\n\t\t           WHERE attachment_reservations.user_id = excluded.user_id",
+        "args": [
+          "att-x",
+          "U",
+          26745281,
+          1793368800000,
+          1792764000000,
+          "U",
+          "U",
+          "U",
+          1792764000000,
+          "att-x",
+          26745281,
+          524288000
+        ]
+      }
+    ]
+  },
+  {
+    "name": "U reserves att-y, 25 MiB",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations WHERE user_id = ? AND expires_at \u003c= ?",
+        "args": [
+          "U",
+          1792764000000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM attachment_reservations\n\t\t          WHERE attachment_id IN (SELECT attachment_id FROM attachment_reservations\n\t\t                                   WHERE expires_at \u003c= ? LIMIT ?)",
+        "args": [
+          1792764000000,
+          64
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO attachment_reservations\n\t\t            (attachment_id, user_id, sealed_bytes, expires_at, created_at)\n\t\t          SELECT ?, ?, ?, ?, ?\n\t\t           WHERE (SELECT\n\t   (SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0)\n\t      FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id\n\t     WHERE m.sender_id = q.u AND ma.unpinned_at IS NULL)\n\t + (SELECT COALESCE(SUM(af.size_bytes), 0) FROM avatar_files af\n\t     WHERE af.charged_to = q.u AND af.owner LIKE 'conversation:%'\n\t       AND NOT EXISTS (SELECT 1 FROM avatar_files o\n\t                        WHERE o.cid = af.cid AND o.charged_to = af.charged_to\n\t                          AND o.owner LIKE 'conversation:%' AND o.owner \u003c af.owner))\n\t  FROM (SELECT ? AS u) q)\n\t\t               + (SELECT COALESCE(SUM(fc.size_bytes), 0) FROM file_claims fc\n\t  WHERE fc.user_id = ? AND fc.released_min IS NULL)\n\t\t               + (SELECT COALESCE(SUM(r.sealed_bytes), 0) FROM attachment_reservations r\n\t\t                  WHERE r.user_id = ? AND r.expires_at \u003e ? AND r.attachment_id \u003c\u003e ?)\n\t\t               + ? \u003c= ?\n\t\t          ON CONFLICT(attachment_id) DO UPDATE SET\n\t\t             sealed_bytes = excluded.sealed_bytes,\n\t\t             expires_at = excluded.expires_at\n\t\t           WHERE attachment_reservations.user_id = excluded.user_id",
+        "args": [
+          "att-y",
+          "U",
+          26745281,
+          1793368800000,
+          1792764000000,
+          "U",
+          "U",
+          "U",
+          1792764000000,
+          "att-y",
+          26745281,
+          524288000
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,562 @@
+{
+  "description": "RFC 9497 VOPRF mode (0x01), ristretto255-SHA512: the construction of the DIRECTORY key (the token families use POPRF, tests/vectors/poprf.json). `rfc9497` is RFC 9497 Appendix A.1.2 verbatim. `refusals` were written by tests/scripts/voprf-vectors.mjs over @noble/curves for the intro keys; the keys they name are VOPRF keys DeriveKeyPair(seed, key_info) and stand as plain VOPRF test keys. Bytes are lowercase hex; scalars little-endian (RFC 9496). Read by the Rust core, the Node addon and serverless/introvoprf.",
+  "suite": {
+    "name": "ristretto255-SHA512",
+    "mode": "VOPRF",
+    "context_string": "4f50524656312d012d72697374726574746f3235352d534841353132"
+  },
+  "constants": {
+    "element_bytes": 32,
+    "scalar_bytes": 32,
+    "output_bytes": 64,
+    "proof_bytes": 64,
+    "seed_bytes": 32,
+    "max_batch": 64
+  },
+  "rfc9497": {
+    "source": "RFC 9497, Appendix A.1.2 (ristretto255-SHA512, VOPRF mode), copied from the RFC text",
+    "seed": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
+    "key_info": "74657374206b6579",
+    "sk": "e6f73f344b79b379f1a0dd37e07ff62e38d9f71345ce62ae3a9bc60b04ccd909",
+    "pk": "c803e2cc6b05fc15064549b5920659ca4a77b2cca6f04f6b357009335476ad4e",
+    "vectors": [
+      {
+        "name": "Test Vector 1, Batch Size 1",
+        "inputs": [
+          "00"
+        ],
+        "blinds": [
+          "64d37aed22a27f5191de1c1d69fadb899d8862b58eb4220029e036ec4c1f6706"
+        ],
+        "blinded": [
+          "863f330cc1a1259ed5a5998a23acfd37fb4351a793a5b3c090b642ddc439b945"
+        ],
+        "evaluated": [
+          "aa8fa048764d5623868679402ff6108d2521884fa138cd7f9c7669a9a014267e"
+        ],
+        "proof": "ddef93772692e535d1a53903db24367355cc2cc78de93b3be5a8ffcc6985dd066d4346421d17bf5117a2a1ff0fcb2a759f58a539dfbe857a40bce4cf49ec600d",
+        "proof_random_scalar": "222a5e897cf59db8145db8d16e597e8facb80ae7d4e26d9881aa6f61d645fc0e",
+        "outputs": [
+          "b58cfbe118e0cb94d79b5fd6a6dafb98764dff49c14e1770b566e42402da1a7da4d8527693914139caee5bd03903af43a491351d23b430948dd50cde10d32b3c"
+        ]
+      },
+      {
+        "name": "Test Vector 2, Batch Size 1",
+        "inputs": [
+          "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+        ],
+        "blinds": [
+          "64d37aed22a27f5191de1c1d69fadb899d8862b58eb4220029e036ec4c1f6706"
+        ],
+        "blinded": [
+          "cc0b2a350101881d8a4cba4c80241d74fb7dcbfde4a61fde2f91443c2bf9ef0c"
+        ],
+        "evaluated": [
+          "60a59a57208d48aca71e9e850d22674b611f752bed48b36f7a91b372bd7ad468"
+        ],
+        "proof": "401a0da6264f8cf45bb2f5264bc31e109155600babb3cd4e5af7d181a2c9dc0a67154fabf031fd936051dec80b0b6ae29c9503493dde7393b722eafdf5a50b02",
+        "proof_random_scalar": "222a5e897cf59db8145db8d16e597e8facb80ae7d4e26d9881aa6f61d645fc0e",
+        "outputs": [
+          "8a9a2f3c7f085b65933594309041fc1898d42d0858e59f90814ae90571a6df60356f4610bf816f27afdd84f47719e480906d27ecd994985890e5f539e7ea74b6"
+        ]
+      },
+      {
+        "name": "Test Vector 3, Batch Size 2",
+        "inputs": [
+          "00",
+          "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+        ],
+        "blinds": [
+          "64d37aed22a27f5191de1c1d69fadb899d8862b58eb4220029e036ec4c1f6706",
+          "222a5e897cf59db8145db8d16e597e8facb80ae7d4e26d9881aa6f61d645fc0e"
+        ],
+        "blinded": [
+          "863f330cc1a1259ed5a5998a23acfd37fb4351a793a5b3c090b642ddc439b945",
+          "90a0145ea9da29254c3a56be4fe185465ebb3bf2a1801f7124bbbadac751e654"
+        ],
+        "evaluated": [
+          "aa8fa048764d5623868679402ff6108d2521884fa138cd7f9c7669a9a014267e",
+          "cc5ac221950a49ceaa73c8db41b82c20372a4c8d63e5dded2db920b7eee36a2a"
+        ],
+        "proof": "cc203910175d786927eeb44ea847328047892ddf8590e723c37205cb74600b0a5ab5337c8eb4ceae0494c2cf89529dcf94572ed267473d567aeed6ab873dee08",
+        "proof_random_scalar": "419c4f4f5052c53c45f3da494d2b67b220d02118e0857cdbcf037f9ea84bbe0c",
+        "outputs": [
+          "b58cfbe118e0cb94d79b5fd6a6dafb98764dff49c14e1770b566e42402da1a7da4d8527693914139caee5bd03903af43a491351d23b430948dd50cde10d32b3c",
+          "8a9a2f3c7f085b65933594309041fc1898d42d0858e59f90814ae90571a6df60356f4610bf816f27afdd84f47719e480906d27ecd994985890e5f539e7ea74b6"
+        ]
+      }
+    ]
+  },
+  "refusals": [
+    {
+      "name": "blind zero",
+      "op": "blind",
+      "input": "616e636861742d696e74726f2d746f6b656e2d76310003177301f5d04031b2bf6e912c6aaa4271516324a20331d24f3d2f01310ef8d0919104",
+      "blind": "0000000000000000000000000000000000000000000000000000000000000000",
+      "expect": "invalid_input"
+    },
+    {
+      "name": "blind equal to the group order",
+      "op": "blind",
+      "input": "616e636861742d696e74726f2d746f6b656e2d76310003177301f5d04031b2bf6e912c6aaa4271516324a20331d24f3d2f01310ef8d0919104",
+      "blind": "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010",
+      "expect": "invalid_input"
+    },
+    {
+      "name": "empty input",
+      "op": "blind",
+      "input": "",
+      "blind": "660a19fc19335f7fe2fd8ea9bcd65d85ca468f17ed21cfe460a15e7b6448430c",
+      "expect": "invalid_input"
+    },
+    {
+      "name": "blinded identity",
+      "op": "blind_evaluate",
+      "seed": "005eef3b28cab7dae0ff72276a9e037456689f68945d3aa0f066943d7a0a8945",
+      "blinded": [
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "expect": "invalid_element",
+      "key_info": "616e636861742d696e74726f2d6b65792d76313a323032363131"
+    },
+    {
+      "name": "blinded: non-canonical field encoding",
+      "op": "blind_evaluate",
+      "seed": "005eef3b28cab7dae0ff72276a9e037456689f68945d3aa0f066943d7a0a8945",
+      "blinded": [
+        "a2fc7eca910bccb78b1b8091618d034966ef9f58a1a772a4d63b07e42f5c822f",
+        "f3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"
+      ],
+      "expect": "invalid_element",
+      "key_info": "616e636861742d696e74726f2d6b65792d76313a323032363131"
+    },
+    {
+      "name": "blinded: negative field element",
+      "op": "blind_evaluate",
+      "seed": "005eef3b28cab7dae0ff72276a9e037456689f68945d3aa0f066943d7a0a8945",
+      "blinded": [
+        "a2fc7eca910bccb78b1b8091618d034966ef9f58a1a772a4d63b07e42f5c822f",
+        "0100000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "expect": "invalid_element",
+      "key_info": "616e636861742d696e74726f2d6b65792d76313a323032363131"
+    },
+    {
+      "name": "blinded: nonsquare x^2",
+      "op": "blind_evaluate",
+      "seed": "005eef3b28cab7dae0ff72276a9e037456689f68945d3aa0f066943d7a0a8945",
+      "blinded": [
+        "a2fc7eca910bccb78b1b8091618d034966ef9f58a1a772a4d63b07e42f5c822f",
+        "26948d35ca62e643e26a83177332e6b6afeb9d08e4268b650f1f5bbd8d81d371"
+      ],
+      "expect": "invalid_element",
+      "key_info": "616e636861742d696e74726f2d6b65792d76313a323032363131"
+    },
+    {
+      "name": "blinded: negative xy",
+      "op": "blind_evaluate",
+      "seed": "005eef3b28cab7dae0ff72276a9e037456689f68945d3aa0f066943d7a0a8945",
+      "blinded": [
+        "a2fc7eca910bccb78b1b8091618d034966ef9f58a1a772a4d63b07e42f5c822f",
+        "3eb858e78f5a7254d8c9731174a94f76755fd3941c0ac93735c07ba14579630e"
+      ],
+      "expect": "invalid_element",
+      "key_info": "616e636861742d696e74726f2d6b65792d76313a323032363131"
+    },
+    {
+      "name": "blinded: s = -1",
+      "op": "blind_evaluate",
+      "seed": "005eef3b28cab7dae0ff72276a9e037456689f68945d3aa0f066943d7a0a8945",
+      "blinded": [
+        "a2fc7eca910bccb78b1b8091618d034966ef9f58a1a772a4d63b07e42f5c822f",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"
+      ],
+      "expect": "invalid_element",
+      "key_info": "616e636861742d696e74726f2d6b65792d76313a323032363131"
+    },
+    {
+      "name": "blinded of 31 bytes",
+      "op": "blind_evaluate",
+      "seed": "005eef3b28cab7dae0ff72276a9e037456689f68945d3aa0f066943d7a0a8945",
+      "blinded": [
+        "a2fc7eca910bccb78b1b8091618d034966ef9f58a1a772a4d63b07e42f5c82"
+      ],
+      "expect": "invalid_element",
+      "key_info": "616e636861742d696e74726f2d6b65792d76313a323032363131"
+    },
+    {
+      "name": "empty batch",
+      "op": "blind_evaluate",
+      "seed": "005eef3b28cab7dae0ff72276a9e037456689f68945d3aa0f066943d7a0a8945",
+      "blinded": [],
+      "expect": "invalid_input",
+      "key_info": "616e636861742d696e74726f2d6b65792d76313a323032363131"
+    },
+    {
+      "name": "batch of 65",
+      "op": "blind_evaluate",
+      "seed": "005eef3b28cab7dae0ff72276a9e037456689f68945d3aa0f066943d7a0a8945",
+      "blinded": [
+        "a2fc7eca910bccb78b1b8091618d034966ef9f58a1a772a4d63b07e42f5c822f"
+      ],
+      "repeat": 65,
+      "expect": "invalid_input",
+      "key_info": "616e636861742d696e74726f2d6b65792d76313a323032363131"
+    },
+    {
+      "name": "finalize: the base case opens",
+      "op": "finalize",
+      "public_key": "088e4da391c49786785418de87a00001bd5d7fd3a4c7e92a0392da895a97726d",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "ok",
+      "outputs": [
+        "8fd9867c15f4af70932b5959765f502e0f5feb3733f342aca08d7faaf06510848c94fa3f2080faab8bfe37e9517aaedc62284dabd57b030f9acc06c127eb1047",
+        "c36bd37048827627a0038bb887f77f4ffb239701b71f14951a22e7a4cf7e21d14f7bbf0ed31c07cf9286144127fec254669a6c9ccaa04574ed22556391bb64fe",
+        "214a6ae828d13beda1055ee24d83771d9a3beba480575f6c66a5ff3c58d0d6c2e9911a5ea814300d8290e9e34fca40f9b52d405610f81a812e3b9cf6c0bf3b2c"
+      ]
+    },
+    {
+      "name": "finalize: proof c altered",
+      "op": "finalize",
+      "public_key": "088e4da391c49786785418de87a00001bd5d7fd3a4c7e92a0392da895a97726d",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "19cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "proof_invalid"
+    },
+    {
+      "name": "finalize: proof s altered",
+      "op": "finalize",
+      "public_key": "088e4da391c49786785418de87a00001bd5d7fd3a4c7e92a0392da895a97726d",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f9a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "proof_invalid"
+    },
+    {
+      "name": "finalize: another key's public key",
+      "op": "finalize",
+      "public_key": "0051d6f384088125dfbadc0f28efbbd0cbc445515b47ae1611963eb55b560a5f",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "proof_invalid"
+    },
+    {
+      "name": "finalize: another seed's public key",
+      "op": "finalize",
+      "public_key": "966300dc51fc5ea6fb761cd0a8024cf756f504b1218fb4dde56185bdd0447b53",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "proof_invalid"
+    },
+    {
+      "name": "finalize: evaluated elements swapped",
+      "op": "finalize",
+      "public_key": "088e4da391c49786785418de87a00001bd5d7fd3a4c7e92a0392da895a97726d",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "proof_invalid"
+    },
+    {
+      "name": "finalize: proof s not canonical",
+      "op": "finalize",
+      "public_key": "088e4da391c49786785418de87a00001bd5d7fd3a4c7e92a0392da895a97726d",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010",
+      "expect": "answer_malformed"
+    },
+    {
+      "name": "finalize: proof of 63 bytes",
+      "op": "finalize",
+      "public_key": "088e4da391c49786785418de87a00001bd5d7fd3a4c7e92a0392da895a97726d",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d887",
+      "expect": "answer_malformed"
+    },
+    {
+      "name": "finalize: evaluated identity",
+      "op": "finalize",
+      "public_key": "088e4da391c49786785418de87a00001bd5d7fd3a4c7e92a0392da895a97726d",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "answer_malformed"
+    },
+    {
+      "name": "finalize: evaluated not canonical",
+      "op": "finalize",
+      "public_key": "088e4da391c49786785418de87a00001bd5d7fd3a4c7e92a0392da895a97726d",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "f3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "answer_malformed"
+    },
+    {
+      "name": "finalize: one evaluated element short",
+      "op": "finalize",
+      "public_key": "088e4da391c49786785418de87a00001bd5d7fd3a4c7e92a0392da895a97726d",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "answer_malformed"
+    },
+    {
+      "name": "finalize: blinded element not the input's",
+      "op": "finalize",
+      "public_key": "088e4da391c49786785418de87a00001bd5d7fd3a4c7e92a0392da895a97726d",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "invalid_input"
+    },
+    {
+      "name": "finalize: public key not canonical",
+      "op": "finalize",
+      "public_key": "0100000000000000000000000000000000000000000000000000000000000000",
+      "inputs": [
+        "616e636861742d696e74726f2d746f6b656e2d763100031773d58f612eda9845e9ceeaa8748f093878c4d95defb4d22edc300a52c12075f8b2",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177338db1143bd1651868e7c9a117e57993e946d9205bf87cd625c447637f1c24f84",
+        "616e636861742d696e74726f2d746f6b656e2d76310003177362d3ce3bbe63068e3158b605ee3af712c73219f6315bf0a257311b84c68627cc"
+      ],
+      "blinds": [
+        "71849f84c1c0fcadedc1afaea17c0b8015e0e5c74e3ae50e17f135f014aa8706",
+        "653d15386ca65f7ba476d59f0ff4d72d296b735507b4682eeb54969b47c61f0a",
+        "b4506efdbb27d3307013adc40b3557b517e16abf400edc1b1ccff1a518874b0e"
+      ],
+      "blinded": [
+        "d018b4f18d18cf0da701d88c09f52ec50b0539813280f6af595e9d273a3bf65b",
+        "5c152d7843a7796c656ca6fb0c18d2b0ca71cb8f8d72a59555bc9edc3893f34f",
+        "9a56ef45d816b5721023141a075a7b572775b03354a525d83d4a6532b0d50450"
+      ],
+      "evaluated": [
+        "505157a9c89e561ae49d4c87e941a59fda0b724e117f0f16623679861d3aa233",
+        "2ecbd491650d978eb309aff51b30bf7d86e95ca0830b20bd83826745fff2f039",
+        "f852380568c9e9775166e55d4d37c5a7b3ef2c92cefc684c9255d5fe5b4b1579"
+      ],
+      "proof": "18cbee4961f1adc14ef25a8d37b529a83dcaa078bc3d79d54da4540ee0d49706f8a52ff821fc4f05233c5a7603f78057584747ce8bb7fe297a5679d5e5d88708",
+      "expect": "invalid_input"
+    }
+  ]
+}

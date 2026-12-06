@@ -1,0 +1,462 @@
+[
+  {
+    "name": "hand g1 to a-2",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND created_by = ? AND deleted_at IS NULL) AND EXISTS (SELECT 1 FROM conversation_participants\n\tWHERE conversation_id = ? AND user_id = ? AND left_at IS NULL AND role = 'ADMIN'\n\t  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED'))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/g1",
+          "g1",
+          "owner",
+          "g1",
+          "a-2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND created_by = ? AND deleted_at IS NULL) AND EXISTS (SELECT 1 FROM conversation_participants\n\tWHERE conversation_id = ? AND user_id = ? AND left_at IS NULL AND role = 'ADMIN'\n\t  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED'))",
+        "args": [
+          "conversation/g1",
+          "g1",
+          "owner",
+          "g1",
+          "a-2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, 'account.vanish.group', '', (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND created_by = ? AND deleted_at IS NULL) AND EXISTS (SELECT 1 FROM conversation_participants\n\tWHERE conversation_id = ? AND user_id = ? AND left_at IS NULL AND role = 'ADMIN'\n\t  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')), CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND created_by = ? AND deleted_at IS NULL) AND EXISTS (SELECT 1 FROM conversation_participants\n\tWHERE conversation_id = ? AND user_id = ? AND left_at IS NULL AND role = 'ADMIN'\n\t  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         '{\"result\":{}}', (unixepoch('now') * 1000))",
+        "args": [
+          "account.vanish:vk#g1",
+          "g1",
+          "owner",
+          "g1",
+          "a-2",
+          "g1",
+          "owner",
+          "g1",
+          "a-2",
+          "conversation/g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET created_by = ?, updated_at = ?\n\t\t\t WHERE conversation_id = ? AND created_by = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "a-2",
+          "2026-10-23T08:00:00.000Z",
+          "g1",
+          "owner",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants SET role = 'OWNER', server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t\t WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t\t\t   AND EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND created_by = ?)\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/g1",
+          "g1",
+          "a-2",
+          "g1",
+          "a-2",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants SET left_at = ?, role = 'MEMBER', server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t\t WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t\t\t   AND EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND created_by = ?)\n\t\t\t   AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "2026-10-23T12:00:00.000Z",
+          "conversation/g1",
+          "g1",
+          "owner",
+          "g1",
+          "a-2",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_privacy_exceptions WHERE conversation_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g1",
+          "owner",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants SET ghost_trail_exempt = 0\n\t\t\t WHERE conversation_id = ? AND user_id = ? AND ghost_trail_exempt != 0 AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g1",
+          "owner",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE avatar_files\n\t   SET charged_to = (SELECT c.created_by FROM conversations c\n\t                      WHERE c.conversation_id = substr(avatar_files.owner, length('conversation:') + 1)\n\t                        AND c.deleted_at IS NULL)\n\t WHERE avatar_files.owner LIKE 'conversation:%' AND avatar_files.charged_to IS NOT NULL\n\t   AND NOT EXISTS (SELECT 1 FROM conversations c\n\t                    WHERE c.conversation_id = substr(avatar_files.owner, length('conversation:') + 1)\n\t                      AND c.deleted_at IS NULL\n\t                      AND (c.created_by = avatar_files.charged_to\n\t                           OR EXISTS (SELECT 1 FROM conversation_participants p\n\t                                       WHERE p.conversation_id = c.conversation_id\n\t                                         AND p.user_id = avatar_files.charged_to\n\t                                         AND p.left_at IS NULL AND p.role IN ('OWNER', 'ADMIN')\n\t                                         AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'))) AND avatar_files.owner = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation:g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/g1",
+          "conversation/g1",
+          "conversation.owner-changed",
+          "{\"conversation_id\":\"g1\",\"new_owner_user_id\":\"a-2\",\"old_owner_user_id\":\"owner\"}",
+          "conversation/g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, json_set(?, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?), (?), (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "account.vanish:vk",
+          "g1",
+          "event",
+          "conversation.owner-changed",
+          "{\"conversation_id\":\"g1\",\"new_owner_user_id\":\"a-2\",\"old_owner_user_id\":\"owner\"}",
+          "conversation/g1",
+          "{\"conversation_id\":\"g1\"}",
+          "account.vanish:vk",
+          "account.vanish:vk",
+          "user/a-2/feed",
+          "user/m/feed",
+          "user/owner/feed",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "account.vanish:vk",
+          "#home",
+          "conversation/g1",
+          "conversation.owner-changed",
+          "{\"conversation_id\":\"g1\"}",
+          "account.vanish:vk",
+          "account.vanish:vk",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "account.vanish:vk"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "account.vanish:vk"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "account.vanish:vk",
+          "account.vanish:vk"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "account.vanish:vk"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT server_seq AS next_seq, applied FROM idempotency_log WHERE key = ?",
+        "args": [
+          "account.vanish:vk#g1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "delete g1",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND created_by = ? AND deleted_at IS NULL))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/g1",
+          "g1",
+          "owner"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND created_by = ? AND deleted_at IS NULL))",
+        "args": [
+          "conversation/g1",
+          "g1",
+          "owner"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, 'account.vanish.group', '', (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND created_by = ? AND deleted_at IS NULL)), CASE WHEN (EXISTS (SELECT 1 FROM conversations WHERE conversation_id = ? AND created_by = ? AND deleted_at IS NULL)) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         '{\"result\":{}}', (unixepoch('now') * 1000))",
+        "args": [
+          "account.vanish:vk#g1",
+          "g1",
+          "owner",
+          "g1",
+          "owner",
+          "conversation/g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET status = 'DELETED', deleted_at = ?, slug = NULL\n\t\t\t WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "2026-10-23T12:00:00.000Z",
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants SET left_at = ?, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t\t WHERE conversation_id = ? AND left_at IS NULL AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "2026-10-23T12:00:00.000Z",
+          "conversation/g1",
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_blocks WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM state_decisions WHERE kind = 'block-group' AND entity = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_bans WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM state_decisions WHERE kind = 'group-ban' AND topic = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "group/g1/admins",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_privacy_exceptions WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants SET ghost_trail_exempt = 0\n\t\t\t WHERE conversation_id = ? AND ghost_trail_exempt != 0 AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE avatar_files\n\t   SET charged_to = (SELECT c.created_by FROM conversations c\n\t                      WHERE c.conversation_id = substr(avatar_files.owner, length('conversation:') + 1)\n\t                        AND c.deleted_at IS NULL)\n\t WHERE avatar_files.owner LIKE 'conversation:%' AND avatar_files.charged_to IS NOT NULL\n\t   AND NOT EXISTS (SELECT 1 FROM conversations c\n\t                    WHERE c.conversation_id = substr(avatar_files.owner, length('conversation:') + 1)\n\t                      AND c.deleted_at IS NULL\n\t                      AND (c.created_by = avatar_files.charged_to\n\t                           OR EXISTS (SELECT 1 FROM conversation_participants p\n\t                                       WHERE p.conversation_id = c.conversation_id\n\t                                         AND p.user_id = avatar_files.charged_to\n\t                                         AND p.left_at IS NULL AND p.role IN ('OWNER', 'ADMIN')\n\t                                         AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'))) AND avatar_files.owner = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation:g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversations SET status = 'DELETED', deleted_at = ?, slug = NULL\n\t\t\t WHERE conversation_id IN (SELECT conversation_id FROM group_rooms WHERE parent_group_id = ?) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "2026-10-23T12:00:00.000Z",
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants SET left_at = ?\n\t\t\t WHERE left_at IS NULL AND conversation_id IN (SELECT conversation_id FROM group_rooms WHERE parent_group_id = ?) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "2026-10-23T12:00:00.000Z",
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM conversation_privacy_exceptions WHERE conversation_id IN (SELECT conversation_id FROM group_rooms WHERE parent_group_id = ?) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE conversation_participants SET ghost_trail_exempt = 0\n\t\t\t WHERE ghost_trail_exempt != 0 AND conversation_id IN (SELECT conversation_id FROM group_rooms WHERE parent_group_id = ?) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM group_rooms WHERE parent_group_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/g1",
+          "conversation/g1",
+          "conversation.deleted",
+          "{\"conversation_id\":\"g1\",\"user_id\":\"owner\"}",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?), (?), (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "account.vanish:vk",
+          "g1",
+          "event",
+          "conversation.deleted",
+          "{\"conversation_id\":\"g1\",\"user_id\":\"owner\"}",
+          "{\"conversation_id\":\"g1\"}",
+          "account.vanish:vk",
+          "account.vanish:vk",
+          "user/a-2/feed",
+          "user/m/feed",
+          "user/owner/feed",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, t.data, t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'request-end/' || p.conversation_id AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('conversation_id', p.conversation_id, 'user_id', p.user_id,\n\t  'left_at', p.left_at, 'server_seq', p.server_seq, 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              json_object('conversation_id', p.conversation_id, 'user_id', p.user_id) AS ids FROM conversation_participants p\n\t\t       WHERE p.conversation_id = ? AND p.left_at = ?\n\t\t         AND p.server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t         AND (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "account.vanish:vk",
+          "event",
+          "participant.removed-self",
+          "account.vanish:vk",
+          "account.vanish:vk",
+          "g1",
+          "2026-10-23T12:00:00.000Z",
+          "conversation/g1",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "account.vanish:vk",
+          "conversation:g1",
+          "job",
+          "storage.unpin-superseded",
+          "{\"owner\":\"conversation:g1\"}",
+          "null",
+          "account.vanish:vk",
+          "account.vanish:vk",
+          "job",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "account.vanish:vk",
+          "#home",
+          "conversation/g1",
+          "conversation.deleted",
+          "{\"conversation_id\":\"g1\"}",
+          "account.vanish:vk",
+          "account.vanish:vk",
+          "account.vanish:vk#g1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "account.vanish:vk"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "account.vanish:vk"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "account.vanish:vk",
+          "account.vanish:vk"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "account.vanish:vk"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT server_seq AS next_seq, applied FROM idempotency_log WHERE key = ?",
+        "args": [
+          "account.vanish:vk#g1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "the audience of g1",
+    "ops": [
+      {
+        "args": [
+          "g1"
+        ],
+        "kind": "query",
+        "sql": "SELECT p.user_id FROM conversation_participants p\n\t WHERE p.conversation_id = ? AND p.left_at IS NULL AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))"
+      }
+    ]
+  }
+]

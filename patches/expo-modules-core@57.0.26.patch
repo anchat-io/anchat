@@ -1,0 +1,31 @@
+diff --git a/android/src/main/java/expo/modules/kotlin/sharedobjects/SharedObjectRegistry.kt b/android/src/main/java/expo/modules/kotlin/sharedobjects/SharedObjectRegistry.kt
+index 52ec91cffa0dc0679df61ab2cdd748f8d9b57c11..304d11748ba88388f5e7435bcad3908ea24a8101 100644
+--- a/android/src/main/java/expo/modules/kotlin/sharedobjects/SharedObjectRegistry.kt
++++ b/android/src/main/java/expo/modules/kotlin/sharedobjects/SharedObjectRegistry.kt
+@@ -94,7 +94,13 @@ class SharedObjectRegistry(runtime: Runtime) {
+   }
+ 
+   internal fun toNativeObject(id: SharedObjectId): SharedObject {
+-    val native = pairs[id.ensureWasNotRelease()]?.first
++    // PATCHED (AnChat, expo/expo#50939 commit f3b72ec3): async functions convert their
++    // arguments on a background queue (expo-sqlite: Dispatchers.IO) while the JS thread adds
++    // and releases objects. `pairs` is a LinkedHashMap that `add` resizes; an unlocked read
++    // during the resize misses a live object and reports it as "already released".
++    val native = synchronized(this) {
++      pairs[id.ensureWasNotRelease()]?.first
++    }
+     return native ?: throw InvalidSharedObjectIdException()
+   }
+ 
+@@ -110,7 +116,10 @@ class SharedObjectRegistry(runtime: Runtime) {
+     }
+ 
+     val id = SharedObjectId(js.getProperty(sharedObjectIdPropertyName).getInt())
+-    return pairs[id]?.first
++    // PATCHED (AnChat, expo/expo#50939): the same lock as every other access to `pairs`.
++    return synchronized(this) {
++      pairs[id]?.first
++    }
+   }
+ 
+   internal fun toJavaScriptObjectOrNull(native: SharedObject): JavaScriptObject? {

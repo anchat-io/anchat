@@ -1,0 +1,574 @@
+/**
+ * The hand-over to a device added to the account. Seen on a device: the new phone showed no own name or picture and
+ * every contact as "User". Its keyring pull said `{"why":"admitted","reason": "no-root"}`: the
+ * own-device keyring holds every contact's key, and it failed only because the ROOT
+ * never arrived (the root mail was refused `no-device` and never owed again; the phone's own ask
+ * was refused as not standing).
+ *
+ *   - THE SENDER: the hand-over queues the root mail alone of the profile (nothing that
+ *     grows with the contacts), in the caller's transaction; false when this device holds no root
+ *     (the caller rolls its claim back). A refused hand-over row puts the debt back; a refused
+ *     rotation root mail does not. A sibling's ask is answered by the debt while it is owed, else
+ *     by the root mail alone, at most once an hour.
+ *   - THE RECEIVER: the root mail lands the root, and its arrival reads the keyring, which yields
+ *     every contact's key at once.
+ *   - THE NOTICE: its states from the facts the device holds, each written (and emitted) where it
+ *     happens — never a timer, never an outbox row's SYNCED.
+ */
+import {
+  MAIL_KIND_PROFILE_KEYS,
+  MAIL_KIND_PROFILE_WANT,
+  decodeOwnRoot,
+  encodeOwnRoot,
+  encodeProfileWant,
+} from "@/data/crypto/v2/profileGrant";
+import {
+  PROFILE_TIER_CARD,
+  PROFILE_TIER_FULL,
+  generateProfileRootKey,
+  type ProfileTier,
+} from "@/data/crypto/v2/profileKeys";
+import { sealKeyring } from "@/data/crypto/v2/profileKeyring";
+import { toBase64 } from "@/data/crypto/utils/encoding";
+import { OutboxRepository } from "@/data/repositories/OutboxRepository";
+import { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
+import {
+  OWN_HANDOVER_CHANGED,
+  OwnHandoverRepository,
+  ownRootAskKey,
+} from "@/data/repositories/OwnHandoverRepository";
+import { ProfileDistribution } from "@/infrastructure/profile/ProfileDistribution";
+import { KEYRING_MERGED, ProfileKeyring } from "@/infrastructure/profile/ProfileKeyring";
+import { ownHandoverState } from "@/shared/ownHandoverState";
+import { contactRowPlanner } from "@/infrastructure/delivery/contactDelivery";
+import { completeOwnHandover } from "@/core/use-cases/deviceIdentity/completeOwnHandover";
+import { OWN_HANDOVER_COPY } from "@/shared/ownHandoverCopy";
+import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
+import { makeLanedTestDb, type LanedTestDb } from "../helpers/localDb";
+import { fakeSealer } from "../helpers/profileFixture";
+
+beforeAll(() => runRngHealthCheck());
+
+const SELF = "0b0b0b0b-0000-4000-8000-000000000001";
+const OLD = "dev-old";
+const NEW = "dev-new";
+const NOW = Date.parse("2026-11-19T12:00:00.000Z");
+const HOUR = 3_600_000;
+
+const contact = (n: number) => `c0c0c0c0-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+interface Rig {
+  db: LanedTestDb;
+  keys: ProfileKeyRepository;
+  handover: OwnHandoverRepository;
+  dist: ProfileDistribution;
+  keyring: ProfileKeyring;
+  /** The server's keyring row, sealed under the account's root; null: the account holds none. */
+  server: { keyring: null | { epoch: number; version: number; suite: number; ciphertext: string } };
+  clock: { ms: number };
+  refused: string[];
+  /** What `onSiblingAsked` answers (the group log's debt: true while the device is owed). */
+  owed: { value: boolean };
+  settle: () => Promise<void>;
+}
+
+async function rig(): Promise<Rig> {
+  const db = await makeLanedTestDb();
+  const keys = new ProfileKeyRepository(db as never, fakeSealer);
+  const outbox = new OutboxRepository(db as never, SELF);
+  const handover = new OwnHandoverRepository(db as never);
+  const refused: string[] = [];
+  const jobs: Array<Promise<void>> = [];
+  const clock = { ms: NOW };
+  const owed = { value: false };
+  const server: Rig["server"] = { keyring: null };
+  const run = (_l: string, work: () => Promise<void>, onFailure: (e: unknown) => void) =>
+    void jobs.push(work().catch(onFailure));
+  const rpc = {
+    invoke: async (op: string, payload: Record<string, unknown>) => {
+      if (op !== "keyring.fetch") throw new Error(`unexpected ${op}`);
+      if (!server.keyring) return { status: "none" };
+      const { epoch, version, suite, ciphertext } = server.keyring;
+      if (payload.have_version === version) return { status: "up_to_date", epoch, version, suite };
+      return { status: "ok", epoch, version, suite, ciphertext };
+    },
+  };
+  const keyring = new ProfileKeyring({
+    selfUserId: () => SELF,
+    acts: () => true,
+    rpc: rpc as never,
+    db: db as never,
+    keys,
+    outbox,
+    profileSync: { request: () => undefined, requestBare: () => undefined } as never,
+    snapshots: { listLocal: async () => [], apply: async () => 0 },
+    keyringNone: (userId, epoch) =>
+      db.runInTransaction(tx => handover.keyringNone(userId, epoch, tx)),
+    setUnreadable: async () => undefined,
+    run,
+    isRunning: () => true,
+    now: () => clock.ms,
+  });
+  // An own device is reached through an own door: the delivery plane. The row holds the bytes
+  // under this device's own seal (XOR here), never in the clear.
+  const ownSeal = {
+    seal: async (b: Uint8Array) => `own:${Buffer.from(b.map(x => x ^ 0x5a)).toString("base64")}`,
+  };
+  const dist = new ProfileDistribution({
+    selfUserId: () => SELF,
+    acts: () => true,
+    selfDeviceId: async () => OLD,
+    db: db as never,
+    keys,
+    isPrimaryDevice: async () => true,
+    depositDoor: async () => "open",
+    relationsWired: async () => true,
+    mail: {
+      outbox,
+      relationOf: async () => "delivery",
+      wantRelationOf: async () => "delivery",
+      ownSeal,
+      readsIn: tx => ({
+        selfUserId: SELF,
+        selfDeviceId: async () => OLD,
+        ownKey: () => keys.getOwn(SELF, tx),
+        audienceOf: async () => null,
+        pairCode: async () => ({ code: "ABC234", seq: 5 }),
+        isIncognito: async () => false,
+      }),
+      forgetGrant: async () => undefined,
+    },
+    outbox: outbox as never,
+    directCrypto: { devicesOf: async () => [] } as never,
+    rpc: rpc as never,
+    profileSync: { request: () => undefined } as never,
+    queueRotation: async () => undefined,
+    hasPendingPublish: async () => false,
+    isIncognito: async () => false,
+    queueKeyring: async () => undefined,
+    handover,
+    siblingHandoverRefused: async deviceId => {
+      refused.push(deviceId);
+      return "owed";
+    },
+    onSiblingAsked: async () => owed.value,
+    // As CompositionRoot wires it (held by profile-keyring-static.test.ts).
+    onRootArrived: () => keyring.request("root-arrived"),
+    storePairCode: async () => ({ outcome: "applied" as const, heldSeq: null }),
+    markOwnState: async () => undefined,
+    escrow: {
+      open: async () => ({ kind: "escrow-no-opening-key" }),
+      settleOpeningKey: async () => undefined,
+    },
+    emit: () => undefined,
+    run,
+    isRunning: () => true,
+    now: () => clock.ms,
+  });
+  const settle = async () => {
+    while (jobs.length > 0) await jobs.shift();
+  };
+  return { db, keys, handover, dist, keyring, server, clock, refused, owed, settle };
+}
+
+const unseal = (selfSealed: string) =>
+  new Uint8Array(Buffer.from(selfSealed.slice(4), "base64").map(x => x ^ 0x5a));
+
+function keysRows(db: LanedTestDb) {
+  return (
+    db.raw
+      .prepare(
+        `SELECT idempotency_key, payload FROM outbox
+          WHERE op = 'dm.control' AND payload LIKE '%profile.keys%' ORDER BY enqueued_at, rowid`,
+      )
+      .all() as Array<{ idempotency_key: string; payload: string }>
+  ).map(r => ({ key: r.idempotency_key, p: JSON.parse(r.payload) as Record<string, unknown> }));
+}
+
+function groupsRows(db: LanedTestDb) {
+  return (
+    db.raw
+      .prepare(
+        `SELECT idempotency_key, payload FROM outbox
+          WHERE op = 'dm.control' AND payload LIKE '%handover.groups%' ORDER BY enqueued_at, rowid`,
+      )
+      .all() as Array<{ idempotency_key: string; payload: string }>
+  ).map(r => ({ key: r.idempotency_key, p: JSON.parse(r.payload) as Record<string, unknown> }));
+}
+
+const giveRoot = (r: Rig, root = generateProfileRootKey(), epoch = 1) =>
+  r.db.runInTransaction(tx =>
+    r.keys.saveOwn({ userId: SELF, epoch, root, version: 3, dirty: false }, tx),
+  );
+
+describe("the sender: the root mail alone, in the caller's transaction", () => {
+  let r: Rig;
+  beforeEach(async () => {
+    r = await rig();
+  });
+  afterEach(() => r.db.close());
+
+  it("queues the root mail to that one device, and nothing that grows with the contacts", async () => {
+    const root = generateProfileRootKey();
+    await giveRoot(r, root);
+    await r.db.runInTransaction(async tx => {
+      for (let i = 1; i <= 40; i++) {
+        await r.keys.storeInbound(
+          {
+            ownerUserId: contact(i),
+            tier: PROFILE_TIER_FULL,
+            epoch: 1,
+            key: new Uint8Array(32).fill(i),
+          },
+          "t",
+          tx,
+        );
+      }
+    });
+    expect(await r.db.runInTransaction(tx => r.dist.queueHandover(NEW, 2, tx))).toBe(true);
+    const rows = keysRows(r.db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].key).toMatch(new RegExp(`^profile\\.keys:${NEW}:handover:[0-9a-f]{32}:root$`));
+    expect([rows[0].p.peer_user_id, rows[0].p.to_device_id]).toEqual([SELF, NEW]);
+    const mail = decodeOwnRoot(unseal((rows[0].p.body as { self_sealed: string }).self_sealed));
+    expect(mail.root).toEqual({ key: root, epoch: 1, version: 3 });
+    // And the count of groups handed in the same commit, a fixed-size control to that device.
+    // MUTATION (the count not sent): the new device's notice can never complete.
+    expect(groupsRows(r.db)).toEqual([
+      {
+        key: rows[0].key.replace(/root$/, "groups"),
+        p: expect.objectContaining({
+          type: "handover.groups",
+          peer_user_id: SELF,
+          to_device_id: NEW,
+          body: { groups: 2 },
+        }),
+      },
+    ]);
+  });
+
+  it("answers false and queues nothing when this device holds no root (the claim rolls back)", async () => {
+    // MUTATION (true whatever was queued): the device is marked handed with no root sent.
+    expect(await r.db.runInTransaction(tx => r.dist.queueHandover(NEW, 0, tx))).toBe(false);
+    expect(keysRows(r.db)).toEqual([]);
+    expect(groupsRows(r.db)).toEqual([]);
+  });
+
+  it("a refused hand-over row puts the debt back; a refused rotation root mail does not", async () => {
+    await r.db.runInTransaction(async tx => {
+      // MUTATION (nothing done on a refused profile.keys): the device never holds its root.
+      await r.dist.mailRefused(
+        {
+          kind: MAIL_KIND_PROFILE_KEYS,
+          recipientUserId: SELF,
+          recipientDeviceId: NEW,
+          idempotencyKey: `profile.keys:${NEW}:handover:${"a".repeat(32)}:root`,
+        },
+        tx,
+      );
+      await r.dist.mailRefused(
+        {
+          kind: MAIL_KIND_PROFILE_KEYS,
+          recipientUserId: SELF,
+          recipientDeviceId: NEW,
+          idempotencyKey: `profile.keys:${NEW}:rotated:1763550000`,
+        },
+        tx,
+      );
+    });
+    expect(r.refused).toEqual([NEW]);
+  });
+
+  it("a sibling's ask: the debt answers it while owed, else the root alone, once an hour", async () => {
+    await giveRoot(r);
+    const ask = () =>
+      r.db.runInTransaction(tx =>
+        r.dist.receive({
+          kind: MAIL_KIND_PROFILE_WANT,
+          bytes: encodeProfileWant({
+            requesterUserId: SELF,
+            requesterDeviceId: NEW,
+            ownerUserId: SELF,
+            tierWanted: PROFILE_TIER_FULL,
+            epochHeld: 0,
+          }),
+          session: { userId: SELF, deviceId: NEW },
+          selfDeviceId: OLD,
+          tx,
+        }),
+      );
+    const answer = async () => {
+      (await ask()).after();
+      await r.settle();
+    };
+    r.owed.value = true;
+    await answer();
+    expect(keysRows(r.db)).toHaveLength(0);
+    r.owed.value = false;
+    await answer();
+    expect(keysRows(r.db)).toHaveLength(1);
+    // MUTATION (no window): a sibling asking in a loop is sent a root mail per ask.
+    r.clock.ms += HOUR / 2;
+    await answer();
+    expect(keysRows(r.db)).toHaveLength(1);
+    r.clock.ms += HOUR;
+    await answer();
+    expect(keysRows(r.db)).toHaveLength(2);
+  });
+});
+
+describe("the receiver: the root arriving reads the keyring, which yields every contact's key", () => {
+  let r: Rig;
+  beforeEach(async () => {
+    r = await rig();
+  });
+  afterEach(() => r.db.close());
+
+  it("a new device with no root: the root mail, then the pulled keyring stores the contacts' keys", async () => {
+    const root = generateProfileRootKey();
+    const entries = [1, 2, 3].map(n => ({
+      ownerUserId: contact(n),
+      tier: (n === 3 ? PROFILE_TIER_CARD : PROFILE_TIER_FULL) as ProfileTier,
+      epoch: n,
+      key: new Uint8Array(32).fill(n),
+    }));
+    const sealed = sealKeyring({
+      root,
+      userId: SELF,
+      epoch: 1,
+      version: 7,
+      entries,
+      snapshots: [],
+    });
+    r.server.keyring = {
+      epoch: 1,
+      version: 7,
+      suite: sealed.suite,
+      ciphertext: toBase64(sealed.ciphertext),
+    };
+    // Before the root: the pull is skipped (the `no-root` seen on a phone), nothing stored.
+    await r.keyring.pull("admitted");
+    expect(await r.keys.getInboundFresh(contact(1), PROFILE_TIER_FULL)).toBeNull();
+
+    // The root mail from the sibling (the hand-over's, or the debt's retry: the same receiver).
+    const out = await r.db.runInTransaction(tx =>
+      r.dist.receive({
+        kind: MAIL_KIND_PROFILE_KEYS,
+        bytes: encodeOwnRoot({
+          root: { key: root, epoch: 1, version: 3 },
+          pairCode: "ABC234",
+          pairCodeSeq: 5,
+        }),
+        session: { userId: SELF, deviceId: OLD },
+        selfDeviceId: NEW,
+        tx,
+      }),
+    );
+    expect(r.db.emitted.map(e => e.topic)).toContain(OWN_HANDOVER_CHANGED);
+    out.after();
+    await r.settle();
+    // MUTATION (the root's arrival not a trigger of the keyring): every contact stays "User".
+    for (const e of entries) {
+      expect((await r.keys.getInboundFresh(e.ownerUserId, e.tier))?.key).toEqual(e.key);
+    }
+    expect(r.db.emitted.map(e => e.topic)).toContain(KEYRING_MERGED);
+  });
+});
+
+describe("the notice: named states from facts the device holds, never a timer", () => {
+  let r: Rig;
+  beforeEach(async () => {
+    r = await rig();
+  });
+  afterEach(() => r.db.close());
+
+  const state = async () => ownHandoverState(await r.handover.facts(SELF, "fresh"));
+  const ownDoors = () =>
+    r.db.raw
+      .prepare(
+        `INSERT INTO account_records_local (record_id, kind, key, epoch, version, set_at, body, deleted)
+         VALUES ('r1', 'own-doors', 'self', 1, 1, 1, '{}', 0)`,
+      )
+      .run();
+  const secret = (conv: string) =>
+    r.db.raw
+      .prepare(
+        `INSERT INTO group_log_member_secrets (conversation_id, kind, key_counter, secret)
+         VALUES (?, 'member', 1, 'x')`,
+      )
+      .run(conv);
+  const groupsSaid = (from: string, groups: number) =>
+    r.db.runInTransaction(tx => r.dist.receiveHandoverGroups({ userId: from }, { groups }, tx));
+  const expectHandover = () =>
+    r.db.runInTransaction(tx =>
+      r.handover.expect(SELF, { deviceId: OLD, deviceName: "Seeker" }, NOW, tx),
+    );
+  const askSettledSent = (deviceId: string) =>
+    r.db.runInTransaction(tx =>
+      r.dist.mailSent(
+        {
+          kind: MAIL_KIND_PROFILE_WANT,
+          recipientUserId: SELF,
+          recipientDeviceId: deviceId,
+          idempotencyKey: ownRootAskKey(SELF, deviceId),
+        },
+        tx,
+      ),
+    );
+
+  it("none, bringing, waiting, bringing, complete — and never again", async () => {
+    expect(await state()).toEqual({ kind: "none" });
+    await expectHandover();
+    expect(await state()).toEqual({ kind: "bringing", fromDeviceName: "Seeker" });
+
+    // The ask to another sibling reached it: not the device the hand-over comes from.
+    await askSettledSent("dev-other");
+    expect(await state()).toEqual({ kind: "bringing", fromDeviceName: "Seeker" });
+    // The ask is in the Seeker's mailbox, written (and emitted) where its row settled `sent`.
+    r.db.emitted.length = 0;
+    // MUTATION (the settle not recorded): "waiting" never shows while the Seeker is off (C-M2).
+    await askSettledSent(OLD);
+    expect(r.db.emitted.map(e => e.topic)).toContain(OWN_HANDOVER_CHANGED);
+    expect(await state()).toEqual({ kind: "waiting", fromDeviceName: "Seeker" });
+    expect(OWN_HANDOVER_COPY.waiting("Seeker")).toBe("Waiting for Seeker to come online");
+
+    // The root lands: the Seeker answered.
+    await giveRoot(r);
+    expect(await state()).toEqual({ kind: "bringing", fromDeviceName: "Seeker" });
+    expect(OWN_HANDOVER_COPY.bringing("Seeker")).toBe("Bringing your chats from Seeker…");
+
+    // The own doors; the account holds no keyring yet (read under the root, named "none yet").
+    ownDoors();
+    await r.keyring.pull("root-arrived");
+    expect((await r.handover.facts(SELF, "fresh")).keyring).toBe("none-yet");
+    // Nothing said yet about the groups: not landed.
+    // MUTATION (the count not required): the notice goes before a group of the hand-over landed.
+    expect((await state()).kind).toBe("bringing");
+    // The hand-over says two groups; from a contact it is not believed.
+    expect(await groupsSaid(contact(9), 0)).toBe("not-own");
+    expect(await groupsSaid(SELF, 2)).toBe("applied");
+    expect((await state()).kind).toBe("bringing");
+    // One group's secret lands; the other group ended here before its secret did: settled.
+    secret("g1");
+    expect((await state()).kind).toBe("bringing");
+    r.db.raw
+      .prepare(
+        `INSERT INTO group_logs (conversation_id, log_id, mode, state) VALUES ('g2', 'l2', 'prefix', 'left')`,
+      )
+      .run();
+    expect(await state()).toEqual({ kind: "complete" });
+
+    // Recorded in its own transaction, the facts read again there; then never shown again.
+    expect(
+      await completeOwnHandover(SELF, { db: r.db, handover: r.handover, nowMs: () => NOW }),
+    ).toBe(true);
+    expect(await state()).toEqual({ kind: "none" });
+  });
+
+  it("the keyring must be read under the root held: merged at the server's version, or none yet", async () => {
+    await expectHandover();
+    const root = generateProfileRootKey();
+    await giveRoot(r, root);
+    ownDoors();
+    // Zero groups handed: landed at once.
+    await groupsSaid(SELF, 0);
+    // MUTATION (the keyring not required): complete while every contact still shows "User".
+    expect((await r.handover.facts(SELF, "fresh")).keyring).toBe("not-read");
+    expect((await state()).kind).toBe("bringing");
+    const sealed = sealKeyring({
+      root,
+      userId: SELF,
+      epoch: 1,
+      version: 2,
+      entries: [],
+      snapshots: [],
+    });
+    r.server.keyring = {
+      epoch: 1,
+      version: 2,
+      suite: sealed.suite,
+      ciphertext: toBase64(sealed.ciphertext),
+    };
+    await r.keyring.pull("root-arrived");
+    expect((await r.handover.facts(SELF, "fresh")).keyring).toBe("merged");
+    expect(await state()).toEqual({ kind: "complete" });
+  });
+
+  it("the completion is not recorded over facts that do not hold", async () => {
+    await r.db.runInTransaction(tx =>
+      r.handover.expect(SELF, { deviceId: OLD, deviceName: "" }, NOW, tx),
+    );
+    // MUTATION (recorded without reading the facts again): closed for good with nothing landed.
+    expect(
+      await completeOwnHandover(SELF, { db: r.db, handover: r.handover, nowMs: () => NOW }),
+    ).toBe(false);
+    expect(await state()).toEqual({ kind: "bringing", fromDeviceName: "" });
+    expect(OWN_HANDOVER_COPY.bringing("")).toBe("Bringing your chats from your other device…");
+  });
+
+  it("the ask's row settling `sent` on the delivery plane is what records it", async () => {
+    await expectHandover();
+    const planner = contactRowPlanner({ selfUserId: SELF, profile: r.dist } as never);
+    const row = (key: string) =>
+      ({
+        outbox_id: "o1",
+        op: "dm.control",
+        idempotency_key: key,
+        conversation_id: null,
+        payload: JSON.stringify({
+          type: "profile.want",
+          peer_user_id: SELF,
+          to_device_id: OLD,
+          event_id: "e".repeat(32),
+          own_copy: false,
+          body: { self_sealed: "own:x" },
+        }),
+      }) as never;
+    // Planned (or parked) is not delivered: nothing recorded.
+    await r.db.runInTransaction(tx =>
+      planner.onPeerJobsSettled!(row(ownRootAskKey(SELF, OLD)), "parked", tx),
+    );
+    expect((await r.handover.facts(SELF, "fresh")).expected?.askDepositedAtMs).toBeNull();
+    // MUTATION (the `sent` settle not passed on): the notice never reads "waiting".
+    await r.db.runInTransaction(tx =>
+      planner.onPeerJobsSettled!(row(ownRootAskKey(SELF, OLD)), "sent", tx),
+    );
+    expect((await r.handover.facts(SELF, "fresh")).expected?.askDepositedAtMs).toBe(NOW);
+  });
+
+  it("a refused count of groups puts the debt back, as its root mail does", async () => {
+    const planner = contactRowPlanner({ selfUserId: SELF, profile: r.dist } as never);
+    const row = {
+      outbox_id: "o2",
+      op: "dm.control",
+      idempotency_key: `profile.keys:${NEW}:handover:${"a".repeat(32)}:groups`,
+      conversation_id: null,
+      payload: JSON.stringify({
+        type: "handover.groups",
+        peer_user_id: SELF,
+        to_device_id: NEW,
+        event_id: "e".repeat(32),
+        own_copy: false,
+        body: { groups: 1 },
+      }),
+    } as never;
+    // MUTATION (the count's refusal not re-owed): the new device waits for a count never resent.
+    await r.db.runInTransaction(tx => planner.onPeerJobsSettled!(row, "refused", tx));
+    expect(r.refused).toEqual([NEW]);
+  });
+
+  it("every write goes through the caller's transaction", async () => {
+    const facts = await r.db.runInTransaction(async tx => {
+      await r.handover.expect(SELF, { deviceId: OLD, deviceName: "S" }, NOW, tx);
+      await r.handover.askDeposited(SELF, OLD, NOW, tx);
+      await r.handover.keyringNone(SELF, 1, tx);
+      await r.handover.groupsHanded(SELF, 3, tx);
+      await r.handover.groupsHanded(SELF, 1, tx);
+      // Read-your-own-write inside the transaction: through `tx`, or this would wait on itself.
+      return r.handover.facts(SELF, tx);
+    });
+    expect(facts.expected?.askDepositedAtMs).toBe(NOW);
+    // The larger count of two sources stands.
+    expect(facts.groupsExpected).toBe(3);
+  });
+});

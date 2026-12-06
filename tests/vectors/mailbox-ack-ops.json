@@ -1,0 +1,32 @@
+[
+  {
+    "name": "own mailbox",
+    "kind": "query",
+    "sql": "SELECT mailbox_id FROM mailboxes WHERE user_id = ? AND device_id = ?"
+  },
+  {
+    "name": "position",
+    "kind": "query",
+    "sql": "SELECT next_seq FROM mailbox_seq WHERE mailbox_id = ?"
+  },
+  {
+    "name": "delete acked",
+    "kind": "exec",
+    "sql": "DELETE FROM deposits WHERE mailbox_id = ?\n\t   AND ((seq \u003e ? AND seq \u003c= ? AND seq NOT IN (SELECT value FROM json_each(?)))\n\t        OR seq IN (SELECT value FROM json_each(?)))\n\t   AND ? \u003c (SELECT next_seq FROM mailbox_seq WHERE mailbox_id = ?)"
+  },
+  {
+    "name": "acked rows",
+    "kind": "query",
+    "sql": "SELECT ? AS mailbox_id, seq, deposit_id, refund FROM deposits WHERE mailbox_id = ?\n\t   AND ((seq \u003e ? AND seq \u003c= ? AND seq NOT IN (SELECT value FROM json_each(?)))\n\t        OR seq IN (SELECT value FROM json_each(?)))"
+  },
+  {
+    "name": "refund door",
+    "kind": "exec",
+    "sql": "UPDATE mailbox_door_stored\n   SET stored = stored - (SELECT COUNT(*) FROM json_each(?) j\n                            JOIN deposits d ON d.mailbox_id = json_extract(j.value, '$.m')\n                                           AND d.seq = json_extract(j.value, '$.s')\n                           WHERE json_extract(j.value, '$.m') = mailbox_door_stored.mailbox_id\n                             AND json_extract(j.value, '$.t') = mailbox_door_stored.door_tag),\n       classes = classes - (SELECT COALESCE(SUM(d.size_class), 0) FROM json_each(?) j\n                            JOIN deposits d ON d.mailbox_id = json_extract(j.value, '$.m')\n                                           AND d.seq = json_extract(j.value, '$.s')\n                           WHERE json_extract(j.value, '$.m') = mailbox_door_stored.mailbox_id\n                             AND json_extract(j.value, '$.t') = mailbox_door_stored.door_tag)\n WHERE (mailbox_id, door_tag) IN (SELECT json_extract(j.value, '$.m'), json_extract(j.value, '$.t')\n                                FROM json_each(?) j)"
+  },
+  {
+    "name": "clean doors",
+    "kind": "exec",
+    "sql": "DELETE FROM mailbox_door_stored\n WHERE stored \u003c= 0 AND (mailbox_id, door_tag) IN (SELECT json_extract(j.value, '$.m'), json_extract(j.value, '$.t')\n                                FROM json_each(?) j)"
+  }
+]

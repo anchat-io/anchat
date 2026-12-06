@@ -1,0 +1,11 @@
+name: mailbox-pull
+description: Pages the deposits waiting in the calling device's mailbox, and says by name when some were pruned before it pulled them.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

@@ -1,0 +1,198 @@
+(* AnChat ProVerif model: suite 2 — the ML-KEM braid composed with the
+   ratchet: post-quantum healing through the root.
+
+   Epochs and alternating roles, the epoch secret and its confirmation,
+   mixing into the root, the mutual-knowledge rule and the gate. The claim
+   modelled: after a state compromise ends, the first epoch whose randomness
+   on the compromised side was drawn after it ends is unknown to the
+   adversary; the epoch in flight at the end of the compromise may be lost,
+   the next one heals.
+   Code: src/data/crypto/v2/pqBraid.ts (epochTranscriptHash, deriveEpoch,
+   mixForTurn, acceptTurn, receiveMessage), ratchetRoot.ts
+   (deriveRootSuite2), ratchetSessionS2.ts (encryptS2, decryptS2).
+
+   The adversary is quantum: it holds every X25519 secret from the start, so
+   the DH half of every root turn is its own. The model says exactly that
+   and no more: each turn's dh_out is a fresh value published as it is made
+   (no Diffie-Hellman algebra is needed for a value the adversary holds, and
+   leaving it out keeps ProVerif terminating). ML-KEM's secrets are not its
+   own. The session's
+   root RK0 is secret before the compromise (pqxdh_dm.pv, HNDL).
+
+   The run, in strict alternation, one message per step:
+     A = initiator = K(1); B = responder = K(2)
+     A samples epoch 1's key; A's WHOLE state is stolen (RK0, the epoch-1
+       seed); the compromise ends.
+     B = E(1) encapsulates to ek1 -> (c1, mac1).
+     A decapsulates, checks mac1, turns and MIXES epoch 1 (it knows B holds
+       s1: the confirmed mac) and sends msg_e1 -> lost, as stated.
+     B accepts A's turn naming epoch 1 (mixed on its side), and only then,
+       as K(2), samples epoch 2's key (the gate) and sends ek2.
+     A = E(2) encapsulates with FRESH randomness -> (c2, mac2).
+     B decapsulates, checks mac2, turns and MIXES epoch 2, sends msg_e2.
+     A, holding s2 (it encapsulated), accepts the turn naming epoch 2 and
+       opens msg_e2, which must be secret and authentic.
+
+   The epoch's codewords are not modelled one by one: a stream (KEY, C1, C2)
+   is one value once all of its k codewords arrived (README). They travel
+   to the peer unchanged (one private channel each) and are read by the
+   adversary (also output on `c`): the healing is claimed against an
+   adversary that is passive once the compromise ends. This model has no
+   variant that drops it; ratchet_pcs.pv (ACTIVE_HEALING) shows the same
+   assumption failing for the DH half. *)
+
+(* without it ProVerif 2.05 finds the planted breaks' derivations but cannot
+   rebuild their traces ("cannot be proved"); with it every verdict below is
+   a proof or a reconstructed trace *)
+set preciseActions = true.
+
+free c: channel.
+(* one private channel per message, so no party can read back its own
+   output, or one message stand for another *)
+free ek1ch, c1ch, dh1ch, ek2ch, c2ch, dh2ch: channel [private].
+
+(* a turn's X25519 output, which the quantum adversary computes *)
+type G.
+
+type kemsk.
+type kempk.
+type coins.
+type key.
+fun kempub(kemsk): kempk.
+fun kemct(kempk, coins): bitstring.
+fun kemss(kempk, coins): key.
+reduc forall sk: kemsk, r: coins; kemdec(sk, kemct(kempub(sk), r)) = kemss(kempub(sk), r).
+
+fun sha(bitstring): bitstring.
+(* deriveEpoch: s_e = HKDF(K, 0x00×32, "anchat-pq-epoch-v1" ∥ H_e);
+   mac_e = HMAC(HKDF(K, 0x00×32, "anchat-pq-epoch-mac-v1"), H_e) *)
+fun epochSecret(key, bitstring, bitstring): key.
+fun epochMac(key, bitstring, bitstring): bitstring.
+(* deriveRootSuite2: HKDF(ikm = LP(dh_out) ∥ LP(x), salt = RK,
+   info = "anchat-root-ratchet-s2-v1" ∥ u32be(mix_epoch)) -> RK', CK, NHK *)
+fun root(key, G, key, bitstring): bitstring.
+fun rkOf(bitstring): key.
+fun ckOf(bitstring): key.
+fun mk(key): key.
+fun aenc(key, bitstring, bitstring): bitstring.
+reduc forall k: key, m: bitstring, h: bitstring; adec(k, aenc(k, m, h), h) = m.
+
+const L_epoch_tr: bitstring.  (*@label L_epoch_tr "anchat-pq-epoch-transcript-v1" src/data/crypto/v2/pqBraid.ts *)
+const L_epoch: bitstring.     (*@label L_epoch "anchat-pq-epoch-v1" src/data/crypto/v2/pqBraid.ts *)
+const L_epoch_mac: bitstring. (*@label L_epoch_mac "anchat-pq-epoch-mac-v1" src/data/crypto/v2/pqBraid.ts *)
+const L_root_s2: bitstring.   (*@label L_root_s2 "anchat-root-ratchet-s2-v1" src/data/crypto/v2/ratchetRoot.ts *)
+const L_session_id: bitstring. (*@label L_session_id "anchat-session-id-v2" src/data/crypto/v2/ratchetSession.ts *)
+const zero: key.
+const e1, e2: bitstring.
+
+fun sessionId(key, bitstring): bitstring.
+
+free msg_e1, msg_e2: bitstring [private].
+
+event BSent2(bitstring).
+event AGot2(bitstring).
+
+(*#id S_pq_pcs*)
+query attacker(msg_e2).
+(*#id S_pq_auth*)
+query m: bitstring; event(AGot2(m)) ==> event(BSent2(m)).
+(* the epoch in flight at the compromise is lost, as stated *)
+(*#id L_epoch1_lost*)
+query attacker(msg_e1).
+(*#id R_a_got_e2*)
+query event(AGot2(msg_e2)).
+
+(* the epoch's exchange, as deriveEpoch binds it *)
+letfun transcript(sid: bitstring, e: bitstring, ek: kempk, ct: bitstring) =
+  sha((L_epoch_tr, sid, e, ek, ct)).
+
+(* the mixing input: s_e, or the zero block when nothing is mixed *)
+letfun mixed(s: key) =
+  (*#if NO_MIX*)
+  zero.
+  (*#else*)
+  s.
+  (*#endif*)
+
+let PartyA(rk0: key, sid: bitstring) =
+  new dk1: kemsk;
+  (*#if STALE_ENCAPS_COINS*)
+  (* epoch 2's encapsulation randomness drawn before the compromise *)
+  new r2: coins;
+  (*#endif*)
+  phase 1;
+  (* the compromise: A's whole state *)
+  out(c, (rk0, dk1));
+  (*#if STALE_ENCAPS_COINS*) out(c, r2); (*#endif*)
+  (* K(1): epoch 1's key *)
+  out(c, kempub(dk1));
+  out(ek1ch, kempub(dk1));
+  in(c1ch, (c1: bitstring, mac1: bitstring));
+  let k1 = kemdec(dk1, c1) in
+  let h1 = transcript(sid, e1, kempub(dk1), c1) in
+  if mac1 = epochMac(k1, L_epoch_mac, h1) then
+  let s1 = epochSecret(k1, L_epoch, h1) in
+  (* A turns and mixes epoch 1: a confirmed mac1 proves B holds s1 *)
+  new dh1: G;
+  out(c, dh1);
+  let o1 = root(rk0, dh1, mixed(s1), (L_root_s2, e1)) in
+  out(c, (e1, aenc(mk(ckOf(o1)), msg_e1, e1)));
+  out(dh1ch, dh1);
+  in(ek2ch, ek2: kempk);
+  (* E(2): encapsulate with randomness drawn now *)
+  (*#if STALE_ENCAPS_COINS*)
+  (*#else*)
+  new r2: coins;
+  (*#endif*)
+  let c2 = kemct(ek2, r2) in
+  let k2 = kemss(ek2, r2) in
+  let h2 = transcript(sid, e2, ek2, c2) in
+  let s2 = epochSecret(k2, L_epoch, h2) in
+  out(c, (c2, epochMac(k2, L_epoch_mac, h2)));
+  out(c2ch, (c2, epochMac(k2, L_epoch_mac, h2)));
+  in(dh2ch, dh2: G);
+  in(c, box2: bitstring);
+  (* B's turn names epoch 2: A holds s2, so it accepts the mix *)
+  let o2 = root(rkOf(o1), dh2, mixed(s2), (L_root_s2, e2)) in
+  let x = adec(mk(ckOf(o2)), box2, e2) in
+  event AGot2(x).
+
+let PartyB(rk0: key, sid: bitstring) =
+  phase 1;
+  (* E(1) *)
+  in(ek1ch, ek1: kempk);
+  new r1: coins;
+  let c1 = kemct(ek1, r1) in
+  let k1 = kemss(ek1, r1) in
+  let h1 = transcript(sid, e1, ek1, c1) in
+  let s1 = epochSecret(k1, L_epoch, h1) in
+  out(c, (c1, epochMac(k1, L_epoch_mac, h1)));
+  out(c1ch, (c1, epochMac(k1, L_epoch_mac, h1)));
+  in(dh1ch, dh1: G);
+  in(c, box1: bitstring);
+  (* A's turn names epoch 1: B holds s1 (it encapsulated) *)
+  let o1 = root(rk0, dh1, mixed(s1), (L_root_s2, e1)) in
+  let y = adec(mk(ckOf(o1)), box1, e1) in
+  (* the gate: epoch 1 is mixed on B's side; only now does K(2) sample *)
+  new dk2: kemsk;
+  (*#if LEAK_DK2*) out(c, dk2); (*#endif*)
+  out(c, kempub(dk2));
+  out(ek2ch, kempub(dk2));
+  in(c2ch, (c2: bitstring, mac2: bitstring));
+  let k2 = kemdec(dk2, c2) in
+  let h2 = transcript(sid, e2, kempub(dk2), c2) in
+  if mac2 = epochMac(k2, L_epoch_mac, h2) then
+  let s2 = epochSecret(k2, L_epoch, h2) in
+  (* B turns and mixes epoch 2 *)
+  new dh2: G;
+  out(c, dh2);
+  let o2 = root(rkOf(o1), dh2, mixed(s2), (L_root_s2, e2)) in
+  event BSent2(msg_e2);
+  out(dh2ch, dh2);
+  out(c, aenc(mk(ckOf(o2)), msg_e2, e2)).
+
+process
+  new rk0: key;
+  let sid = sessionId(rk0, L_session_id) in
+  out(c, sid);
+  ( PartyA(rk0, sid) | PartyB(rk0, sid) )

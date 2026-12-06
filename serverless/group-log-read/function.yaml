@@ -1,0 +1,11 @@
+name: group-log-read
+# Public: a private group's log is reached with no
+# session and no capability, so no call names an account. The signatures and
+# the blind VOPRF tokens are the whole credential (oramahost/glog*.go).
+public: true
+description: Reads a private group's log by its id, a page at a time, paid with a read token or made with the owner key.
+runtime: tinygo
+memory: 128
+timeout: 30
+invocation_log: minimal
+invocation_log_retention_days: 7

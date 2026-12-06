@@ -1,0 +1,16 @@
+{
+  "name": "anchat-notify",
+  "version": "0.1.0",
+  "description": "The notification directory: names the device composes a content-free push into, sealed at rest and readable by the push composers (Android ntfy service, iOS Notification Service Extension)",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "author": "AnChat",
+  "authors": ["AnChat"],
+  "license": "AGPL-3.0-only",
+  "scripts": {},
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+}

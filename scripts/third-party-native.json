@@ -1,0 +1,824 @@
+{
+  "about": "Native components of the iOS and Android apps that no package manager this repository reads can describe: Maven artifacts, CocoaPods, prebuilt frameworks and the libraries built into them. scripts/third-party-notices.mjs reads this file, finds every Maven artifact and pod that the app's native code and its native packages declare, and fails on one no entry here matches. An entry's `match` names what it covers (maven:group:artifact, maven:group:* or pod:Name); `versionFrom` reads a version from React Native's gradle/libs.versions.toml; `unverified` says what the published artifact does not state; `undecided` lists the component as under review, without its licence text, until its licence is decided; `proprietary` marks code under terms that are not an open-source licence; `always` lists an entry even when nothing declared matches it (a library inside a prebuilt). `patents` names a text in the top-level `patents` map: an additional patent grant, with where its text came from.",
+  "components": [
+    {
+      "name": "WebRTC (Jitsi prebuilt: JitsiWebRTC pod, org.jitsi:webrtc)",
+      "match": [
+        "pod:JitsiWebRTC",
+        "maven:org.jitsi:webrtc"
+      ],
+      "version": "124",
+      "license": "BSD-3-Clause",
+      "copyright": [
+        "Copyright (c) 2011, The WebRTC project authors. All rights reserved."
+      ],
+      "source": "https://webrtc.googlesource.com/src",
+      "note": "WebRTC carries an additional patent grant (its PATENTS file, under Patent grants below), and libvpx one of its own. The prebuilt neither carries nor lists its notices; the complete list of what it includes is in the README.chromium files under third_party/ in the WebRTC source at the release tag, of which the main components are named here.",
+      "includes": [
+        {
+          "name": "BoringSSL",
+          "license": "OpenSSL AND ISC",
+          "copyright": [
+            "Copyright (c) 1998-2011 The OpenSSL Project. All rights reserved.",
+            "Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com). All rights reserved.",
+            "Copyright (c) 2015, Google Inc."
+          ]
+        },
+        {
+          "name": "libvpx",
+          "license": "BSD-3-Clause",
+          "copyright": [
+            "Copyright (c) 2010, The WebM Project authors. All rights reserved."
+          ]
+        },
+        {
+          "name": "libyuv",
+          "license": "BSD-3-Clause",
+          "copyright": [
+            "Copyright 2011 The LibYuv Project Authors. All rights reserved."
+          ]
+        },
+        {
+          "name": "opus",
+          "license": "BSD-3-Clause",
+          "copyright": [
+            "Copyright 2001-2011 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding, Erik de Castro Lopo"
+          ]
+        },
+        {
+          "name": "usrsctp",
+          "license": "BSD-3-Clause",
+          "copyright": [
+            "Copyright (c) 2015, Randall Stewart and Michael Tuexen. All rights reserved."
+          ]
+        },
+        {
+          "name": "libsrtp",
+          "license": "BSD-3-Clause",
+          "copyright": [
+            "Copyright (c) 2001-2017 Cisco Systems, Inc. All rights reserved."
+          ]
+        },
+        {
+          "name": "abseil-cpp",
+          "license": "Apache-2.0",
+          "copyright": [
+            "Copyright 2017 The Abseil Authors."
+          ]
+        }
+      ],
+      "patents": "WebRTC"
+    },
+    {
+      "name": "Hermes JavaScript engine",
+      "match": [
+        "pod:hermes-engine",
+        "maven:com.facebook.hermes:*"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) Meta Platforms, Inc. and affiliates."
+      ],
+      "source": "https://github.com/facebook/hermes"
+    },
+    {
+      "name": "Folly (React Native native dependency)",
+      "match": [
+        "pod:RCT-Folly"
+      ],
+      "versionFrom": "folly",
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright (c) Meta Platforms, Inc. and affiliates."
+      ],
+      "source": "https://github.com/facebook/folly"
+    },
+    {
+      "name": "Boost (React Native native dependency)",
+      "match": [
+        "pod:boost"
+      ],
+      "versionFrom": "boost",
+      "license": "BSL-1.0",
+      "copyright": [
+        "The Boost authors"
+      ],
+      "source": "https://www.boost.org"
+    },
+    {
+      "name": "double-conversion (React Native native dependency)",
+      "match": [
+        "pod:DoubleConversion"
+      ],
+      "versionFrom": "doubleconversion",
+      "license": "BSD-3-Clause",
+      "copyright": [
+        "Copyright 2006-2011, the V8 project authors. All rights reserved."
+      ],
+      "source": "https://github.com/google/double-conversion"
+    },
+    {
+      "name": "fast_float (React Native native dependency)",
+      "match": [
+        "pod:fast_float"
+      ],
+      "versionFrom": "fastFloat",
+      "license": "Apache-2.0 OR BSL-1.0 OR MIT",
+      "copyright": [
+        "Copyright (c) 2021 The fast_float authors"
+      ],
+      "source": "https://github.com/fastfloat/fast_float"
+    },
+    {
+      "name": "{fmt} (React Native native dependency)",
+      "match": [
+        "pod:fmt"
+      ],
+      "versionFrom": "fmt",
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) 2012 - present, Victor Zverovich and {fmt} contributors"
+      ],
+      "source": "https://github.com/fmtlib/fmt"
+    },
+    {
+      "name": "glog (React Native native dependency)",
+      "match": [
+        "pod:glog"
+      ],
+      "versionFrom": "glog",
+      "license": "BSD-3-Clause",
+      "copyright": [
+        "Copyright (c) 2008, Google Inc. All rights reserved."
+      ],
+      "source": "https://github.com/google/glog"
+    },
+    {
+      "name": "SocketRocket (React Native native dependency, iOS)",
+      "match": [
+        "pod:SocketRocket"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright": [
+        "Copyright (c) 2016-present, Facebook, Inc. All rights reserved."
+      ],
+      "source": "https://github.com/facebook/SocketRocket",
+      "always": true
+    },
+    {
+      "name": "fbjni and SoLoader (React Native, Android)",
+      "match": [
+        "maven:com.facebook.fbjni:*",
+        "maven:com.facebook.soloader:*"
+      ],
+      "versionFrom": "fbjni",
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright (c) Meta Platforms, Inc. and affiliates."
+      ],
+      "source": "https://github.com/facebookincubator/fbjni",
+      "always": true
+    },
+    {
+      "name": "SDWebImage, SDWebImageWebPCoder, SDWebImageAVIFCoder, SDWebImageSVGCoder (built into expo-image's iOS framework)",
+      "match": [
+        "pod:SDWebImage",
+        "pod:SDWebImageWebPCoder",
+        "pod:SDWebImageAVIFCoder",
+        "pod:SDWebImageSVGCoder"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) 2009-2020 Olivier Poitrey rs@dailymotion.com",
+        "Copyright (c) 2018 Bogo Giertler and DreamPiggy"
+      ],
+      "source": "https://github.com/SDWebImage/SDWebImage"
+    },
+    {
+      "name": "libwebp (through SDWebImageWebPCoder, iOS)",
+      "match": [],
+      "license": "BSD-3-Clause",
+      "copyright": [
+        "Copyright (c) 2010, Google Inc. All rights reserved."
+      ],
+      "source": "https://chromium.googlesource.com/webm/libwebp"
+    },
+    {
+      "name": "libavif (built into expo-image's iOS framework)",
+      "match": [
+        "pod:libavif",
+        "maven:org.aomedia.avif.android:*"
+      ],
+      "license": "BSD-2-Clause",
+      "copyright": [
+        "Copyright 2019 Joe Drago. All rights reserved."
+      ],
+      "source": "https://github.com/AOMediaCodec/libavif",
+      "unverified": "the AV1 decoder built into this libavif is not stated by the pod"
+    },
+    {
+      "name": "ZXingObjC (expo-camera's iOS barcode scanning)",
+      "match": [
+        "pod:ZXingObjC"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2012 ZXing authors"
+      ],
+      "source": "https://github.com/zxingify/zxingify-objc"
+    },
+    {
+      "name": "AndroidX libraries",
+      "match": [
+        "maven:androidx.*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright The Android Open Source Project"
+      ],
+      "source": "https://android.googlesource.com/platform/frameworks/support"
+    },
+    {
+      "name": "Material Components for Android",
+      "match": [
+        "maven:com.google.android.material:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright The Android Open Source Project"
+      ],
+      "source": "https://github.com/material-components/material-components-android"
+    },
+    {
+      "name": "Kotlin standard library, kotlin-reflect, kotlinx.coroutines, JetBrains annotations, Compose Multiplatform resources",
+      "match": [
+        "maven:org.jetbrains.kotlin:*",
+        "maven:org.jetbrains.kotlinx:*",
+        "maven:org.jetbrains:*",
+        "maven:org.jetbrains.compose.*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors."
+      ],
+      "source": "https://github.com/JetBrains/kotlin"
+    },
+    {
+      "name": "OkHttp, Okio, zstd-kmp",
+      "match": [
+        "maven:com.squareup.okhttp3:*",
+        "maven:com.squareup.okio:*",
+        "maven:com.squareup.zstd:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2019 Square, Inc."
+      ],
+      "source": "https://github.com/square/okhttp"
+    },
+    {
+      "name": "Fresco",
+      "match": [
+        "maven:com.facebook.fresco:*"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) Meta Platforms, Inc. and affiliates."
+      ],
+      "source": "https://github.com/facebook/fresco"
+    },
+    {
+      "name": "Device Year Class",
+      "match": [
+        "maven:com.facebook.device.yearclass:*"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) Facebook, Inc. and its affiliates."
+      ],
+      "source": "https://github.com/facebook/device-year-class",
+      "decided": "the published 2.1.0 artifact states no licence; used under MIT, the upstream repository's licence (owner, 03/12)"
+    },
+    {
+      "name": "Glide and its OkHttp and AVIF integrations",
+      "match": [
+        "maven:com.github.bumptech.glide:*"
+      ],
+      "license": "BSD-2-Clause AND Apache-2.0 AND MIT",
+      "copyright": [
+        "Copyright 2014 Google, Inc. All rights reserved.",
+        "Copyright 2012 Jake Wharton",
+        "Copyright (c) 2013 Xcellent Creations, Inc."
+      ],
+      "source": "https://github.com/bumptech/glide"
+    },
+    {
+      "name": "APNG4Android glide-plugin",
+      "match": [
+        "maven:com.github.penfeizhou.android.animation:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2019 Zhou Pengfei"
+      ],
+      "source": "https://github.com/penfeizhou/APNG4Android"
+    },
+    {
+      "name": "Glide Transformations",
+      "match": [
+        "maven:jp.wasabeef:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright (C) 2020 Wasabeef"
+      ],
+      "source": "https://github.com/wasabeef/glide-transformations"
+    },
+    {
+      "name": "AndroidSVG",
+      "match": [
+        "maven:com.caverock:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2013 Paul LeBeau, Cave Rock Software Ltd."
+      ],
+      "source": "https://github.com/BigBadaboom/androidsvg"
+    },
+    {
+      "name": "BlurView",
+      "match": [
+        "maven:com.github.Dimezis:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2016 Dmitry Saviuk"
+      ],
+      "source": "https://github.com/Dimezis/BlurView"
+    },
+    {
+      "name": "Android Image Cropper",
+      "match": [
+        "maven:com.vanniktech:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2016 Arthur Teplitzki, 2013 Edmodo, Inc.",
+        "Copyright Niklas Baudy"
+      ],
+      "source": "https://github.com/CanHub/Android-Image-Cropper"
+    },
+    {
+      "name": "Gson",
+      "match": [
+        "maven:com.google.code.gson:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2008 Google Inc."
+      ],
+      "source": "https://github.com/google/gson"
+    },
+    {
+      "name": "ZXing core",
+      "match": [
+        "maven:com.google.zxing:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2007 ZXing authors"
+      ],
+      "source": "https://github.com/zxing/zxing"
+    },
+    {
+      "name": "Apache Commons Codec",
+      "match": [
+        "maven:commons-codec:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2002-2014 The Apache Software Foundation"
+      ],
+      "source": "https://commons.apache.org/proper/commons-codec/",
+      "notice": "Apache Commons Codec\nCopyright 2002-2014 The Apache Software Foundation\n\nThis product includes software developed at\nThe Apache Software Foundation (http://www.apache.org/)."
+    },
+    {
+      "name": "Apache Commons IO",
+      "match": [
+        "maven:commons-io:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2002-2016 The Apache Software Foundation"
+      ],
+      "source": "https://commons.apache.org/proper/commons-io/",
+      "notice": "Apache Commons IO\nCopyright 2002-2016 The Apache Software Foundation\n\nThis product includes software developed at\nThe Apache Software Foundation (http://www.apache.org/)."
+    },
+    {
+      "name": "Brotli decoder",
+      "match": [
+        "maven:org.brotli:*"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors."
+      ],
+      "source": "https://github.com/google/brotli"
+    },
+    {
+      "name": "pika",
+      "match": [
+        "maven:io.github.lukmccall.pika:*"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) Łukasz Kosmaty"
+      ],
+      "source": "https://github.com/lukmccall/pika"
+    },
+    {
+      "name": "ShortcutBadger",
+      "match": [
+        "maven:me.leolin:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2014 Leo Lin"
+      ],
+      "source": "https://github.com/leolin310148/ShortcutBadger"
+    },
+    {
+      "name": "mp4parser isoparser",
+      "match": [
+        "maven:org.mp4parser:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2012 Sebastian Annies, Hamburg"
+      ],
+      "source": "https://github.com/sannies/mp4parser"
+    },
+    {
+      "name": "LAME MP3 encoder (TAndroidLame, through react-native-compressor)",
+      "match": [
+        "maven:com.github.kaushik-naik:TAndroidLame"
+      ],
+      "license": "LGPL-2.0-or-later",
+      "copyright": [
+        "Copyright (c) 1999-2011 the LAME project"
+      ],
+      "source": "https://lame.sourceforge.io",
+      "note": "Shipped as a shared library (libandroidlame.so), which can be replaced by a modified version. Its source is available at the LAME project.",
+      "undecided": "the published artifact states no licence; LGPL-2.0-or-later is LAME's licence, and the licence of the TAndroidLame wrapper is not stated"
+    },
+    {
+      "name": "JLayer (through react-native-compressor)",
+      "match": [
+        "maven:javazoom:jlayer"
+      ],
+      "license": "LGPL-2.0-or-later",
+      "copyright": [
+        "Copyright (c) 1999-2008 JavaZOOM"
+      ],
+      "source": "http://www.javazoom.net/javalayer/javalayer.html",
+      "note": "Its source is available at the JavaZOOM project.",
+      "undecided": "the published artifact states no licence; LGPL-2.0-or-later is the licence of the JLayer 1.0.1 distribution"
+    },
+    {
+      "name": "Firebase Cloud Messaging and Google Data Transport (Play build only)",
+      "match": [
+        "maven:com.google.firebase:*",
+        "maven:com.google.android.datatransport:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright Google LLC"
+      ],
+      "source": "https://github.com/firebase/firebase-android-sdk",
+      "note": "Its dependencies include Google Play services libraries, listed separately."
+    },
+    {
+      "name": "Yoga ProGuard annotations and Infer annotations (React Native, Android)",
+      "match": [
+        "maven:com.facebook.yoga:*",
+        "maven:com.facebook.infer.annotation:*"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) Meta Platforms, Inc. and affiliates."
+      ],
+      "source": "https://github.com/facebook/yoga"
+    },
+    {
+      "name": "Guava, its failureaccess and listenablefuture",
+      "match": [
+        "maven:com.google.guava:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright (C) The Guava Authors"
+      ],
+      "source": "https://github.com/google/guava"
+    },
+    {
+      "name": "Error Prone annotations",
+      "match": [
+        "maven:com.google.errorprone:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2015 The Error Prone Authors."
+      ],
+      "source": "https://github.com/google/error-prone"
+    },
+    {
+      "name": "JSR-305 annotations (FindBugs)",
+      "match": [
+        "maven:com.google.code.findbugs:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright (c) 2007-2009, JSR305 expert group"
+      ],
+      "source": "https://github.com/findbugsproject/findbugs"
+    },
+    {
+      "name": "J2ObjC annotations",
+      "match": [
+        "maven:com.google.j2objc:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2012 Google Inc. All Rights Reserved."
+      ],
+      "source": "https://github.com/google/j2objc"
+    },
+    {
+      "name": "JSpecify annotations",
+      "match": [
+        "maven:org.jspecify:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright 2018-2020 The JSpecify Authors."
+      ],
+      "source": "https://github.com/jspecify/jspecify"
+    },
+    {
+      "name": "javax.inject",
+      "match": [
+        "maven:javax.inject:*"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright (C) 2009 The JSR-330 Expert Group"
+      ],
+      "source": "https://github.com/javax-inject/javax-inject"
+    },
+    {
+      "name": "Checker Framework qualifiers",
+      "match": [
+        "maven:org.checkerframework:*"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright 2004-present by the Checker Framework developers"
+      ],
+      "source": "https://github.com/typetools/checker-framework"
+    },
+    {
+      "name": "Protocol Buffers",
+      "match": [
+        "maven:com.google.protobuf:*"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright": [
+        "Copyright 2008 Google Inc. All rights reserved."
+      ],
+      "source": "https://github.com/protocolbuffers/protobuf"
+    },
+    {
+      "name": "Compose Unstyled (through @expo/ui)",
+      "match": [
+        "maven:com.composables:*"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) Composable Horizons"
+      ],
+      "source": "https://github.com/composablehorizons/compose-unstyled"
+    },
+    {
+      "name": "OpenIAP (expo-iap's store billing layer)",
+      "match": [
+        "maven:io.github.hyochan.openiap:*"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) hyochan"
+      ],
+      "source": "https://github.com/hyodotdev/openiap"
+    },
+    {
+      "name": "Apollo Kotlin (expo-dev-launcher, development builds)",
+      "match": [
+        "maven:com.apollographql.apollo:*"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) 2016-present Apollo Graph, Inc. (Formerly Meteor Development Group, Inc.)"
+      ],
+      "source": "https://github.com/apollographql/apollo-kotlin"
+    },
+    {
+      "name": "Google Play services, Play Core and Play Integrity, ML Kit barcode scanning, Google Play Billing, Play Install Referrer",
+      "match": [
+        "maven:com.google.android.gms:*",
+        "maven:com.google.mlkit:*",
+        "maven:com.android.billingclient:*",
+        "maven:com.android.installreferrer:*",
+        "maven:com.google.android.play:*",
+        "maven:com.google.android.odml:*"
+      ],
+      "proprietary": "Android Software Development Kit License (Google Play services, Play Billing, Play Install Referrer); Play Core Software Development Kit Terms of Service; Play Integrity API Terms of Service; ML Kit Terms of Service",
+      "copyright": [
+        "Copyright Google LLC"
+      ],
+      "note": "Not open source. The App Store build has none of them. The Play build links Google Play services (through Firebase Cloud Messaging and expo-camera's barcode scanner), ML Kit and Play Billing. The APK (direct download) resolves none of com.google.android.gms, com.google.mlkit, com.google.android.datatransport or com.google.firebase, and links no Play Billing; Play Install Referrer (through expo-application) is not among the groups it excludes.",
+      "always": true
+    },
+    {
+      "name": "AutoValue annotations",
+      "match": [
+        "maven:com.google.auto.value:auto-value-annotations"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright Google LLC"
+      ],
+      "source": "https://github.com/google/auto"
+    },
+    {
+      "name": "Dagger",
+      "match": [
+        "maven:com.google.dagger:dagger"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright (C) The Dagger Authors"
+      ],
+      "source": "https://github.com/google/dagger"
+    },
+    {
+      "name": "Jakarta Dependency Injection API",
+      "match": [
+        "maven:jakarta.inject:jakarta.inject-api"
+      ],
+      "license": "Apache-2.0",
+      "copyright": [
+        "Copyright (C) The JSR-330 Expert Group",
+        "Copyright (c) Eclipse Foundation"
+      ],
+      "source": "https://github.com/jakartaee/inject"
+    },
+    {
+      "name": "Bolts Tasks (through Fresco)",
+      "match": [
+        "maven:com.parse.bolts:bolts-tasks"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright": [
+        "Copyright (c) 2014, Facebook, Inc. All rights reserved."
+      ],
+      "source": "https://github.com/BoltsFramework/Bolts-Android"
+    },
+    {
+      "name": "SLF4J API (through mp4parser, react-native-compressor)",
+      "match": [
+        "maven:org.slf4j:slf4j-api"
+      ],
+      "license": "MIT",
+      "copyright": [
+        "Copyright (c) 2004-2017 QOS.ch"
+      ],
+      "source": "https://github.com/qos-ch/slf4j"
+    },
+    {
+      "name": "AspectJ runtime (through mp4parser, react-native-compressor)",
+      "match": [
+        "maven:org.aspectj:aspectjrt"
+      ],
+      "license": "EPL-2.0",
+      "copyright": [
+        "(C) Copyright 1999-2001 Xerox Corporation, 2002 Palo Alto Research Center, Incorporated (PARC), 2003-2020 Contributors. All Rights Reserved"
+      ],
+      "source": "https://github.com/eclipse-aspectj/aspectj"
+    }
+  ],
+  "ignore": [
+    {
+      "match": "pod:Nimble",
+      "why": "a test spec's dependency (expo-dev-launcher, expo-dev-menu): never linked into the app"
+    },
+    {
+      "match": "pod:Quick",
+      "why": "a test spec's dependency (expo-dev-launcher, expo-dev-menu): never linked into the app"
+    },
+    {
+      "match": "pod:OHHTTPStubs",
+      "why": "a test spec's dependency (expo-dev-launcher): never linked into the app"
+    },
+    {
+      "match": "pod:OnsideKit",
+      "why": "expo-iap's optional alternative-marketplace support, not enabled: absent from the app's Podfile.lock"
+    },
+    {
+      "match": "pod:React-Codegen",
+      "why": "generated by React Native at pod install from the app's own sources"
+    },
+    {
+      "match": "pod:ReactAppDependencyProvider",
+      "why": "generated by React Native at pod install from the app's own sources"
+    },
+    {
+      "match": "pod:ExpoModulesTestCore",
+      "why": "a test spec's dependency (Expo modules): never linked into the app"
+    },
+    {
+      "match": "pod:React-jsc",
+      "why": "the JavaScriptCore engine, an alternative to Hermes that the app does not use"
+    },
+    {
+      "match": "maven:com.facebook.react:*",
+      "why": "React Native itself, listed with the JavaScript packages (react-native, MIT)"
+    },
+    {
+      "match": "maven:host.exp.exponent:*",
+      "why": "Expo's modules, from their npm packages' local Maven repositories: listed with the JavaScript packages"
+    },
+    {
+      "match": "maven:expo.modules.*",
+      "why": "Expo's modules, from their npm packages' local Maven repositories: listed with the JavaScript packages"
+    }
+  ],
+  "patents": {
+    "WebRTC": {
+      "title": "WebRTC: Additional IP Rights Grant (Patents)",
+      "origin": "The PATENTS file at the root of the WebRTC source (webrtc.googlesource.com/src), written from knowledge of the upstream file: the Jitsi prebuilt carries no copy, and no package on the machine that generated this holds one. To be compared with the upstream file at the release tag.",
+      "text": [
+        "Additional IP Rights Grant (Patents)",
+        "",
+        "\"This implementation\" means the copyrightable works distributed by",
+        "Google as part of the WebRTC code package.",
+        "",
+        "Google hereby grants to you a perpetual, worldwide, non-exclusive,",
+        "no-charge, irrevocable (except as stated in this section) patent",
+        "license to make, have made, use, offer to sell, sell, import,",
+        "transfer, and otherwise run, modify and propagate the contents of this",
+        "implementation of the WebRTC code package, where such license applies",
+        "only to those patent claims, both currently owned by Google and",
+        "acquired in the future, licensable by Google that are necessarily",
+        "infringed by this implementation of the WebRTC code package. This",
+        "grant does not include claims that would be infringed only as a",
+        "consequence of further modification of this implementation. If you or",
+        "your agent or exclusive licensee institute or order or agree to the",
+        "institution of patent litigation against any entity (including a",
+        "cross-claim or counterclaim in a lawsuit) alleging that this",
+        "implementation of the WebRTC code package or any code incorporated",
+        "within this implementation of the WebRTC code package constitutes",
+        "direct or contributory patent infringement, or inducement of patent",
+        "infringement, then any patent rights granted to you under this License",
+        "for this implementation of the WebRTC code package shall terminate as",
+        "of the date such litigation is filed."
+      ]
+    },
+    "Go": {
+      "title": "Go: Additional IP Rights Grant (Patents)",
+      "origin": "The PATENTS file of the Go distribution, copied from the Go toolchain module (golang.org/toolchain) in the local module cache.",
+      "text": [
+        "Additional IP Rights Grant (Patents)",
+        "",
+        "\"This implementation\" means the copyrightable works distributed by",
+        "Google as part of the Go project.",
+        "",
+        "Google hereby grants to You a perpetual, worldwide, non-exclusive,",
+        "no-charge, royalty-free, irrevocable (except as stated in this section)",
+        "patent license to make, have made, use, offer to sell, sell, import,",
+        "transfer and otherwise run, modify and propagate the contents of this",
+        "implementation of Go, where such license applies only to those patent",
+        "claims, both currently owned or controlled by Google and acquired in",
+        "the future, licensable by Google that are necessarily infringed by this",
+        "implementation of Go.  This grant does not include claims that would be",
+        "infringed only as a consequence of further modification of this",
+        "implementation.  If you or your agent or exclusive licensee institute or",
+        "order or agree to the institution of patent litigation against any",
+        "entity (including a cross-claim or counterclaim in a lawsuit) alleging",
+        "that this implementation of Go or any code incorporated within this",
+        "implementation of Go constitutes direct or contributory patent",
+        "infringement, or inducement of patent infringement, then any patent",
+        "rights granted to you under this License for this implementation of Go",
+        "shall terminate as of the date such litigation is filed."
+      ]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+name: device-deny
+invocable_by: [rpc-router]
+description: Deny a join request.
+runtime: tinygo
+memory: 64
+timeout: 10
+invocation_log: minimal
+invocation_log_retention_days: 7

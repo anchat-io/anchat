@@ -1,0 +1,10 @@
+[package]
+name = "anchat-uniffi-bindgen-swift"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+description = "uniffi-bindgen-swift pinned to the uniffi version of native/crypto-core: the Swift binding the iOS notification extension links. A build tool, never shipped."
+
+[dependencies]
+uniffi = { version = "=0.31", features = ["cli"] }

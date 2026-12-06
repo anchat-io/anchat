@@ -1,0 +1,14 @@
+[
+  {
+    "name": "hard_cap",
+    "sql": "UPDATE messages\n\t\t SET encrypted_content = ''\n\t\t WHERE rowid IN (SELECT rowid FROM messages\n\t\t WHERE encrypted_content != ''\n\t\t   AND server_timestamp IS NOT NULL\n\t\t   AND server_timestamp \u003c ? AND NOT EXISTS (\n\tSELECT 1 FROM conversations c\n\t WHERE c.conversation_id = messages.conversation_id\n\t   AND c.crypto_model = 'archive')\n\t\t ORDER BY server_timestamp\n\t\t LIMIT ?)"
+  },
+  {
+    "name": "bytes",
+    "sql": "SELECT COALESCE(SUM(LENGTH(CAST(encrypted_content AS BLOB))), 0) AS bytes\n\t\t FROM messages WHERE rowid IN (SELECT rowid FROM messages\n\t\t WHERE encrypted_content != ''\n\t\t   AND server_timestamp IS NOT NULL\n\t\t   AND server_timestamp \u003c ? AND NOT EXISTS (\n\tSELECT 1 FROM conversations c\n\t WHERE c.conversation_id = messages.conversation_id\n\t   AND c.crypto_model = 'archive')\n\t\t ORDER BY server_timestamp\n\t\t LIMIT ?)"
+  },
+  {
+    "name": "receipts",
+    "sql": "DELETE FROM message_receipts WHERE rowid IN (\n\tSELECT rowid FROM message_receipts\n\t WHERE timestamp \u003c ?\n\t ORDER BY timestamp\n\t LIMIT ?)"
+  }
+]

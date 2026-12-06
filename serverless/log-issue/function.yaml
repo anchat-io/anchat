@@ -1,0 +1,11 @@
+name: log-issue
+description: Issues the device's group-log write and read tokens for today's or tomorrow's UTC key day, blind (POPRF, RFC 9497), in fixed daily amounts.
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

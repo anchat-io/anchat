@@ -1,0 +1,76 @@
+[
+  {
+    "name": "announce ann and bob under tier.changed:k",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE 1",
+        "args": [
+          "tier.changed:k",
+          "ann",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"ann\"}",
+          "{\"user_id\":\"ann\"}",
+          "tier.changed:k",
+          "tier.changed:k",
+          "ann",
+          "ann"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT 'user/' || r.user_id || '/feed' AS topic FROM (\n    SELECT ? AS user_id\n    UNION\n    SELECT me.user_id\n      FROM conversation_participants them\n      JOIN conversation_participants me ON me.conversation_id = them.conversation_id\n     WHERE them.user_id = ?\n       AND me.left_at IS NULL\n       AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')\n       AND (them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED'\n            OR them.ever_member = 1\n            OR (them.acceptance_status = 'PENDING' AND them.left_at IS NULL\n                AND (NOT (COALESCE(them.requested_by, '') = them.user_id\n\t         AND COALESCE(them.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) OR me.role IN ('OWNER', 'ADMIN'))))\n  ) r) t\n\t\t WHERE 1",
+        "args": [
+          "tier.changed:k",
+          "bob",
+          "event",
+          "user.tier_changed",
+          "{\"user_id\":\"bob\"}",
+          "{\"user_id\":\"bob\"}",
+          "tier.changed:k",
+          "tier.changed:k",
+          "bob",
+          "bob"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "tier.changed:k"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "tier.changed:k"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "tier.changed:k",
+          "tier.changed:k"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "tier.changed:k"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a row that has ended",
+    "sql": "(access_until IS NOT NULL AND access_until \u003c= datetime('now'))"
+  },
+  {
+    "name": "a row that grants",
+    "sql": "(access_until IS NULL OR access_until \u003e datetime('now'))"
+  }
+]

@@ -1,0 +1,11 @@
+name: mailbox-push-handler
+public: false
+internal: true
+description: Pushes a mailbox's account for every urgent deposit, once per deposit however often the trigger is delivered.
+memory: 64
+timeout: 15
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 1

@@ -1,0 +1,204 @@
+[
+  {
+    "name": "acknowledge through 3",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE 1\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/account"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND 1",
+        "args": [
+          "user/user-1/account"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, 1,\n\t\t         CASE WHEN 1 THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN 1 THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE NULL END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea",
+          "recovery.unlock-ack",
+          "0637eb77334f502dd7926fcea97a1adb519e748d34db1264e9ac0b968b7e35b4",
+          "user/user-1/account",
+          "user/user-1/account",
+          "{\"result\":{\"through_seq\":3}}",
+          "{\"result\":{\"through_seq\":3}}",
+          "user/user-1/account"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/account",
+          "user/user-1/account",
+          "recovery.unlock_acknowledged",
+          "{\"through_seq\":3}",
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea",
+          "#home",
+          "user/user-1/account",
+          "recovery.unlock_acknowledged",
+          "{}",
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea",
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea",
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea",
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "recovery.unlock-ack:234203cb927f40fdaa5e57eedc4117dc60ebe2ab8035365c8f390fadd1488bea"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "acknowledge through 5",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE 1\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "user/user-1/account"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND 1",
+        "args": [
+          "user/user-1/account"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, 1,\n\t\t         CASE WHEN 1 THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN 1 THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE NULL END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93",
+          "recovery.unlock-ack",
+          "fc9140e8f6c72bd1438b30fbd7cf3dd9d103a9bc710f2836b724fb7bb7700103",
+          "user/user-1/account",
+          "user/user-1/account",
+          "{\"result\":{\"through_seq\":5}}",
+          "{\"result\":{\"through_seq\":5}}",
+          "user/user-1/account"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, ?, (unixepoch('now') * 1000)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "user/user-1/account",
+          "user/user-1/account",
+          "recovery.unlock_acknowledged",
+          "{\"through_seq\":5}",
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93",
+          "#home",
+          "user/user-1/account",
+          "recovery.unlock_acknowledged",
+          "{}",
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93",
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93",
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93",
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "recovery.unlock-ack:df22a66b780de6143afa6f7a854970c7eb5b255254b0484ce936093aac4b0e93"
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "kind": "query",
+    "name": "identity_user",
+    "sql": "SELECT user_id FROM wallets\n\t\t WHERE chain_type = 'SOL' AND wallet_address = ? AND deleted_at IS NULL\n\t\t LIMIT 1"
+  },
+  {
+    "kind": "query",
+    "name": "owns_identity",
+    "sql": "SELECT wallet_id FROM wallets\n\t\t WHERE user_id = ? AND chain_type = 'SOL' AND wallet_address = ? AND deleted_at IS NULL\n\t\t LIMIT 1"
+  },
+  {
+    "kind": "query",
+    "name": "finished_identity",
+    "sql": "SELECT w.user_id, COALESCE(u.is_active, 0) AS is_active\n\t\t  FROM wallets w JOIN users u ON u.user_id = w.user_id\n\t\t WHERE w.chain_type = 'SOL' AND w.wallet_address = ? AND w.deleted_at IS NULL\n\t\t LIMIT 1"
+  },
+  {
+    "kind": "query",
+    "name": "owns_finished_identity",
+    "sql": "SELECT w.wallet_id, COALESCE(u.is_active, 0) AS is_active\n\t\t  FROM wallets w JOIN users u ON u.user_id = w.user_id\n\t\t WHERE w.user_id = ? AND w.chain_type = 'SOL' AND w.wallet_address = ?\n\t\t   AND w.deleted_at IS NULL\n\t\t LIMIT 1"
+  }
+]

@@ -1,0 +1,11 @@
+name: store-begin
+description: Mints the binding reference an App Store or Google Play purchase carries (appAccountToken / obfuscatedAccountId).
+public: false
+invocable_by: [rpc-router]
+memory: 64
+timeout: 30
+retry:
+  count: 0
+  delay: 5
+invocation_log: minimal
+invocation_log_retention_days: 7

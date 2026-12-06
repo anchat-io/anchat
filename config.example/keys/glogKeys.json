@@ -1,0 +1,22 @@
+{
+  "devnet/example-ns": {
+    "write": {
+      "key_id": "fc1eac7c8b198709",
+      "public_key": "Zr/CeCFM3Mg1XmTGbob8HnbUNDh12LzSjELZa3uwNSk="
+    },
+    "read": {
+      "key_id": "89789586034285f5",
+      "public_key": "RHdmsDaWGq42rPwfpQmApc7rR+ZhaJAk6VfQyZ4FRH0="
+    }
+  },
+  "testnet/example-ns": {
+    "write": {
+      "key_id": "7f1b01bb01302c0d",
+      "public_key": "ToW1UnwZHrlXmDQCTB+ptXsrFBRhEKDarqGFNAy/XHM="
+    },
+    "read": {
+      "key_id": "8f22e3be32d77069",
+      "public_key": "PljhHgtXYsbiFbcMqy1ldURSd0JvCGZ4hyrSzunMFnw="
+    }
+  }
+}

@@ -1,0 +1,7 @@
+[
+  {
+    "name": "file of",
+    "kind": "query",
+    "sql": "SELECT x.member, x.file_id, x.thumb_file_id,\n\tEXISTS (SELECT 1 FROM file_claims fc\n\t         WHERE fc.file_id IN (x.file_id, x.thumb_file_id) AND fc.released_min IS NULL) AS claimed\n\tFROM (SELECT CASE WHEN EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN 1 ELSE 0 END AS member,\n\tCOALESCE((SELECT ma.file_id FROM message_attachments ma\n\t            JOIN messages m ON m.message_id = ma.message_id\n\t            JOIN attachment_files f ON f.file_id = ma.file_id AND f.attachment_id = ma.attachment_id\n\t                                   AND f.message_id = ma.message_id AND f.role = 'file'\n\t           WHERE ma.attachment_id = ? AND m.conversation_id = ?\n\t             AND m.deleted_at IS NULL AND ma.unpinned_at IS NULL), '') AS file_id,\n\tCOALESCE((SELECT t.file_id FROM attachment_files t\n\t            JOIN messages m ON m.message_id = t.message_id\n\t           WHERE t.attachment_id = ? AND t.role = 'thumbnail' AND m.conversation_id = ?\n\t             AND m.deleted_at IS NULL), '') AS thumb_file_id) x"
+  }
+]

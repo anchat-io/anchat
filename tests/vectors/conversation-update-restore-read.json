@@ -1,0 +1,17 @@
+[
+  {
+    "name": "restore read",
+    "ops": [
+      {
+        "args": [
+          "conversation/conv-1",
+          "conversation/conv-1",
+          "conv-1",
+          "user-1"
+        ],
+        "kind": "query",
+        "sql": "SELECT json_set(json_object('conversation_id', c.conversation_id, 'conversation_type', COALESCE(c.conversation_type, ''), 'name', c.name, 'description', c.description, 'avatar_url', c.avatar_url, 'avatar_encryption_key', c.avatar_encryption_key, 'public_avatar_cid', c.public_avatar_cid, 'public_description', c.public_description, 'created_by', COALESCE(c.created_by, ''), 'max_participants', c.max_participants, 'created_at', COALESCE(c.created_at, ''), 'updated_at', COALESCE(c.updated_at, ''), 'last_message_at', c.last_message_at, 'deleted_at', c.deleted_at, 'encryption_version', COALESCE(c.encryption_version, 0), 'settings', c.settings, 'is_public', COALESCE(c.is_public, 0), 'slug', c.slug, 'join_allowed_tiers', COALESCE(c.join_allowed_tiers, ''), 'screenshot_block_enabled', COALESCE(c.screenshot_block_enabled, 0), 'member_list_hidden', COALESCE(c.member_list_hidden, 0), 'background_id', c.background_id, 'status', COALESCE(c.status, ''), 'last_seq', COALESCE(c.last_seq, 0), 'crypto_model', COALESCE(c.crypto_model, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) AS data,\n\t\t        COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0) AS server_seq\n\t\t FROM conversations c\n\t\t WHERE c.conversation_id = ?\n\t\t   AND EXISTS (SELECT 1 FROM conversation_participants p\n\t\t                WHERE p.conversation_id = c.conversation_id AND p.user_id = ? AND p.left_at IS NULL\n\t\t                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))"
+      }
+    ]
+  }
+]

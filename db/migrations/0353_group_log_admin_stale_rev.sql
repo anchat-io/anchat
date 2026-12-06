@@ -1,0 +1,22 @@
+-- @target: local
+--
+-- WHEN A PRIVATE GROUP'S ADMIN KEY LAST STOPPED BEING SAFE
+-- (`adminRotationOwed`, src/infrastructure/grouplog/GroupLogStore.ts; the applier
+-- marks it, the builder reads it).
+--
+-- The admin signing key is shared by every manager of the group. It was rotated
+-- only by an entry whose own before and after showed an admin removed or demoted,
+-- so an admin who LEFT (a leave carries no set) or whose device was revoked kept a
+-- key that still signs sets the server accepts.
+--
+-- `admin_stale_rev` is the rev of the last valid entry at which someone entitled to
+-- the key stopped being entitled: a manager who is no longer one, or a manager's
+-- device revoked (a `keys` or `rejoin` entry whose roster shrank). A rotation is
+-- owed while it is above the rev of the last admin key change (the admin chain's
+-- last link): derived, never stored, so a rotation that lands anywhere clears it on
+-- every device, whoever wrote it. A removal or demotion that rotates in its own
+-- entry leaves nothing owed (the same rev).
+--
+-- NULL: nothing marked on this device (every log before this build).
+
+ALTER TABLE group_logs ADD COLUMN admin_stale_rev INTEGER;

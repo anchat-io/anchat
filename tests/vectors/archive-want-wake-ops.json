@@ -1,0 +1,242 @@
+[
+  {
+    "name": "charge news",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "archive-want:asker",
+          -86399000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n SELECT ?, ?\n  WHERE (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n    AND (? = 1 OR EXISTS (SELECT 1 FROM archive_key_wants\n                           WHERE conversation_id = ? AND requester_device_id = ? AND created_at = ?))",
+        "args": [
+          "archive-want:asker",
+          1000,
+          "archive-want:asker",
+          -3599000,
+          120,
+          "archive-want:asker",
+          -86399000,
+          600,
+          0,
+          "g-1",
+          "pixel",
+          1000
+        ]
+      }
+    ]
+  },
+  {
+    "name": "charge receipt",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "archive-want:asker",
+          -86399000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n SELECT ?, ?\n  WHERE (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n    AND (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003c ?\n    AND (? = 1 OR EXISTS (SELECT 1 FROM archive_key_wants\n                           WHERE conversation_id = ? AND requester_device_id = ? AND created_at = ?))",
+        "args": [
+          "archive-want:asker",
+          1000,
+          "archive-want:asker",
+          -3599000,
+          120,
+          "archive-want:asker",
+          -86399000,
+          600,
+          1,
+          "g-1",
+          "pixel",
+          1000
+        ]
+      }
+    ]
+  },
+  {
+    "name": "wakes",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n SELECT ?, '', ?, 'publish', ?, ?, '{}', (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n  WHERE EXISTS (SELECT 1 FROM archive_key_wants\n\t WHERE conversation_id = ? AND requester_device_id = ?)\n\tAND ((NOT EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ?)\n\t      AND EXISTS (SELECT 1 FROM archive_key_wants\n\t                   WHERE conversation_id = ? AND requester_device_id = ? AND created_at = ?)\n\t      AND EXISTS (SELECT 1 FROM user_lookups WHERE caller_user_id = ? AND looked_up_at = ?))\n\t     OR EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ? AND woken_at \u003c ?))\n\tAND EXISTS (SELECT 1 FROM mailboxes m\n\t             WHERE m.user_id = ? AND m.device_id != ?\n\t               AND m.push_topic_id != '' AND m.push_provider != '' AND m.push_tag != ''\n\t               AND EXISTS (SELECT 1 FROM device_credentials dc\n\t WHERE dc.user_id = m.user_id AND dc.device_id = m.device_id\n\t   AND (dc.expires_at \u003e strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n\t        OR dc.device_id = COALESCE(\n\t             (SELECT json_extract(r.roster_blob, '$.primary_device_id')\n\t                FROM device_rosters r\n\t               WHERE r.user_id = dc.user_id\n\t               ORDER BY r.roster_version DESC LIMIT 1),\n\t             '')))\n\t AND NOT EXISTS (SELECT 1 FROM revoked_devices rv\n\t                  WHERE rv.user_id = m.user_id AND rv.device_id = m.device_id))\n ON CONFLICT(change_key, part, topic) DO NOTHING",
+        "args": [
+          "archive-want-wake:asker",
+          "archive:wanted",
+          "archive.wanted",
+          "{\"kind\":\"event\",\"topic\":\"archive:wanted\",\"data\":{\"ids\":{\"user_id\":\"asker\"},\"seq\":0,\"topic\":\"archive:wanted\",\"type\":\"archive.wanted\"}}",
+          "archive-want-wake:asker",
+          "archive-want-wake:asker",
+          "g-1",
+          "pixel",
+          "asker",
+          "g-1",
+          "pixel",
+          1000,
+          "archive-want:asker",
+          1000,
+          "asker",
+          -899000,
+          "asker",
+          "pixel"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO archive_want_wake (user_id, woken_at)\n SELECT ?, ?\n  WHERE EXISTS (SELECT 1 FROM archive_key_wants\n\t WHERE conversation_id = ? AND requester_device_id = ?)\n\tAND ((NOT EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ?)\n\t      AND EXISTS (SELECT 1 FROM archive_key_wants\n\t                   WHERE conversation_id = ? AND requester_device_id = ? AND created_at = ?)\n\t      AND EXISTS (SELECT 1 FROM user_lookups WHERE caller_user_id = ? AND looked_up_at = ?))\n\t     OR EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ? AND woken_at \u003c ?))\n\tAND EXISTS (SELECT 1 FROM mailboxes m\n\t             WHERE m.user_id = ? AND m.device_id != ?\n\t               AND m.push_topic_id != '' AND m.push_provider != '' AND m.push_tag != ''\n\t               AND EXISTS (SELECT 1 FROM device_credentials dc\n\t WHERE dc.user_id = m.user_id AND dc.device_id = m.device_id\n\t   AND (dc.expires_at \u003e strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n\t        OR dc.device_id = COALESCE(\n\t             (SELECT json_extract(r.roster_blob, '$.primary_device_id')\n\t                FROM device_rosters r\n\t               WHERE r.user_id = dc.user_id\n\t               ORDER BY r.roster_version DESC LIMIT 1),\n\t             '')))\n\t AND NOT EXISTS (SELECT 1 FROM revoked_devices rv\n\t                  WHERE rv.user_id = m.user_id AND rv.device_id = m.device_id))\n ON CONFLICT(user_id) DO UPDATE SET woken_at = excluded.woken_at",
+        "args": [
+          "asker",
+          1000,
+          "g-1",
+          "pixel",
+          "asker",
+          "g-1",
+          "pixel",
+          1000,
+          "archive-want:asker",
+          1000,
+          "asker",
+          -899000,
+          "asker",
+          "pixel"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n SELECT ?, '', ?, 'publish', ?, ?, '{}', (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n  WHERE EXISTS (SELECT 1 FROM archive_key_wants\n\t WHERE conversation_id = ? AND requester_device_id = ?)\n\tAND ((NOT EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ?)\n\t      AND EXISTS (SELECT 1 FROM archive_key_wants\n\t                   WHERE conversation_id = ? AND requester_device_id = ? AND created_at = ?)\n\t      AND EXISTS (SELECT 1 FROM user_lookups WHERE caller_user_id = ? AND looked_up_at = ?))\n\t     OR EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ? AND woken_at \u003c ?))\n ON CONFLICT(change_key, part, topic) DO NOTHING",
+        "args": [
+          "archive-want-wake:author",
+          "archive:wanted",
+          "archive.wanted",
+          "{\"kind\":\"event\",\"topic\":\"archive:wanted\",\"data\":{\"ids\":{\"user_id\":\"author\"},\"seq\":0,\"topic\":\"archive:wanted\",\"type\":\"archive.wanted\"}}",
+          "archive-want-wake:author",
+          "archive-want-wake:author",
+          "g-1",
+          "pixel",
+          "author",
+          "g-1",
+          "pixel",
+          1000,
+          "archive-want:asker",
+          1000,
+          "author",
+          -899000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO archive_want_wake (user_id, woken_at)\n SELECT ?, ?\n  WHERE EXISTS (SELECT 1 FROM archive_key_wants\n\t WHERE conversation_id = ? AND requester_device_id = ?)\n\tAND ((NOT EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ?)\n\t      AND EXISTS (SELECT 1 FROM archive_key_wants\n\t                   WHERE conversation_id = ? AND requester_device_id = ? AND created_at = ?)\n\t      AND EXISTS (SELECT 1 FROM user_lookups WHERE caller_user_id = ? AND looked_up_at = ?))\n\t     OR EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ? AND woken_at \u003c ?))\n ON CONFLICT(user_id) DO UPDATE SET woken_at = excluded.woken_at",
+        "args": [
+          "author",
+          1000,
+          "g-1",
+          "pixel",
+          "author",
+          "g-1",
+          "pixel",
+          1000,
+          "archive-want:asker",
+          1000,
+          "author",
+          -899000
+        ]
+      }
+    ]
+  },
+  {
+    "name": "wakes later",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n SELECT ?, '', ?, 'publish', ?, ?, '{}', (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n  WHERE EXISTS (SELECT 1 FROM archive_key_wants\n\t WHERE conversation_id = ? AND requester_device_id = ?)\n\tAND ((NOT EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ?)\n\t      AND EXISTS (SELECT 1 FROM archive_key_wants\n\t                   WHERE conversation_id = ? AND requester_device_id = ? AND created_at = ?)\n\t      AND EXISTS (SELECT 1 FROM user_lookups WHERE caller_user_id = ? AND looked_up_at = ?))\n\t     OR EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ? AND woken_at \u003c ?))\n\tAND EXISTS (SELECT 1 FROM mailboxes m\n\t             WHERE m.user_id = ? AND m.device_id != ?\n\t               AND m.push_topic_id != '' AND m.push_provider != '' AND m.push_tag != ''\n\t               AND EXISTS (SELECT 1 FROM device_credentials dc\n\t WHERE dc.user_id = m.user_id AND dc.device_id = m.device_id\n\t   AND (dc.expires_at \u003e strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n\t        OR dc.device_id = COALESCE(\n\t             (SELECT json_extract(r.roster_blob, '$.primary_device_id')\n\t                FROM device_rosters r\n\t               WHERE r.user_id = dc.user_id\n\t               ORDER BY r.roster_version DESC LIMIT 1),\n\t             '')))\n\t AND NOT EXISTS (SELECT 1 FROM revoked_devices rv\n\t                  WHERE rv.user_id = m.user_id AND rv.device_id = m.device_id))\n ON CONFLICT(change_key, part, topic) DO NOTHING",
+        "args": [
+          "archive-want-wake:asker",
+          "archive:wanted",
+          "archive.wanted",
+          "{\"kind\":\"event\",\"topic\":\"archive:wanted\",\"data\":{\"ids\":{\"user_id\":\"asker\"},\"seq\":0,\"topic\":\"archive:wanted\",\"type\":\"archive.wanted\"}}",
+          "archive-want-wake:asker",
+          "archive-want-wake:asker",
+          "g-1",
+          "pixel",
+          "asker",
+          "g-1",
+          "pixel",
+          901001,
+          "archive-want:asker",
+          901001,
+          "asker",
+          1001,
+          "asker",
+          "pixel"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO archive_want_wake (user_id, woken_at)\n SELECT ?, ?\n  WHERE EXISTS (SELECT 1 FROM archive_key_wants\n\t WHERE conversation_id = ? AND requester_device_id = ?)\n\tAND ((NOT EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ?)\n\t      AND EXISTS (SELECT 1 FROM archive_key_wants\n\t                   WHERE conversation_id = ? AND requester_device_id = ? AND created_at = ?)\n\t      AND EXISTS (SELECT 1 FROM user_lookups WHERE caller_user_id = ? AND looked_up_at = ?))\n\t     OR EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ? AND woken_at \u003c ?))\n\tAND EXISTS (SELECT 1 FROM mailboxes m\n\t             WHERE m.user_id = ? AND m.device_id != ?\n\t               AND m.push_topic_id != '' AND m.push_provider != '' AND m.push_tag != ''\n\t               AND EXISTS (SELECT 1 FROM device_credentials dc\n\t WHERE dc.user_id = m.user_id AND dc.device_id = m.device_id\n\t   AND (dc.expires_at \u003e strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n\t        OR dc.device_id = COALESCE(\n\t             (SELECT json_extract(r.roster_blob, '$.primary_device_id')\n\t                FROM device_rosters r\n\t               WHERE r.user_id = dc.user_id\n\t               ORDER BY r.roster_version DESC LIMIT 1),\n\t             '')))\n\t AND NOT EXISTS (SELECT 1 FROM revoked_devices rv\n\t                  WHERE rv.user_id = m.user_id AND rv.device_id = m.device_id))\n ON CONFLICT(user_id) DO UPDATE SET woken_at = excluded.woken_at",
+        "args": [
+          "asker",
+          901001,
+          "g-1",
+          "pixel",
+          "asker",
+          "g-1",
+          "pixel",
+          901001,
+          "archive-want:asker",
+          901001,
+          "asker",
+          1001,
+          "asker",
+          "pixel"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n SELECT ?, '', ?, 'publish', ?, ?, '{}', (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n  WHERE EXISTS (SELECT 1 FROM archive_key_wants\n\t WHERE conversation_id = ? AND requester_device_id = ?)\n\tAND ((NOT EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ?)\n\t      AND EXISTS (SELECT 1 FROM archive_key_wants\n\t                   WHERE conversation_id = ? AND requester_device_id = ? AND created_at = ?)\n\t      AND EXISTS (SELECT 1 FROM user_lookups WHERE caller_user_id = ? AND looked_up_at = ?))\n\t     OR EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ? AND woken_at \u003c ?))\n ON CONFLICT(change_key, part, topic) DO NOTHING",
+        "args": [
+          "archive-want-wake:author",
+          "archive:wanted",
+          "archive.wanted",
+          "{\"kind\":\"event\",\"topic\":\"archive:wanted\",\"data\":{\"ids\":{\"user_id\":\"author\"},\"seq\":0,\"topic\":\"archive:wanted\",\"type\":\"archive.wanted\"}}",
+          "archive-want-wake:author",
+          "archive-want-wake:author",
+          "g-1",
+          "pixel",
+          "author",
+          "g-1",
+          "pixel",
+          901001,
+          "archive-want:asker",
+          901001,
+          "author",
+          1001
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO archive_want_wake (user_id, woken_at)\n SELECT ?, ?\n  WHERE EXISTS (SELECT 1 FROM archive_key_wants\n\t WHERE conversation_id = ? AND requester_device_id = ?)\n\tAND ((NOT EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ?)\n\t      AND EXISTS (SELECT 1 FROM archive_key_wants\n\t                   WHERE conversation_id = ? AND requester_device_id = ? AND created_at = ?)\n\t      AND EXISTS (SELECT 1 FROM user_lookups WHERE caller_user_id = ? AND looked_up_at = ?))\n\t     OR EXISTS (SELECT 1 FROM archive_want_wake WHERE user_id = ? AND woken_at \u003c ?))\n ON CONFLICT(user_id) DO UPDATE SET woken_at = excluded.woken_at",
+        "args": [
+          "author",
+          901001,
+          "g-1",
+          "pixel",
+          "author",
+          "g-1",
+          "pixel",
+          901001,
+          "archive-want:asker",
+          901001,
+          "author",
+          1001
+        ]
+      }
+    ]
+  }
+]

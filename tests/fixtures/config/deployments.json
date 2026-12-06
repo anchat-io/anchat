@@ -1,0 +1,26 @@
+{
+  "deployments": {
+    "dev": {
+      "cli_network": "example-devnet",
+      "namespace": "example-ns",
+      "network": "devnet",
+      "variant": "development",
+      "secrets": "infisical:dev",
+      "infisical_project": "00000000-0000-4000-8000-000000000000",
+      "firebase_project": "example-dev"
+    },
+    "prod": {
+      "cli_network": "example-testnet",
+      "namespace": "example-ns",
+      "network": "testnet",
+      "variant": "production",
+      "secrets": "infisical:prod",
+      "infisical_project": "00000000-0000-4000-8000-000000000000",
+      "firebase_project": "example-prod"
+    }
+  },
+  "releases": {
+    "development": "dev",
+    "production": "prod"
+  }
+}

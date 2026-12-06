@@ -1,0 +1,283 @@
+{
+  "_note": "Group-log POPRF vectors (POPRF since 15/11). The seed is a TEST seed (ASCII \"TEST-ONLY glog seed, not secret!\"), never a namespace's. roots: DeriveKeyPair(seed, root_label) in POPRF mode, key_id = hex(SHA-256(public_key)[:8]); tokens: a whole round under the label's root and the day's info (\"anchat-glog-write-v1:\" / \"anchat-glog-read-v1:\" ‖ decimal(day)). Written by serverless/introvoprf vectors_gen_test.go (INTROVOPRF_WRITE_VECTORS=1, set_keys kept); held by introvoprf/glog_test.go, the Rust core (tests/poprf_vectors.rs) and tests/specs/glog-token.test.ts.",
+  "roots": [
+    {
+      "key_id": "5a4c569afc51719f",
+      "label": "write",
+      "public_key": "6c87e53e603093401ff1cc9833135b7a6484417ecc68e4f97c6dc8932b29251d",
+      "root_label": "anchat-glog-write-root-v1",
+      "sk": "4684ca4ef60ab06526aac23c66d2e5729119051526378cee2f07d8b10bff2d08"
+    },
+    {
+      "key_id": "ceafb8b04afe0e96",
+      "label": "read",
+      "public_key": "b6788c7c8ace8bc043412949ca40f45071d1ea8720ddbb9274337d425652c219",
+      "root_label": "anchat-glog-read-root-v1",
+      "sk": "d0681f80b66e4c3486bf541d4be594662158bc32ecf9a789f2acb256b6a36709"
+    }
+  ],
+  "seed": "544553542d4f4e4c5920676c6f6720736565642c206e6f742073656372657421",
+  "set_keys": [
+    {
+      "key": "5866666666666666666666666666666666666666666666666666666666666666",
+      "name": "base point",
+      "ok": true
+    },
+    {
+      "key": "af9ceadba073fb97f6971a61c7c9490a76d635776f3f100f42de30eecd34c75b",
+      "name": "a multiple of the base point",
+      "ok": true
+    },
+    {
+      "key": "575a2e706b93e0de992dfff1a22bbb6323e51e023c6739a67b24d147c5bc7dba",
+      "name": "prime-order part plus an order-8 point",
+      "ok": false
+    },
+    {
+      "key": "0100000000000000000000000000000000000000000000000000000000000000",
+      "name": "identity",
+      "ok": false
+    },
+    {
+      "key": "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "name": "order 2",
+      "ok": false
+    },
+    {
+      "key": "0000000000000000000000000000000000000000000000000000000000000000",
+      "name": "order 4",
+      "ok": false
+    },
+    {
+      "key": "0000000000000000000000000000000000000000000000000000000000000080",
+      "name": "order 4, sign set",
+      "ok": false
+    },
+    {
+      "key": "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+      "name": "order 8",
+      "ok": false
+    },
+    {
+      "key": "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+      "name": "order 8, sign set",
+      "ok": false
+    },
+    {
+      "key": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+      "name": "order 8 (2)",
+      "ok": false
+    },
+    {
+      "key": "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+      "name": "order 8 (2), sign set",
+      "ok": false
+    },
+    {
+      "key": "0100000000000000000000000000000000000000000000000000000000000080",
+      "name": "identity, negative zero x (non-canonical)",
+      "ok": false
+    },
+    {
+      "key": "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "name": "y = p, i.e. 0 (non-canonical)",
+      "ok": false
+    },
+    {
+      "key": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "name": "y = p + 1, i.e. 1 (non-canonical)",
+      "ok": false
+    },
+    {
+      "key": "01000000000000000000000000000000000000000000000000000000000000",
+      "name": "31 bytes",
+      "ok": false
+    }
+  ],
+  "tokens": [
+    {
+      "blind": "5c365728933721f9d2b5aa5415d1cc8c0644047856f2168b7161d12df1231b0e",
+      "blinded": "727d743ada3af589802ceb6de5dc8d3193b565bbc87deb9d1378e7442ab1d35f",
+      "evaluated": "bcd1d98c4aa99d0e7affe17238bbf1324df1eacefad871fb7a0bd2446a2aeb4a",
+      "info": "anchat-glog-write-v1:20772",
+      "input": "616e636861742d676c6f672d77726974652d76317dfd617818bd61b4b86e9f2a72d6851e77d212f79afacbdd91cab4f2ba136872",
+      "key_day": 20772,
+      "key_id": "5a4c569afc51719f",
+      "label": "write",
+      "name": "glog write day 20772 #0",
+      "nonce": "7dfd617818bd61b4b86e9f2a72d6851e77d212f79afacbdd91cab4f2ba136872",
+      "proof": "358fc50e1f27025914171c968eb123aaf2a394f07b190ca14a9497442aa04f0cf0d032c28a72ab4e77c775379ec48317fe51efe9964885bf83175876bc97f107",
+      "proof_random_scalar": "cb512905be1fd8e1908c0287687cd0e906781b1c97921987ad67c883855c0e08",
+      "public_key": "6c87e53e603093401ff1cc9833135b7a6484417ecc68e4f97c6dc8932b29251d",
+      "token": {
+        "d": 20772,
+        "t": "ff1heBi9YbS4bp8qctaFHnfSEvea+svdkcq08roTaHI=",
+        "y": "cqiEcy1qrqiLdv6KPXVRfnLiTUGYIfVARNaR/RhaRs6v5PTdh2Vxm5CTQDLoBb7jv/iySmZWBjXaACA+SBaEeg=="
+      },
+      "token_hash": "a634f540694e32debcd48bd015960e005e72b3c37fb3ad136f828dd3aa9374fb",
+      "tweaked_key": "26eb016bf194779dc5e16e63d72d39b373cfaab4ce6b1679239388fa9f974e7a",
+      "y": "72a884732d6aaea88b76fe8a3d75517e72e24d419821f54044d691fd185a46ceafe4f4dd8765719b90934032e805bee3bff8b24a66560635da00203e4816847a"
+    },
+    {
+      "blind": "1fcceb440d33e46a60f9fdd02f63d26ee59470d9ca49d5699cdc276e2543a808",
+      "blinded": "300681a6c323c3c56d0db24a40eff1147806c1b45c7b4e26b47ae17f2dee5008",
+      "evaluated": "0e1eb577fc2aa6c45ffb2cf1d00c771a517c267fbb78ce50f081fc4c50dcca60",
+      "info": "anchat-glog-write-v1:20773",
+      "input": "616e636861742d676c6f672d77726974652d76314e6e930d7cb355fb1b8dde210af48eef5a405717f12ba3700f9370b95b04622d",
+      "key_day": 20773,
+      "key_id": "5a4c569afc51719f",
+      "label": "write",
+      "name": "glog write day 20773 #1",
+      "nonce": "4e6e930d7cb355fb1b8dde210af48eef5a405717f12ba3700f9370b95b04622d",
+      "proof": "81fbd96ece2de16aeedabb644085f859d523f069ea7cdc19d0c532c3c1e571000ff8983d30b23d5f7bc7dd07b3af7c996f059614c8743bbcba4b8abc4fe60207",
+      "proof_random_scalar": "3d156f7f720e27fdfa2e2ae2fa1766682cee87636c99e470c2088237e550a305",
+      "public_key": "6c87e53e603093401ff1cc9833135b7a6484417ecc68e4f97c6dc8932b29251d",
+      "token": {
+        "d": 20773,
+        "t": "Tm6TDXyzVfsbjd4hCvSO71pAVxfxK6NwD5NwuVsEYi0=",
+        "y": "HWge0qtmuXIynWKNu20nssy8jyzBecpG/3MYdw2Y1fO+sUhkLqkGuX3Yhc6AtLvti55bbjTISy7OwHnZkdQLtw=="
+      },
+      "token_hash": "22b0033c1e84e353659414b8b2ed5abe55aec0cc3daaf66a9186e5e7e41b8285",
+      "tweaked_key": "60f9ed0fa4050bf2ff11487d35ffa745636c8bd75e1be58b46d6b2d1ce061c14",
+      "y": "1d681ed2ab66b972329d628dbb6d27b2ccbc8f2cc179ca46ff7318770d98d5f3beb148642ea906b97dd885ce80b4bbed8b9e5b6e34c84b2ecec079d991d40bb7"
+    },
+    {
+      "blind": "82f117e98dc555d4484d771c619fa082d974de09cbbcb1ecf332c3e5a4122f0e",
+      "blinded": "2e556f118432e2251356197fde2bb817e523cc84ce4e322741a3506ad0898302",
+      "evaluated": "70fe48e729e4353dad8f9a75161df721b09cccb0076c01bc38ec61affb923b7e",
+      "info": "anchat-glog-read-v1:20772",
+      "input": "616e636861742d676c6f672d726561642d7631777e97358a2808de8544a876c229c02ae82df55ec8b603919a8144d8fbbc4781",
+      "key_day": 20772,
+      "key_id": "ceafb8b04afe0e96",
+      "label": "read",
+      "name": "glog read day 20772 #2",
+      "nonce": "777e97358a2808de8544a876c229c02ae82df55ec8b603919a8144d8fbbc4781",
+      "proof": "b918efd5a4a7f41e664bdb8d921dbe6288f84ad398bae6e47caae0a67d1b270460b9c16959beff1e3b019bdf2aaa30acce608b20ae6d98d643092570408f0107",
+      "proof_random_scalar": "ddb23512d4cb9dd63d440f141f0f1e192c7caa0d98917073e459b7ba9d4f1f0b",
+      "public_key": "b6788c7c8ace8bc043412949ca40f45071d1ea8720ddbb9274337d425652c219",
+      "token": {
+        "d": 20772,
+        "t": "d36XNYooCN6FRKh2winAKugt9V7ItgORmoFE2Pu8R4E=",
+        "y": "msvvv5SWOeIA8lIWIzcQmoD3+dCpJuw47GG2JPjs6LV3V1T1EIuWHrFZJYHthelBz6sPXX1kuX038n8v2QRS8A=="
+      },
+      "token_hash": "c043d0047f1624c772adf1abcb8b21fb355f80dacb3d26a572afed8d18bf14fb",
+      "tweaked_key": "7812885d6edebf579f664476ec24a8ad2ce5a59a5eaa49025e0f982268552a5f",
+      "y": "9acbefbf949639e200f252162337109a80f7f9d0a926ec38ec61b624f8ece8b5775754f5108b961eb1592581ed85e941cfab0f5d7d64b97d37f27f2fd90452f0"
+    },
+    {
+      "blind": "de15cd11e5ba80eea6adb737c15a8dba2d08ce00343a4c892727f58ef76b2501",
+      "blinded": "acd59d6d223e13eb8a99976a3b2c6fbf3b1d5fd84531f85ec2d46b4d39c6e121",
+      "evaluated": "2475b380b8c25d60d94aa3e86b5e94d0c97562052d47a3946edc5de9e512d24f",
+      "info": "anchat-glog-read-v1:20773",
+      "input": "616e636861742d676c6f672d726561642d76310d829baf3bc15b7b4820f3cf44a085eaf88c905fbd1169aea7fe5de02405314e",
+      "key_day": 20773,
+      "key_id": "ceafb8b04afe0e96",
+      "label": "read",
+      "name": "glog read day 20773 #3",
+      "nonce": "0d829baf3bc15b7b4820f3cf44a085eaf88c905fbd1169aea7fe5de02405314e",
+      "proof": "dc8934916d64a27bfce14d9e7a944ca9c4bbaae2799f42568fed3a55c4f9710817615fa9f3c25e75a4bfcc28c15557e69276355727ee128c600c1170b3aa5c02",
+      "proof_random_scalar": "58ca4076e593942430578e56de3d33f5b7ab5edc47e3237b91bb1f34057ae701",
+      "public_key": "b6788c7c8ace8bc043412949ca40f45071d1ea8720ddbb9274337d425652c219",
+      "token": {
+        "d": 20773,
+        "t": "DYKbrzvBW3tIIPPPRKCF6viMkF+9EWmup/5d4CQFMU4=",
+        "y": "7rau20tDYIHEJN04sURSbTzBhsBEZUHaOch6rWM4K12dP/CE82OV57DhBR46W7lQJ5YRQWLxSZQ06fu6UqaADA=="
+      },
+      "token_hash": "b463c9f0df08b899ec49a349d9ca9e1b79935332faa0f1b5e4dff36d6f04abf4",
+      "tweaked_key": "621d4488b71be44b2d4f6624dbdc853ac332099b7a329842829890ef93159418",
+      "y": "eeb6aedb4b436081c424dd38b144526d3cc186c0446541da39c87aad63382b5d9d3ff084f36395e7b0e1051e3a5bb9502796114162f1499434e9fbba52a6800c"
+    },
+    {
+      "blind": "ce033f45aaa47a3ca1c1ae83672542912ded1a69df5bfca784127013cfc4be0a",
+      "blinded": "20f0d14f3f9a620682ae14f92e6aa99eb129db198207027028fcb5869b461a7e",
+      "evaluated": "0601ea092eb94e38e307426dd29db07f04560a81baed8304e301acc03c2a1032",
+      "info": "anchat-glog-write-v1:20772",
+      "input": "616e636861742d676c6f672d77726974652d7631ea02f4e2c9e5b57848d2ed9632fc9b7062058e10416127165eb51cf426d1bc06",
+      "key_day": 20772,
+      "key_id": "5a4c569afc51719f",
+      "label": "write",
+      "name": "glog write day 20772 #4",
+      "nonce": "ea02f4e2c9e5b57848d2ed9632fc9b7062058e10416127165eb51cf426d1bc06",
+      "proof": "d1f733799efd16dcfa0d1f587127d2b3465c8c650b101edbf220c8ff21b5b60331119174aebca32ae8e1bbc804868b92c03a4c0ca745c095507a49f4cdc2290d",
+      "proof_random_scalar": "5825dd79e54465abaece0e1f79867cd227fd599dd5950c72dfc133e48f570a05",
+      "public_key": "6c87e53e603093401ff1cc9833135b7a6484417ecc68e4f97c6dc8932b29251d",
+      "token": {
+        "d": 20772,
+        "t": "6gL04snltXhI0u2WMvybcGIFjhBBYScWXrUc9CbRvAY=",
+        "y": "XWr7N94kYdaFOcCcEZUdqruZacywNTtp6uKf1cfGZnkwW54RGVi50vKhBCftv3DCMSxvDnuu6Gn8+LOCC6Dy3A=="
+      },
+      "token_hash": "f533dd2cb66bbe0b0e99f7cb14e5759397c8f81e2a583f44ad826584889e6700",
+      "tweaked_key": "26eb016bf194779dc5e16e63d72d39b373cfaab4ce6b1679239388fa9f974e7a",
+      "y": "5d6afb37de2461d68539c09c11951daabb9969ccb0353b69eae29fd5c7c66679305b9e111958b9d2f2a10427edbf70c2312c6f0e7baee869fcf8b3820ba0f2dc"
+    },
+    {
+      "blind": "4a341bc27ac574e153c980c1c9de0f30ef2363471dc7dd07ef14f6dd7b081605",
+      "blinded": "d0ae8cda323b634cb02d3866a71283d60c1ac7ab9530cfad26c0ab7f3f7fb012",
+      "evaluated": "8c831722567230b60d6eacc1840c9dca9fe552490c7114bfb94b37c53f5d5a20",
+      "info": "anchat-glog-read-v1:20772",
+      "input": "616e636861742d676c6f672d726561642d76310d742e279aa2926cb1c2055c9bcaf3062ee7951788c2d47f26a9dcfe3a46419d",
+      "key_day": 20772,
+      "key_id": "ceafb8b04afe0e96",
+      "label": "read",
+      "name": "glog read day 20772 #5",
+      "nonce": "0d742e279aa2926cb1c2055c9bcaf3062ee7951788c2d47f26a9dcfe3a46419d",
+      "proof": "874bf6cf406025db1ce85a0a7ca54bf5a3ac2e07c5210430679544ccf62eee0a2ecfd02157a781a84504930e3e09dc9840e8bd4b27f30061df23f23c67f31f09",
+      "proof_random_scalar": "3e0d338ec998aff5e09fe6c4489c273db0c1797fec40817968b3eaf245d8e705",
+      "public_key": "b6788c7c8ace8bc043412949ca40f45071d1ea8720ddbb9274337d425652c219",
+      "token": {
+        "d": 20772,
+        "t": "DXQuJ5qikmyxwgVcm8rzBi7nlReIwtR/Jqnc/jpGQZ0=",
+        "y": "0LuSbOuqcT/BVVkI5ZdLhA8X01sS3NLoCp1UTHQwU1KQ0fWYNR7yaCVcoz4OAhpberiWupwVTpcfhcHSKE+Pkg=="
+      },
+      "token_hash": "9c60e7a2ac05cbf4e0d599aafa27502df223090d883a831e5b7469511f3f0023",
+      "tweaked_key": "7812885d6edebf579f664476ec24a8ad2ce5a59a5eaa49025e0f982268552a5f",
+      "y": "d0bb926cebaa713fc1555908e5974b840f17d35b12dcd2e80a9d544c7430535290d1f598351ef268255ca33e0e021a5b7ab896ba9c154e971f85c1d2284f8f92"
+    },
+    {
+      "blind": "ed7bf5fcf156fc84fd25056ba8adfa45878e8f8fd6c77fb791ad73e1671cb50a",
+      "blinded": "c23bd9c5e881f7f1dce968ba8acaf16d0c8c87cb94832fc134d72d1d119d2e5b",
+      "evaluated": "d443df2ecd6b2623781edd56f325a98684615445cde1c1233045dc153ac5806f",
+      "info": "anchat-glog-write-v1:19723",
+      "input": "616e636861742d676c6f672d77726974652d763153bccc79c23b8813fbd3a4ddf4e9e7a050dc1c77bb940afc1f24a1fefa686164",
+      "key_day": 19723,
+      "key_id": "5a4c569afc51719f",
+      "label": "write",
+      "name": "glog write day 19723 #6",
+      "nonce": "53bccc79c23b8813fbd3a4ddf4e9e7a050dc1c77bb940afc1f24a1fefa686164",
+      "proof": "86a64f501afccb22722cb1e0651eedf729a97976cf67e10d47afaefad973ba0e1c3e1012985cda892f2fce16bddf88811b0b21306bd22142e1db100c3e682a0f",
+      "proof_random_scalar": "314a79a70b3c6be49b803200c1a65c51b9fcac6d45237a3f8b6e66fa3b4e430a",
+      "public_key": "6c87e53e603093401ff1cc9833135b7a6484417ecc68e4f97c6dc8932b29251d",
+      "token": {
+        "d": 19723,
+        "t": "U7zMecI7iBP706Td9OnnoFDcHHe7lAr8HySh/vpoYWQ=",
+        "y": "QT7TP/t0rm5pAMiywSNCwOBWoRIzDHUDqMYlOgVbc05WVCEYzqaoJ4RSDKltZRR7bpDFKc4ugkUBziZkOX9+Fw=="
+      },
+      "token_hash": "92802d0c42bb35d222db58b09cef22d8f0c1c18fc3bcf3fc2f04a7b53ffd31ab",
+      "tweaked_key": "6c279bdb9108a94ab06116406b3135f3bd1f5c8ba30b018c51e33050baba5a03",
+      "y": "413ed33ffb74ae6e6900c8b2c12342c0e056a112330c7503a8c6253a055b734e56542118cea6a82784520ca96d65147b6e90c529ce2e824501ce2664397f7e17"
+    },
+    {
+      "blind": "e99df476e1afb6c3d852828f898e8fa524e0221c5ab3eade6c3ec3e56616090e",
+      "blinded": "ac816407f0b850c63813a7f39409b46eebefbeb0991bd79e1be3a68adda2366b",
+      "evaluated": "1844f5ac6a9418b2dd4c39dda7944fa0c27138106a08476e35ea9933951b5a2f",
+      "info": "anchat-glog-read-v1:2932896",
+      "input": "616e636861742d676c6f672d726561642d76316e61508f3ccd6e9efef1765b971459456b7beae05645c0f55f9e27560d41317d",
+      "key_day": 2932896,
+      "key_id": "ceafb8b04afe0e96",
+      "label": "read",
+      "name": "glog read day 2932896 #7",
+      "nonce": "6e61508f3ccd6e9efef1765b971459456b7beae05645c0f55f9e27560d41317d",
+      "proof": "4f92b070dadb0c5a07e03c1b67060b2cdfa6dde42bfed2978fd0b366ab49ff0256e1764b4b04d3f67b49582404c2e4349b04d1a754969c65bb9b661f3972e70e",
+      "proof_random_scalar": "003852b2948f62717574c8f2e09fffacb9fd19d765cd1734c4e1779fe09b0e0b",
+      "public_key": "b6788c7c8ace8bc043412949ca40f45071d1ea8720ddbb9274337d425652c219",
+      "token": {
+        "d": 2932896,
+        "t": "bmFQjzzNbp7+8XZblxRZRWt76uBWRcD1X54nVg1BMX0=",
+        "y": "sCmAyd+9mhwjHLqTGvHgfqKEtqkNxPUcImbcW/y/quOwHx5W0l4X8C8ZjvEJk3rklmtPfgxTSSOUMcY4vX1Fzg=="
+      },
+      "token_hash": "9cbbd93e83e4f4ec48d11450e6257ad6094f98523c87a8e84e385ec82e7422a5",
+      "tweaked_key": "3e14365ca6cc6f4dcfab966df1c16e98eaa8b82c080e5a1136e95d121bd72c28",
+      "y": "b02980c9dfbd9a1c231cba931af1e07ea284b6a90dc4f51c2266dc5bfcbfaae3b01f1e56d25e17f02f198ef109937ae4966b4f7e0c5349239431c638bd7d45ce"
+    }
+  ]
+}

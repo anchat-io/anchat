@@ -1,0 +1,130 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <!-- Call-media FGS (CallMediaForegroundService): keeps mic (and camera, for
+       video) capturing while a call is backgrounded — Android 14+ blocks bg
+       capture without a matching-typed FGS running first. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <!-- Doze exemption prompt — load-bearing for incoming calls: Doze ignores
+       partial wake locks and defers FGS network, so an idle device's ntfy
+       stream goes quiet between maintenance windows. Sideload/GrapheneOS
+       target: no store policy against the dialog. The APK's alone: the Google
+       Play build (FCM) removes this permission, FOREGROUND_SERVICE_SPECIAL_USE,
+       the ntfy service and the boot receiver from its merged manifest
+       (plugins/withPushChannel.js, PLAY_REMOVES). -->
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+  <application>
+    <!-- Persistent ntfy subscription connection. specialUse (not dataSync) because
+         this is a long-lived push-delivery connection with no fixed end time;
+         the target platform is GrapheneOS/sideload, not Play Store, so the
+         specialUse review path does not apply and we avoid the dataSync 6h/24h
+         cap. -->
+    <service
+      android:name="expo.modules.anchatntfy.NtfyForegroundService"
+      android:exported="false"
+      android:stopWithTask="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="push_subscription" />
+    </service>
+
+    <!-- Call-media FGS: keeps the mic (and camera, for video) capturing while a
+         call is backgrounded. Android 14+ KILLS background mic/camera capture
+         unless a matching-typed FGS is already running, so this MUST be declared
+         or startForegroundService() throws and the call stalls on "connecting".
+         Type is microphone|camera ONLY — phoneCall would require MANAGE_OWN_CALLS
+         / a ConnectionService on API 34+ and is not needed for WebRTC media. -->
+    <service
+      android:name="expo.modules.anchatntfy.CallMediaForegroundService"
+      android:exported="false"
+      android:foregroundServiceType="microphone|camera" />
+
+    <!-- Headless JS task that counts the device's one-time prekey pool and fills
+         it when the app's JavaScript is not running. Started by
+         NtfyForegroundService (PrekeysLowWake) on the server's low-pool wake; it
+         shows no notification and has no UI. Not exported: only our own process
+         starts it. A plain service (not foreground): in the APK the ntfy
+         foreground service that starts it keeps the process in the foreground
+         state; in the Google Play build it is started while a high-priority FCM
+         message holds the app on Android's temporary allowlist. -->
+    <service
+      android:name="expo.modules.anchatntfy.AnchatPrekeysLowTaskService"
+      android:exported="false" />
+
+    <!-- Headless JS task that reads the wants waiting for this holder account and answers
+         them when the app is not in front, on the server's want wake
+         (ArchiveWantsWake). No UI, no notification. Not exported: only our own process
+         starts it; started as the low-pool task is. -->
+    <service
+      android:name="expo.modules.anchatntfy.AnchatArchiveWantsTaskService"
+      android:exported="false" />
+
+    <!-- Headless JS task that pulls and opens the mailbox when the app's
+         JavaScript is not running, on the server's deposit
+         wake (DepositWake), and posts what the opened deposits are owed. No UI.
+         Not exported: only our own process starts it. -->
+    <service
+      android:name="expo.modules.anchatntfy.AnchatMailboxTaskService"
+      android:exported="false" />
+
+    <!-- Headless JS task that reads an account wake's item at its position on the account's own
+         feed (a wake names no id, PositionWake) and posts it through the
+         composer. No UI. Not exported: only our own process starts it. -->
+    <service
+      android:name="expo.modules.anchatntfy.AnchatWakePositionTaskService"
+      android:exported="false" />
+
+    <receiver
+      android:name="expo.modules.anchatntfy.BootReceiver"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+        <!-- An update kills the process and the push service with it; this restarts it without the app being opened. -->
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
+
+    <!-- Incoming-call notification plumbing (Phase 4 — Android calls).
+         CallActionActivity is the trampoline for Accept / tap / full-screen
+         (Theme.NoDisplay: finishes in onCreate after forwarding to
+         MainActivity). showWhenLocked + turnScreenOn let the full-screen
+         intent surface it over the keyguard with the screen off.
+         CallActionReceiver handles Decline (no UI — receivers may not start
+         activities post-API-31 trampoline rules, and decline doesn't need to). -->
+    <activity
+      android:name="expo.modules.anchatntfy.CallActionActivity"
+      android:exported="false"
+      android:taskAffinity=""
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:showWhenLocked="true"
+      android:turnScreenOn="true"
+      android:theme="@android:style/Theme.NoDisplay" />
+
+    <receiver
+      android:name="expo.modules.anchatntfy.CallActionReceiver"
+      android:exported="false" />
+
+    <!-- Message-notification deep-link trampoline. A tap on a chat-message
+         notification routes here (Theme.NoDisplay: finishes in onCreate after
+         persisting + dispatching the conversationId and forwarding to
+         MainActivity). NOT showWhenLocked — chat content must never surface
+         over the keyguard (unlike the incoming-call trampoline). -->
+    <activity
+      android:name="expo.modules.anchatntfy.MessageTapActivity"
+      android:exported="false"
+      android:taskAffinity=""
+      android:excludeFromRecents="true"
+      android:noHistory="true"
+      android:theme="@android:style/Theme.NoDisplay" />
+  </application>
+</manifest>
