@@ -9,8 +9,10 @@ request; it takes a minute.
 What it means, in short:
 
 - You keep the copyright in your work; you give us a licence to use and relicense it.
-- We promise that what you contribute to the AGPL parts stays available under the AGPL, and
-  what you contribute to the server becomes AGPL with the rest of its version.
+- We promise that what you contribute to the AGPL parts stays available under the AGPL. What
+  you contribute to the server is published under the Business Source License with the rest
+  of its version, and becomes AGPL with that version on its Change Date, four years after it
+  is published.
 - The licence to relicense lets us ship AnChat on the app stores and keep the server under the
   Business Source License.
 - The AGPL parts are published with the [additional permissions](LICENSE-EXCEPTION.md) that
