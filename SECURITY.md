@@ -13,7 +13,8 @@
 ### Identity and devices
 
 - An account is a BIP-39 recovery phrase. No phone number and no email address are asked for.
-  To the server, an account is identified by a wallet address derived from that phrase.
+  To the server, an account is a random account id. It stores no name, username, photo or bio in
+  readable form.
   The account identity key (`I_acct`, Ed25519) is derived from the seed
   (`src/data/crypto/v2/accountIdentity.ts`).
 - Every device has its own identity and keys. The account signs a **device roster**, a chain of
@@ -72,8 +73,11 @@ proven vanish. A plain member and a hostile server together cannot add, remove o
 
 - **1:1 calls and group calls (up to 4 people)** are end to end with DTLS-SRTP between each pair
   of devices, relayed through TURN only (`iceTransportPolicy: "relay"`), so participants do not
-  learn each other's IP address. The DTLS fingerprints travel inside frames sealed to a rostered
-  device. The media keys are classical (not post-quantum).
+  learn each other's IP address. The call signaling, the DTLS fingerprints included, rides
+  sessions set up with the post-quantum handshake (X25519 and ML-KEM-768) and is sealed to
+  rostered devices, so swapping a fingerprint to sit in the middle would need breaking both. The
+  media keys themselves come from DTLS and are classical: recorded call media is not protected
+  against a future quantum computer.
 - **Spaces** (live audio rooms in a public group) are **not end to end**: media is encrypted to
   the SFU, which decrypts and forwards it. The server runs a Space: it knows who hosts it, who
   holds a seat and who is muted. Frames between participants are sealed to the seated members.
@@ -99,10 +103,11 @@ proven vanish. A plain member and a hostile server together cannot add, remove o
 
 ## 2. What is not protected
 
-- **What the server knows about an account.** An account is identified to the server by a wallet
-  address derived from the recovery phrase. The server also holds, among other things, the
-  account's devices and their platform, a keyed tag of its username, its other receive addresses,
-  its subscription tier and its settings. For public groups it holds the members, who sent each
+- **What the server knows about an account.** The server knows an account by a random id, never
+  by a name. A username is kept only as a one-way tag: it reaches the server once, when it is
+  set, to make that tag, and is not stored. The server also holds, among other things, the
+  account's devices and their platform, its wallet and other receive addresses, its subscription
+  tier and its settings. For public groups it holds the members, who sent each
   message and when, and reactions, read positions and pins.
 - **Metadata is reduced, not hidden.** Direct and private-group messages are deposited into the
   recipient device's mailbox through a door the recipient issued, with the sender's certificate
