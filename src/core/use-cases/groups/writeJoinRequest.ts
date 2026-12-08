@@ -9,7 +9,9 @@
  */
 import type { ConversationRepository } from "@/data/repositories/ConversationRepository";
 import type { ConversationParticipantRepository } from "@/data/repositories/ParticipantRoomRepositories";
-import type { IOutboxRepository } from "@/data/repositories/OutboxRepository";
+import type { IOutboxRepository, OutboxRepository } from "@/data/repositories/OutboxRepository";
+import type { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
+import { ownPublishToFollow } from "@/core/use-cases/profile/reconcileOwnProfile";
 import { isConversationClosed } from "@/data/repositories/conversationWipes";
 import type { Tx } from "@/infrastructure/db";
 import { generateUUID } from "@/shared/uuid";
@@ -17,7 +19,10 @@ import { generateUUID } from "@/shared/uuid";
 export interface WriteJoinRequestDeps {
   conversationRepo: Pick<ConversationRepository, "upsertFromSync">;
   participantRepo: Pick<ConversationParticipantRepository, "insertLocal">;
-  outboxRepo: Pick<IOutboxRepository, "enqueue">;
+  outboxRepo: Pick<IOutboxRepository, "enqueue"> &
+    Pick<OutboxRepository, "latestUnsettledOrParkedOf" | "latestPendingOf">;
+  /** The account's own profile root: whether a first publish can be queued for the request to follow. */
+  profileKeyRepo: Pick<ProfileKeyRepository, "getOwn">;
 }
 
 export interface JoinRequestWrite {
@@ -68,6 +73,13 @@ export async function writeJoinRequest(
     },
     tx,
   );
+  // The admins read who is asking when the request reaches them: an account with no profile on
+  // the server yet sends it behind its publish (`ownPublishToFollow`).
+  // MUTATION: no parent — the request lands first and the admins read "nobody", for good.
+  const parent = await ownPublishToFollow(tx, userId, {
+    outbox: deps.outboxRepo,
+    keys: deps.profileKeyRepo,
+  });
   await deps.outboxRepo.enqueue(tx, {
     // PER-ATTEMPT key (a fresh id). The outbox dedupes on
     // (op, idempotency_key) via INSERT OR IGNORE, so a fixed key made a
@@ -78,6 +90,7 @@ export async function writeJoinRequest(
     op: "join-request.create",
     idempotency_key: `join-request:${conversationId}:${userId}:${generateUUID()}`,
     conversation_id: conversationId,
+    parent_outbox_id: parent ?? undefined,
     payload: {
       conversation_id: conversationId,
       user_id: userId,

@@ -256,7 +256,7 @@ describe("a publish refused for good gives the profile back", () => {
         .all() as Array<{ outbox_id: string; payload: string }>
     ).map(r => ({ id: r.outbox_id, fields: JSON.parse(r.payload).fields as string[] }));
 
-  it("only the refused field goes back; the row's other fields are queued again, in the same transaction", async () => {
+  it("only the refused field goes back; the row's other fields were queued again where it was closed", async () => {
     const refused = await queuePublish(["display_name", "avatar"]);
     await outbox.markFailed(refused, "CONFLICT: avatar_not_owned");
     const out = await restoreRefusedProfile(refused, "avatar_not_owned", deps(held));
@@ -267,8 +267,10 @@ describe("a publish refused for good gives the profile back", () => {
       bio: "New bio",
       profile_picture_url: null,
     });
-    // MUTATION: the requeue dropped — the new name sits on this phone only, for good.
-    expect(publishes().map(p => p.fields)).toEqual([["display_name"]]);
+    // Queued again by the close (`settleEndedPublish`, profile-publish-end-settled.test.ts),
+    // never a second time here.
+    // MUTATION: requeued here too — the same name published twice.
+    expect(publishes()).toEqual([]);
     expect(db.emitted.map(e => e.topic)).toContain("users_changed");
   });
 
@@ -291,6 +293,7 @@ describe("a publish refused for good gives the profile back", () => {
     await outbox.markFailed(refused, "VALIDATION_FAILED: x");
     expect(await restoreRefusedProfile(refused, null, deps(null))).toEqual({
       kind: "nothing-published",
+      requeued: [],
     });
     expect(local().display_name).toBe("New name");
   });
@@ -344,6 +347,32 @@ describe("a publish refused for good gives the profile back", () => {
     expect(mockAlert).toHaveBeenCalledTimes(1);
     expect(mockAlert.mock.calls[0][0]).toBe("Profile not changed");
     expect(PROFILE_PUBLISH_OP).toBe("profile.publish");
+  });
+
+  it("a first publish queued for the person, refused, is not told as the person's change", async () => {
+    mockInfra = {
+      db,
+      outboxRepo: outbox,
+      profileSync: { readOwnContent: async () => null },
+    };
+    const { outbox_id: refused } = await db.runInTransaction(tx =>
+      queueProfilePublish(
+        { userId: "me", fields: ["display_name", "avatar"], setAt: 0, ifUnpublished: true },
+        { outbox },
+        tx,
+      ),
+    );
+    await outbox.markFailed(refused, "CONFLICT: avatar_not_owned");
+    await handleOutboxOpFailed({
+      op: PROFILE_PUBLISH_OP,
+      code: "CONFLICT",
+      message: "avatar_not_owned",
+      reason: "avatar_not_owned",
+      conversationId: null,
+      outboxId: refused,
+    });
+    // MUTATION: told — "Profile not changed" for a change nobody made, at every try.
+    expect(mockAlert).not.toHaveBeenCalled();
   });
 
   it("CONFLICT profile_epoch is rebuilt (and waits for the root by name), never final", () => {

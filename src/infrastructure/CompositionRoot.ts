@@ -102,6 +102,7 @@ import {
   verifyOwnServedKeys,
 } from "@/infrastructure/delivery/servedRosterVerifier";
 import {
+  closeRequestThatDidNotStand,
   contactRowPlanner,
   registerContactDelivery,
   type ContactDeliveryDeps,
@@ -183,7 +184,7 @@ import {
 import { dmContentPlanners } from "@/core/use-cases/dm/registrations";
 import { dmContentAppliers } from "@/infrastructure/delivery/dmEventApplier";
 import type { IncomingRequestDeps } from "@/core/use-cases/dm/requestDm";
-import { expireRequestWithin } from "@/core/use-cases/dm/dmRelation";
+import { DM_REQUEST_OP, expireRequestWithin } from "@/core/use-cases/dm/dmRelation";
 import {
   judgeRequestTiers,
   REQUEST_TIER_CHECK_WANTED,
@@ -360,6 +361,11 @@ import {
 import { PROFILE_WANTED } from "@/data/repositories/userStub";
 import { PROFILE_PUBLISH_OP, queueProfilePublish } from "@/core/use-cases/profile/publishProfile";
 import {
+  ownPublishToFollow,
+  reconcileOwnProfile,
+} from "@/core/use-cases/profile/reconcileOwnProfile";
+import { settleEndedPublish } from "@/core/use-cases/profile/settleEndedPublish";
+import {
   MAILBOX_RINGS_OFF_OP,
   PROFILE_INCOGNITO_CHANGED,
   reassertCallsOff,
@@ -388,7 +394,7 @@ import {
   PROFILE_SIBLING_UPDATED,
   publishCarriedFields,
 } from "@/infrastructure/profile/ProfileSync";
-import { listOwnSnapshots } from "@/infrastructure/profile/profileRows";
+import { listOwnSnapshots, restoreOwnProfileFields } from "@/infrastructure/profile/profileRows";
 import { ProfilePublisher } from "@/infrastructure/profile/ProfilePublisher";
 import { ProfileEscrow } from "@/infrastructure/profile/ProfileEscrow";
 import { readVerifiedProfileCommitment } from "@/core/use-cases/deviceIdentity/profileAtRemoval";
@@ -3967,6 +3973,14 @@ export async function createLocalFirstInfra(
     carriedFields: (userId, tx) => publishCarriedFields(outboxRepo, userId, tx),
     // A blob it cannot open: a `profile.want` goes to the owner's devices.
     onKeyMissing: e => profileDistribution.onKeyMissing(e),
+    // The server holds no profile of this account and the root is here: queued again, unless a
+    // publish is on its way, a version was recorded, or the row has no name.
+    onOwnNotPublished: async userId => {
+      const outcome = await db.runInTransaction(tx =>
+        reconcileOwnProfile(tx, userId, { outbox: outboxRepo, keys: profileKeyRepo }),
+      );
+      logger.info("profile.own_reconciled", { outcome: outcome.kind });
+    },
     // A contact read live at a new version: the own-device keyring carries it to the siblings. Bound late: the keyring is built just below, before any pass runs.
     queueKeyring: async tx => {
       await profileKeyring.queuePublish(tx);
@@ -4139,6 +4153,8 @@ export async function createLocalFirstInfra(
         secretKey: ed25519FromSeed(identity.ed25519Seed).secretKey,
       };
     },
+    // A first publish queued for the person found a profile there: the row draws it.
+    onAlreadyPublished: () => profileSync.ownPublishSettled(),
     // The new key epoch's grants and the read of the result: ProfileDistribution
     // (grants) subscribes to this; the account's own row is read again either way.
     onProfilePublished: e => {
@@ -5385,6 +5401,9 @@ export async function createLocalFirstInfra(
         isBlocked: (tx, peer) => isPersonBlocked(tx, peer),
         // The contact rule's own side: this account's tier, read through `tx`.
         ownTier: tx => tierWithin(tx, deliveryUserId),
+        // A new request waits behind the account's publish while the server holds no profile.
+        ownPublishToFollow: tx =>
+          ownPublishToFollow(tx, deliveryUserId, { outbox: outboxRepo, keys: profileKeyRepo }),
         // The request shows who is asking, the accept who accepted: one
         // grant per device of the peer's roster this device holds verified (read
         // before the request through their door, or the reply door before an
@@ -5609,6 +5628,39 @@ export async function createLocalFirstInfra(
         forgetTier: (userId: string) => subscriptionService.forgetTier(userId),
       };
       registerContactDelivery(deliveryRegistrar, contactDeps);
+      // A request that never left this phone: the profile publish it waited behind was refused
+      // for good (or is gone). It is closed as a refused request is, and the friend QR's screen
+      // that follows it is told.
+      // MUTATION: not closed — the request stays "sent" here for a month and nobody ever got it.
+      profileRelationOffs.push(
+        emitter.on("outbox_op_failed", payload => {
+          const p = payload as { op?: string; code?: string; outboxId?: string } | undefined;
+          if (p?.op !== DM_REQUEST_OP || !p.outboxId) return;
+          if (p.code !== "PARENT_FAILED" && p.code !== "PARENT_MISSING") return;
+          const outboxId = p.outboxId;
+          lifetime.run(
+            "dm_request.parent_failed_close",
+            async () => {
+              const row = await outboxRepo.findById(outboxId);
+              if (!row) return;
+              const closed = await db.runInTransaction(async tx => {
+                const done = await closeRequestThatDidNotStand(contactDeps, row, tx);
+                if (done) {
+                  const body = JSON.parse(row.payload) as { body?: { conversation_id?: string } };
+                  tx.emit("dm_request_settled", {
+                    outboxId,
+                    conversationId: body.body?.conversation_id,
+                    outcome: "refused",
+                  });
+                }
+                return done;
+              });
+              logger.info("dm_request.closed_with_its_parent", { closed });
+            },
+            err => logStepFailure("dm_request.parent_failed_close_failed", err),
+          );
+        }),
+      );
       // A file's fresh fetch caps, asked of its author and answered after the
       // deposit committed (the mint is a network call: `capsWant.ts`).
       registerAttachmentCapsDelivery(deliveryRegistrar, {
@@ -6865,6 +6917,20 @@ export async function createLocalFirstInfra(
         },
       },
       publishProfile: row => profilePublisher.publish(row),
+      // What goes on after a publish that ended for good, in the transaction that closes it: the
+      // rest queued again, a lost root's edit under the new root, and the waiting requests moved.
+      settleEndedPublish: async (row, end, tx) => {
+        const settled = await settleEndedPublish(tx, row, end, {
+          outbox: outboxRepo,
+          keys: profileKeyRepo,
+          restoreOwnFields: restoreOwnProfileFields,
+        });
+        logger.info("profile.publish_end_settled", {
+          end: end.kind,
+          requeued: settled.requeued,
+          moved: settled.moved,
+        });
+      },
       publishKeyring: row => profileKeyring.publish(row),
       publishGroupCard: row => groupCards.publish(row),
       // The links between a conversation's archive keys, sealed as the row is sent.
@@ -8263,6 +8329,11 @@ export async function createLocalFirstInfra(
           // Peers not looked at in 24 hours: cheap when
           // nothing changed (`up_to_date`), and a throttle of its own.
           profileSync.requestStale();
+          // And every row that holds no profile yet (a requester read before its first publish
+          // landed), each at most once per retry window — with this account's own read, which
+          // queues its publish again when the server holds none.
+          // MUTATION: not asked — a requester read as "nobody" stays so until a new row sweeps.
+          profileSync.requestBare();
           profileKeyring.request("foreground");
           profileDistribution.requestReconcile("foreground");
           groupCards.requestReconcile("foreground");

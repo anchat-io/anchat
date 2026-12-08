@@ -743,6 +743,10 @@ export function useMessageRequests({
           },
         ),
       );
+      // The new member is read once more: a profile that landed after the request was read
+      // reaches the member list now, not at the next sweep.
+      // MUTATION: not asked — the member list keeps the placeholder the request showed.
+      infra.profileSync.request([requesterUserId], "member-row");
     },
     [],
   );

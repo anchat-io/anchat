@@ -48,6 +48,7 @@ import { decodeProfileBlob, type ProfileContent } from "@/data/crypto/v2/profile
 import type { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
 import {
   PROFILE_PUBLISH_OP,
+  carriesTypedFields,
   readProfilePublishPayload,
   type ProfilePublishPayload,
 } from "@/core/use-cases/profile/publishProfile";
@@ -188,6 +189,18 @@ export class ProfileEscrowKeyUnverifiedError extends Error {
 }
 
 /**
+ * The first publish queued for the person (`if_unpublished`) found a profile on the server: a
+ * sibling's, or one that landed meanwhile. It owes nothing and writes nothing: the row settles
+ * without a request, so what waits behind it goes on.
+ */
+class ProfileAlreadyPublished {
+  constructor(
+    readonly version: number,
+    readonly epoch: number,
+  ) {}
+}
+
+/**
  * What a failed attempt means. ONE function, the way `refusalOfUpload` is for
  * uploads: a lost compare-and-set is retried in place; a refusal
  * that names the request as the fault is final and the flusher closes the row;
@@ -314,6 +327,11 @@ export interface ProfilePublisherDeps {
    * (`ProfileDistribution.regrantNewEpoch`).
    */
   regrantNewEpoch: (tx: Tx, e: { userId: string; epoch: number }) => Promise<void>;
+  /**
+   * A first publish queued for the person found a profile on the server and settled without a
+   * request: the own profile is read again, so the row draws what the server holds.
+   */
+  onAlreadyPublished?: () => void;
   /** A publish landed: the distribution layer grants the new epoch, the sync reads the result. */
   onProfilePublished?: (e: {
     userId: string;
@@ -337,7 +355,19 @@ export class ProfilePublisher {
     const payload = readProfilePublishPayload(row.payload);
     let sealed = readSealed(row.payload);
     for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
-      if (!sealed) sealed = await this.build(row, payload);
+      if (!sealed) {
+        try {
+          sealed = await this.build(row, payload);
+        } catch (err) {
+          if (!(err instanceof ProfileAlreadyPublished)) throw err;
+          logger.info("profile.first_publish_moot", {
+            outbox_id: row.outbox_id,
+            server_version: err.version,
+          });
+          this.deps.onAlreadyPublished?.();
+          return { version: err.version, epoch: err.epoch, rotated: false };
+        }
+      }
       try {
         const ack = (await this.deps.rpc.invoke(
           PROFILE_PUBLISH_OP,
@@ -417,8 +447,21 @@ export class ProfilePublisher {
     } catch (err) {
       // A sibling's rotation this device has no root for yet: if it is the one this row asked
       // for, the row is moot now — not a wait for a root that would then rotate again.
-      if (err instanceof ProfileOwnerKeyStaleError) supersededOrNot(payload, err.serverEpoch);
+      if (err instanceof ProfileOwnerKeyStaleError) {
+        // A profile is there, at an epoch past this device's: a first publish owes nothing.
+        if (payload.if_unpublished) throw new ProfileAlreadyPublished(0, err.serverEpoch);
+        supersededOrNot(payload, err.serverEpoch);
+      }
       throw err;
+    }
+    // THE FIRST PUBLISH QUEUED FOR THE PERSON publishes only over nothing: a profile on the server
+    // (a sibling's, or one that landed since it was queued) is never written over by a row the
+    // person did not type. Asked again on a rebuild after a lost race, which is exactly a sibling
+    // publishing first.
+    // MUTATION: not asked — the local row's every field, stamped with no time, goes over a
+    //   sibling's profile.
+    if (payload.if_unpublished && server.version > 0) {
+      throw new ProfileAlreadyPublished(server.version, server.epoch ?? own.epoch);
     }
     // A request built again after a lost race asks again: a rotation another device landed
     // meanwhile is never turned into a second one.
@@ -644,7 +687,10 @@ export class ProfilePublisher {
         userId,
         tx,
       )) {
-        for (const f of readProfilePublishPayload(r.payload).fields) carried.add(f);
+        const queued = readProfilePublishPayload(r.payload);
+        // A first publish queued for the person holds nothing they typed back.
+        if (!carriesTypedFields(queued)) continue;
+        for (const f of queued.fields) carried.add(f);
       }
       const free = PROFILE_FIELDS.filter(f => !carried.has(f));
       return layOwnServerFields(tx, userId, free, server);

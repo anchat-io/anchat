@@ -2222,6 +2222,51 @@ export class OutboxRepository implements IOutboxRepository {
   }
 
   /**
+   * The id of `userId`'s LATEST row of `op` that will still be sent (pending, in flight or parked
+   * until the next boot, as `unsettledOrParkedPayloads` reads them), or null: in the caller's
+   * transaction, the row a write that must follow every one of them waits behind (the rows of
+   * one order key go in the order they were queued).
+   */
+  async latestUnsettledOrParkedOf(op: string, userId: string, tx: Tx): Promise<string | null> {
+    const row = await tx.get<{ outbox_id: string }>(
+      `SELECT o.outbox_id FROM outbox o
+        WHERE o.op = ? AND o.user_id = ? AND ${ROW_UNSETTLED("o")}
+        ORDER BY o.enqueued_at DESC, o.rowid DESC LIMIT 1`,
+      [op, userId],
+    );
+    return row?.outbox_id ?? null;
+  }
+
+  /**
+   * Every row still waiting on `fromOutboxId` (pending, in flight or parked) waits on
+   * `toOutboxId` instead, in the caller's transaction — the transaction that closes the first and
+   * queues the second, so no pass of the flusher ever sees them waiting on a closed row. Answers
+   * how many moved.
+   */
+  async reparentWaiting(fromOutboxId: string, toOutboxId: string, tx: Tx): Promise<number> {
+    const res = await tx.execute(
+      `UPDATE outbox SET parent_outbox_id = ?
+        WHERE parent_outbox_id = ? AND ${ROW_UNSETTLED("outbox")}`,
+      [toOutboxId, fromOutboxId],
+    );
+    return res.rowsAffected;
+  }
+
+  /**
+   * The id of `userId`'s latest row of `op` that is being sent or due (PENDING or INFLIGHT),
+   * never a parked one: a write that waited behind a parked row would wait for the next boot.
+   */
+  async latestPendingOf(op: string, userId: string, tx: Tx): Promise<string | null> {
+    const row = await tx.get<{ outbox_id: string }>(
+      `SELECT outbox_id FROM outbox
+        WHERE op = ? AND user_id = ? AND status IN ('PENDING', 'INFLIGHT')
+        ORDER BY enqueued_at DESC, rowid DESC LIMIT 1`,
+      [op, userId],
+    );
+    return row?.outbox_id ?? null;
+  }
+
+  /**
    * The payloads of `userId`'s rows of `op` still on their way (PENDING or INFLIGHT), in the
    * caller's transaction: what a restore after a refusal must leave to the rows that still
    * carry a newer value.

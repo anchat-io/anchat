@@ -206,6 +206,38 @@ describe("the owner's publish queues one notice per device that holds the epoch"
     expect(h.dbCallsInsideTx).toEqual([]);
   });
 
+  it("while incognito, the admins of a group this account asked to join are told — they alone", async () => {
+    // The request is the account's own act, and the admins must read who is asking: an admin who
+    // read the requester before its first publish landed is told when it lands, Ghost Trail or not.
+    await holders();
+    const ADMIN = "admin";
+    conversation(h, "pub", "GROUP", ADMIN, { isPublic: true });
+    member(h, "pub", ADMIN);
+    member(h, "pub", "stranger");
+    member(h, "pub", SELF, "PENDING");
+    h.db.raw
+      .prepare(
+        `UPDATE conversation_participants SET requested_by = user_id WHERE conversation_id = 'pub' AND user_id = ?`,
+      )
+      .run(SELF);
+    h.setDevices(ADMIN, ["admin-1"]);
+    h.setDevices("stranger", ["stranger-1"]);
+    await h.db.runInTransaction(tx => h.keys.replaceJoinAdmins("pub", [ADMIN], tx));
+    await h.dist.reconcile([{ automatic: true }]);
+    expect((await h.keys.listGrantedOut(1)).map(g => g.recipientDeviceId)).toContain("admin-1");
+    h.incognito.value = true;
+    const { publish } = publisherOn(profileServer());
+    await publish();
+    // MUTATION: the request not counted as the account's own act (`askedByOwner` off for the
+    //   admins asked) — a ghost requester's admins keep reading nobody after its publish lands.
+    // MUTATION: the friend filter dropped — the public group's other member hears of a ghost.
+    expect(noticeDevices().sort()).toEqual([
+      [ADMIN, "admin-1"],
+      [BOB, "bob-1"],
+      [BOB, "bob-2"],
+    ]);
+  });
+
   it("none for a member who left the audience (before the rotation that follows takes the key back)", async () => {
     // MUTATION: grants_out read without the audience — the departed member is told of every edit.
     await holders();

@@ -47,6 +47,13 @@ export interface ProfilePublishPayload {
    * queued before this existed, which any timed edit outranks.
    */
   set_at: number;
+  /**
+   * The account's FIRST publish, queued for the person rather than by them (`reconcileOwnProfile`):
+   * it publishes the local row only while the server holds no profile of the account, and owes
+   * nothing once one is there — a sibling's, or a publish that landed meanwhile — which it never
+   * writes over. Its fields carry no value the person typed.
+   */
+  if_unpublished: boolean;
 }
 
 export function readProfilePublishPayload(raw: string): ProfilePublishPayload {
@@ -74,7 +81,16 @@ export function readProfilePublishPayload(raw: string): ProfilePublishPayload {
     rotate: p.rotate,
     rotate_from: p.rotate ? (rotateFrom as number) : null,
     set_at: Number.isSafeInteger(p.set_at) && (p.set_at as number) > 0 ? (p.set_at as number) : 0,
+    if_unpublished: p.if_unpublished === true,
   };
+}
+
+/**
+ * Whether a queued publish carries values the person typed: every one but the first publish
+ * queued for them (`if_unpublished`), which takes the row as it stands and holds nothing back.
+ */
+export function carriesTypedFields(p: ProfilePublishPayload): boolean {
+  return !p.if_unpublished;
 }
 
 export interface QueueProfilePublishDeps {
@@ -102,6 +118,13 @@ export async function queueProfilePublish(
      * refusal, which would outrank a later edit on another device.
      */
     setAt?: number;
+    /** Publish only while the server holds no profile of the account (`if_unpublished`). */
+    ifUnpublished?: boolean;
+    /**
+     * For a first publish queued for the person: the digest of the local row it was made of
+     * (`ownProfileDigest`), so a refusal of it is not asked again over the same row.
+     */
+    localDigest?: string;
   },
   deps: QueueProfilePublishDeps,
   tx: Tx,
@@ -117,12 +140,16 @@ export async function queueProfilePublish(
     rotate,
     rotate_from: rotate ? (input.rotateFrom as number) : null,
     set_at: input.setAt ?? stampOf(deps.now),
+    if_unpublished: input.ifUnpublished === true,
   };
   return deps.outbox.enqueue(tx, {
     op: PROFILE_PUBLISH_OP,
     // Unique per act: two edits in the same instant are two rows, never one.
     idempotency_key: `${input.userId}:profile:${generateUUID()}`,
-    payload: payload as unknown as Record<string, unknown>,
+    payload: {
+      ...(payload as unknown as Record<string, unknown>),
+      ...(input.localDigest !== undefined ? { local_digest: input.localDigest } : {}),
+    },
     parent_outbox_id: input.parentOutboxId,
   });
 }

@@ -105,7 +105,11 @@ import { rollbackRefusedGroupAccept } from "@/core/use-cases/conversations/rollb
 import { handleRefusedBlock, onGroupBlockKeptMembership } from "./handleRefusedBlock";
 import { tellRosterRefusalOnce } from "@/features/settings/services/rosterRefusalNotice";
 import { STALE_WRITE } from "@/infrastructure/sync/outboxVersion";
-import { PROFILE_PUBLISH_OP, USERNAME_SET_OP } from "@/core/use-cases/profile/publishProfile";
+import {
+  PROFILE_PUBLISH_OP,
+  USERNAME_SET_OP,
+  readProfilePublishPayload,
+} from "@/core/use-cases/profile/publishProfile";
 import { AVATAR_UPLOAD_OP } from "@/core/use-cases/profile/queuedAvatarUpload";
 import { restoreRefusedUsername } from "@/core/use-cases/profile/restoreRefusedUsername";
 import { restoreRefusedProfile } from "@/core/use-cases/profile/restoreRefusedProfile";
@@ -830,12 +834,25 @@ async function handleRefusedProfilePublish(payload: OutboxOpFailed): Promise<voi
       reason: payload.reason ?? null,
       outcome: outcome.kind,
     });
-    if (outcome.kind === "restored" || outcome.kind === "nothing-published") {
+    // A first publish queued for the person, not by them, is no change of theirs to report:
+    // the rest of it goes on by itself, and it is not asked again over the same profile.
+    // MUTATION: told — "Profile not changed" for a change nobody made, at every try.
+    if (
+      (outcome.kind === "restored" || outcome.kind === "nothing-published") &&
+      !(await queuedForThePerson(payload.outboxId))
+    ) {
       showAlert("Profile not changed", formatUserError(profilePublishRefusal(payload.reason)));
     }
   } catch (err) {
     logger.error("outbox_failure.profile_restore_error", err, { outboxId: payload.outboxId });
   }
+}
+
+/** Whether a refused publish was a first publish queued for the person (`if_unpublished`). */
+async function queuedForThePerson(outboxId: string): Promise<boolean> {
+  const row = await getLocalFirstInfra().outboxRepo.findById(outboxId);
+  if (!row || row.op !== PROFILE_PUBLISH_OP) return false;
+  return readProfilePublishPayload(row.payload).if_unpublished;
 }
 
 /**

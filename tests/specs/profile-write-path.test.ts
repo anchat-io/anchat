@@ -103,6 +103,8 @@ describe("an edit is one local transaction and one outbox row", () => {
       rotate_from: null,
       // When the person set it: a later edit on another device outranks it.
       set_at: expect.any(Number),
+      // Typed by the person: published whatever the server holds.
+      if_unpublished: false,
     });
     expect(r.payload).not.toContain("Marta the Great");
     // Ordered per account (outboxOrder FAMILIES).

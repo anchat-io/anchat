@@ -22,6 +22,7 @@ import {
   useRequesterCardsExpected,
 } from "@/presentation/hooks/useRequesterCardsExpected";
 import { useAuthUser } from "@/shared/hooks";
+import { useBareProfilesAsked } from "@/presentation/hooks/useBareProfilesAsked";
 
 // Resolve avatar info from the canonical avatar_encryption_key column. WITHOUT passing
 // encryptionKey + isUserAvatar to UserAvatar, an ENCRYPTED custom avatar can't be
@@ -65,6 +66,8 @@ export function IncomingJoinRequestsSection({
   // inbox's rule: `useRequesterCardsExpected`).
   const { userId } = useAuthUser();
   const cardsExpected = useRequesterCardsExpected(userId, requests.map(requesterCardRowOf));
+  // A requester read before their profile landed is asked for again while the list is shown.
+  useBareProfilesAsked(requests.map(r => r.requester_user_id));
 
   if (requests.length === 0) {
     return null;

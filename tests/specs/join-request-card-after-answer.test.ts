@@ -193,6 +193,7 @@ async function ask(
         conversationRepo: w.conversations,
         participantRepo: w.participants,
         outboxRepo: w.h.outbox,
+        profileKeyRepo: w.h.keys,
       },
       {
         conversationId: GROUP,

@@ -91,6 +91,7 @@ import {
 } from "@/core/use-cases/profile/profileContent";
 import {
   PROFILE_PUBLISH_OP,
+  carriesTypedFields,
   readProfilePublishPayload,
 } from "@/core/use-cases/profile/publishProfile";
 import { noteRestoreProfile } from "@/data/repositories/AccountRestoreRepository";
@@ -190,6 +191,13 @@ export interface ProfileSyncDeps {
      */
     reason: "grant-missing" | "key-stale" | "own-refused";
   }) => void;
+  /**
+   * THIS account's own read answered `not_published` and this device holds the root: the own
+   * profile is reconciled (`reconcileOwnProfile`: a publish of the local row is queued unless one
+   * is on its way, a version was recorded, or the row has no name). Awaited; a failure is said
+   * and the next own read asks again.
+   */
+  onOwnNotPublished?: (userId: string) => Promise<unknown>;
   /**
    * Queue the own-device keyring's write in the caller's transaction (`ProfileKeyring.queuePublish`):
    * a contact's profile was read at a version no device of the account had carried.
@@ -359,6 +367,39 @@ export class ProfileSync {
         this.request(due, "conversation-open");
       },
       err => logStepFailure("profile.request_conversation_failed", err),
+    );
+  }
+
+  /**
+   * People on screen — a group's members, the people asking to join it — whose row holds no
+   * profile (a stub, or a named state such as `profile-not-published`): asked again, each no
+   * sooner than `PROFILE_RETRY_AFTER_MS` after its last ask, so a list drawn again and again asks
+   * once. A row that holds a profile is left to the 24-hour look. A bare row was asked again only
+   * by a sweep a new row woke: a requester read before their first publish landed kept "nobody"
+   * until something unrelated swept.
+   */
+  requestBareShown(userIds: readonly string[]): void {
+    const ids = [...new Set(userIds.filter(id => id !== ""))];
+    if (ids.length === 0) return;
+    this.deps.run(
+      "profile.request_shown",
+      async () => {
+        const marks = ids.map(() => "?").join(", ");
+        const bare = await this.deps.db.getAllFresh<{ user_id: string }>(
+          `SELECT user_id FROM users WHERE user_id IN (${marks}) AND profile_version IS NULL`,
+          ids,
+        );
+        const t = this.now();
+        const due = bare
+          .map(r => r.user_id)
+          .filter(id => {
+            const tried = this.lastTried.get(id);
+            // MUTATION: not throttled — every redraw of a list asks the server again.
+            return tried === undefined || t - tried >= PROFILE_RETRY_AFTER_MS;
+          });
+        this.request(due, "member-row");
+      },
+      err => logStepFailure("profile.request_shown_failed", err),
     );
   }
 
@@ -775,13 +816,25 @@ export class ProfileSync {
       // This account has published nothing AND this device holds no root: nobody holds one
       // (a signup mints it in its own transaction), so the account is in the named state
       // `profile-owner-key-lost` — not an account waiting to be published.
-      if (userId === this.deps.selfUserId() && !(await this.heldKey(userId, PROFILE_TIER_FULL))) {
-        this.deps.onKeyMissing?.({
-          ownerUserId: userId,
-          tier: PROFILE_TIER_FULL,
-          heldEpoch: 0,
-          reason: "grant-missing",
-        });
+      if (userId === this.deps.selfUserId()) {
+        if (!(await this.heldKey(userId, PROFILE_TIER_FULL))) {
+          this.deps.onKeyMissing?.({
+            ownerUserId: userId,
+            tier: PROFILE_TIER_FULL,
+            heldEpoch: 0,
+            reason: "grant-missing",
+          });
+        } else if (this.deps.onOwnNotPublished) {
+          // The root is here and the server holds nothing: the own profile is queued again
+          // (unless one is on its way). Nothing else ever queued it after signup.
+          // MUTATION: not asked — an account whose first publish never landed stays without a
+          //   profile, and every admin it asks sees nobody.
+          try {
+            await this.deps.onOwnNotPublished(userId);
+          } catch (err) {
+            logStepFailure("profile.own_reconcile_failed", err);
+          }
+        }
       }
       return "not-opened";
     }
@@ -1124,6 +1177,9 @@ export async function publishCarriedFields(
   const latest = new Map<ProfileField, number>();
   for (const r of await outbox.unsettledOrParkedPayloads(PROFILE_PUBLISH_OP, userId, tx)) {
     const p = readProfilePublishPayload(r.payload);
+    // A first publish queued for the person carries nothing they typed: the server's is laid.
+    // MUTATION: counted — a new device's own fields wait behind a publish that will be moot.
+    if (!carriesTypedFields(p)) continue;
     for (const f of p.fields) latest.set(f, Math.max(latest.get(f) ?? 0, p.set_at));
   }
   return [...latest].map(([field, setAt]) => ({ field, setAt }));

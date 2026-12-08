@@ -153,6 +153,7 @@ import { EDIT_REFUSED } from "@/shared/editState";
 import { writesPairCode } from "@/infrastructure/sync/pairCodeAck";
 
 import { PROFILE_PUBLISH_OP } from "@/core/use-cases/profile/publishProfile";
+import type { PublishEnd } from "@/core/use-cases/profile/settleEndedPublish";
 import { KEYRING_PUBLISH_OP } from "@/infrastructure/profile/ProfileKeyring";
 import { GROUP_CARD_PUBLISH_OP } from "@/infrastructure/profile/GroupCards";
 import { ARCHIVE_KEY_LINK_OP } from "@/core/use-cases/archive/archiveKeyLinks";
@@ -605,6 +606,12 @@ interface OutboxFlusherDeps {
    * rebuilt and sent again inside it — and resolves with the server's answer.
    */
   publishProfile: (row: OutboxRow) => Promise<unknown>;
+  /**
+   * A `profile.publish` that ended for good, settled in the transaction that closes it
+   * (`settleEndedPublish`): what it did not refuse is queued again and the rows waiting on it wait
+   * on the new row, before any pass can close them PARENT_FAILED.
+   */
+  settleEndedPublish?: (row: OutboxRow, end: PublishEnd, tx: Tx) => Promise<void>;
   /**
    * Send one `keyring.publish` row: the read-modify-write of the own-device keyring (ProfileKeyring) — fetch, merge into `profile_keys_in`, seal, compare-and-set. It
    * performs the calls itself and resolves with what it settled on (a row that finds nothing to
@@ -3010,6 +3017,21 @@ export class OutboxFlusher {
    * mail was queued: the device was never given it, and a record left behind kept
    * anything from sending it again.
    */
+  /**
+   * Close a `profile.publish` for good WITH what goes on after it: the rest queued again and the
+   * rows waiting on it moved to the new row, in one transaction (`settleEndedPublish`).
+   * MUTATION: settled after the commit — the next pass closes the waiting requests PARENT_FAILED.
+   */
+  private async closeEndedPublish(row: OutboxRow, text: string, end: PublishEnd): Promise<number> {
+    const settle = this.deps.settleEndedPublish;
+    if (!settle) return this.deps.outbox.markFailed(row.outbox_id, text);
+    return this.deps.db.runInTransaction(async tx => {
+      const affected = await this.deps.outbox.markFailed(row.outbox_id, text, tx);
+      await settle(row, end, tx);
+      return affected;
+    });
+  }
+
   private async markRefused(row: OutboxRow, reason: string): Promise<number> {
     const mail = profileMailOfClosedRow(row);
     if (!mail) return this.deps.outbox.markFailed(row.outbox_id, reason);
@@ -3234,10 +3256,9 @@ export class OutboxFlusher {
       return;
     }
     if (err instanceof ProfileOwnerKeyLostError && err.outcome === "lost") {
-      const affected = await this.deps.outbox.markFailed(
-        row.outbox_id,
-        "PROFILE_OWNER_KEY_LOST: " + err.message,
-      );
+      const affected = await this.closeEndedPublish(row, "PROFILE_OWNER_KEY_LOST: " + err.message, {
+        kind: "root-lost",
+      });
       logger.warn("outbox.profile_owner_key_lost", { outbox_id: row.outbox_id, op: row.op });
       this.emitOpFailed(row, "PROFILE_OWNER_KEY_LOST", err.message, "profile-owner-key-lost");
       await this.recordTerminalMark(row.outbox_id, row.op, affected);
@@ -3484,7 +3505,15 @@ export class OutboxFlusher {
         );
         // Permanent business rejection (CONFLICT, TIER_GATE, VALIDATION_FAILED,
         // NOT_FOUND, AUTH_FORBIDDEN, …) — mark TERMINAL so boot never revives it. This is the once-per-boot doomed-row source.
-        const affected = await this.markRefused(row, `${err.code}: ${err.message}`);
+        // A profile publish settles what goes on in the same transaction (`settleEndedPublish`).
+        const refusalReason = (err.details as { reason?: unknown } | undefined)?.reason;
+        const affected =
+          row.op === PROFILE_PUBLISH_OP
+            ? await this.closeEndedPublish(row, `${err.code}: ${err.message}`, {
+                kind: "refused",
+                reason: typeof refusalReason === "string" ? refusalReason : null,
+              })
+            : await this.markRefused(row, `${err.code}: ${err.message}`);
         // A permanent business rejection means any optimistic local state this
         // op created will now NEVER sync. Surface it so a compensation handler
         // can roll it back (e.g. a conversation.create-direct rejected by

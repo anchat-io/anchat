@@ -36,6 +36,7 @@ import {
   requesterCardRowOf,
   useRequesterCardsExpected,
 } from "@/presentation/hooks/useRequesterCardsExpected";
+import { useBareProfilesAsked } from "@/presentation/hooks/useBareProfilesAsked";
 
 // Clears the absolute InnerGlassHeader (top:0) so the first card doesn't render
 // under it. paddingTop = insets.top + this; mirrors the seed screens.
@@ -133,6 +134,8 @@ export default function MessageRequestsScreen() {
     userId,
     incomingJoinRequests.map(requesterCardRowOf),
   );
+  // A requester read before their profile landed is asked for again while the page is shown.
+  useBareProfilesAsked(incomingJoinRequests.map(r => r.requester_user_id));
 
   // Opening the page is seeing the received requests: the seen set
   // becomes exactly what is listed, so the plus button's badge clears and the

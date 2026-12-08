@@ -45,6 +45,10 @@ const DEFINITIVE_JOIN_REJECTIONS: ReadonlySet<string> = new Set([
   "AUTH_FORBIDDEN",
   "NOT_FOUND",
   "VALIDATION_FAILED",
+  // Never sent: the request waited behind the account's profile publish
+  // (`ownPublishToFollow`), and that publish was refused for good, or is gone.
+  "PARENT_FAILED",
+  "PARENT_MISSING",
 ]);
 
 /** Whether a failed join-request.create means the server recorded nothing. */

@@ -429,30 +429,47 @@ function planner(deps: ContactDeliveryDeps): DmRowPlanner {
       }
       if (row.op !== DM_REQUEST_OP) return;
       // Every device of theirs refused the request (each for its own named
-      // reason, on the jobs): the request does not stand. It is closed here
-      // as a cancel would close it, without a close to send.
-      const contact = await readContact(tx, r.peer);
-      const body = r.body as DmRequestBody;
-      if (
-        !contact ||
-        contact.conversation_id !== body.conversation_id ||
-        contact.state !== "requested_out"
-      )
-        return;
-      // A co-member stays one: its record keeps the doors the group goes
-      // through (`closedRecord`, as every close of a co-member's DM).
-      // MUTATION: `closed` whatever the record — a refused request to a co-member
-      // revokes the pair doors, and the group's messages to them wait for a door.
-      const { next, keepsDoors } = closedRecord(r.peer, contact, Date.now());
-      await deps.records.put("contact", r.peer, next, tx);
-      await eraseDm(tx, {
-        selfUserId: deps.selfUserId,
-        conversationId: contact.conversation_id,
-        reason: "cancelled",
-      });
-      if (!keepsDoors) await deps.doors.queueRevokeHandedTo(tx, contact);
+      // reason, on the jobs): the request does not stand.
+      await closeRequestThatDidNotStand(deps, row, tx);
     },
   };
+}
+
+/**
+ * A `dm.request` of this device that does not stand — every device of the peer refused it, or
+ * it never left this phone (the profile publish it waited behind was refused for good:
+ * PARENT_FAILED) — closed as a cancel would close it, without a close to send, in the caller's
+ * transaction. Nothing when the relation has moved on since (another request, an answer).
+ * Returns whether it closed one.
+ */
+export async function closeRequestThatDidNotStand(
+  deps: Pick<ContactDeliveryDeps, "records" | "doors" | "selfUserId">,
+  row: OutboxRow,
+  tx: Tx,
+): Promise<boolean> {
+  if (row.op !== DM_REQUEST_OP) return false;
+  const r = readRow(row);
+  const contact = await readContact(tx, r.peer);
+  const body = r.body as DmRequestBody;
+  if (
+    !contact ||
+    contact.conversation_id !== body.conversation_id ||
+    contact.state !== "requested_out"
+  )
+    return false;
+  // A co-member stays one: its record keeps the doors the group goes
+  // through (`closedRecord`, as every close of a co-member's DM).
+  // MUTATION: `closed` whatever the record — a refused request to a co-member
+  // revokes the pair doors, and the group's messages to them wait for a door.
+  const { next, keepsDoors } = closedRecord(r.peer, contact, Date.now());
+  await deps.records.put("contact", r.peer, next, tx);
+  await eraseDm(tx, {
+    selfUserId: deps.selfUserId,
+    conversationId: contact.conversation_id,
+    reason: "cancelled",
+  });
+  if (!keepsDoors) await deps.doors.queueRevokeHandedTo(tx, contact);
+  return true;
 }
 
 function parseHandover(body: unknown): DoorHandoverBody | null {

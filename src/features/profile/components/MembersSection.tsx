@@ -7,6 +7,7 @@ import type { User } from "@/db/types";
 import { ListActionButton } from "@/ui/ListActionButton";
 import React from "react";
 import { Text, View } from "react-native";
+import { useBareProfilesAsked } from "@/presentation/hooks/useBareProfilesAsked";
 import { drawnMembers } from "../memberVisibility";
 import { MemberItem } from "./MemberItem";
 import { styles } from "./MembersSection.styles";
@@ -145,6 +146,8 @@ export function MembersSection({
     currentUserId,
     canEdit,
   });
+  // Every member, drawn or not: one read as having no profile is asked for again while shown.
+  useBareProfilesAsked(members.flatMap(m => (m.user_id ? [m.user_id] : [])));
 
   return (
     <View style={styles.container}>

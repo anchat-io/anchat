@@ -97,6 +97,12 @@ export interface RequestDmDeps extends RelationDeps {
    * is not known here (no own users row). Never FREE for unknown.
    */
   ownTier(tx: Tx): Promise<Tier | null>;
+  /**
+   * The account's profile publish a NEW request waits behind while the account has no profile on
+   * the server (`ownPublishToFollow`), or null. The request shows who is asking: sent first, the
+   * person asked reads nobody.
+   */
+  ownPublishToFollow?(tx: Tx): Promise<string | null>;
 }
 
 /** Already a contact: there is nothing to ask. */
@@ -264,7 +270,7 @@ function supersedes(door: RequestDoor, held: ContactBody): boolean {
 
 async function requestWithin(
   tx: Tx,
-  deps: RelationDeps,
+  deps: RelationDeps & Pick<RequestDmDeps, "ownPublishToFollow">,
   peerUserId: string,
   door: RequestDoor,
   previous: ContactBody | null,
@@ -334,7 +340,19 @@ async function requestWithin(
     ...(door.via === "qr" ? { friend_secret: door.friendSecret } : {}),
     ...(door.via === "qr" && door.friendFp !== undefined ? { friend_fp: door.friendFp } : {}),
   };
-  const request = await queueRelationRow(tx, deps, DM_REQUEST_OP, peerUserId, body);
+  // Behind the account's first publish while the server holds no profile of it: the request
+  // reaches the person with a name to read. A refused publish ends the request with it
+  // (PARENT_FAILED: closed as a refused request is).
+  // MUTATION: no parent — the request lands first and the person asked reads nobody.
+  const parent = (await deps.ownPublishToFollow?.(tx)) ?? null;
+  const request = await queueRelationRow(
+    tx,
+    deps,
+    DM_REQUEST_OP,
+    peerUserId,
+    body,
+    parent ? { parentOutboxId: parent } : {},
+  );
   await projectDm(tx, {
     selfUserId: deps.selfUserId,
     peerUserId,

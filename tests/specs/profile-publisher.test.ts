@@ -1028,3 +1028,69 @@ describe("a publish names the roster head", () => {
     expect(server.publishes).toHaveLength(2);
   });
 });
+
+describe("the first publish queued for the person publishes only over nothing", () => {
+  const ALL = [
+    "username",
+    "display_name",
+    "bio",
+    "avatar",
+    "ghost_trail_enabled",
+    "screenshot_block_enabled",
+  ];
+  const first = () => ({ ...publish(ALL), set_at: 0, if_unpublished: true });
+
+  it("nothing on the server: the local row is published, version 1", async () => {
+    const server = makeServer();
+    let moot = 0;
+    const d = await device(server, { onAlreadyPublished: () => (moot += 1) });
+    const ack = await d.publisher.publish(d.row(first()));
+    expect(ack).toEqual({ version: 1, epoch: 1, rotated: false });
+    expect(readStored(server)).toMatchObject({ username: "Marta", displayName: "Marta K" });
+    expect(moot).toBe(0);
+  });
+
+  it("a profile on the server (another device's): nothing is sent, the row settles, the own profile is read again", async () => {
+    const server = makeServer();
+    const sibling = await device(server);
+    sibling.setLocal({ display_name: "Sibling name" });
+    await sibling.publisher.publish(sibling.row(publish(["display_name"])));
+    let moot = 0;
+    const d = await device(server, { onAlreadyPublished: () => (moot += 1) });
+    d.setLocal({ display_name: "Stale local name" });
+    const ack = await d.publisher.publish(d.row(first()));
+    // MUTATION: the flag not asked — the stale row's every field goes over the other device's.
+    expect(server.publishes).toHaveLength(1);
+    expect(readStored(server)).toMatchObject({ displayName: "Sibling name", version: 1 });
+    expect(ack).toEqual({ version: 1, epoch: 1, rotated: false });
+    expect(moot).toBe(1);
+  });
+
+  it("another device that publishes first while it is judged: the rebuild finds it and sends nothing more", async () => {
+    const server = makeServer();
+    const sibling = await device(server);
+    const d = await device(server);
+    sibling.setLocal({ display_name: "Sibling name" });
+    server.beforeJudging = async () => {
+      await sibling.publisher.publish(sibling.row(publish(["display_name"])));
+    };
+    const ack = await d.publisher.publish(d.row(first()));
+    // The first request lost its compare-and-set; the rebuild is moot.
+    expect(server.publishes.map(p => p.expected_version)).toEqual([0, 0]);
+    expect(readStored(server)).toMatchObject({ displayName: "Sibling name", version: 1 });
+    expect(ack.version).toBe(1);
+  });
+
+  it("queued beside an edit, it holds back none of the server's fields from the row", async () => {
+    const server = makeServer();
+    const sibling = await device(server);
+    sibling.setLocal({ display_name: "Sibling name" });
+    await sibling.publisher.publish(sibling.row(publish(["display_name"])));
+    const d = await device(server);
+    d.setLocal({ display_name: "Stale local name", bio: "new bio" });
+    d.queued.push({ outbox_id: "ob-first", payload: JSON.stringify(first()) });
+    await d.publisher.publish(d.row(publish(["bio"])));
+    // MUTATION: counted as carried — the row keeps a name nobody typed and the server never had.
+    expect(d.user()).toMatchObject({ display_name: "Sibling name", bio: "new bio" });
+  });
+});
