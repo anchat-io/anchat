@@ -464,15 +464,24 @@ function hashesText(entries) {
  *   generic-api-key read a key assignment. The Android bundles hold the same constant between
  *   other strings and pass. Neighbouring strings, not a secret: the bundle carries only public
  *   values by design.
+ * - "stroke-opacity=" (build 114, the Play bundle only): the same end-to-end packing put the
+ *   wallet library's error message "Could not size the recipient's Token-2022 token account: "
+ *   right before the SVG attribute name 'stroke-opacity="'. generic-api-key read the word
+ *   "token" as a key name and the attribute as its value. The APK's bundle holds both strings
+ *   apart and passes. An attribute name, not a secret.
  */
-const BUNDLE_NON_SECRETS = Object.freeze(["migrateV1ToV2The", "x1c1fbe6cee3161c6naturalWidthe"]);
+const BUNDLE_NON_SECRETS = Object.freeze([
+  "migrateV1ToV2The",
+  "x1c1fbe6cee3161c6naturalWidthe",
+  "stroke-opacity=",
+]);
 
 function gitleaksConfig(allowedValues) {
   const lines = ["[extend]", "useDefault = true", ""];
   const values = [...new Set(allowedValues)];
   if (values.length > 0) {
     for (const v of values) {
-      if (!/^[A-Za-z0-9_-]+$/.test(v)) throw new Error("an allowed value is not a plain token");
+      if (!/^[A-Za-z0-9_=-]+$/.test(v)) throw new Error("an allowed value is not a plain token");
     }
     lines.push(
       "[[allowlists]]",

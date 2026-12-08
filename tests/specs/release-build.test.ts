@@ -407,9 +407,13 @@ describe("the artifacts and their check", () => {
 
   it("the bundle's known non-secrets are few, exact and plain, and every channel allows them", () => {
     // MUTATION: a pattern or a broad word allowed — a real key in the bundle passes.
-    expect(lib.BUNDLE_NON_SECRETS).toEqual(["migrateV1ToV2The", "x1c1fbe6cee3161c6naturalWidthe"]);
+    expect(lib.BUNDLE_NON_SECRETS).toEqual([
+      "migrateV1ToV2The",
+      "x1c1fbe6cee3161c6naturalWidthe",
+      "stroke-opacity=",
+    ]);
     expect(lib.gitleaksConfig([...lib.BUNDLE_NON_SECRETS])).toContain(
-      "regexes = ['''^migrateV1ToV2The$''', '''^x1c1fbe6cee3161c6naturalWidthe$''']",
+      "regexes = ['''^migrateV1ToV2The$''', '''^x1c1fbe6cee3161c6naturalWidthe$''', '''^stroke-opacity=$''']",
     );
     const check = readFileSync(join(ROOT, "scripts/release-check.mjs"), "utf8");
     expect(check).toContain("let allowed = [...lib.BUNDLE_NON_SECRETS];");
