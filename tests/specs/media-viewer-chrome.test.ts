@@ -93,13 +93,34 @@ describe("the viewer's buttons: the source", () => {
     expect(read(VIEWER)).toMatch(/<MediaViewerChrome\s+shown=\{chromeShown\}/);
   });
 
+  it("hidden buttons are hidden from a screen reader too", () => {
+    const chrome = read(CHROME);
+    // MUTATION: `accessibilityElementsHidden: false`, or a row without the spread.
+    expect(chrome).toMatch(/accessibilityElementsHidden: !shown,/);
+    expect(chrome).toMatch(
+      /importantForAccessibility: shown \? \("auto" as const\) : \("no-hide-descendants" as const\),/,
+    );
+    // Both rows carry it, next to the pointerEvents that takes their taps.
+    expect(
+      chrome.match(/pointerEvents=\{pointerEvents\}[\s\S]{0,120}?\{\.\.\.a11yHidden\}/g),
+    ).toHaveLength(2);
+  });
+
+  it("Delete is offered only on the sender's own message", () => {
+    // MUTATION: `canDelete={true}` in either viewer.
+    expect(read(VIEWER).match(/canDelete=\{([^}]*)\}/g)).toEqual(["canDelete={isFromUser}"]);
+    expect(read(BUBBLE).match(/canDelete=\{([^}]*)\}/g)).toEqual(["canDelete={isFromUser}"]);
+    // The chrome draws the Delete button only then, and an empty slot otherwise.
+    expect(read(CHROME)).toMatch(/\{canDelete \? \(\s*<ViewerButton\s+icon="trash"/);
+  });
+
   it("both viewers draw the one chrome", () => {
     const viewer = read(VIEWER);
     const bubble = read(BUBBLE);
     expect(viewer.match(/<MediaViewerChrome\b/g)).toHaveLength(1);
     expect(bubble.match(/<MediaViewerChrome\b/g)).toHaveLength(1);
-    // Drawn in both of the player's branches.
-    expect(bubble.match(/\{viewerChrome\}/g)).toHaveLength(2);
+    // Drawn in both of the player's branches, and only there.
+    expect(bubble.match(/\{renderVideoChrome\(\)\}/g)).toHaveLength(2);
     // MUTATION: restore `renderViewerHeader`.
     for (const src of [viewer, bubble]) {
       expect(src).not.toMatch(/renderViewerHeader|renderViewerFooter/);
@@ -117,13 +138,35 @@ describe("the viewer's buttons: the source", () => {
   it("the player's two branches stay distinct: glass on a SafeAreaView without fullscreen, the other on a View", () => {
     const bubble = read(BUBBLE);
     expect(bubble).toMatch(
-      /<SafeAreaView style=\{styles\.videoPlayerContainer\}>[\s\S]*?allowsFullscreen=\{false\}[\s\S]*?\{viewerChrome\}\s*<\/SafeAreaView>/,
+      /<SafeAreaView style=\{styles\.videoPlayerContainer\}>\s*<AttachmentVideoPlayer[^>]*allowsFullscreen=\{false\}[\s\S]*?<\/SafeAreaView>/,
     );
     expect(bubble).toMatch(
-      /<View style=\{styles\.videoPlayerContainer\}>\s*<AttachmentVideoPlayer\s+source=\{imageUri\}\s+playing=\{showVideoPlayer\}\s+style=\{styles\.videoPlayer\}\s*\/>[\s\S]*?\{viewerChrome\}\s*<\/View>/,
+      /<View style=\{styles\.videoPlayerContainer\}>\s*<AttachmentVideoPlayer\s+source=\{imageUri\}\s+playing=\{showVideoPlayer\}\s+style=\{styles\.videoPlayer\}\s*\/>[\s\S]*?<\/View>/,
     );
     // Its swipe-down still closes it.
     expect(bubble).toMatch(/<GestureDetector gesture=\{panGesture\}>/);
+  });
+
+  it("the player's buttons are not inside the view that fades with the swipe-down", () => {
+    const bubble = read(BUBBLE);
+    // The swiped view, in each branch: from its opacity style to its close.
+    const swiped =
+      bubble.match(
+        /<Animated\.View style=\{\[\{ flex: 1 \}, animatedViewerStyle\]\}>[\s\S]*?<\/Animated\.View>\s*<\/GestureDetector>/g,
+      ) ?? [];
+    expect(swiped).toHaveLength(2);
+    // MUTATION: draw `renderVideoChrome()` inside it again.
+    for (const view of swiped) expect(view).not.toMatch(/renderVideoChrome|MediaViewerChrome/);
+    // A sibling, after the gesture's view, in both branches.
+    expect(
+      bubble.match(/<\/GestureDetector>\s*\{renderVideoChrome\(\)\}\s*<\/GestureHandlerRootView>/g),
+    ).toHaveLength(2);
+    // They step aside while a drag is under way, and come back when it does not close.
+    expect(bubble).toMatch(/shown=\{!videoChromeAway\}/);
+    expect(bubble).toMatch(/\.onStart\(\(\) => \{\s*runOnJS\(setVideoChromeAway\)\(true\);/);
+    expect(bubble).toMatch(
+      /viewerOpacity\.value = withTiming\(1, \{ duration: 200 \}\);\s*runOnJS\(setVideoChromeAway\)\(false\);/,
+    );
   });
 
   it("the chrome's files use the motion tokens and no TouchableOpacity", () => {

@@ -138,6 +138,9 @@ export function AttachmentBubble({
   const [videoDownloadProgress, setVideoDownloadProgress] = useState<number | null>(null); // null = not downloading, 0-100 = downloading
   const [displayProgress, setDisplayProgress] = useState<number>(0); // Smoothly animated display progress
   const [showSavedIndicator, setShowSavedIndicator] = useState(false); // Brief "Done" feedback after save
+  // The player's buttons step aside while a swipe-down drags the player, and as
+  // it closes: they fade by their own style, not with the player's opacity.
+  const [videoChromeAway, setVideoChromeAway] = useState(false);
 
   // Only what the VIDEO player still needs. Zoom and its pan offsets moved into
   // MediaViewer with the image viewer they belonged to.
@@ -149,6 +152,7 @@ export function AttachmentBubble({
     if (showVideoPlayer) {
       translateY.value = 0;
       viewerOpacity.value = 1;
+      setVideoChromeAway(false);
     }
   }, [showVideoPlayer, translateY, viewerOpacity]);
 
@@ -304,6 +308,9 @@ export function AttachmentBubble({
   const panGesture = Gesture.Pan()
     .maxPointers(1)
     .minDistance(15)
+    .onStart(() => {
+      runOnJS(setVideoChromeAway)(true);
+    })
     .onUpdate(event => {
       translateY.value = event.translationY;
       viewerOpacity.value = interpolate(
@@ -323,7 +330,12 @@ export function AttachmentBubble({
       } else {
         translateY.value = withTiming(0, { duration: 200 });
         viewerOpacity.value = withTiming(1, { duration: 200 });
+        runOnJS(setVideoChromeAway)(false);
       }
+    })
+    .onFinalize((_event, success) => {
+      // A drag the system cancelled snaps nothing back: the buttons return.
+      if (!success) runOnJS(setVideoChromeAway)(false);
     });
 
   const animatedViewerStyle = useAnimatedStyle(() => ({
@@ -724,38 +736,36 @@ export function AttachmentBubble({
     }
   };
 
-  // Delete from the video player. Only the sender is offered it.
-  const handleViewerDelete = () => {
-    // Use message_id if available, fallback to attachment_id
-    const messageId = attachment.message_id || attachment.attachment_id;
-    if (!messageId) {
-      showAlert("Error", "Message ID not found");
-      return;
-    }
-    showAlert("Delete Media", "Are you sure you want to delete this?", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: () => {
-          if (onDelete && messageId) {
-            onDelete(messageId);
-          }
-          closeViewer();
-        },
-      },
-    ]);
-  };
-
-  // The player's buttons. Always shown: a tap on a video belongs to the player.
-  const viewerChrome = (
+  // The player's buttons, built only where the player is drawn. Always shown
+  // while it is open: a tap on a video belongs to the player.
+  const renderVideoChrome = () => (
     <MediaViewerChrome
-      shown
+      shown={!videoChromeAway}
       canDelete={isFromUser}
       onClose={() => closeViewer()}
       onSave={handleSaveToPhotos}
       onShare={handleShare}
-      onDelete={handleViewerDelete}
+      onDelete={() => {
+        // Use message_id if available, fallback to attachment_id
+        const messageId = attachment.message_id || attachment.attachment_id;
+        if (!messageId) {
+          showAlert("Error", "Message ID not found");
+          return;
+        }
+        showAlert("Delete Media", "Are you sure you want to delete this?", [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Delete",
+            style: "destructive",
+            onPress: () => {
+              if (onDelete && messageId) {
+                onDelete(messageId);
+              }
+              closeViewer();
+            },
+          },
+        ]);
+      }}
     />
   );
 
@@ -1161,10 +1171,10 @@ export function AttachmentBubble({
                         </View>
                       </Animated.View>
                     )}
-                    {viewerChrome}
                   </SafeAreaView>
                 </Animated.View>
               </GestureDetector>
+              {renderVideoChrome()}
             </GestureHandlerRootView>
           </LockAwareModal>
         )}
@@ -1225,10 +1235,10 @@ export function AttachmentBubble({
                       </View>
                     </Animated.View>
                   )}
-                  {viewerChrome}
                 </View>
               </Animated.View>
             </GestureDetector>
+            {renderVideoChrome()}
           </GestureHandlerRootView>
         </LockAwareModal>
       )}
