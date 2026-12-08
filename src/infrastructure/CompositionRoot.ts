@@ -4381,6 +4381,10 @@ export async function createLocalFirstInfra(
     emitter.on(PARTICIPANTS_CHANGED, () => groupCards.requestReconcile("participants")),
     // A send that minted an archive key says so only by the conversation moving.
     emitter.on("conversations_changed", () => groupCards.requestReconcile("conversations")),
+    // A message or a reaction landed: under Ghost Trail, this account's own write placed
+    // in a public group lets its card show there (`writesChanged` asks only then).
+    emitter.on("messages_changed_global", () => groupCards.writesChanged()),
+    emitter.on("reactions_changed_global", () => groupCards.writesChanged()),
     ...(opts.currentUserId
       ? [
           emitter.on(`blocked_changed:${opts.currentUserId}`, () =>

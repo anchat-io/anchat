@@ -5,8 +5,9 @@
  * RULE FOR THIS FILE: every assertion traces to a sentence of
  * `GroupCardRepository.ts` — a public GROUP this account is a current, accepted
  * member of (never one of its rooms, never a private group); "shows its card" is
- * Ghost Trail off or this account's own exception for that group, and a flag that
- * cannot be read is hidden; the newest archive key held; what was last settled;
+ * Ghost Trail off, this account's own exception for that group, or a message or a
+ * reaction of its own there that the server placed and that stands, and a flag
+ * that cannot be read is hidden; the newest archive key held; what was last settled;
  * the public groups shared with another account, both as current members.
  */
 import { GroupCardRepository } from "@/data/repositories/GroupCardRepository";
@@ -96,7 +97,13 @@ describe("the public groups this account is a current member of", () => {
     conversation("g1");
     member("g1", ME);
     expect(await repo.listOwnGroups(ME, "fresh")).toEqual([
-      { conversationId: "g1", visible: true, newestKeyId: null, settled: null },
+      {
+        conversationId: "g1",
+        visible: true,
+        hiddenBySetting: false,
+        newestKeyId: null,
+        settled: null,
+      },
     ]);
     expect(await repo.ownGroup(ME, "g1", "fresh")).toEqual({ visible: true, newestKeyId: null });
   });
@@ -182,8 +189,20 @@ describe("whether the account shows its card in a group", () => {
     // MUTATION: the exception not read — a member that chose to be listed in one
     // group stays a placeholder there for every newcomer.
     expect(await repo.listOwnGroups(ME, "fresh")).toEqual([
-      { conversationId: "g1", visible: false, newestKeyId: null, settled: null },
-      { conversationId: "g2", visible: true, newestKeyId: null, settled: null },
+      {
+        conversationId: "g1",
+        visible: false,
+        hiddenBySetting: true,
+        newestKeyId: null,
+        settled: null,
+      },
+      {
+        conversationId: "g2",
+        visible: true,
+        hiddenBySetting: false,
+        newestKeyId: null,
+        settled: null,
+      },
     ]);
     expect(await repo.showsCardIn(ME, "g1", "fresh")).toBe(false);
     expect(await repo.showsCardIn(ME, "g2", "fresh")).toBe(true);
@@ -211,6 +230,107 @@ describe("whether the account shows its card in a group", () => {
     expect((await repo.ownGroup(ME, "g1", "fresh"))?.visible).toBe(false);
     // Its own exception still shows it there: that flag was read.
     expect(await repo.showsCardIn(ME, "g2", "fresh")).toBe(true);
+  });
+});
+
+describe("a hidden account that showed itself in the group shows its card there", () => {
+  function message(
+    id: string,
+    conversationId: string,
+    over: Partial<{ sender: string; seq: number | null; deletedAt: string | null }> = {},
+  ): void {
+    db.raw
+      .prepare(
+        `INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at, server_seq, deleted_at)
+         VALUES (?, ?, ?, 'x', ?, ?, ?)`,
+      )
+      .run(
+        id,
+        conversationId,
+        over.sender ?? ME,
+        T,
+        over.seq === undefined ? 1 : over.seq,
+        over.deletedAt ?? null,
+      );
+  }
+  function reaction(
+    messageId: string,
+    over: Partial<{ status: string; seq: number | null; removed: boolean }> = {},
+  ): void {
+    db.raw
+      .prepare(
+        `INSERT INTO message_reactions (reaction_id, message_id, user_id, emoji, created_at, client_status, server_seq, removed)
+         VALUES (?, ?, ?, 'x', ?, ?, ?, ?)`,
+      )
+      .run(
+        `r-${messageId}`,
+        messageId,
+        ME,
+        T,
+        over.status ?? "SYNCED",
+        over.seq === undefined ? 2 : over.seq,
+        over.removed ? 1 : 0,
+      );
+  }
+  function room(conversationId: string, parent: string): void {
+    db.raw
+      .prepare(
+        `INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at)
+         VALUES (?, ?, ?, 'room', ?, ?)`,
+      )
+      .run(`room:${conversationId}`, conversationId, parent, BOB, T);
+  }
+  beforeEach(() => {
+    user(ME, true);
+    conversation("g1");
+    member("g1", ME);
+  });
+
+  it("an own message the server placed, not deleted: shown, and still hidden by the setting", async () => {
+    message("m-1", "g1");
+    expect(await repo.showsCardIn(ME, "g1", "fresh")).toBe(true);
+    expect((await repo.listOwnGroups(ME, "fresh"))[0]).toMatchObject({
+      visible: true,
+      hiddenBySetting: true,
+    });
+  });
+
+  it("a message not yet placed, a deleted one, or someone else's: still hidden", async () => {
+    // MUTATION: `server_seq` not required — a card is tried before its message lands.
+    message("m-pending", "g1", { seq: null });
+    message("m-deleted", "g1", { deletedAt: T });
+    message("m-bob", "g1", { sender: BOB });
+    expect(await repo.showsCardIn(ME, "g1", "fresh")).toBe(false);
+  });
+
+  it("a message in one of the group's rooms counts for the group; one in another group does not", async () => {
+    conversation("g2");
+    message("m-far", "g2");
+    expect(await repo.showsCardIn(ME, "g1", "fresh")).toBe(false);
+    room("room-1", "g1");
+    // MUTATION: the room clause dropped — a member who wrote only in a room stays nameless.
+    message("m-room", "room-1");
+    expect(await repo.showsCardIn(ME, "g1", "fresh")).toBe(true);
+  });
+
+  it("an own reaction the server placed, on a standing message: shown", async () => {
+    message("m-bob", "g1", { sender: BOB });
+    reaction("m-bob");
+    // MUTATION: reactions left out — a member who only reacted writes no card.
+    expect(await repo.showsCardIn(ME, "g1", "fresh")).toBe(true);
+  });
+
+  it("a reaction still pending, removed, or on a deleted message: hidden", async () => {
+    message("m-1", "g1", { sender: BOB });
+    reaction("m-1", { status: "PENDING", seq: null });
+    expect(await repo.showsCardIn(ME, "g1", "fresh")).toBe(false);
+    db.raw.prepare(`DELETE FROM message_reactions`).run();
+    reaction("m-1", { removed: true });
+    expect(await repo.showsCardIn(ME, "g1", "fresh")).toBe(false);
+    db.raw.prepare(`DELETE FROM message_reactions`).run();
+    message("m-2", "g1", { sender: BOB, deletedAt: T });
+    reaction("m-2");
+    expect(await repo.showsCardIn(ME, "g1", "fresh")).toBe(false);
   });
 });
 

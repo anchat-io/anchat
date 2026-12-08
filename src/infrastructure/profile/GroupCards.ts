@@ -30,10 +30,14 @@
  *          what the group's rows did not give.
  *
  * WHAT IS NOT WRITTEN. A profile edit writes nothing here: the row holds a key,
- * and the profile is its own publish. A member hidden by Ghost Trail writes
- * nothing and takes down what stands (the server does the same in the commit
- * that hides it). A member that leaves writes nothing: the server drops its row
- * in the commit that ends its membership.
+ * and the profile is its own publish. A member hidden by Ghost Trail writes a
+ * row only where it showed itself: a message or a reaction of its own there. It
+ * never takes a row down. The server is the judge: it keeps the row of a hidden
+ * member that wrote, and drops a row in the commit that hides its member, deletes
+ * its last message or removes its last reaction. So a hidden device that finds
+ * its own row served keeps it, and writes it again when it is out of date: a new
+ * or recovered phone holds only part of the history. A member that leaves writes
+ * nothing: the server drops its row in the commit that ends its membership.
  *
  * NEVER UNDER A KEY OF A CLOSED ERA. After a removal the old archive key is held
  * by whoever left. A card key sealed under it afterwards is one they could still
@@ -112,7 +116,6 @@ export class GroupCardWaitingError extends Error {
 /** What a publish row came to, for the flusher's log and the specs. */
 export type GroupCardPublishOutcome =
   | { kind: "published"; epoch: number }
-  | { kind: "taken-down" }
   | {
       kind: "skipped";
       why:
@@ -195,6 +198,11 @@ export class GroupCards {
   private readonly keyWaiters = new Map<string, Array<() => void>>();
   /** The accounts whose card in a group could not be opened for want of its archive key. */
   private readonly awaitingKey = new Map<string, Set<string>>();
+  /**
+   * The last pass found the account hidden by the setting in a public group, where
+   * a message or a reaction of its own landing turns its card on.
+   */
+  private hiddenSomewhere = false;
 
   constructor(private readonly deps: GroupCardsDeps) {}
 
@@ -232,6 +240,17 @@ export class GroupCards {
     );
   }
 
+  /**
+   * A message or a reaction landed or moved on this device. While the account is
+   * hidden by Ghost Trail in a public group, its own write placed there is what
+   * lets its card show, so the pass looks again; otherwise nothing it writes moves
+   * a card, and nothing is asked.
+   */
+  writesChanged(): void {
+    // MUTATION: never asked — the first message of a hidden member writes no card.
+    if (this.hiddenSomewhere) this.requestReconcile("own-write");
+  }
+
   /** One pass over every public group this account is in. Public for the specs. */
   async reconcile(): Promise<number> {
     const self = this.deps.selfUserId();
@@ -243,6 +262,7 @@ export class GroupCards {
     // device may take down on a sibling's behalf. The root's arrival asks again.
     if (ownEpoch === null) return 0;
     const groups = await this.deps.cards.listOwnGroups(self, "fresh");
+    this.hiddenSomewhere = groups.some(g => g.hiddenBySetting);
     let queued = 0;
     for (const group of groups) {
       const now: GroupCardInputs = {
@@ -322,26 +342,14 @@ export class GroupCards {
         throw this.waitOr(err);
       }
 
-      if (!group.visible) {
-        // MUTATION: left standing — a member that turned Ghost Trail on stays named
-        //   to every newcomer by a row it wrote before.
-        if (stored) {
-          let outcome: WriteOutcome;
-          try {
-            outcome = await this.write(row, conversationId, self, stored, null);
-          } catch (err) {
-            if (refusalReason(err) === "group_only") {
-              await settle();
-              return this.skipped("not-a-group");
-            }
-            throw this.waitOr(err);
-          }
-          if (outcome === "changed") continue;
-        }
+      // Hidden here as far as this device knows: the server judges whether the
+      // account showed itself, and a row it serves says it did. Nothing served:
+      // nothing to write. Never a take-down: the server owns that.
+      // MUTATION: the old take-down — a phone that holds only part of the history
+      //   takes down the card a sibling wrote.
+      if (!group.visible && !stored) {
         await settle();
-        if (!stored) return this.skipped("hidden");
-        logger.info("group_cards.taken_down", { conversationId });
-        return { kind: "taken-down" };
+        return this.skipped("hidden");
       }
 
       const sealing = await this.deps.archive.cardSealingKey(
@@ -389,7 +397,17 @@ export class GroupCards {
           await settle();
           return this.skipped("not-a-group");
         }
-        if (reason === "card_hidden") throw new GroupCardWaitingError("hidden-on-server");
+        if (reason === "card_hidden") {
+          // Hidden here, and the row it found went meanwhile (its last message or
+          // reaction): settled as hidden. A device that shows the account still waits
+          // for the server to agree (the setting's own write is on its way).
+          // MUTATION: a wait for both — the row is parked and tried again for nothing.
+          if (!group.visible) {
+            await settle();
+            return this.skipped("hidden");
+          }
+          throw new GroupCardWaitingError("hidden-on-server");
+        }
         if (reason === "card_epoch") {
           const current = (err as RpcError).details?.current_epoch;
           if (typeof current === "number" && current > own.epoch) {
@@ -858,12 +876,14 @@ function refusalReason(err: unknown): string | null {
 
 /**
  * Whether a group's row must be looked at again: the inputs moved since they
- * were last settled. A group never settled owes a row only if there is something
- * to write — the account shows itself there and holds an archive key to seal
- * under; a hidden account that never wrote has nothing to take down.
+ * were last settled. A group never settled owes one look when there is an
+ * archive key to seal under, hidden or not: a hidden account may still hold a row
+ * the server keeps (it wrote there from another phone), which this device must
+ * refresh after a rotation.
  */
 export function owesRow(settled: GroupCardInputs | null, now: GroupCardInputs): boolean {
-  if (!settled) return now.visible && now.newestKeyId !== null;
+  // MUTATION: `now.visible &&` back — a recovered phone never refreshes its old row.
+  if (!settled) return now.newestKeyId !== null;
   return (
     settled.visible !== now.visible ||
     settled.profileEpoch !== now.profileEpoch ||

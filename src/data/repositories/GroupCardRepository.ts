@@ -11,8 +11,13 @@
  *
  * "Shows its card" is one rule, written once here (`VISIBLE_SQL`): Ghost Trail
  * off, or this account's own exception for that group — the flag that already
- * puts a Ghost Trail member back in that group's member list. A flag that cannot
- * be read is hidden, never visible.
+ * puts a Ghost Trail member back in that group's member list — or a message or a
+ * reaction of its own there that the server placed and that still stands. A flag
+ * that cannot be read is hidden, never visible.
+ *
+ * The last clause only starts the first write. The server is the judge of
+ * whether a hidden member showed itself (it holds every message and reaction;
+ * this device may hold only part of the history), and it alone takes a row down.
  */
 import type { ReadVia, SqlArg, Tx } from "@/infrastructure/db";
 
@@ -38,14 +43,45 @@ export interface OwnGroupCardState {
   newestKeyId: string | null;
   /** What was last settled; null when the group was never settled on this device. */
   settled: GroupCardInputs | null;
+  /**
+   * Hidden there by the setting (Ghost Trail on, no exception): whether its card
+   * shows then turns on what it writes there.
+   */
+  hiddenBySetting: boolean;
 }
 
 /**
- * A current, accepted member row `me` of the account, whose `users` row is `u`,
- * shows its card. MUTATION: `COALESCE(u.ghost_trail_enabled, 0)` — an own row that
- * could not be joined (NULL) reads as visible, and a hidden account publishes.
+ * The member row `me` of the account, whose `users` row is `u`, is hidden in the
+ * group by the setting: Ghost Trail on and no exception there. MUTATION:
+ * `COALESCE(u.ghost_trail_enabled, 0)` — an own row that could not be joined (NULL)
+ * reads as visible, and a hidden account publishes.
  */
-const VISIBLE_SQL = `(COALESCE(u.ghost_trail_enabled, 1) = 0 OR me.ghost_trail_exempt = 1)`;
+const HIDDEN_BY_SETTING_SQL = `(COALESCE(u.ghost_trail_enabled, 1) != 0 AND COALESCE(me.ghost_trail_exempt, 0) != 1)`;
+
+/**
+ * The account `me.user_id` showed itself in the group `c`: a message of its own the
+ * server placed and that is not deleted, or a reaction of its own the server placed
+ * and that is not removed, on such a message, in the group or one of its rooms.
+ * MUTATION: `server_seq` not required — a card is tried before its message lands,
+ * and the server refuses it.
+ */
+const SHOWED_SQL = `(EXISTS (SELECT 1 FROM messages sm
+                   WHERE sm.sender_id = me.user_id AND sm.deleted_at IS NULL
+                     AND sm.server_seq IS NOT NULL
+                     AND sm.conversation_id IN (SELECT c.conversation_id UNION ALL
+                           SELECT sg.conversation_id FROM group_rooms sg
+                            WHERE sg.parent_group_id = c.conversation_id))
+    OR EXISTS (SELECT 1 FROM message_reactions sr
+                 JOIN messages srm ON srm.message_id = sr.message_id
+                WHERE sr.user_id = me.user_id AND sr.removed = 0
+                  AND sr.client_status = 'SYNCED' AND sr.server_seq IS NOT NULL
+                  AND srm.deleted_at IS NULL
+                  AND srm.conversation_id IN (SELECT c.conversation_id UNION ALL
+                        SELECT sh.conversation_id FROM group_rooms sh
+                         WHERE sh.parent_group_id = c.conversation_id)))`;
+
+/** The account shows its card in the group `c`: not hidden by the setting, or it showed itself. */
+const VISIBLE_SQL = `(NOT ${HIDDEN_BY_SETTING_SQL} OR ${SHOWED_SQL})`;
 
 /** `me` is a current, accepted member of the public GROUP `c` (never one of its rooms). */
 const OWN_PUBLIC_GROUP_SQL = `me.user_id = ?
@@ -72,6 +108,7 @@ export class GroupCardRepository {
     const rows = await this.all<{
       conversation_id: string;
       visible: number;
+      hidden_by_setting: number;
       newest_key_id: string | null;
       settled: number;
       settled_visible: number | null;
@@ -80,6 +117,7 @@ export class GroupCardRepository {
     }>(
       `SELECT c.conversation_id AS conversation_id,
               ${VISIBLE_SQL} AS visible,
+              ${HIDDEN_BY_SETTING_SQL} AS hidden_by_setting,
               (SELECT k.key_id FROM archive_keys k
                 WHERE k.conversation_id = c.conversation_id
                 ORDER BY k.created_at DESC, k.key_id DESC LIMIT 1) AS newest_key_id,
@@ -99,6 +137,7 @@ export class GroupCardRepository {
     return rows.map(r => ({
       conversationId: r.conversation_id,
       visible: r.visible === 1,
+      hiddenBySetting: r.hidden_by_setting === 1,
       newestKeyId: r.newest_key_id,
       settled:
         r.settled === 1

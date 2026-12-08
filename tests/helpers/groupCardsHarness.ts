@@ -48,8 +48,9 @@ const refusal = (
 
 /**
  * The server's two functions, with the rules a device depends on: members only;
- * a put is refused for a hidden account and for an epoch that is not the
- * account's current one; a write lands only over exactly what the caller read.
+ * a put is refused where the card may not stand (hidden, and shown by no write of
+ * its own) and for an epoch that is not the account's current one; a write lands
+ * only over exactly what the caller read.
  */
 export function makeCardServer() {
   const at = (conversationId: string, userId: string) => `${conversationId}|${userId}`;
@@ -58,7 +59,7 @@ export function makeCardServer() {
     rows: new Map<string, ServerCard>(),
     /** `conversation|user` pairs the server does not hold as members. */
     notMembers: new Set<string>(),
-    /** `conversation|user` pairs the server holds hidden. */
+    /** `conversation|user` pairs whose card may not stand (hidden, nothing written there). */
     hidden: new Set<string>(),
     /** Conversations that are not a group. */
     notGroups: new Set<string>(),

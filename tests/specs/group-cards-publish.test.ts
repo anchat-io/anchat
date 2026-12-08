@@ -6,8 +6,9 @@
  *
  * RULE FOR THIS FILE: every assertion traces to a sentence of `GroupCards.ts` —
  * one row a group, naming only the group, queued only when one of three inputs
- * moved; read, decide, seal, compare-and-set when sent; hidden takes down what
- * stands; never sealed under a key of a closed era; two devices of one account
+ * moved; read, decide, seal, compare-and-set when sent; hidden writes only over
+ * a row the server keeps and never takes one down; never sealed under a key of a
+ * closed era; two devices of one account
  * converge on one row and never take turns overwriting each other.
  */
 import { fromBase64, toBase64 } from "@/data/crypto/utils/encoding";
@@ -145,12 +146,13 @@ describe("whether a group's row must be looked at again", () => {
   const at = (visible: boolean, profileEpoch: number, newestKeyId: string | null) =>
     ({ visible, profileEpoch, newestKeyId }) satisfies GroupCardInputs;
 
-  it("never settled: owed only when there is something to write", () => {
+  it("never settled: one look whenever there is a key to seal under, hidden or not", () => {
     expect(owesRow(null, at(true, 1, "k"))).toBe(true);
     // No archive key to seal under: nothing can be written yet.
     expect(owesRow(null, at(true, 1, null))).toBe(false);
-    // Hidden and never wrote: nothing to take down.
-    expect(owesRow(null, at(false, 1, "k"))).toBe(false);
+    // Hidden: the server may keep a row this account wrote from another phone.
+    // MUTATION: `now.visible &&` back — a recovered phone never refreshes its old row.
+    expect(owesRow(null, at(false, 1, "k"))).toBe(true);
     expect(owesRow(null, at(false, 1, null))).toBe(false);
   });
 
@@ -263,12 +265,16 @@ describe("the reconcile queues one row for each group that owes one", () => {
     expect(d.publishRows()).toEqual([]);
   });
 
-  it("nothing for a hidden group never settled, nor for a group with no archive key held", async () => {
+  it("a hidden group never settled gets one look; a group with no archive key held gets none", async () => {
     const { d } = await device({ ghostTrail: true });
     d.group("no-key");
     d.setExempt("no-key", true);
+    expect(await d.service.reconcile()).toBe(1);
+    expect(d.publishRows().map(r => r.payload)).toEqual([{ user_id: ME, conversation_id: G }]);
+    // Nothing served: nothing written, and settled hidden, so no second look.
+    expect(await d.send()).toEqual({ kind: "skipped", why: "hidden" });
+    expect(publishes()).toEqual([]);
     expect(await d.service.reconcile()).toBe(0);
-    expect(d.publishRows()).toEqual([]);
   });
 
   it("nothing for a private group, a room, or a group this account left", async () => {
@@ -300,10 +306,14 @@ describe("the reconcile queues one row for each group that owes one", () => {
     expect(await d.send()).toEqual({ kind: "skipped", why: "up-to-date" });
     expect(await d.service.reconcile()).toBe(0);
 
+    // Ghost Trail on: the server drops the row in the commit that hides the account.
     d.setGhostTrail(true);
+    server.rows.clear();
+    server.hidden.add(`${G}|${ME}`);
     expect(await d.service.reconcile()).toBe(1);
-    expect(await d.send()).toEqual({ kind: "taken-down" });
+    expect(await d.send()).toEqual({ kind: "skipped", why: "hidden" });
     expect(await d.service.reconcile()).toBe(0);
+    server.hidden.clear();
 
     d.setExempt(G, true);
     expect(await d.service.reconcile()).toBe(1);
@@ -327,6 +337,34 @@ describe("the reconcile queues one row for each group that owes one", () => {
     d.service.requestReconcile("participants");
     await d.settle();
     expect(d.publishRows()).toEqual([]);
+  });
+
+  it("a hidden account's own message placed in the group asks a pass, and its card is written", async () => {
+    const { d } = await device({ ghostTrail: true });
+    await d.service.reconcile();
+    expect(await d.send()).toEqual({ kind: "skipped", why: "hidden" });
+    d.db.raw
+      .prepare(
+        `INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at, server_seq)
+         VALUES ('m-1', ?, ?, 'x', 't', 1)`,
+      )
+      .run(G, ME);
+    d.service.writesChanged();
+    await d.settle();
+    // MUTATION: never asked — the first message of a hidden member writes no card.
+    expect(d.pending()).toHaveLength(1);
+    expect(await d.send()).toEqual({ kind: "published", epoch: 3 });
+    expect(d.ledger()[0].visible).toBe(1);
+  });
+
+  it("an account hidden nowhere asks no pass for a message", async () => {
+    const { d } = await device();
+    await d.service.reconcile();
+    await d.send();
+    const asked = jest.spyOn(d.service, "requestReconcile");
+    d.service.writesChanged();
+    // MUTATION: asked always — every message of every chat runs a pass.
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it("a pass reads the profile key's epoch and never opens the sealed root", async () => {
@@ -406,31 +444,44 @@ describe("a row sent when no row stands", () => {
 });
 
 describe("a row sent by an account that is hidden in the group", () => {
-  it("takes down the row that stands, over exactly what it read", async () => {
+  it("keeps a row the server serves, and writes it again at a newer epoch, never a take-down", async () => {
     const { d, archive } = await device({ ghostTrail: true });
+    // The server keeps this row: the account wrote here, from another phone.
     server.put(G, ME, { archive_key_id: idOf(K1), profile_epoch: 2, sealed: "old" });
     await d.db.runInTransaction(tx =>
       d.cards.settle(G, { visible: true, profileEpoch: 2, newestKeyId: idOf(K1) }, tx),
     );
     expect(await d.service.reconcile()).toBe(1);
-    // MUTATION: left standing — a member that turned Ghost Trail on stays named
-    // to every newcomer by a row it wrote before.
-    expect(await d.send()).toEqual({ kind: "taken-down" });
-    expect(publishes().map(c => c.payload)).toEqual([
-      {
-        user_id: ME,
-        nonce: publishes()[0].payload.nonce,
-        sender_device_id: "dev-me-1",
-        conversation_id: G,
-        expected: { archive_key_id: idOf(K1), profile_epoch: 2 },
-        card: null,
-      },
+    // MUTATION: the old take-down — a phone that holds only part of the history takes
+    // down the card a sibling wrote, and newcomers draw no name beside its messages.
+    expect(await d.send()).toEqual({ kind: "published", epoch: 3 });
+    expect(publishes().map(c => c.payload.card)).toEqual([
+      { archive_key_id: idOf(K1), profile_epoch: 3, sealed: toBase64(archive.bytes) },
     ]);
-    expect(server.row(G, ME)).toBeNull();
-    expect(archive.sealed).toEqual([]);
+    expect(server.row(G, ME)?.profile_epoch).toBe(3);
     expect(d.ledger()).toEqual([
       { conversation_id: G, visible: 0, profile_epoch: 3, newest_key_id: idOf(K1) },
     ]);
+    expect(await d.service.reconcile()).toBe(0);
+  });
+
+  it("a served row that is up to date is left as it stands", async () => {
+    const { d } = await device({ ghostTrail: true });
+    server.put(G, ME, { archive_key_id: idOf(K1), profile_epoch: 3, sealed: "kept" });
+    await d.service.reconcile();
+    expect(await d.send()).toEqual({ kind: "skipped", why: "up-to-date" });
+    expect(publishes()).toEqual([]);
+    expect(server.row(G, ME)?.sealed).toBe("kept");
+  });
+
+  it("refused card_hidden (its last message went meanwhile): settled hidden, not waiting", async () => {
+    const { d } = await device({ ghostTrail: true });
+    server.put(G, ME, { archive_key_id: idOf(K1), profile_epoch: 2, sealed: "old" });
+    await d.service.reconcile();
+    server.beforePublish = () => void server.hidden.add(`${G}|${ME}`);
+    // MUTATION: a wait for both — the row is parked and tried again for nothing.
+    expect(await d.send()).toEqual({ kind: "skipped", why: "hidden" });
+    expect(d.ledger()[0].visible).toBe(0);
     expect(await d.service.reconcile()).toBe(0);
   });
 
@@ -445,28 +496,7 @@ describe("a row sent by an account that is hidden in the group", () => {
     expect(d.ledger()[0].visible).toBe(0);
   });
 
-  it("a row another device wrote meanwhile is read again and taken down too", async () => {
-    const { d } = await device({ ghostTrail: true });
-    server.put(G, ME, { archive_key_id: idOf(K1), profile_epoch: 2, sealed: "old" });
-    await d.db.runInTransaction(tx =>
-      d.cards.settle(G, { visible: true, profileEpoch: 2, newestKeyId: idOf(K1) }, tx),
-    );
-    await d.service.reconcile();
-    let raced = false;
-    server.beforePublish = () => {
-      if (raced) return;
-      raced = true;
-      server.put(G, ME, { archive_key_id: idOf(K2), profile_epoch: 3, sealed: "sibling" });
-    };
-    expect(await d.send()).toEqual({ kind: "taken-down" });
-    expect(publishes().map(c => c.payload.expected)).toEqual([
-      { archive_key_id: idOf(K1), profile_epoch: 2 },
-      { archive_key_id: idOf(K2), profile_epoch: 3 },
-    ]);
-    expect(server.row(G, ME)).toBeNull();
-  });
-
-  it("the server holds this account no member at the take-down while this device does: the row waits, nothing settled", async () => {
+  it("the server holds this account no member at the rewrite while this device does: the row waits, nothing settled", async () => {
     const { d } = await device({ ghostTrail: true });
     server.put(G, ME, { archive_key_id: idOf(K1), profile_epoch: 2, sealed: "old" });
     await d.db.runInTransaction(tx =>
@@ -482,7 +512,7 @@ describe("a row sent by an account that is hidden in the group", () => {
     expect(d.pending()).toHaveLength(1);
   });
 
-  it("a conversation the server says is no group, at the take-down: settled, never asked again", async () => {
+  it("a conversation the server says is no group, at the rewrite: settled, never asked again", async () => {
     const { d } = await device({ ghostTrail: true });
     server.put(G, ME, { archive_key_id: idOf(K1), profile_epoch: 2, sealed: "old" });
     await d.db.runInTransaction(tx =>
