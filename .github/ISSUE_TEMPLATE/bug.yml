@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: Version and build
-      description: Settings → About, for example "v1.0.0 (build 112)".
+      description: Settings → About, for example "v1.0.0 (build 113)".
     validations:
       required: true
   - type: dropdown
@@ -22,7 +22,7 @@ body:
       options:
         - App Store / TestFlight
         - Google Play
-        - APK from anchat.io
+        - APK from GitHub Releases
     validations:
       required: true
   - type: input
