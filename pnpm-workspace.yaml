@@ -144,5 +144,5 @@ overrides:
   ws@>=6.0.0 <6.2.4: ^6.2.7
   ws@>=7.0.0 <7.5.11: ^7.5.14
   ws@>=8.0.0 <8.23.0: ^8.23.0
-  # metro-config, lint-staged, umi-eddsa-web3js
+  # metro-config, umi-eddsa-web3js
   yaml@>=2.0.0 <2.8.3: ^2.9.1

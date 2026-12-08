@@ -493,7 +493,6 @@ const config = {
     // `missingDimensionStrategy "...", "base"` into app/build.gradle — without it
     // Gradle can't resolve the variant and fails with a flavor-ambiguity error.
     ["react-native-capture-protection", { captureType: "base" }],
-    // "expo-drizzle-studio-plugin",
     // Injects PushKit + CallKit native bridging into AppDelegate.swift +
     // bridging header on every prebuild. Without this, iOS VoIP push
     // notifications cannot wake the app from killed state and CallKit

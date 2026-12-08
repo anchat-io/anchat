@@ -12,8 +12,7 @@
  *
  * Exit code 0 = clean, 1 = drift detected.
  *
- * Run: `pnpm db:lint`. Wire to CI + husky pre-commit (on changes to
- * db/migrations/** or src/data/repositories/**).
+ * Run: `pnpm db:lint`. Part of `pnpm verify` and of CI's static job.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";

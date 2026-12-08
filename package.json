@@ -40,7 +40,6 @@
     "prettier": "npx prettier --write .",
     "prettier:check": "npx prettier --check .",
     "format": "npx prettier --write . && npx eslint . --fix",
-    "prepare": "husky",
     "type-check": "tsc --noEmit",
     "type-check:tests": "pnpm --filter @anchat/tests exec tsc --noEmit",
     "crypto-core:build": "node scripts/crypto-core-build.mjs all",
@@ -140,7 +139,6 @@
     "expo-dev-client": "~57.0.21",
     "expo-device": "~57.0.2",
     "expo-document-picker": "^57.0.3",
-    "expo-drizzle-studio-plugin": "^0.2.1",
     "expo-file-system": "~57.0.7",
     "expo-font": "~57.0.4",
     "expo-glass-effect": "~57.0.5",
@@ -179,7 +177,6 @@
     "react-native-incall-manager": "^4.2.1",
     "react-native-keyboard-controller": "1.23.1",
     "react-native-qrcode-svg": "^6.3.21",
-    "react-native-quick-base64": "^3.0.1",
     "react-native-reanimated": "~4.5.5",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "4.26.2",
@@ -197,7 +194,6 @@
     "@eslint/js": "^9.39.1",
     "@types/node": "^24.10.1",
     "@types/react": "~19.2.18",
-    "@typescript-eslint/eslint-plugin": "^8.73.0",
     "@typescript-eslint/parser": "^8.73.0",
     "babel-plugin-transform-remove-console": "^6.9.4",
     "babel-preset-expo": "~57.0.17",
@@ -209,8 +205,6 @@
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-native": "^4.1.0",
     "globals": "^16.5.0",
-    "husky": "^9.1.7",
-    "lint-staged": "^16.2.7",
     "typescript": "~5.9.2",
     "typescript-eslint": "^8.73.0"
   },
@@ -224,15 +218,6 @@
       "expo-notifications@57.0.25": "patches/expo-notifications@57.0.25.patch",
       "expo-share-intent@8.0.1": "patches/expo-share-intent@8.0.1.patch"
     }
-  },
-  "lint-staged": {
-    "*.{ts,tsx,js,jsx}": [
-      "eslint --fix",
-      "prettier --write"
-    ],
-    "*.{json,md,yml,yaml}": [
-      "prettier --write"
-    ]
   },
   "expo": {
     "install": {
