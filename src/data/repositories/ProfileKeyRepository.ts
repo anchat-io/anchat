@@ -419,23 +419,6 @@ export class ProfileKeyRepository {
     await tx.execute(`DELETE FROM profile_grants_out WHERE epoch < ?`, [epoch]);
   }
 
-  /**
-   * The records below `epoch`, except those of `keepDeviceIds`: under Ghost Trail a rotation
-   * re-grants friends at once and keeps the others' records, which mean "owed the new epoch".
-   */
-  async deleteGrantsBelowExcept(
-    epoch: number,
-    keepDeviceIds: readonly string[],
-    tx: Tx,
-  ): Promise<void> {
-    if (keepDeviceIds.length === 0) return this.deleteGrantsBelow(epoch, tx);
-    const marks = keepDeviceIds.map(() => "?").join(", ");
-    await tx.execute(
-      `DELETE FROM profile_grants_out WHERE epoch < ? AND recipient_device_id NOT IN (${marks})`,
-      [epoch, ...keepDeviceIds],
-    );
-  }
-
   async listGrantedOutFor(recipientUserId: string, epoch: number): Promise<GrantOut[]> {
     const rows = await this.db.getAllFresh<{
       epoch: number;

@@ -26,7 +26,8 @@
  * incognito; an account the owner itself asked (its own act); the owner's other
  * devices. Everyone else — a group's co-member — receives the grant on a user
  * action of THIS side: the distribution of a send, or the owner opening that
- * conversation.
+ * conversation. A rotation's regrant goes to the earlier holders by itself, Ghost
+ * Trail or not (`regrantNewEpoch`); a want is never answered under Ghost Trail.
  *
  * A WRITER IS NEVER NAMELESS, AND THAT NEEDS NO MAIL. Every group message and edit
  * carries its sender's CARD key inside its own ciphertext (`ownCardKey`,
@@ -220,7 +221,6 @@ export interface ProfileDistributionDeps {
     | "grantedOutAt"
     | "listGrantedOut"
     | "deleteGrantsBelow"
-    | "deleteGrantsBelowExcept"
     | "forgetGrantedOut"
     | "listGrantedOutTo"
     | "listWantedOutOf"
@@ -596,8 +596,8 @@ export class ProfileDistribution {
       this.dropEndedJoinRereads(pending);
       return pending;
     });
-    // Records of an older epoch are owed the current one (a re-grant that waited for Ghost Trail
-    // to turn off, or a landing that crashed before it): one rule, `regrantNewEpoch`.
+    // Records of an older epoch are owed the current one (a landing that crashed before it, or
+    // records an earlier build kept back under Ghost Trail): one rule, `regrantNewEpoch`.
     await this.deps.db.runInTransaction(tx =>
       this.regrantNewEpoch(tx, { userId: self, epoch: own.epoch }),
     );
@@ -2501,39 +2501,32 @@ export class ProfileDistribution {
    * still in the audience at a tier is queued the NEW epoch's grant — in the transaction that
    * makes the epoch this device's, BEFORE the old records go, so the fact and what it owes
    * commit together. Those devices already knew this device (they hold a grant from it), so
-   * the mail reveals no presence the old grant had not; the reconcile alone re-granted only
-   * accepted DMs and accounts the owner asked, and a private group's co-member was left on
-   * "Waiting for their updated profile", its wants deferred (`presence-not-shared`) until the
-   * owner happened to act there. An account no longer in the audience gets nothing: that is
-   * what the rotation was for. The tier is the table's NOW (a blocked co-member: `card`).
+   * the mail reveals no presence the old grant had not. An account no longer in the audience
+   * gets nothing: that is what the rotation was for. The tier is the table's NOW (a blocked
+   * co-member: `card`).
+   *
+   * GHOST TRAIL OR NOT, THE SAME RULE: an earlier holder is not someone the owner is hiding
+   * from, and holding it back left a co-member on a nameless row until the owner happened to
+   * act there. What Ghost Trail still withholds is the answer to a want (`answersWant`) and the
+   * change notices: those would answer at a moment the asker chose.
    *
    * ONE RULE, THREE PATHS: the rotating device's landing, a sibling storing the new root it was
    * mailed (`receiveKeys`), and the reconcile — which runs it whenever records of an older
-   * epoch stand. WHILE INCOGNITO only friends are re-granted at once, as only they get the change notices; every other holder's old record is kept —
-   * it means "owed the new epoch" — until Ghost Trail turns off and the reconcile that follows
-   * (`profile_incognito_changed`) runs this again. The audience and the blocks are read through `tx`, as every path's own
+   * epoch stand. The audience and the blocks are read through `tx`, as every path's own
    * transaction stands.
    */
   async regrantNewEpoch(tx: Tx, e: { userId: string; epoch: number }): Promise<void> {
     const all = await this.deps.keys.listGrantedOutBelow(e.epoch, tx);
     if (all.length === 0) return;
-    // Ghost Trail: friends are re-granted at once (so a ghost's
-    // friends still see its changes); every other holder waits, its old record kept.
-    const incognito = await this.deps.isIncognito(e.userId, tx);
     const held = all.filter(g => g.recipientUserId !== e.userId);
     const accounts = [...new Set(held.map(g => g.recipientUserId))];
     const audience = accounts.length > 0 ? await readAudience(tx, e.userId, accounts) : new Map();
     // One grant per device, at the tier the table gives its account now, whatever it held.
     const owed = new Map<string, GrantOut>();
-    const waiting = new Set<string>();
     for (const g of held) {
       const entry = audience.get(g.recipientUserId);
+      // MUTATION: dropped — a device whose account left is mailed the new key.
       if (!entry) continue;
-      // MUTATION: the friend filter dropped — a ghost mails a new key to every co-member.
-      if (incognito && !isFriendEntry(entry)) {
-        waiting.add(g.recipientDeviceId);
-        continue;
-      }
       owed.set(g.recipientDeviceId, {
         epoch: e.epoch,
         recipientUserId: g.recipientUserId,
@@ -2543,15 +2536,7 @@ export class ProfileDistribution {
     }
     let queued = 0;
     for (const grant of owed.values()) if (await this.queueGrant(grant, tx)) queued += 1;
-    // MUTATION: every old record dropped under Ghost Trail — a co-member is never re-granted.
-    await this.deps.keys.deleteGrantsBelowExcept(e.epoch, [...waiting], tx);
-    if (waiting.size > 0) {
-      logger.info("profile.rotation_regrant_waiting", {
-        epoch: e.epoch,
-        reason: "incognito",
-        devices: waiting.size,
-      });
-    }
+    await this.deps.keys.deleteGrantsBelow(e.epoch, tx);
     this.lastSignature = "";
     logger.info("profile.rotation_regranted", {
       epoch: e.epoch,

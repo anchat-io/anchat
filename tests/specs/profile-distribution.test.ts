@@ -556,6 +556,42 @@ describe("wants, A18", () => {
     expect(h.mail()).toHaveLength(0);
   });
 
+  it("under Ghost Trail a re-granted co-member's want gets no second mail, even an hour on; a never-holder's gets none", async () => {
+    await h.giveRoot(1);
+    conversation(h, "g", "GROUP", SELF);
+    member(h, "g", SELF);
+    member(h, "g", "carol");
+    member(h, "g", "dave");
+    h.setDevices("carol", ["carol-1"]);
+    h.setDevices("dave", ["dave-1"]);
+    // carol held epoch 1 (the owner opened the group while she was in it); dave joined later.
+    await h.dist.reconcile([{ automatic: false, conversationId: "g" }]);
+    h.db.raw.prepare(`DELETE FROM profile_grants_out WHERE recipient_user_id = 'dave'`).run();
+    h.incognito.value = true;
+    await h.giveRoot(2);
+    await h.db.runInTransaction(tx => h.dist.regrantNewEpoch(tx, { userId: SELF, epoch: 2 }));
+    h.db.raw.prepare(`DELETE FROM outbox`).run();
+    const asCarol = { userId: "carol", deviceId: "carol-1" };
+    const asDave = { userId: "dave", deviceId: "dave-1" };
+    const carolWant = want({
+      requesterUserId: "carol",
+      requesterDeviceId: "carol-1",
+      epochHeld: 1,
+    });
+    const daveWant = want({ requesterUserId: "dave", requesterDeviceId: "dave-1" });
+    (await receiveWant(carolWant, asCarol)).after();
+    (await receiveWant(daveWant, asDave)).after();
+    await h.settle();
+    expect(h.mail()).toHaveLength(0);
+    // An hour and more on, a want is not a sample of when the ghost's phone runs.
+    h.clock.ms += 2 * 60 * 60 * 1000;
+    // MUTATION: `!ownerIncognito` dropped from `answersWant` — both are answered.
+    (await receiveWant(carolWant, asCarol)).after();
+    (await receiveWant(daveWant, asDave)).after();
+    await h.settle();
+    expect(h.mail()).toHaveLength(0);
+  });
+
   it("a want whose requester is not the session's peer, or that asks about someone else, is refused", async () => {
     await h.giveRoot();
     dm("bob", ["bob-1"]);
@@ -722,6 +758,34 @@ describe("This account's own root and its devices", () => {
     await receiveKeys(rootMail({ epoch: 2 }));
     // A sibling rotated: the co-member only this device had granted is owed epoch 2 from it too.
     // MUTATION: `regrantNewEpoch` back to `deleteGrantsBelow` in `receiveKeys` — carol gets nothing.
+    expect(
+      h
+        .mail()
+        .slice(before)
+        .filter(m => m.kind === MAIL_KIND_PROFILE_GRANT)
+        .map(m => [m.recipientDeviceId, m.profile.epoch])
+        .sort(),
+    ).toEqual([
+      ["bob-1", 2],
+      ["carol-1", 2],
+    ]);
+    expect(
+      h.db.raw.prepare(`SELECT epoch, COUNT(*) AS n FROM profile_grants_out GROUP BY epoch`).all(),
+    ).toEqual([{ epoch: 2, n: 2 }]);
+  });
+
+  it("under Ghost Trail a new root re-grants every holder too, the co-member included", async () => {
+    await h.giveRoot(1);
+    dm("bob", ["bob-1"]);
+    conversation(h, "g", "GROUP", SELF);
+    member(h, "g", SELF);
+    member(h, "g", "carol");
+    h.setDevices("carol", ["carol-1"]);
+    await h.dist.reconcile([{ automatic: false, conversationId: "g" }, ...AUTO]);
+    h.incognito.value = true;
+    const before = h.mail().length;
+    await receiveKeys(rootMail({ epoch: 2 }));
+    // MUTATION: `regrantNewEpoch` back to `deleteGrantsBelow` in `receiveKeys` — nobody hears of epoch 2.
     expect(
       h
         .mail()

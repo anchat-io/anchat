@@ -3,8 +3,8 @@
  * with the real repositories.
  *
  *   A2  a rotation re-grants every device that held the old epoch and is still in the audience
- *       — a private group's co-member too — in the landing's transaction, before the old
- *       records go; one that left gets nothing.
+ *       — a private group's co-member too, Ghost Trail or not — in the landing's transaction,
+ *       before the old records go; one that left gets nothing.
  *   A2b a publish tells every device the presence rule mails unasked, not only the ones THIS
  *       device granted (a contact granted by a sibling heard nothing of this device's edit).
  *   A3  "this account's roster lost a device → rotate" is one rule, wired to the review that
@@ -57,50 +57,57 @@ const grantsAt = (epoch: number) =>
     .map(m => [m.recipientDeviceId, m.profile.tier]);
 
 describe("a rotation re-grants the old epoch's holders still in the audience", () => {
-  it("a private group's co-member, a DM peer and a blocked co-member (card) are granted the new epoch; one who left is not", async () => {
-    await h.giveRoot(1);
-    dm("bob", ["bob-1"]);
-    conversation(h, "g", "GROUP", SELF);
-    member(h, "g", SELF);
-    member(h, "g", "carol");
-    member(h, "g", "dave");
-    member(h, "g", "erin");
-    h.setDevices("carol", ["carol-1"]);
-    h.setDevices("dave", ["dave-1"]);
-    h.setDevices("erin", ["erin-1"]);
-    // The owner opened the group: its co-members were handed the key (an act of this side).
-    await h.dist.reconcile([{ automatic: false, conversationId: "g" }, ...AUTO]);
-    expect(
-      grantsAt(1)
-        .map(g => g[0])
-        .sort(),
-    ).toEqual(["bob-1", "carol-1", "dave-1", "erin-1"]);
-    // dave is blocked (still a co-member: card), erin left the group.
-    block(h, SELF, "dave");
-    h.db.raw
-      .prepare(`UPDATE conversation_participants SET left_at = 't' WHERE user_id = 'erin'`)
-      .run();
+  it.each([
+    ["Ghost Trail off", false],
+    ["Ghost Trail on", true],
+  ])(
+    "%s: a private group's co-member, a DM peer and a blocked co-member (card) are granted the new epoch; one who left is not",
+    async (_label, ghost) => {
+      await h.giveRoot(1);
+      dm("bob", ["bob-1"]);
+      conversation(h, "g", "GROUP", SELF);
+      member(h, "g", SELF);
+      member(h, "g", "carol");
+      member(h, "g", "dave");
+      member(h, "g", "erin");
+      h.setDevices("carol", ["carol-1"]);
+      h.setDevices("dave", ["dave-1"]);
+      h.setDevices("erin", ["erin-1"]);
+      // The owner opened the group: its co-members were handed the key (an act of this side).
+      await h.dist.reconcile([{ automatic: false, conversationId: "g" }, ...AUTO]);
+      expect(
+        grantsAt(1)
+          .map(g => g[0])
+          .sort(),
+      ).toEqual(["bob-1", "carol-1", "dave-1", "erin-1"]);
+      h.incognito.value = ghost;
+      // dave is blocked (still a co-member: card), erin left the group.
+      block(h, SELF, "dave");
+      h.db.raw
+        .prepare(`UPDATE conversation_participants SET left_at = 't' WHERE user_id = 'erin'`)
+        .run();
 
-    // The rotation lands (what ProfilePublisher.landed does, in one transaction).
-    await h.giveRoot(2);
-    await h.db.runInTransaction(tx => h.dist.regrantNewEpoch(tx, { userId: SELF, epoch: 2 }));
+      // The rotation lands (what ProfilePublisher.landed does, in one transaction).
+      await h.giveRoot(2);
+      await h.db.runInTransaction(tx => h.dist.regrantNewEpoch(tx, { userId: SELF, epoch: 2 }));
 
-    // MUTATION: `regrantNewEpoch` reduced to deleting the old records — only the reconcile below
-    // grants, and it reaches bob alone: carol stays on "Waiting for their updated profile".
-    expect(grantsAt(2).sort()).toEqual([
-      ["bob-1", PROFILE_TIER_FULL],
-      ["carol-1", PROFILE_TIER_FULL],
-      ["dave-1", PROFILE_TIER_CARD],
-    ]);
-    // The old records went in the same transaction; the new ones say who holds epoch 2.
-    expect((await h.keys.listGrantedOut(1)).length).toBe(0);
-    expect((await h.keys.listGrantedOut(2)).map(g => g.recipientDeviceId).sort()).toEqual([
-      "bob-1",
-      "carol-1",
-      "dave-1",
-    ]);
-    expect(h.dbCallsInsideTx).toEqual([]);
-  });
+      // MUTATION: `regrantNewEpoch` reduced to deleting the old records — carol is never told.
+      // MUTATION: `if (!entry) continue` dropped — erin, who left, is mailed the new key.
+      expect(grantsAt(2).sort()).toEqual([
+        ["bob-1", PROFILE_TIER_FULL],
+        ["carol-1", PROFILE_TIER_FULL],
+        ["dave-1", PROFILE_TIER_CARD],
+      ]);
+      // The old records went in the same transaction; the new ones say who holds epoch 2.
+      expect((await h.keys.listGrantedOut(1)).length).toBe(0);
+      expect((await h.keys.listGrantedOut(2)).map(g => g.recipientDeviceId).sort()).toEqual([
+        "bob-1",
+        "carol-1",
+        "dave-1",
+      ]);
+      expect(h.dbCallsInsideTx).toEqual([]);
+    },
+  );
 
   it("a device recorded at both tiers is re-granted once, at the tier the audience gives it now", async () => {
     // A contact admitted to a public group by this account holds two records:
@@ -168,8 +175,8 @@ describe("a rotation re-grants the old epoch's holders still in the audience", (
   });
 });
 
-describe("A2 under Ghost Trail: friends are re-granted at once, everyone else waits", () => {
-  it("while incognito a friend is re-granted and a co-member's old record stays; Ghost Trail off, the reconcile re-grants it", async () => {
+describe("A2 under Ghost Trail: every earlier holder is re-granted at once", () => {
+  it("while incognito a friend and a co-member are both re-granted, and no older record stays", async () => {
     await h.giveRoot(1);
     dm("bob", ["bob-1"]);
     conversation(h, "g", "GROUP", SELF);
@@ -180,22 +187,33 @@ describe("A2 under Ghost Trail: friends are re-granted at once, everyone else wa
     h.incognito.value = true;
     await h.giveRoot(2);
     await h.db.runInTransaction(tx => h.dist.regrantNewEpoch(tx, { userId: SELF, epoch: 2 }));
-    // MUTATION: the friend filter removed — carol is mailed while the owner is a ghost.
-    // MUTATION: the whole re-grant waits again — bob, a friend, cannot read the new epoch.
-    expect(grantsAt(2)).toEqual([["bob-1", PROFILE_TIER_FULL]]);
-    // The old record means "owed the new epoch".
-    expect((await h.keys.listGrantedOut(1)).map(g => g.recipientDeviceId)).toEqual(["carol-1"]);
-    // A reconcile while still incognito changes nothing for carol.
-    await h.dist.reconcile(AUTO);
-    expect(grantsAt(2)).toEqual([["bob-1", PROFILE_TIER_FULL]]);
-    // Ghost Trail off: the reconcile that follows (profile_incognito_changed) runs the one rule.
-    h.incognito.value = false;
-    await h.dist.reconcile(AUTO);
-    // MUTATION: the reconcile's `regrantNewEpoch` dropped — carol waits for an act in the group.
-    expect(grantsAt(2)).toEqual([
+    // MUTATION: the friend filter restored — carol, a co-member, is mailed nothing.
+    expect(grantsAt(2).sort()).toEqual([
       ["bob-1", PROFILE_TIER_FULL],
       ["carol-1", PROFILE_TIER_FULL],
     ]);
+    expect(await h.keys.listGrantedOut(1)).toEqual([]);
+    expect((await h.keys.listGrantedOut(2)).map(g => g.recipientDeviceId).sort()).toEqual([
+      "bob-1",
+      "carol-1",
+    ]);
+  });
+
+  it("records of an older epoch an earlier build kept back are re-granted by one reconcile, Ghost Trail still on", async () => {
+    await h.giveRoot(1);
+    conversation(h, "g", "GROUP", SELF);
+    member(h, "g", SELF);
+    member(h, "g", "carol");
+    h.setDevices("carol", ["carol-1"]);
+    await h.dist.reconcile([{ automatic: false, conversationId: "g" }]);
+    h.incognito.value = true;
+    // The rotation landed on a build that kept carol's epoch-1 record as "owed".
+    await h.giveRoot(2);
+    expect((await h.keys.listGrantedOut(1)).map(g => g.recipientDeviceId)).toEqual(["carol-1"]);
+    expect(grantsAt(2)).toEqual([]);
+    await h.dist.reconcile(AUTO);
+    // MUTATION: the reconcile's `regrantNewEpoch` dropped — carol waits for an act in the group.
+    expect(grantsAt(2)).toEqual([["carol-1", PROFILE_TIER_FULL]]);
     expect(await h.keys.listGrantedOut(1)).toEqual([]);
   });
 });
@@ -283,7 +301,7 @@ describe("Ghost Trail turned off asks for a reconcile after its commit", () => {
       const said = () => db.emitted.filter(e => e.topic === PROFILE_INCOGNITO_CHANGED).length;
       await toggleIncognito({ userId: "me", enabled: false }, deps);
       // MUTATION: the emit removed from `toggleProfileFlag` — nothing asks the reconcile, and the
-      // grants Ghost Trail held back wait for an unrelated relation change.
+      // grants Ghost Trail held back (a DM peer's) wait for an unrelated relation change.
       expect(said()).toBe(1);
       await toggleIncognito({ userId: "me", enabled: false }, deps);
       expect(said()).toBe(1);
