@@ -31,6 +31,8 @@ func TestRoomUpdate_vectors(t *testing.T) {
 		{"user-2 renames room-1 at base 0", "wallet-2", "did-B", `{"room_id":"room-1","nonce":"n-3","changes":{"name":"Hall"},"base_seq":0}`},
 		{"user-2 renames room-1 at base 41", "wallet-2", "did-B", `{"room_id":"room-1","nonce":"n-4","changes":{"name":"Hall"},"base_seq":41}`},
 		{"user-2 describes room-1 at base 0", "wallet-2", "did-B", `{"room_id":"room-1","nonce":"n-5","changes":{"description":"Quiet"},"base_seq":0}`},
+		{"close room-1 to members", "wallet-1", oh.TestSessionDeviceID, `{"room_id":"room-1","nonce":"n-6","changes":{"posting_admins_only":true},"base_seq":7}`},
+		{"open room-1 to members", "wallet-1", oh.TestSessionDeviceID, `{"room_id":"room-1","nonce":"n-7","changes":{"posting_admins_only":0},"base_seq":7}`},
 	}
 	var got []vector
 	for _, c := range cases {
@@ -56,6 +58,19 @@ func TestRoomUpdate_vectors(t *testing.T) {
 		}
 		got = append(got, vector{c.name, batch.Ops})
 	}
+	// The read a refusal before the commit carries the room back with (a
+	// caller who is no admin of the group): a query, run on its own.
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-2"
+	oh.Host.CallerDeviceID = "did-B"
+	oh.Host.QueryResults = []string{`[{"user_id":"user-2","is_active":1}]`, oh.NoRecord, room, `[]`, `[]`}
+	oh.RunMain(t, main, `{"room_id":"room-1","nonce":"n-8","changes":{"posting_admins_only":true},"base_seq":7}`)
+	if len(oh.Host.Queries) != 5 {
+		t.Fatalf("the refusal reads the room once; got %d reads", len(oh.Host.Queries))
+	}
+	read := oh.Host.Queries[4]
+	readOps, _ := json.Marshal([]map[string]interface{}{{"kind": "query", "sql": read.Query, "args": json.RawMessage(read.Args)}})
+	got = append(got, vector{"the refusal's room read for user-2", readOps})
 	out, err := json.MarshalIndent(got, "", "  ")
 	if err != nil {
 		t.Fatal(err)

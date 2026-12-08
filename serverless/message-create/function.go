@@ -209,6 +209,10 @@ func main() {
 	// is read as a run of its own.
 	readIdxAttachmentClaims := len(readOps)
 	readOps = append(readOps, oh.AttachmentClaimsQuery(attachmentIDs))
+	// Whether this is a read-only room the sender may not post in
+	// (oh.MayNotPostQuery): one more statement in the same round trip.
+	readIdxMayNotPost := len(readOps)
+	readOps = append(readOps, oh.MayNotPostQuery(req.ConversationID, req.SenderID))
 	// Which of the mentioned can be mentioned: only when the message names any,
 	// in the same round trip.
 	readIdxMentionable := -1
@@ -245,6 +249,19 @@ func main() {
 	// Membership: sender must be an active participant of the conversation.
 	if len(readResult.Results[readIdxParticipant].Rows) == 0 {
 		oh.AckError("AUTH_FORBIDDEN", "not a participant of this conversation", false)
+		return
+	}
+	// A member, in a read-only room of a public group whose owner or admin
+	// they are not: refused by its own code, never as a non-member
+	// (oramahost/roomposting.go). After the membership check, so a non-member
+	// is told that; after the record check, so a message that landed before
+	// the room closed is still answered delivered. A read that failed is said,
+	// retryable — never taken for "open".
+	if read := readResult.Results[readIdxMayNotPost]; read.Error != "" {
+		oh.AckError("STORAGE_ERROR", "could not read who may post in this room", true)
+		return
+	} else if len(read.Rows) > 0 {
+		oh.AckRoomReadOnly()
 		return
 	}
 	// And the DEVICE may write as this account — after the record check, which
@@ -443,9 +460,12 @@ func main() {
 	//
 	// The guard: the sender an accepted, current member, judged here too: the read above names the common refusal; a removal
 	// landing between it and this commit is refused here, by its own name.
+	// And the room's posting rule: a room switched to read-only, or the sender
+	// demoted, between the read and this commit is refused ROOM_READ_ONLY.
 	w.Commit(oh.Write{
-		Home:   convTopic,
-		Guard:  oh.MemberStands(req.ConversationID, req.SenderID),
+		Home: convTopic,
+		Guard: oh.AndCond(oh.MemberStands(req.ConversationID, req.SenderID),
+			oh.MayPostStands(req.ConversationID, req.SenderID)),
 		Change: change,
 		Event:  w.Event(convTopic, "message.new", message, ids, seqs),
 		Owe:    owe,
@@ -459,7 +479,8 @@ func main() {
 		},
 	}, oh.AnswerFrom(`(SELECT `+answerJSON("m")+` FROM messages m WHERE m.message_id = ?)`,
 		serverTimestamp, len(participants), req.MessageID),
-		oh.MemberWriteRefusal(req.ConversationID, req.SenderID, oh.Refused("AUTH_FORBIDDEN", oh.ReasonNotAParticipant)))
+		oh.MemberWriteRefusal(req.ConversationID, req.SenderID,
+			oh.PostingRefusal(req.ConversationID, req.SenderID, oh.Refused("AUTH_FORBIDDEN", oh.ReasonNotAParticipant))))
 }
 
 // clientContentTypes are the kinds of message a client sends (sendMessage.ts).

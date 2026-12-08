@@ -230,7 +230,7 @@ func TestRoomUpdate_everyGateStillRefuses(t *testing.T) {
 		body, want string
 		reads      []string
 	}{
-		"no admin of the parent":   {body, `"AUTH_FORBIDDEN"`, []string{finished, oh.NoRecord, room, `[]`}},
+		"no admin of the parent":   {body, `"AUTH_FORBIDDEN"`, []string{finished, oh.NoRecord, room, `[]`, `[]`}},
 		"no room":                  {body, `"no_room"`, []string{finished, oh.NoRecord, `[]`}},
 		"a room lookup that fails": {body, `"retryable":true`, []string{finished, oh.NoRecord}},
 		"no allowed field":         {`{"room_id":"room-1","nonce":"n-1","changes":{"conversation_id":"x"}}`, `"VALIDATION_FAILED"`, nil},
@@ -267,7 +267,7 @@ func indexOf(ops []oh.TxOp, fragment string) int {
 func TestRoomUpdate_aMemberDemotedInTheGroupCannotUpdateItsRoom(t *testing.T) {
 	oh.ResetHost()
 	oh.Host.CallerJWT = "wallet-1"
-	oh.Host.QueryResults = []string{finished, oh.NoRecord, room, `[]`}
+	oh.Host.QueryResults = []string{finished, oh.NoRecord, room, `[]`, `[]`}
 
 	ack := oh.RunMain(t, main, body)
 
@@ -320,6 +320,72 @@ func TestRoomUpdate_b6_theCallersRoleIsInTheCommitsGuard(t *testing.T) {
 	}
 	if args := oh.ArgsOf(ops, "INSERT INTO idempotency_log"); !strings.Contains(args, " user-1 group-1 group-1 ") {
 		t.Fatalf("the role asked is the caller's, in the parent group; got %s", args)
+	}
+}
+
+// Who may post in the room is one of the columns an edit writes, as the 0 or 1
+// it was checked to be — never a JSON boolean, never a string.
+func TestRoomUpdate_writesWhoMayPostAsZeroOrOne(t *testing.T) {
+	edit(t, `{"room_id":"room-1","nonce":"n-1","changes":{"posting_admins_only":true},"base_seq":7}`, oh.TxAuto)
+
+	ops := oh.CommitWith(t, "UPDATE group_rooms SET")
+	update := ops[indexOf(ops, "UPDATE group_rooms SET")]
+	// MUTATION: the column left out of `columns` — the switch writes nothing.
+	if !strings.Contains(update.SQL, "posting_admins_only = CASE WHEN ? THEN ? ELSE posting_admins_only END") {
+		t.Fatalf("the edit writes who may post: %s", update.SQL)
+	}
+	i := 0
+	for j, c := range columns {
+		if c == "posting_admins_only" {
+			i = j * 2
+		}
+	}
+	if update.Args[i] != float64(1) || update.Args[i+1] != float64(1) {
+		t.Fatalf("written as 1; got %v %v", update.Args[i], update.Args[i+1])
+	}
+	for _, bad := range []string{`"1"`, `2`, `"true"`} {
+		ack := edit(t, `{"room_id":"room-1","nonce":"n-1","changes":{"posting_admins_only":`+bad+`},"base_seq":7}`, oh.TxAuto)
+		if !strings.Contains(ack, `"VALIDATION_FAILED"`) || len(oh.Host.TxOps) != 0 {
+			t.Fatalf("%s is no flag; got %s", bad, ack)
+		}
+	}
+}
+
+// A refused edit was written to the device's own row before the server saw
+// it, and is never sent again: the refusal carries the room back as the server
+// holds it.
+func TestRoomUpdate_aRefusalBeforeTheCommitCarriesTheRoomBack(t *testing.T) {
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-1"
+	oh.Host.QueryResults = []string{finished, oh.NoRecord, room, `[]`,
+		`[{"data":"{\"room_id\":\"room-1\",\"posting_admins_only\":0,\"server_seq\":12}","server_seq":12}]`}
+
+	ack := oh.RunMain(t, main, `{"room_id":"room-1","nonce":"n-1","changes":{"posting_admins_only":true},"base_seq":7}`)
+
+	// MUTATION: a plain refusal — the phone keeps the value it wrote for good.
+	for _, want := range []string{`"AUTH_FORBIDDEN"`, `"reason":"not_an_admin"`, `"topic":"conversation/group-1"`,
+		`"server_seq":12`, `"restore":{"data":{"room_id":"room-1","posting_admins_only":0,"server_seq":12},"type":"room.updated"}`} {
+		if !strings.Contains(ack, want) {
+			t.Fatalf("want %s in %s", want, ack)
+		}
+	}
+	if len(oh.Host.TxOps) != 0 {
+		t.Fatalf("nothing written; got %v", oh.Host.TxOps)
+	}
+}
+
+func TestRoomUpdate_theCommitsRefusalsCarryTheRoomBack(t *testing.T) {
+	edit(t, body, oh.TxAuto)
+
+	ops := oh.CommitWith(t, "UPDATE group_rooms SET")
+	record := oh.SQLOf(ops, "INSERT INTO idempotency_log")
+	// MUTATION: AdminRefusal / RefusalOr without the restore — a demoted
+	// admin's or a stale edit's value stays on that phone.
+	if !strings.Contains(record, "json_object('type', 'room.updated'") {
+		t.Fatalf("the role's refusal carries the room: %s", record)
+	}
+	if args := oh.ArgsOf(ops, "INSERT INTO idempotency_log"); !strings.Contains(args, " room.updated ") {
+		t.Fatalf("the stale refusal carries the room; args %s", args)
 	}
 }
 

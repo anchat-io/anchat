@@ -228,7 +228,17 @@ describe("room.update across two admins", () => {
             topic: "conversation/group-1",
             base_seq: 0,
             server_seq: 41,
-            restore: null,
+            // The room as the server holds it, at the parent topic's tip: the
+            // device laid its own name over the row, at the seq it stood at.
+            restore: {
+              type: "room.updated",
+              data: expect.objectContaining({
+                room_id: "room-1",
+                name: "Lobby",
+                posting_admins_only: 0,
+                server_seq: 41,
+              }),
+            },
           },
         },
       },
@@ -296,5 +306,90 @@ describe("the caller's role is asked in the commit", () => {
     expect(json(one(`SELECT answer FROM idempotency_log`)?.answer)).toMatchObject({
       error: { code: "AUTH_FORBIDDEN", details: { reason: "not_an_admin" } },
     });
+  });
+});
+
+describe("who may post in the room", () => {
+  const room = () =>
+    one(`SELECT name, posting_admins_only, server_seq FROM group_rooms WHERE room_id = 'room-1'`);
+
+  test("the flag alone is written, as 0 or 1; a rename that does not name it keeps it; the event and every copy carry it", () => {
+    committed(VECTORS["close room-1 to members"]);
+
+    // MUTATION: the column left out of `columns` — the switch writes nothing.
+    expect(room()).toEqual({ name: "Old", posting_admins_only: 1, server_seq: 41 });
+    const copies = all(`SELECT topic, data FROM events WHERE type = 'room.updated' ORDER BY topic`);
+    expect(copies.map(c => c.topic)).toEqual([
+      "conversation/group-1",
+      "user/user-1/feed",
+      "user/user-2/feed",
+    ]);
+    for (const c of copies) expect(json(c.data)).toMatchObject({ posting_admins_only: 1 });
+
+    // An older build renames the room: the flag stays.
+    committed(VECTORS["rename room-1"]);
+    expect(room()).toEqual({ name: "Lobby", posting_admins_only: 1, server_seq: 42 });
+
+    committed(VECTORS["open room-1 to members"]);
+    expect(room()).toEqual({ name: "Lobby", posting_admins_only: 0, server_seq: 43 });
+  });
+
+  test("a plain member's switch is refused in the commit, carrying the room back as the server holds it", () => {
+    db.exec(`UPDATE conversation_participants SET role = 'MEMBER' WHERE user_id = 'user-1'`);
+
+    committed(VECTORS["close room-1 to members"]);
+
+    expect(room()).toEqual({ name: "Old", posting_admins_only: 0, server_seq: null });
+    // MUTATION: a plain refusal — the phone keeps the composer it closed for good.
+    expect(json(one(`SELECT answer FROM idempotency_log`)?.answer)).toEqual({
+      result: null,
+      error: {
+        code: "AUTH_FORBIDDEN",
+        message: "not_an_admin",
+        retryable: false,
+        details: {
+          reason: "not_an_admin",
+          topic: "conversation/group-1",
+          server_seq: 40,
+          restore: {
+            type: "room.updated",
+            data: expect.objectContaining({
+              room_id: "room-1",
+              posting_admins_only: 0,
+              server_seq: 40,
+            }),
+          },
+        },
+      },
+    });
+  });
+
+  test("a caller who left the group is refused and given nothing of the room", () => {
+    db.exec(`UPDATE conversation_participants SET left_at = 't2' WHERE user_id = 'user-1'`);
+
+    committed(VECTORS["close room-1 to members"]);
+
+    const answer = json(one(`SELECT answer FROM idempotency_log`)?.answer);
+    expect(answer).toMatchObject({ error: { code: "AUTH_FORBIDDEN" } });
+    expect((answer.error as { details: { restore: unknown } }).details.restore).toBeNull();
+  });
+
+  test("the read a refusal before the commit carries: the room at the tip, to a member of the group alone", () => {
+    const [read] = VECTORS["the refusal's room read for user-2"];
+    const rows = () => all(read.sql, ...(read.args ?? []));
+
+    expect(rows()).toHaveLength(1);
+    const row = rows()[0];
+    expect(row.server_seq).toBe(40);
+    expect(json(row.data)).toMatchObject({
+      room_id: "room-1",
+      posting_admins_only: 0,
+      server_seq: 40,
+    });
+
+    // A join request is not in the group: told no, given nothing.
+    db.exec(`UPDATE conversation_participants SET acceptance_status = 'PENDING', requested_by = 'user-2'
+              WHERE user_id = 'user-2'`);
+    expect(rows()).toEqual([]);
   });
 });

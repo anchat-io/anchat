@@ -42,7 +42,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))\n\t        THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_an_admin')))\n\t        ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', (SELECT json_object('type', 'room.updated', 'data', json(json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0))))\n\t\t                FROM group_rooms r\n\t\t               WHERE r.room_id = ? AND r.parent_group_id = ? AND EXISTS (SELECT 1 FROM conversation_participants p\n\t                WHERE p.conversation_id = r.parent_group_id AND p.user_id = ? AND p.left_at IS NULL\n\t                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))))))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM group_rooms r WHERE r.room_id = ?))) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "room.update:e44cdf425372f439d6dac0c384ae331f754160de78489fede4359f9cfddf50f6",
           "room.update",
@@ -91,6 +91,12 @@
           "user-1",
           "group-1",
           "group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "room-1",
+          "group-1",
+          "user-1",
           "room-1",
           "group-1",
           "conversation/group-1",
@@ -101,17 +107,21 @@
           "[\"name\"]",
           "user-1",
           "did-test",
-          "",
-          "",
+          "room.updated",
+          "room.updated",
+          "conversation/group-1",
+          "room-1",
           "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no_room\",\"retryable\":false,\"details\":{\"reason\":\"no_room\"}}}"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, posting_admins_only = CASE WHEN ? THEN ? ELSE posting_admins_only END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           1,
           "Lobby",
+          0,
+          null,
           0,
           null,
           0,
@@ -139,7 +149,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "conversation/group-1",
           "conversation/group-1",
@@ -151,7 +161,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "room.update:e44cdf425372f439d6dac0c384ae331f754160de78489fede4359f9cfddf50f6",
           "event",
@@ -267,7 +277,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))\n\t        THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_an_admin')))\n\t        ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', (SELECT json_object('type', 'room.updated', 'data', json(json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0))))\n\t\t                FROM group_rooms r\n\t\t               WHERE r.room_id = ? AND r.parent_group_id = ? AND EXISTS (SELECT 1 FROM conversation_participants p\n\t                WHERE p.conversation_id = r.parent_group_id AND p.user_id = ? AND p.left_at IS NULL\n\t                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))))))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM group_rooms r WHERE r.room_id = ?))) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "room.update:f5b5f42c13528c21ecaca88803c5a8065817a1bf2c030d07932440b0335ce797",
           "room.update",
@@ -316,6 +326,12 @@
           "user-1",
           "group-1",
           "group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "room-1",
+          "group-1",
+          "user-1",
           "room-1",
           "group-1",
           "conversation/group-1",
@@ -326,14 +342,16 @@
           "[\"emoji\",\"sort_order\"]",
           "user-1",
           "did-test",
-          "",
-          "",
+          "room.updated",
+          "room.updated",
+          "conversation/group-1",
+          "room-1",
           "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no_room\",\"retryable\":false,\"details\":{\"reason\":\"no_room\"}}}"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, posting_admins_only = CASE WHEN ? THEN ? ELSE posting_admins_only END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           0,
           null,
@@ -343,6 +361,8 @@
           null,
           1,
           3,
+          0,
+          null,
           "conversation/group-1",
           "room-1",
           "room.update:f5b5f42c13528c21ecaca88803c5a8065817a1bf2c030d07932440b0335ce797"
@@ -364,7 +384,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "conversation/group-1",
           "conversation/group-1",
@@ -376,7 +396,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "room.update:f5b5f42c13528c21ecaca88803c5a8065817a1bf2c030d07932440b0335ce797",
           "event",
@@ -492,7 +512,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))\n\t        THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_an_admin')))\n\t        ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', (SELECT json_object('type', 'room.updated', 'data', json(json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0))))\n\t\t                FROM group_rooms r\n\t\t               WHERE r.room_id = ? AND r.parent_group_id = ? AND EXISTS (SELECT 1 FROM conversation_participants p\n\t                WHERE p.conversation_id = r.parent_group_id AND p.user_id = ? AND p.left_at IS NULL\n\t                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))))))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM group_rooms r WHERE r.room_id = ?))) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "room.update:718df8443de4e70fb3973f3a6e9e045b9d48bbd116780eecb19a343c001a1766",
           "room.update",
@@ -541,6 +561,12 @@
           "user-2",
           "group-1",
           "group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "room-1",
+          "group-1",
+          "user-2",
           "room-1",
           "group-1",
           "conversation/group-1",
@@ -551,17 +577,21 @@
           "[\"name\"]",
           "user-2",
           "did-B",
-          "",
-          "",
+          "room.updated",
+          "room.updated",
+          "conversation/group-1",
+          "room-1",
           "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no_room\",\"retryable\":false,\"details\":{\"reason\":\"no_room\"}}}"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, posting_admins_only = CASE WHEN ? THEN ? ELSE posting_admins_only END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           1,
           "Hall",
+          0,
+          null,
           0,
           null,
           0,
@@ -589,7 +619,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "conversation/group-1",
           "conversation/group-1",
@@ -601,7 +631,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "room.update:718df8443de4e70fb3973f3a6e9e045b9d48bbd116780eecb19a343c001a1766",
           "event",
@@ -717,7 +747,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))\n\t        THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_an_admin')))\n\t        ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', (SELECT json_object('type', 'room.updated', 'data', json(json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0))))\n\t\t                FROM group_rooms r\n\t\t               WHERE r.room_id = ? AND r.parent_group_id = ? AND EXISTS (SELECT 1 FROM conversation_participants p\n\t                WHERE p.conversation_id = r.parent_group_id AND p.user_id = ? AND p.left_at IS NULL\n\t                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))))))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM group_rooms r WHERE r.room_id = ?))) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "room.update:c1cb5932811b8c12f09972237957f14e22f2edc290305a40f4ecf0581f983378",
           "room.update",
@@ -766,6 +796,12 @@
           "user-2",
           "group-1",
           "group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "room-1",
+          "group-1",
+          "user-2",
           "room-1",
           "group-1",
           "conversation/group-1",
@@ -776,17 +812,21 @@
           "[\"name\"]",
           "user-2",
           "did-B",
-          "",
-          "",
+          "room.updated",
+          "room.updated",
+          "conversation/group-1",
+          "room-1",
           "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no_room\",\"retryable\":false,\"details\":{\"reason\":\"no_room\"}}}"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, posting_admins_only = CASE WHEN ? THEN ? ELSE posting_admins_only END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           1,
           "Hall",
+          0,
+          null,
           0,
           null,
           0,
@@ -814,7 +854,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "conversation/group-1",
           "conversation/group-1",
@@ -826,7 +866,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "room.update:c1cb5932811b8c12f09972237957f14e22f2edc290305a40f4ecf0581f983378",
           "event",
@@ -942,7 +982,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))\n\t        THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_an_admin')))\n\t        ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json(NULL)) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', (SELECT json_object('type', 'room.updated', 'data', json(json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0))))\n\t\t                FROM group_rooms r\n\t\t               WHERE r.room_id = ? AND r.parent_group_id = ? AND EXISTS (SELECT 1 FROM conversation_participants p\n\t                WHERE p.conversation_id = r.parent_group_id AND p.user_id = ? AND p.left_at IS NULL\n\t                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))))))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM group_rooms r WHERE r.room_id = ?))) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "room.update:40f4c0eedee343f12f0c49b9d30939cf4da354f335486fb1001c3f77c2358258",
           "room.update",
@@ -991,6 +1031,12 @@
           "user-2",
           "group-1",
           "group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "room-1",
+          "group-1",
+          "user-2",
           "room-1",
           "group-1",
           "conversation/group-1",
@@ -1001,19 +1047,23 @@
           "[\"description\"]",
           "user-2",
           "did-B",
-          "",
-          "",
+          "room.updated",
+          "room.updated",
+          "conversation/group-1",
+          "room-1",
           "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no_room\",\"retryable\":false,\"details\":{\"reason\":\"no_room\"}}}"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, posting_admins_only = CASE WHEN ? THEN ? ELSE posting_admins_only END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           0,
           null,
           1,
           "Quiet",
+          0,
+          null,
           0,
           null,
           0,
@@ -1039,7 +1089,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "conversation/group-1",
           "conversation/group-1",
@@ -1051,7 +1101,7 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "room.update:40f4c0eedee343f12f0c49b9d30939cf4da354f335486fb1001c3f77c2358258",
           "event",
@@ -1121,6 +1171,491 @@
         "args": [
           "room.update:40f4c0eedee343f12f0c49b9d30939cf4da354f335486fb1001c3f77c2358258"
         ]
+      }
+    ]
+  },
+  {
+    "name": "close room-1 to members",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/group-1",
+          "user-1",
+          "group-1",
+          "group-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "conversation/group-1",
+          "user-1",
+          "group-1",
+          "group-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', (SELECT json_object('type', 'room.updated', 'data', json(json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0))))\n\t\t                FROM group_rooms r\n\t\t               WHERE r.room_id = ? AND r.parent_group_id = ? AND EXISTS (SELECT 1 FROM conversation_participants p\n\t                WHERE p.conversation_id = r.parent_group_id AND p.user_id = ? AND p.left_at IS NULL\n\t                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))))))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM group_rooms r WHERE r.room_id = ?))) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76",
+          "room.update",
+          "7b63701e59a2377bb07549f4e605d93021c2cb507f0bbda63a38a066a3d05077",
+          "user-1",
+          "group-1",
+          "group-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          7,
+          "user-1",
+          "did-test",
+          "user-1",
+          "group-1",
+          "group-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/group-1",
+          "user-1",
+          "group-1",
+          "group-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/group-1",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "conversation/group-1",
+          "user-1",
+          "group-1",
+          "group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "room-1",
+          "group-1",
+          "user-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          7,
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          "user-1",
+          "did-test",
+          "room.updated",
+          "room.updated",
+          "conversation/group-1",
+          "room-1",
+          "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no_room\",\"retryable\":false,\"details\":{\"reason\":\"no_room\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, posting_admins_only = CASE WHEN ? THEN ? ELSE posting_admins_only END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          1,
+          1,
+          "conversation/group-1",
+          "room-1",
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "user-1",
+          "did-test",
+          "conversation/group-1",
+          "[\"posting_admins_only\"]",
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/group-1",
+          "conversation/group-1",
+          "room.updated",
+          "conversation/group-1",
+          "room-1",
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76",
+          "event",
+          "room.updated",
+          "conversation/group-1",
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76",
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76",
+          "",
+          "{\"parent_group_id\":\"group-1\",\"room_id\":\"room-1\"}",
+          "room-1",
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76",
+          "#home",
+          "conversation/group-1",
+          "room.updated",
+          "{\"parent_group_id\":\"group-1\",\"room_id\":\"room-1\"}",
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76",
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76",
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76",
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "room.update:1b5b1ac0bd1d66b4066d4fa7a0ac5dfcce353bc2918aae0e885b5daeff0aad76"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "open room-1 to members",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "conversation/group-1",
+          "user-1",
+          "group-1",
+          "group-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?)))",
+        "args": [
+          "conversation/group-1",
+          "user-1",
+          "group-1",
+          "group-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          7,
+          "user-1",
+          "did-test"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))),\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN (((EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AND (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?))) AND NOT EXISTS (SELECT 1 FROM state_decisions\n                   WHERE topic = ? AND kind = ? AND entity = ?\n                     AND field IN (SELECT value FROM json_each(?))\n                     AND server_seq \u003e ? AND NOT (user_id = ? AND device = ?))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)) THEN json_object('result', NULL, 'error', json_object(\n\t\t'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),\n\t\t'details', json_object('reason', 'not_an_admin', 'topic', ?,\n\t\t  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),\n\t\t  'restore', (SELECT json_object('type', 'room.updated', 'data', json(json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0))))\n\t\t                FROM group_rooms r\n\t\t               WHERE r.room_id = ? AND r.parent_group_id = ? AND EXISTS (SELECT 1 FROM conversation_participants p\n\t                WHERE p.conversation_id = r.parent_group_id AND p.user_id = ? AND p.left_at IS NULL\n\t                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED'))))))) ELSE CASE WHEN (EXISTS (SELECT 1 FROM group_rooms WHERE room_id = ? AND parent_group_id = ?)) THEN json_object('result', NULL, 'error', json_object(\n\t'code', 'CONFLICT', 'message', 'stale_write', 'retryable', json('false'),\n\t'details', json_object('reason', 'stale_write', 'topic', ?, 'base_seq', ?,\n\t  'server_seq', (SELECT MAX(server_seq) FROM state_decisions\n\t                  WHERE topic = ? AND kind = ? AND entity = ?\n\t                    AND field IN (SELECT value FROM json_each(?))\n\t                    AND NOT (user_id = ? AND device = ?)),\n\t  'restore', CASE WHEN ? = '' THEN NULL\n\t                  ELSE json_object('type', ?, 'data', json((SELECT json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) FROM group_rooms r WHERE r.room_id = ?))) END))) ELSE ? END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "args": [
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3",
+          "room.update",
+          "5ee0199d6d735a39739a00c51bad3ba41c2296eaf9865021d58a6ccd50d0988e",
+          "user-1",
+          "group-1",
+          "group-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          7,
+          "user-1",
+          "did-test",
+          "user-1",
+          "group-1",
+          "group-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/group-1",
+          "user-1",
+          "group-1",
+          "group-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          7,
+          "user-1",
+          "did-test",
+          "conversation/group-1",
+          "{\"result\":{}}",
+          "{\"result\":{}}",
+          "conversation/group-1",
+          "user-1",
+          "group-1",
+          "group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "conversation/group-1",
+          "room-1",
+          "group-1",
+          "user-1",
+          "room-1",
+          "group-1",
+          "conversation/group-1",
+          7,
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "[\"posting_admins_only\"]",
+          "user-1",
+          "did-test",
+          "room.updated",
+          "room.updated",
+          "conversation/group-1",
+          "room-1",
+          "{\"result\":null,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no_room\",\"retryable\":false,\"details\":{\"reason\":\"no_room\"}}}"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_rooms SET name = CASE WHEN ? THEN ? ELSE name END, description = CASE WHEN ? THEN ? ELSE description END, emoji = CASE WHEN ? THEN ? ELSE emoji END, sort_order = CASE WHEN ? THEN ? ELSE sort_order END, posting_admins_only = CASE WHEN ? THEN ? ELSE posting_admins_only END, server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t                           WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          0,
+          null,
+          1,
+          0,
+          "conversation/group-1",
+          "room-1",
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO state_decisions (topic, kind, entity, field, user_id, device, server_seq)\n\t\t SELECT ?, ?, ?, f.value, ?, ?, (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t   FROM json_each(?) f\n\t\t  WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t ON CONFLICT(topic, kind, entity, field) DO UPDATE SET\n\t\t   user_id = excluded.user_id,\n\t\t   device = excluded.device,\n\t\t   server_seq = excluded.server_seq",
+        "args": [
+          "conversation/group-1",
+          "room",
+          "room-1",
+          "user-1",
+          "did-test",
+          "conversation/group-1",
+          "[\"posting_admins_only\"]",
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "conversation/group-1",
+          "conversation/group-1",
+          "room.updated",
+          "conversation/group-1",
+          "room-1",
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, t.part, t.topic, ?, ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), t.ids, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT ? AS part, 'user/' || p.user_id || '/feed' AS topic, json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data,\n\t\t              ? AS ids FROM group_rooms r\n\t\t\t\t       JOIN conversation_participants p ON p.conversation_id = r.parent_group_id\n\t\t\t\t        AND p.left_at IS NULL AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t\t       WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3",
+          "event",
+          "room.updated",
+          "conversation/group-1",
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3",
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3",
+          "",
+          "{\"parent_group_id\":\"group-1\",\"room_id\":\"room-1\"}",
+          "room-1",
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT ?, ?, ?, 'wake', ?, '', ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3",
+          "#home",
+          "conversation/group-1",
+          "room.updated",
+          "{\"parent_group_id\":\"group-1\",\"room_id\":\"room-1\"}",
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3",
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3",
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT DISTINCT topic, 0 FROM fanout_owed WHERE change_key = ? AND kind = 'event'\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "args": [
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t      SELECT o.topic, s.next_seq + ROW_NUMBER() OVER (PARTITION BY o.topic ORDER BY o.part),\n\t\t             o.event_type, o.data, (unixepoch('now') * 1000)\n\t\t      FROM fanout_owed o JOIN event_seq s ON s.topic = o.topic\n\t\t      WHERE o.change_key = ? AND o.kind = 'event'",
+        "args": [
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE event_seq SET next_seq = next_seq +\n\t\t        (SELECT COUNT(*) FROM fanout_owed o WHERE o.topic = event_seq.topic AND o.change_key = ? AND o.kind = 'event')\n\t\t      WHERE topic IN (SELECT topic FROM fanout_owed WHERE change_key = ? AND kind = 'event')",
+        "args": [
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3",
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE fanout_owed SET kind = 'wake', data = '' WHERE change_key = ? AND kind = 'event'",
+        "args": [
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ?",
+        "args": [
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT request_digest, applied, server_seq, answer FROM idempotency_log WHERE key = ?",
+        "args": [
+          "room.update:66455d70025bf96cf95a93637a118994c21bc143eac2e0cf3292de7b721039f3"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "the refusal's room read for user-2",
+    "ops": [
+      {
+        "args": [
+          "conversation/group-1",
+          "conversation/group-1",
+          "room-1",
+          "user-2"
+        ],
+        "kind": "query",
+        "sql": "SELECT json_set(json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)), '$.server_seq',\n\t         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0)) AS data,\n\t\t        COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0) AS server_seq\n\t\t FROM group_rooms r\n\t\t WHERE r.room_id = ? AND EXISTS (SELECT 1 FROM conversation_participants p\n\t                WHERE p.conversation_id = r.parent_group_id AND p.user_id = ? AND p.left_at IS NULL\n\t                  AND NOT (COALESCE(p.requested_by, '') = p.user_id\n\t         AND COALESCE(p.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')))"
       }
     ]
   }

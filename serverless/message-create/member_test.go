@@ -88,3 +88,73 @@ func TestCreate_whenADescriptorNamesItsFile_thenRefusedBeforeAnything(t *testing
 	}
 	storedNothing(t)
 }
+
+// A read-only room: a member who is no owner or admin of its group is refused
+// ROOM_READ_ONLY, with its reason in the details, and nothing is stored.
+func TestCreate_whenTheRoomIsReadOnlyForTheSender_thenRefusedByItsOwnCode(t *testing.T) {
+	mayNotPost = `[{"c":1}]`
+	standing()
+	oh.Host.QueryResults = []string{oh.NoRecord}
+
+	out := oh.RunMain(t, main, send)
+
+	// MUTATION: the pre-commit read not acted on — the send reaches its commit.
+	// MUTATION: AckError in place of the reasoned answer — no reason in details.
+	if !strings.Contains(out, `"code":"ROOM_READ_ONLY"`) || !strings.Contains(out, `"reason":"posting_admins_only"`) ||
+		!strings.Contains(out, `"retryable":false`) {
+		t.Fatalf("a member in a read-only room is refused by its own code; got %s", out)
+	}
+	// Never the code that makes a phone leave the room.
+	if strings.Contains(out, "AUTH_FORBIDDEN") || strings.Contains(out, "not a participant") {
+		t.Fatalf("a read-only refusal is no membership refusal; got %s", out)
+	}
+	storedNothing(t)
+}
+
+// A caller who is no member of a read-only room is told that, by its own name.
+func TestCreate_whenANonMemberSendsIntoAReadOnlyRoom_thenRefusedAsANonMember(t *testing.T) {
+	mayNotPost = `[{"c":1}]`
+	batchWith(`[]`, `[{"device_id":"ios-b","lapsed":0}]`, `[]`)
+	oh.Host.QueryResults = []string{oh.NoRecord}
+
+	out := oh.RunMain(t, main, send)
+
+	// MUTATION: the posting check before the membership check.
+	if !strings.Contains(out, `"AUTH_FORBIDDEN"`) || !strings.Contains(out, "not a participant") {
+		t.Fatalf("the membership refusal comes first; got %s", out)
+	}
+	storedNothing(t)
+}
+
+func TestCreate_whenThePostingReadFailed_thenSaidAndRetriedNeverOpen(t *testing.T) {
+	standing()
+	oh.Host.BatchResults = []string{strings.Replace(oh.Host.BatchResults[0],
+		`{"rows":[]}]}`, `{"rows":[],"error":"read failed"}]}`, 1)}
+	oh.Host.QueryResults = []string{oh.NoRecord}
+
+	out := oh.RunMain(t, main, send)
+
+	// MUTATION: the error check dropped — a failed read lets a member post.
+	if !strings.Contains(out, `"STORAGE_ERROR"`) || !strings.Contains(out, `"retryable":true`) ||
+		!strings.Contains(out, "post in this room") {
+		t.Fatalf("a failed posting read is said, and retried; got %s", out)
+	}
+	storedNothing(t)
+}
+
+func TestCreate_whenTheSendCommits_thenItsGuardJudgesTheRoomsPostingRule(t *testing.T) {
+	sends()
+
+	oh.RunMain(t, main, send)
+
+	ops := oh.CommitWith(t, "INSERT INTO messages")
+	// MUTATION: the guard without MayPostStands — a room switched to read-only,
+	// or a sender demoted, between the read and the commit is let through.
+	guard := oh.GuardOf(ops)
+	if want := oh.MayPostStands("c-1", "user-1"); !strings.Contains(guard, want.SQL) || !oh.HoldsCond(ops, want) {
+		t.Fatalf("the guard must judge the room's posting rule; got %s", guard)
+	}
+	if record := oh.SQLOf(ops, "INSERT INTO idempotency_log"); !strings.Contains(record, "'ROOM_READ_ONLY'") {
+		t.Fatalf("the commit's refusal names the posting rule; got %s", record)
+	}
+}

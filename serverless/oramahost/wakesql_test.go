@@ -44,8 +44,10 @@ var frozen = map[string][]string{
 		"join_allowed_tiers", "last_message_at", "last_seq", "max_participants", "member_list_hidden", "name",
 		"public_avatar_cid", "public_description", "screenshot_block_enabled", "server_seq", "server_timestamp",
 		"settings", "slug", "status", "updated_at"},
+	// posting_admins_only was added since: who may post in the room, which a
+	// device closes its composer by.
 	"room": {"conversation_id", "created_at", "created_by", "description", "emoji", "is_default", "name",
-		"parent_group_id", "room_id", "server_seq", "server_timestamp", "sort_order"},
+		"parent_group_id", "posting_admins_only", "room_id", "server_seq", "server_timestamp", "sort_order"},
 	"message": {"content_hash", "content_type", "conversation_id", "created_seq", "deleted_at", "edited_at",
 		"encrypted_content", "encryption_version", "forwarded_from_message_id", "is_edited", "is_forwarded",
 		"message_id", "metadata", "reply_to_message_id", "sender_id", "sent_at", "server_seq", "server_timestamp",

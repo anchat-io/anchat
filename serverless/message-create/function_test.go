@@ -37,17 +37,20 @@ func decoded(t *testing.T, body string) request {
 	return r
 }
 
-// claims: who already holds the attachment ids the message names — the last
-// read of the batch. Reset by every script; a test that needs a
-// holder sets it before scripting.
+// claims: who already holds the attachment ids the message names. Reset by
+// every script; a test that needs a holder sets it before scripting.
 var claims = `[]`
+
+// mayNotPost: the read-only room read — a row when the sender may not post
+// here. The last read of the batch. Reset by every script.
+var mayNotPost = `[]`
 
 // batchWith scripts the pre-commit batch, in its order: auth, participant,
 // participants, then the sending device's standing (its credential, the
 // revocation record, the latest roster, its join request, its session's
-// binding), then the claims.
+// binding), then the claims, then whether the sender may not post here.
 func batchWith(participant, credential, revoked string) {
-	defer func() { claims = `[]` }()
+	defer func() { claims, mayNotPost = `[]`, `[]` }()
 	oh.ResetHost()
 	oh.Host.CallerJWT = "wallet-1"
 	oh.Host.BatchResults = []string{`{"results":[` +
@@ -59,7 +62,8 @@ func batchWith(participant, credential, revoked string) {
 		`{"rows":[]},` +
 		`{"rows":[]},` +
 		oh.BoundToTheCaller + `,` +
-		`{"rows":` + claims + `}` +
+		`{"rows":` + claims + `},` +
+		`{"rows":` + mayNotPost + `}` +
 		`]}`}
 }
 
@@ -600,11 +604,12 @@ func TestCreate_aClaimsReadThatFailedIsNotNobodyHoldsThem(t *testing.T) {
 	// MUTATION: dropping the error check reads a failed read as "free".
 	standing()
 	oh.Host.BatchResults = []string{strings.Replace(oh.Host.BatchResults[0],
-		`{"rows":[]}]}`, `{"rows":[],"error":"read failed"}]}`, 1)}
+		`{"rows":[]},{"rows":[]}]}`, `{"rows":[],"error":"read failed"},{"rows":[]}]}`, 1)}
 	oh.Host.QueryResults = []string{oh.NoRecord}
 	oh.Host.TxResults = []string{oh.TxAuto}
 	out := oh.RunMain(t, main, withAttachments(twoFiles))
-	if !strings.Contains(out, `"STORAGE_ERROR"`) || !strings.Contains(out, `"retryable":true`) {
+	if !strings.Contains(out, `"STORAGE_ERROR"`) || !strings.Contains(out, `"retryable":true`) ||
+		!strings.Contains(out, "attachment ids") {
 		t.Fatalf("a failed claims read is said, and retried; got %s", out)
 	}
 	storedNothing(t)

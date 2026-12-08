@@ -119,6 +119,9 @@ describe("a join request's events ride the group's admins' topic alone", () => {
       // an admin answers a request by inviting: the row becomes an invitation
       // (participants.added carries no request), requested_by cleared
       "participant-add/function.go",
+      // a refused room edit's restore goes only to an accepted member or a
+      // pending invitee of the group, never to a join request
+      "room-update/function.go",
       // the snapshot: other people's requests left out, the admins' list apart
       "sync-backfill/function.go",
     ]);

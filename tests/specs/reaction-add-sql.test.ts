@@ -194,6 +194,27 @@ describe("the reactor's right, judged in the commit", () => {
     wroteNothing();
   });
 
+  test("a member reacts in a read-only room: reading and reacting stay theirs", () => {
+    // c-1 becomes a room of g-1 closed to members; user-1 is a plain member
+    // of the group.
+    db.exec(`INSERT INTO conversations (conversation_id, conversation_type, created_by, created_at, updated_at, status)
+             VALUES ('g-1', 'GROUP', 'user-9', 't', 't', 'ACTIVE');
+             INSERT INTO conversation_participants (participant_id, conversation_id, user_id, role, joined_at, acceptance_status)
+             VALUES ('g-1:user-1', 'g-1', 'user-1', 'MEMBER', 't', 'ACCEPTED');
+             UPDATE conversation_participants SET role = 'MEMBER' WHERE participant_id = 'c-1:user-1';
+             INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at, posting_admins_only)
+             VALUES ('room-1', 'c-1', 'g-1', 'Announcements', 'user-9', 't', 1);`);
+
+    const reads = committed(VECTORS["react r-1"]);
+
+    // MUTATION: the posting rule added to reaction-add's guard — a member of a
+    // read-only room can no longer react.
+    expect(refusal(reads)).toBeNull();
+    expect(all(`SELECT reaction_id, user_id FROM message_reactions`)).toEqual([
+      { reaction_id: R1, user_id: "user-1" },
+    ]);
+  });
+
   test("no statement of the reaction names a DM or a person's block", () => {
     // MUTATION: the DM block term brought back into the guard — a table the
     // server no longer has, for a conversation kind it no longer holds.

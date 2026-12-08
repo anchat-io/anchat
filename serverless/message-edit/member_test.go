@@ -72,3 +72,50 @@ func TestEdit_whenADescriptorNamesItsFile_thenRefusedBeforeAnything(t *testing.T
 	}
 	wroteNothing(t)
 }
+
+// An edit is new text: in a read-only room a member's edit of their own
+// message is refused by the room's own code, with its reason, and nothing is
+// written.
+func TestEdit_whenTheRoomIsReadOnlyForTheAuthor_thenRefusedByItsOwnCode(t *testing.T) {
+	edits()
+	oh.Host.QueryResults[2] = `[{"sender_id":"user-1","read_only":1}]`
+
+	out := oh.RunMain(t, main, edit)
+
+	// MUTATION: the read's answer not acted on — the edit reaches its commit.
+	if !strings.Contains(out, `"code":"ROOM_READ_ONLY"`) || !strings.Contains(out, `"reason":"posting_admins_only"`) {
+		t.Fatalf("a member's edit in a read-only room is refused by its own code; got %s", out)
+	}
+	if strings.Contains(out, "AUTH_FORBIDDEN") {
+		t.Fatalf("a read-only refusal is no membership refusal; got %s", out)
+	}
+	wroteNothing(t)
+}
+
+func TestEdit_whenItsReadAsksReadOnly_thenOnlyForAMember(t *testing.T) {
+	edits()
+
+	oh.RunMain(t, main, edit)
+
+	read := oh.Host.Queries[2]
+	// MUTATION: the membership left out of the read — a removed member is told
+	// "read only" where the commit would name them not a participant.
+	if !strings.Contains(read.Query, oh.MemberStands("c-1", "user-1").SQL) ||
+		!strings.Contains(read.Query, oh.MayPostStands("c-1", "user-1").SQL) {
+		t.Fatalf("read-only is asked of a member only; got %s", read.Query)
+	}
+}
+
+func TestEdit_whenItCommits_thenItsGuardJudgesTheRoomsPostingRule(t *testing.T) {
+	edits()
+
+	oh.RunMain(t, main, edit)
+
+	ops := oh.CommitWith(t, "UPDATE messages")
+	// MUTATION: the guard without MayPostStands — a room switched to read-only
+	// since the read lets a member rewrite an announcement.
+	guard := oh.GuardOf(ops)
+	if want := oh.MayPostStands("c-1", "user-1"); !strings.Contains(guard, want.SQL) || !oh.HoldsCond(ops, want) {
+		t.Fatalf("the guard must judge the room's posting rule; got %s", guard)
+	}
+}

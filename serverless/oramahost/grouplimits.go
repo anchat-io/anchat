@@ -88,6 +88,7 @@ var groupFieldBounds = map[string]fieldBound{
 var groupFlagFields = map[string]bool{
 	"screenshot_block_enabled": true,
 	"member_list_hidden":       true,
+	"posting_admins_only":      true,
 }
 
 // GroupFieldProblem is why `value` may not be written to the group or room

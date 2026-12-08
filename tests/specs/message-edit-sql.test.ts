@@ -333,6 +333,38 @@ describe("only an accepted, current member edits", () => {
     untouched();
   });
 
+  test("in a read-only room, a member's edit of their own message is refused; the group's admin's lands", () => {
+    // c-1 becomes a room of g-1, closed to members.
+    db.exec(`INSERT INTO conversations (conversation_id, conversation_type, created_by, created_at, updated_at, status)
+             VALUES ('g-1', 'GROUP', 'user-9', 't', 't', 'ACTIVE');
+             INSERT INTO conversation_participants (participant_id, conversation_id, user_id, role, joined_at, acceptance_status)
+             VALUES ('g-1:user-1', 'g-1', 'user-1', 'MEMBER', 't', 'ACCEPTED');
+             INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at, posting_admins_only)
+             VALUES ('room-1', 'c-1', 'g-1', 'Announcements', 'user-9', 't', 1);`);
+
+    const { reads } = committed(VECTORS["edit m-1"]);
+
+    // MUTATION: the posting rule left out of the edit's guard — a member
+    // rewrites a day-old message into an announcement.
+    expect(json(reads[reads.length - 1][0]?.answer)).toEqual({
+      result: null,
+      error: {
+        code: "ROOM_READ_ONLY",
+        message: "posting_admins_only",
+        retryable: false,
+        details: { reason: "posting_admins_only" },
+      },
+    });
+    untouched();
+
+    db.exec(`DELETE FROM idempotency_log;
+             UPDATE conversation_participants SET role = 'ADMIN' WHERE participant_id = 'g-1:user-1'`);
+    committed(VECTORS["edit m-1"]);
+    expect(one(`SELECT encrypted_content FROM messages WHERE message_id = 'm-1'`)).toEqual({
+      encrypted_content: "AAAA",
+    });
+  });
+
   test("no statement of the edit names a DM or a person's block", () => {
     // MUTATION: a DIRECT branch or a block read back in the commit — a DM has
     // no server row, and a person's block is the blocker's own record.

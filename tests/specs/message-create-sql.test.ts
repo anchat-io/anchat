@@ -395,3 +395,109 @@ describe("only an accepted, current member writes into a conversation", () => {
     nothingWritten();
   });
 });
+
+describe("a read-only room is posted in by its group's owner and admins", () => {
+  // c-1 becomes a room of the public group g-1, closed to members. The
+  // sender's role is the GROUP's: their row in the room says OWNER (a legacy
+  // room row), which grants nothing.
+  const closeRoom = (groupRole: string, acceptance = "ACCEPTED", flag = 1) =>
+    db.exec(`INSERT INTO conversations (conversation_id, conversation_type, created_by, created_at, updated_at, status)
+             VALUES ('g-1', 'GROUP', 'user-9', 't', 't', 'ACTIVE');
+             INSERT INTO conversation_participants (participant_id, conversation_id, user_id, role, joined_at, acceptance_status)
+             VALUES ('g-1:user-1', 'g-1', 'user-1', '${groupRole}', 't', '${acceptance}');
+             UPDATE conversations SET conversation_type = 'CHANNEL' WHERE conversation_id = 'c-1';
+             INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at, posting_admins_only)
+             VALUES ('room-1', 'c-1', 'g-1', 'Announcements', 'user-9', 't', ${flag});`);
+  const answer = (reads: Rows[]) => json(reads[reads.length - 1][0]?.answer);
+  const readOnly = {
+    result: null,
+    error: {
+      code: "ROOM_READ_ONLY",
+      message: "posting_admins_only",
+      retryable: false,
+      details: { reason: "posting_admins_only" },
+    },
+  };
+  const nothingWritten = () => {
+    for (const table of ["messages", "message_receipts", "events", "fanout_owed"]) {
+      expect(all(`SELECT * FROM ${table}`)).toEqual([]);
+    }
+    expect(all(`SELECT applied FROM idempotency_log`)).toEqual([{ applied: 0 }]);
+  };
+
+  test("a member's send stores nothing and is refused ROOM_READ_ONLY, never as a non-member", () => {
+    closeRoom("MEMBER");
+
+    const { reads } = committed(VECTORS["send m-1"]);
+
+    // MUTATION: the commit's guard without MayPostStands — a room switched to
+    // read-only, or a sender demoted, after the read before the commit lets the
+    // member's message through to every member.
+    // MUTATION: the room's own participant row read for the role — its OWNER
+    // row lets the member post.
+    expect(answer(reads)).toEqual(readOnly);
+    nothingWritten();
+  });
+
+  test("a demotion landed between the read and the commit is refused by the commit", () => {
+    closeRoom("ADMIN");
+    db.exec(
+      `UPDATE conversation_participants SET role = 'MEMBER' WHERE participant_id = 'g-1:user-1'`,
+    );
+
+    const { reads } = committed(VECTORS["send m-1"]);
+
+    expect(answer(reads)).toEqual(readOnly);
+    nothingWritten();
+  });
+
+  test.each([["OWNER"], ["ADMIN"]])("the group's %s posts", role => {
+    closeRoom(role);
+
+    const { reads } = committed(VECTORS["send m-1"]);
+
+    expect(answer(reads)).toMatchObject({ result: { message_id: "m-1", server_seq: 1 } });
+    expect(all(`SELECT message_id FROM messages`)).toEqual([{ message_id: "m-1" }]);
+  });
+
+  test("an admin's row still pending grants nothing", () => {
+    closeRoom("ADMIN", "PENDING");
+
+    const { reads } = committed(VECTORS["send m-1"]);
+
+    expect(answer(reads)).toEqual(readOnly);
+    nothingWritten();
+  });
+
+  test("a room open to members, and a conversation that is no room, take a member's send", () => {
+    closeRoom("MEMBER", "ACCEPTED", 0);
+
+    const { reads } = committed(VECTORS["send m-1"]);
+
+    expect(answer(reads)).toMatchObject({ result: { message_id: "m-1" } });
+    // General is the group itself: no room row, nothing to close. The other
+    // cases of this file send into it as a member's conversation.
+  });
+
+  test("a sender who is no participant of the closed room is told that, by its own name", () => {
+    closeRoom("MEMBER");
+    db.exec(
+      `UPDATE conversation_participants SET left_at = 't2' WHERE participant_id = 'c-1:user-1'`,
+    );
+
+    const { reads } = committed(VECTORS["send m-1"]);
+
+    // MUTATION: the posting refusal outside the membership's — a removed
+    // member is told "read only" and keeps the room on their phone.
+    expect(answer(reads)).toEqual({
+      result: null,
+      error: {
+        code: "AUTH_FORBIDDEN",
+        message: "not_a_participant",
+        retryable: false,
+        details: { reason: "not_a_participant" },
+      },
+    });
+    nothingWritten();
+  });
+});

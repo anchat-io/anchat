@@ -117,13 +117,21 @@ func main() {
 		return
 	}
 
-	// Verify caller owns the message.
+	// Verify caller owns the message — and, in the same read, whether this is
+	// a read-only room the caller is a member of and may not post in
+	// (oramahost/roomposting.go). Only a member: one who is not is refused by
+	// the commit as not a participant, by its own name, never as read-only.
+	member := oh.MemberStands(req.ConversationID, caller)
+	mayPost := oh.MayPostStands(req.ConversationID, caller)
 	var owner []struct {
 		SenderID string `json:"sender_id"`
+		ReadOnly int    `json:"read_only"`
 	}
+	ownerArgs := append(append([]interface{}{}, member.Args...), mayPost.Args...)
 	if !oh.DBQueryInto(
-		`SELECT sender_id FROM messages WHERE message_id = ? AND conversation_id = ? LIMIT 1`,
-		[]interface{}{req.MessageID, req.ConversationID},
+		`SELECT sender_id, CASE WHEN (`+member.SQL+`) AND NOT (`+mayPost.SQL+`) THEN 1 ELSE 0 END AS read_only
+		 FROM messages WHERE message_id = ? AND conversation_id = ? LIMIT 1`,
+		append(ownerArgs, req.MessageID, req.ConversationID),
 		&owner,
 	) || len(owner) == 0 {
 		oh.AckError("NOT_FOUND", "message not found", false)
@@ -131,6 +139,12 @@ func main() {
 	}
 	if owner[0].SenderID != caller {
 		oh.AckError("AUTH_FORBIDDEN", "only the sender can edit", false)
+		return
+	}
+	// An edit is new text: in a read-only room it is the owner's and admins'
+	// alone, as a send is. Deleting one's own message stays open.
+	if owner[0].ReadOnly == 1 {
+		oh.AckRoomReadOnly()
 		return
 	}
 
@@ -226,9 +240,9 @@ func main() {
 		return
 	}
 	stands := oh.Cond{SQL: notDeleted, Args: []interface{}{req.MessageID, req.ConversationID}}
-	// The author is an accepted, current member: judged here,
-	// in the commit, and refused by name.
-	member := oh.MemberStands(req.ConversationID, caller)
+	// The author is an accepted, current member, and may post here (a room
+	// switched to read-only, or the author demoted, since the read above):
+	// judged here, in the commit, and each refused by name.
 	applied := w.Applied()
 	set := `encrypted_content = ?, `
 	writeArgs := []interface{}{req.EncryptedContent}
@@ -272,7 +286,7 @@ func main() {
 	// history, never from the feed.
 	w.Commit(oh.Write{
 		Home:   topic,
-		Guard:  d.Within(oh.AndCond(member, stands)),
+		Guard:  d.Within(oh.AndCond(oh.AndCond(member, mayPost), stands)),
 		Change: change,
 		Event:  w.EventFrom(topic, "message.edited", oh.MessageJSON("m"), row, rowArgs, ids, oh.StampServerSeq),
 		Owe: w.OweRows(topic, oh.Copy{Kind: oh.CopyEvent, EventType: "message.edit-notice", IDs: ids, Stamp: oh.StampServerSeq},
@@ -286,7 +300,8 @@ func main() {
 	}, oh.Done(map[string]interface{}{
 		"message_id": req.MessageID,
 		"edited_at":  req.EditedAt,
-	}), oh.MemberWriteRefusal(req.ConversationID, caller, d.RefusalOr(stands, oh.Refused("CONFLICT", reasonDeleted))))
+	}), oh.MemberWriteRefusal(req.ConversationID, caller, oh.PostingRefusal(req.ConversationID, caller,
+		d.RefusalOr(stands, oh.Refused("CONFLICT", reasonDeleted)))))
 }
 
 // notDeleted is the edit's guard: the message stands, not deleted. Args: the

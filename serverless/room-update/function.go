@@ -1,7 +1,10 @@
-// room-update — handler for `room.update`. Renames or re-orders a room.
+// room-update — handler for `room.update`. Renames or re-orders a room, or
+// sets who may post in it (`posting_admins_only`, oramahost/roomposting.go).
 package main
 
 import (
+	"encoding/json"
+
 	oh "anchat/serverless/oramahost"
 )
 
@@ -20,6 +23,9 @@ var columns = []string{
 	"description",
 	"emoji",
 	"sort_order",
+	// 1: only the owner and admins of the room's group post in it. A request
+	// that does not name it keeps it (an older build renaming the room).
+	"posting_admins_only",
 }
 
 func main() {
@@ -53,8 +59,16 @@ func main() {
 			}
 		}
 	}
-	// The columns the request names, in one statement whatever they are.
-	update := oh.SparseSet(columns, req.Changes)
+	// The columns the request names, in one statement whatever they are. A
+	// flag is written as the 0 or 1 it was checked to be, never a JSON boolean.
+	changes := make(map[string]interface{}, len(req.Changes))
+	for k, v := range req.Changes {
+		changes[k] = v
+	}
+	if v, ok := changes["posting_admins_only"]; ok {
+		changes["posting_admins_only"] = oh.FlagValue(v)
+	}
+	update := oh.SparseSet(columns, changes)
 	if len(update.Changed) == 0 {
 		oh.AckError("VALIDATION_FAILED", "no allowed fields in changes", false)
 		return
@@ -99,7 +113,7 @@ func main() {
 		return
 	}
 	if !oh.IsAdmin(parentGroupID, caller) {
-		oh.AckError("AUTH_FORBIDDEN", "only OWNER or ADMIN can update rooms", false)
+		refusedWithRoom(home, req.RoomID, caller, "AUTH_FORBIDDEN", "only OWNER or ADMIN can update rooms", oh.ReasonNotAnAdmin)
 		return
 	}
 
@@ -141,6 +155,92 @@ func main() {
 				       WHERE r.room_id = ?`,
 				Args: []interface{}{req.RoomID},
 			}),
-	}, oh.Done(nil), oh.AdminRefusal(parentGroupID, caller,
-		d.RefusalOr(roomThere, oh.Refused("NOT_FOUND", "no_room"))))
+	}, oh.Done(nil), oh.AdminRefusalAs(parentGroupID, caller, notAnAdmin(home, req.RoomID, parentGroupID, caller),
+		d.RefusalOrRestoring(roomThere, oh.Refused("NOT_FOUND", "no_room"), staleRestore(home, req.RoomID))))
+}
+
+// A REFUSED EDIT SENDS THE ROOM BACK AS THE SERVER HOLDS IT.
+//
+// The edit was written to the device's own row before the server saw it, and a
+// refused edit is never sent again: nothing else brings the row back. For a
+// name that is cosmetic; for who may post it opens or closes a composer
+// wrongly on that one phone. Shaped as conversation-update's group restore —
+// details.topic, details.server_seq, details.restore{type, data} — and applied
+// by the device the same way (the flusher's restoreFromRefusal). Sent only to
+// a caller still in the group — an accepted member or a pending invitee, never
+// a join request: one who is not is told no and given nothing of it.
+//
+// `server_seq` is the parent topic's tip as the refusal reads it, on the row
+// and in the details alike: the row read reflects every event at or below it,
+// and a device that already stands at that seq takes it again
+// (GroupRoomRepository.upsertFromSync applies an equal seq).
+
+// roomRestoreJSON is the room as `r` holds it, every key a room event carries,
+// at the parent topic's tip. Args: the topic.
+func roomRestoreJSON(r string) string {
+	return `json_set(` + oh.RoomJSON(r) + `, '$.server_seq',
+	         COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0))`
+}
+
+// inTheGroupSQL holds when `?` (the caller) is in the room's parent group,
+// over `r`: a current row that is no join request.
+func inTheGroupSQL(r string) string {
+	return `EXISTS (SELECT 1 FROM conversation_participants p
+	                WHERE p.conversation_id = ` + r + `.parent_group_id AND p.user_id = ? AND p.left_at IS NULL
+	                  AND NOT ` + oh.JoinRequestRowSQL("p") + `)`
+}
+
+type roomRestore struct {
+	// The room as JSON text: the host answers a TEXT column as a string.
+	Data      string `json:"data"`
+	ServerSeq int64  `json:"server_seq"`
+}
+
+// refusedWithRoom answers `code` for `reason`, for good, and carries the room
+// back when the caller is still in its group. A read that failed is said,
+// retryable: the refusal is not turned into one without its restore.
+func refusedWithRoom(home, roomID, caller, code, message, reason string) {
+	var rows []roomRestore
+	if !oh.DBQueryInto(
+		`SELECT `+roomRestoreJSON(`r`)+` AS data,
+		        COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0) AS server_seq
+		 FROM group_rooms r
+		 WHERE r.room_id = ? AND `+inTheGroupSQL(`r`),
+		[]interface{}{home, home, roomID, caller}, &rows,
+	) {
+		oh.AckError("STORAGE_ERROR", "could not read the room for its refusal", true)
+		return
+	}
+	details := map[string]interface{}{"reason": reason}
+	if len(rows) == 1 {
+		details["topic"] = home
+		details["server_seq"] = rows[0].ServerSeq
+		details["restore"] = map[string]interface{}{"type": "room.updated", "data": json.RawMessage(rows[0].Data)}
+	}
+	oh.AckErrorWithDetails(code, message, false, details)
+}
+
+// notAnAdmin is the commit's refusal when the caller is no owner or admin of
+// the group any more (AUTH_FORBIDDEN not_an_admin), carrying the room back as
+// refusedWithRoom does.
+func notAnAdmin(home, roomID, parentGroupID, caller string) oh.Answer {
+	return oh.RefusedFrom(`json_object('result', NULL, 'error', json_object(
+		'code', 'AUTH_FORBIDDEN', 'message', 'not_an_admin', 'retryable', json('false'),
+		'details', json_object('reason', 'not_an_admin', 'topic', ?,
+		  'server_seq', COALESCE((SELECT next_seq FROM event_seq WHERE topic = ?), 0),
+		  'restore', (SELECT json_object('type', 'room.updated', 'data', json(`+roomRestoreJSON(`r`)+`))
+		                FROM group_rooms r
+		               WHERE r.room_id = ? AND r.parent_group_id = ? AND `+inTheGroupSQL(`r`)+`))))`,
+		home, home, home, roomID, parentGroupID, caller)
+}
+
+// staleRestore is the room as the server holds it, sent back with a stale
+// edit's refusal as the `room.updated` its apply reads.
+func staleRestore(home, roomID string) oh.Restore {
+	return oh.Restore{
+		Type: "room.updated",
+		JSON: roomRestoreJSON("r"),
+		From: `FROM group_rooms r WHERE r.room_id = ?`,
+		Args: []interface{}{home, roomID},
+	}
 }

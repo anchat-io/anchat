@@ -1,0 +1,33 @@
+[
+  {
+    "args": [
+      "room-c",
+      "user-1",
+      "room-c",
+      "room-c"
+    ],
+    "name": "may not post",
+    "sql": "SELECT 1 AS c WHERE NOT (NOT EXISTS (SELECT 1 FROM group_rooms\n\t         WHERE conversation_id = ? AND posting_admins_only = 1) OR EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?)))"
+  },
+  {
+    "args": [
+      "room-c",
+      "user-1",
+      "room-c",
+      "room-c"
+    ],
+    "name": "may post",
+    "sql": "SELECT (NOT EXISTS (SELECT 1 FROM group_rooms\n\t         WHERE conversation_id = ? AND posting_admins_only = 1) OR EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) AS ok"
+  },
+  {
+    "args": [
+      "room-c",
+      "user-1",
+      "room-c",
+      "room-c",
+      "{\"result\":null,\"error\":{\"code\":\"CONFLICT\",\"message\":\"otherwise\",\"retryable\":false,\"details\":{\"reason\":\"otherwise\"}}}"
+    ],
+    "name": "refusal",
+    "sql": "SELECT CASE WHEN NOT (NOT EXISTS (SELECT 1 FROM group_rooms\n\t         WHERE conversation_id = ? AND posting_admins_only = 1) OR EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) THEN json_object('result', NULL, 'error', json_object('code', 'ROOM_READ_ONLY', 'message', 'posting_admins_only',\n\t          'retryable', json('false'), 'details', json_object('reason', 'posting_admins_only')))\n\t        ELSE ? END AS answer"
+  }
+]

@@ -31,15 +31,19 @@ func TestGroupFieldProblem_textIsBoundedInRunesOrBytes(t *testing.T) {
 }
 
 func TestGroupFieldProblem_aFlagIsABooleanOrZeroOrOneNeverAString(t *testing.T) {
-	for _, ok := range []interface{}{true, false, 0.0, 1.0} {
-		if p := GroupFieldProblem("screenshot_block_enabled", ok); p != "" {
-			t.Fatalf("%v is a flag; got %q", ok, p)
+	for _, flag := range []string{"screenshot_block_enabled", "member_list_hidden", "posting_admins_only"} {
+		for _, ok := range []interface{}{true, false, 0.0, 1.0} {
+			if p := GroupFieldProblem(flag, ok); p != "" {
+				t.Fatalf("%s: %v is a flag; got %q", flag, ok, p)
+			}
 		}
-	}
-	// MUTATION: a string accepted — SQLite stores "01" as 1, past a gate that read it as text.
-	for _, bad := range []interface{}{"01", "1.0", "true", 2.0, nil} {
-		if p := GroupFieldProblem("member_list_hidden", bad); !strings.Contains(p, ReasonFieldType) {
-			t.Fatalf("%v is no flag; got %q", bad, p)
+		// MUTATION: a string accepted — SQLite stores "01" as 1, past a gate that
+		// read it as text; a room's posting rule left out of the flags takes "1"
+		// as text into a column only 0 or 1 may hold.
+		for _, bad := range []interface{}{"01", "1", "1.0", "true", 2.0, nil} {
+			if p := GroupFieldProblem(flag, bad); !strings.Contains(p, ReasonFieldType) {
+				t.Fatalf("%s: %v is no flag; got %q", flag, bad, p)
+			}
 		}
 	}
 }

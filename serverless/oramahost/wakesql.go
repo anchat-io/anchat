@@ -130,6 +130,7 @@ func RoomJSON(r string) string {
 		col(r, "emoji") +
 		colOr(r, "is_default", "0") +
 		colOr(r, "sort_order", "0") +
+		colOr(r, "posting_admins_only", "0") +
 		colOr(r, "created_by", "''") +
 		colOr(r, "created_at", "''") +
 		nowKey
