@@ -25,7 +25,11 @@ import {
 import type { StoredFileSession } from "@/data/attachments/storedFileUpload";
 import { AccountEndedError, markAccountEnded } from "@/infrastructure/account/accountEnded";
 import { AccountRecordError } from "@/data/crypto/v2/accountRecord";
-import { MAIL_KIND_PROFILE_GRANT, MAIL_KIND_PROFILE_WANT } from "@/data/crypto/v2/profileGrant";
+import {
+  MAIL_KIND_PROFILE_CHANGED,
+  MAIL_KIND_PROFILE_GRANT,
+  MAIL_KIND_PROFILE_WANT,
+} from "@/data/crypto/v2/profileGrant";
 import {
   ADMISSION_ANSWER_OPS,
   ADMISSION_ANSWER_SETTLED,
@@ -89,6 +93,7 @@ import {
 import {
   PROFILE_MAIL_NO_SHARED_CONVERSATION,
   PROFILE_MAIL_OP,
+  isMootRefusedChangeNotice,
 } from "@/infrastructure/profile/profileMail";
 import { isMootRefusedConfirm } from "@/core/use-cases/session/sessionConfirm";
 import {
@@ -2350,6 +2355,9 @@ export class OutboxFlusher {
       } else if (isMootRefusedConfirm(row, err)) {
         // The server's word is the local moot rule's: said once, where the row is
         // discarded (`outbox.session_confirm_moot`), never as a failure.
+      } else if (isMootRefusedChangeNotice(row, err)) {
+        // The same for a change notice refused while incognito: said once, where the row is
+        // discarded (`outbox.profile_mail_moot`).
       } else if (
         err instanceof RpcError &&
         err.code === "CONFLICT" &&
@@ -3236,6 +3244,25 @@ export class OutboxFlusher {
     });
   }
 
+  /**
+   * The server refused a change notice because this account is incognito
+   * (`presence_not_shared`): moot, as a confirm refused for presence is. The row goes, said at
+   * info, no `outbox_op_failed`. A notice has no record to forget.
+   */
+  private async discardMootChangeNotice(row: OutboxRow, err: unknown): Promise<void> {
+    this.forgetWaits(row.outbox_id);
+    await this.deps.outbox.discard(row.outbox_id);
+    logger.info("outbox.profile_mail_moot", {
+      outbox_id: row.outbox_id,
+      kind: MAIL_KIND_PROFILE_CHANGED,
+      recipientDeviceId: (JSON.parse(row.payload) as { recipient_device_id?: unknown })
+        .recipient_device_id,
+      reason: "incognito",
+      answeredBy: "server",
+      serverReason: err instanceof RpcError ? err.details?.reason : undefined,
+    });
+  }
+
   private async handleFailure(row: OutboxRow, err: unknown, sentCalls: number): Promise<void> {
     await this.settleFailure(row, err, sentCalls);
     // The FIRST attempt of an op to come back without landing — refused,
@@ -3366,6 +3393,14 @@ export class OutboxFlusher {
     // nothing is owed to that peer, and the row goes.
     if (isMootRefusedConfirm(row, err)) {
       await this.discardMootConfirm(row, err);
+      return;
+    }
+    // A change notice the server refuses while this account is incognito: the local rule's
+    // word too (none goes out as device mail under Ghost Trail), so the row goes.
+    // MUTATION: not discarded — a notice sealed before Ghost Trail was turned on fails
+    //   loudly and raises `outbox_op_failed` for mail nothing depends on.
+    if (isMootRefusedChangeNotice(row, err)) {
+      await this.discardMootChangeNotice(row, err);
       return;
     }
     if (err instanceof RpcError) {

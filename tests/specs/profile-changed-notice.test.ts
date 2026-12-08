@@ -149,6 +149,13 @@ function publisherOn(server: ReturnType<typeof profileServer>) {
 
 const notices = () => h.mail().filter(m => m.kind === MAIL_KIND_PROFILE_CHANGED);
 const noticeDevices = () => notices().map(m => [m.recipientUserId, m.recipientDeviceId]);
+/** The change notices queued as deposits, through a contact's door. */
+const changedDeposits = () =>
+  h
+    .deposits()
+    .filter(d => d.type === MAIL_KIND_PROFILE_CHANGED)
+    .map(d => [d.recipientUserId, d.recipientDeviceId])
+    .sort();
 
 /** An accepted DM with Bob (two devices) and a private group with Carol, each granted. */
 async function holders(): Promise<void> {
@@ -185,16 +192,20 @@ describe("the owner's publish queues one notice per device that holds the epoch"
     expect(notices().map(m => m.profile)).toEqual([{ epoch: 1 }, { epoch: 1 }, { epoch: 1 }]);
   });
 
-  it("while incognito only friends are told, and the flag is read through the landing's transaction", async () => {
-    // By design: Ghost Trail still tells FRIENDS the profile moved.
-    // MUTATION: the friend filter dropped — the group co-member (carol) is mailed by a ghost.
+  it("while incognito only friends are told, through their doors, and the flag is read through the landing's transaction", async () => {
+    // By design: Ghost Trail still tells FRIENDS the profile moved — by deposit, through the
+    // contact's door. Device mail carries none: the server refuses every one while incognito.
+    // MUTATION: the friend filter dropped — the group co-member (carol) is told by a ghost.
     // MUTATION: the old early return back — bob, a friend, keeps the old name until he reads.
     await holders();
+    h.relations.set(BOB, "delivery");
+    h.relations.set(CAROL, "delivery");
     h.incognito.value = true;
     h.incognitoReads.length = 0;
     const { publish } = publisherOn(profileServer());
     await publish();
-    expect(noticeDevices().sort()).toEqual([
+    expect(noticeDevices()).toEqual([]);
+    expect(changedDeposits()).toEqual([
       [BOB, "bob-1"],
       [BOB, "bob-2"],
     ]);
@@ -206,9 +217,10 @@ describe("the owner's publish queues one notice per device that holds the epoch"
     expect(h.dbCallsInsideTx).toEqual([]);
   });
 
-  it("while incognito, the admins of a group this account asked to join are told — they alone", async () => {
-    // The request is the account's own act, and the admins must read who is asking: an admin who
-    // read the requester before its first publish landed is told when it lands, Ghost Trail or not.
+  it("while incognito, the admins of a group this account asked to join are sent no device mail", async () => {
+    // The admins are on the account plane: a change notice to them is device mail, which the
+    // server refuses for good while the requester is incognito. None is queued; a friend reached
+    // through a door is still told by deposit.
     await holders();
     const ADMIN = "admin";
     conversation(h, "pub", "GROUP", ADMIN, { isPublic: true });
@@ -225,14 +237,14 @@ describe("the owner's publish queues one notice per device that holds the epoch"
     await h.db.runInTransaction(tx => h.keys.replaceJoinAdmins("pub", [ADMIN], tx));
     await h.dist.reconcile([{ automatic: true }]);
     expect((await h.keys.listGrantedOut(1)).map(g => g.recipientDeviceId)).toContain("admin-1");
+    h.relations.set(BOB, "delivery");
     h.incognito.value = true;
     const { publish } = publisherOn(profileServer());
     await publish();
-    // MUTATION: the request not counted as the account's own act (`askedByOwner` off for the
-    //   admins asked) — a ghost requester's admins keep reading nobody after its publish lands.
-    // MUTATION: the friend filter dropped — the public group's other member hears of a ghost.
-    expect(noticeDevices().sort()).toEqual([
-      [ADMIN, "admin-1"],
+    // MUTATION: the account plane's incognito check dropped — the admin's notice is queued and
+    //   the server refuses it.
+    expect(noticeDevices()).toEqual([]);
+    expect(changedDeposits()).toEqual([
       [BOB, "bob-1"],
       [BOB, "bob-2"],
     ]);

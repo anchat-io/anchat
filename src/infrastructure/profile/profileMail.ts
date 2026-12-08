@@ -42,7 +42,12 @@ import type { Tx } from "@/infrastructure/db";
 import type { DirectMessageCrypto } from "@/infrastructure/crypto/DirectMessageCrypto";
 import { logger } from "@/infrastructure/logger";
 import { NoSharedConversationError } from "@/core/use-cases/peerTrust/noSharedConversation";
-import { GROWING_WAIT_STEPS_MS, OutboxWait, type OutboxOpInput } from "@/infrastructure/sync/types";
+import {
+  GROWING_WAIT_STEPS_MS,
+  OutboxWait,
+  RpcError,
+  type OutboxOpInput,
+} from "@/infrastructure/sync/types";
 import { toBase64 } from "@/data/crypto/utils/encoding";
 import { generateUUID } from "@/shared/uuid";
 import { DM_CONTROL_OP, newEventId } from "@/infrastructure/delivery/doorKeeper";
@@ -57,6 +62,26 @@ export const PROFILE_MAIL_OP = "device-mail.send";
 export const PROFILE_MAIL_RECIPIENT_NOT_PUBLISHED = "recipient-not-published";
 /** The server serves no keys of an account this one shares no conversation with. */
 export const PROFILE_MAIL_NO_SHARED_CONVERSATION = "no-shared-conversation";
+
+/**
+ * Did the server refuse a change-notice row because this account is incognito
+ * (`device-mail-send`: AUTH_FORBIDDEN `presence_not_shared`)? It is the local rule's word
+ * (no change notice goes out as device mail while Ghost Trail is on), so the row is moot —
+ * not a failure, and not worth a retry. Only a `profile.changed` row and only that reason:
+ * every other kind and refusal stays what it was.
+ */
+export function isMootRefusedChangeNotice(
+  row: { op: string; payload: string },
+  err: unknown,
+): boolean {
+  return (
+    row.op === PROFILE_MAIL_OP &&
+    err instanceof RpcError &&
+    err.code === "AUTH_FORBIDDEN" &&
+    err.details?.reason === "presence_not_shared" &&
+    (JSON.parse(row.payload) as { kind?: unknown }).kind === MAIL_KIND_PROFILE_CHANGED
+  );
+}
 
 /**
  * A device its account admitted a moment ago, which has not published its keys
@@ -482,6 +507,18 @@ export async function enqueueProfileMail(
     return null;
   }
   if (relation === "account") {
+    // A change notice on the account plane is device mail, which the server refuses for good
+    // while this account is incognito (`presence_not_shared`): Ghost Trail queues none there,
+    // whoever the recipient. A friend reached through a door is still told, by deposit.
+    // MUTATION: not checked here — a ghost's publish queues notices the server refuses.
+    if (req.intent.kind === MAIL_KIND_PROFILE_CHANGED && (await queue.readsIn(tx).isIncognito())) {
+      logger.info("profile.mail_not_queued", {
+        kind: req.intent.kind,
+        recipientDeviceId: req.recipientDeviceId,
+        reason: "incognito",
+      });
+      return null;
+    }
     return queue.outbox.enqueue(tx, {
       op: PROFILE_MAIL_OP,
       idempotency_key: idempotencyKey,
@@ -834,6 +871,12 @@ export async function prepareProfileMail(
   deps: PrepareProfileMailDeps,
 ): Promise<PreparedProfileMail> {
   const intent = req.intent;
+  // Device mail: a change notice queued before Ghost Trail was turned on is dropped before it is
+  // sealed, a friend's too — the server refuses every one while the account is incognito.
+  // MUTATION: left to `profileMailBytes` — a friend's queued notice is sealed and refused.
+  if (intent.kind === MAIL_KIND_PROFILE_CHANGED && (await deps.isIncognito())) {
+    return { kind: "moot", reason: "incognito" };
+  }
   const made = await profileMailBytes(req, {
     selfUserId: deps.selfUserId,
     selfDeviceId: deps.selfDeviceId,

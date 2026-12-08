@@ -2630,6 +2630,7 @@ export class ProfileDistribution {
     }
     let queued = 0;
     let coalesced = 0;
+    let notQueued = 0;
     for (const [deviceId, userId] of owed) {
       if (await this.deps.outbox.hasUnsealedDeviceMail(MAIL_KIND_PROFILE_CHANGED, deviceId, tx)) {
         coalesced += 1;
@@ -2646,8 +2647,11 @@ export class ProfileDistribution {
         `profile.changed:${e.version}:${deviceId}`,
       );
       // A contact's notice still waiting took this one in its place (the
-      // delivery plane's coalescing, `enqueueProfileMail`).
-      if (row?.coalesced) coalesced += 1;
+      // delivery plane's coalescing, `enqueueProfileMail`). Null: refused there, each said by
+      // its reason (`profile.mail_not_queued`), and counted apart, never as queued.
+      // MUTATION: a refusal counted as queued — a ghost's publish says it queued notices it refused.
+      if (row === null) notQueued += 1;
+      else if (row.coalesced) coalesced += 1;
       else queued += 1;
     }
     logger.info("profile.change_notices_queued", {
@@ -2655,6 +2659,7 @@ export class ProfileDistribution {
       version: e.version,
       queued,
       coalesced,
+      not_queued: notQueued,
     });
   }
 
