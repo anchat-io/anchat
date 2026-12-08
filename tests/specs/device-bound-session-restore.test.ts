@@ -40,6 +40,12 @@ function mockRecordAsync(name: string, answer?: unknown) {
 }
 
 let mockLookupAnswer: unknown = null;
+/** The accounts this device lists before the restore. */
+let mockListedRootIds: string[] = [];
+/** The wallet import throws (a write of the attempt failing). */
+let mockImportFails = false;
+/** The account the pointers named before the restore moved them. */
+const MOCK_PRIOR_ROOT_ID = "cdcdcdcdcdcdcdcd";
 
 jest.mock("@/data/crypto", () => ({
   keyStore: {},
@@ -58,7 +64,12 @@ jest.mock("@rootwallet-io/root/react", () => ({
   useWallet: () => ({
     isInitialized: true,
     isUnlocked: true,
-    import: mockRecordAsync("importWallet", MOCK_ACCOUNT),
+    import: async () => {
+      mockCalls.push("importWallet");
+      if (mockImportFails) throw new Error("the import failed");
+      return MOCK_ACCOUNT;
+    },
+    lock: mockRecord("lockWallet"),
   }),
   useAccount: () => ({ activeAccount: null }),
   useMessageSigning: () => ({
@@ -67,11 +78,38 @@ jest.mock("@rootwallet-io/root/react", () => ({
   useWalletContext: () => ({ wallet: null }),
 }));
 jest.mock("@/infrastructure/sync/connection/ConnectionLayer", () => ({
-  getConnectionLayer: () => ({ setSessionAccount: mockRecord("setSessionAccount") }),
+  getConnectionLayer: () => ({
+    setSessionAccount: mockRecord("setSessionAccount"),
+    getSessionAccount: () => MOCK_PRIOR_ROOT_ID,
+    clearSessionKeysForRootId: mockRecordAsync("clearSessionKeysForRootId"),
+    getClient: () => ({
+      auth: {
+        logout: async (opts: { server: boolean; keepApiKey: boolean }) => {
+          mockCalls.push(`sessionLogout:server=${opts.server},keepApiKey=${opts.keepApiKey}`);
+        },
+      },
+    }),
+  }),
 }));
 jest.mock("@/infrastructure/sdk/PrefixedWalletStorage", () => ({
-  walletStorage: { setPrefix: mockRecord("setPrefix") },
+  walletStorage: { setPrefix: mockRecord("setPrefix"), getRootId: () => MOCK_PRIOR_ROOT_ID },
   PrefixedWalletStorage: { clearForRootId: mockRecordAsync("clearForRootId") },
+}));
+// What the undo of a typed phrase with no account reaches.
+jest.mock("@/data/crypto/mnemonic/SeedStorage", () => ({
+  ACTIVE_WALLET_KEY: "active-wallet",
+  SeedStorage: { setActiveWallet: mockRecordAsync("setActiveWallet") },
+}));
+jest.mock("@/infrastructure/auth/deviceSessionKey", () => ({
+  heldDeviceKeyDid: async () => "did-1",
+  endOwnGatewaySession: async (_auth: unknown, address: string, did: string) => {
+    mockCalls.push(`endOwnGatewaySession:${address}:${did}`);
+    return { ended: true, how: "revoked" };
+  },
+  forgetDeviceKey: mockRecordAsync("forgetDeviceKey"),
+}));
+jest.mock("@/features/settings/services/eraseAccountFiles", () => ({
+  readAccountsOnDevice: async () => ({ rootIds: mockListedRootIds }),
 }));
 jest.mock("@/features/auth/services/WalletAuthService", () => ({
   getInternalPassword: async () => "pwd",
@@ -90,9 +128,11 @@ jest.mock("@/features/auth/appLock/clearAppLockState", () => ({
 }));
 jest.mock("@/features/settings/services/walletArtifacts", () => ({
   settleOwedPurgeBeforeAdd: mockRecordAsync("settleOwedPurgeBeforeAdd"),
+  purgeWalletArtifacts: mockRecordAsync("purgeWalletArtifacts"),
 }));
 jest.mock("@/features/auth/appLock/authOrigin", () => ({
   setAuthOrigin: mockRecordAsync("setAuthOrigin"),
+  clearAuthOrigin: mockRecordAsync("clearAuthOrigin"),
 }));
 jest.mock("@/features/auth/services/refusedSignIn", () => ({
   eraseAccountRefusedAsRemoved: async () => "not_a_removal",
@@ -138,7 +178,7 @@ jest.mock("@/infrastructure/logger", () => ({
 }));
 jest.mock("@/shared/presenceSender", () => ({ farewellPresence: jest.fn() }));
 jest.mock("@/features/auth/services/autoUnlockTarget", () => ({ autoUnlockTarget: jest.fn() }));
-jest.mock("@/auth/authRpc", () => ({ authRpcInvoke: jest.fn() }));
+jest.mock("@/auth/authRpc", () => ({ authRpcInvoke: mockRecordAsync("authRpcInvoke") }));
 jest.mock("@/features/subscription", () => ({ subscriptionService: {} }));
 jest.mock("@/shared/ownAvatar", () => ({ ownAvatarOf: jest.fn() }));
 jest.mock("@/features/auth/services/pickerAccounts", () => ({ pickerAccountsOf: jest.fn() }));
@@ -155,8 +195,13 @@ jest.mock("@/infrastructure/auth/SessionRecoveryController", () => ({
 jest.mock("@/calling/state/callStore", () => ({ clearCallStoreForAccountChange: jest.fn() }));
 jest.mock("@/features/auth/services/EncryptionSetupService", () => ({ seedLoads: jest.fn() }));
 jest.mock("@/features/auth/services/signupNotice", () => ({ outcomeOfSignupNotice: jest.fn() }));
+jest.mock("@/features/auth/services/restorePhraseDialogs", () => ({
+  tellNoAccountFound: mockRecordAsync("tellNoAccountFound"),
+}));
 
 import { useAuthFlow } from "@/features/auth/hooks/useAuthFlow";
+import { authStore } from "@/state/stores/authStore";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 /** The hook's handlers, from one render on React's real (server) pass. */
 function renderFlow(): ReturnType<typeof useAuthFlow> {
@@ -189,9 +234,20 @@ const ORDERED = [
 ];
 const ordered = () => mockCalls.filter(c => ORDERED.includes(c.split(":")[0]));
 
-beforeEach(() => {
+beforeEach(async () => {
+  // The active wallet before the restore, as the snapshot reads it.
+  await AsyncStorage.setItem("active-wallet", MOCK_PRIOR_ROOT_ID);
   mockCalls.length = 0;
   mockLookupAnswer = "stop";
+  mockListedRootIds = [];
+  mockImportFails = false;
+  authStore.setState({
+    status: "unauthenticated",
+    userId: null,
+    rootId: MOCK_PRIOR_ROOT_ID,
+    walletAddress: null,
+    chainType: null,
+  });
   jest.spyOn(console, "log").mockImplementation(() => {});
   jest.spyOn(console, "error").mockImplementation(() => {});
   jest.spyOn(console, "warn").mockImplementation(() => {});
@@ -220,21 +276,126 @@ describe("the typed-seed sign-in (handleRestoreMnemonic)", () => {
       "signMessage",
       `verifySignIn:${MOCK_ADDRESS}`,
       `getUserByWallet:${MOCK_ADDRESS}`,
+      // The lookup failed: the attempt's pointers go back (the undo's own order
+      // is typed-restore-unwind.test.ts).
+      `setSessionAccount:${MOCK_PRIOR_ROOT_ID}`,
+      `setActiveWallet:${MOCK_PRIOR_ROOT_ID}`,
+      `setPrefix:${MOCK_PRIOR_ROOT_ID}`,
     ]);
     // The typed path holds no link keys and drops none.
     expect(mockCalls.filter(c => c.includes("LinkedDeviceKeys"))).toEqual([]);
   });
 
-  it("goes on past an account the lookup does not know: no link expectation reaches the sign-in", async () => {
-    // A typed restore of a wallet with no account goes to onboarding; under a
-    // link the same answer is `link-account-mismatch`. MUTATION: the typed call
-    // passes an expectation — the lookup's null throws and the screen errors.
+  /** What the restore did after the lookup answered. */
+  const afterLookup = () =>
+    mockCalls.slice(mockCalls.indexOf(`getUserByWallet:${MOCK_ADDRESS}`) + 1);
+
+  it("no account for the typed phrase: nothing is made, the attempt is undone, then Back", async () => {
+    // A typed phrase is never made into a new account; under a link the same
+    // answer is `link-account-mismatch`. MUTATION: the typed call passes an
+    // expectation — the lookup's null throws and the screen errors.
     mockLookupAnswer = null;
-    const flow = renderFlow();
-    await flow.handleRestoreMnemonic("one two three");
-    expect(mockCalls).toContain(`getUserByWallet:${MOCK_ADDRESS}`);
+    await renderFlow().handleRestoreMnemonic("one two three");
+    // MUTATION: any step of the undo dropped, or the dialog shown before it.
+    expect(afterLookup()).toEqual([
+      // The gateway session ends, by the device key the attempt signed in with.
+      `endOwnGatewaySession:${MOCK_ADDRESS}:did-1`,
+      // The SDK's session on this device only; every other account's tokens stay.
+      "sessionLogout:server=false,keepApiKey=true",
+      `clearSessionKeysForRootId:${ROOT_ID}`,
+      // The pointers back before anything is erased.
+      `setSessionAccount:${MOCK_PRIOR_ROOT_ID}`,
+      `setActiveWallet:${MOCK_PRIOR_ROOT_ID}`,
+      `setPrefix:${MOCK_PRIOR_ROOT_ID}`,
+      "lockWallet",
+      `forgetDeviceKey:${MOCK_ADDRESS}`,
+      // Seed, mnemonic, SDK wallet data and every other root-id artifact.
+      `purgeWalletArtifacts:${ROOT_ID}`,
+      `clearAuthOrigin:${ROOT_ID}`,
+      "tellNoAccountFound",
+    ]);
+    // No account, no server user: nothing is created or finalized.
+    expect(mockCalls.filter(c => c.startsWith("authRpcInvoke"))).toEqual([]);
+    expect(authStore.getState()).toMatchObject({
+      status: "unauthenticated",
+      userId: null,
+      rootId: MOCK_PRIOR_ROOT_ID,
+    });
     // Nothing failed: neither the sign-in nor the restore said an error.
     expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("an account this device already lists keeps its data; only the pointers go back", async () => {
+    // MUTATION: the undo erases by root id without asking the registry — a
+    // listed account's seed and device key are taken.
+    mockLookupAnswer = null;
+    mockListedRootIds = [ROOT_ID];
+    await renderFlow().handleRestoreMnemonic("one two three");
+    expect(afterLookup()).toEqual([
+      "sessionLogout:server=false,keepApiKey=true",
+      `setSessionAccount:${MOCK_PRIOR_ROOT_ID}`,
+      `setActiveWallet:${MOCK_PRIOR_ROOT_ID}`,
+      `setPrefix:${MOCK_PRIOR_ROOT_ID}`,
+      "lockWallet",
+      "tellNoAccountFound",
+    ]);
+  });
+
+  it("a sign-in that fails before the lookup answers is undone too, with no dialog", async () => {
+    // MUTATION: a failed sign-in leaves the attempt's seed and pointers.
+    mockLookupAnswer = "stop";
+    await renderFlow().handleRestoreMnemonic("one two three");
+    expect(afterLookup()).toEqual([
+      `endOwnGatewaySession:${MOCK_ADDRESS}:did-1`,
+      "sessionLogout:server=false,keepApiKey=true",
+      `clearSessionKeysForRootId:${ROOT_ID}`,
+      `setSessionAccount:${MOCK_PRIOR_ROOT_ID}`,
+      `setActiveWallet:${MOCK_PRIOR_ROOT_ID}`,
+      `setPrefix:${MOCK_PRIOR_ROOT_ID}`,
+      "lockWallet",
+      `forgetDeviceKey:${MOCK_ADDRESS}`,
+      `purgeWalletArtifacts:${ROOT_ID}`,
+      `clearAuthOrigin:${ROOT_ID}`,
+    ]);
+  });
+
+  it("a failed sign-in of an account this device lists erases nothing of it", async () => {
+    // MUTATION: the undo erases a listed account's data on a network failure.
+    mockLookupAnswer = "stop";
+    mockListedRootIds = [ROOT_ID];
+    await renderFlow().handleRestoreMnemonic("one two three");
+    expect(
+      mockCalls.filter(c => /^(purgeWalletArtifacts|forgetDeviceKey|endOwnGatewaySession)/.test(c)),
+    ).toEqual([]);
+  });
+
+  it("a write of the attempt that throws is undone before the error is said", async () => {
+    // MUTATION: the catch rethrows without the undo — the moved pointers stay.
+    mockImportFails = true;
+    await renderFlow().handleRestoreMnemonic("one two three");
+    const tail = mockCalls.slice(mockCalls.indexOf("importWallet") + 1);
+    // No sign-in was made, so no gateway session or device key to end.
+    expect(tail).toEqual([
+      "sessionLogout:server=false,keepApiKey=true",
+      `clearSessionKeysForRootId:${ROOT_ID}`,
+      `setSessionAccount:${MOCK_PRIOR_ROOT_ID}`,
+      `setActiveWallet:${MOCK_PRIOR_ROOT_ID}`,
+      `setPrefix:${MOCK_PRIOR_ROOT_ID}`,
+      "lockWallet",
+      `purgeWalletArtifacts:${ROOT_ID}`,
+      `clearAuthOrigin:${ROOT_ID}`,
+    ]);
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  it("an account the lookup finds restores with no dialog and nothing undone", async () => {
+    // MUTATION: the no-account answer given for a found account.
+    mockLookupAnswer = { user_id: "user-1", is_active: 1 };
+    await renderFlow().handleRestoreMnemonic("one two three");
+    expect(mockCalls).toContain(`getUserByWallet:${MOCK_ADDRESS}`);
+    expect(mockCalls).not.toContain("tellNoAccountFound");
+    expect(mockCalls.filter(c => c.startsWith("purgeWalletArtifacts"))).toEqual([]);
+    expect(mockCalls).not.toContain("lockWallet");
   });
 });
 
@@ -268,5 +429,17 @@ describe("the link's import (handleLinkedImport) is the same writes with its own
     // restore's catch zeroes them, and a retried import's join no longer matches
     // what the code covered.
     expect(mockCalls).not.toContain(`dropLinkedDeviceKeys:${ROOT_ID}`);
+  });
+
+  it("a link whose account the lookup does not know is the link's mismatch, never the typed phrase's answer", async () => {
+    // MUTATION: the typed phrase's answer given for any import with no account,
+    // above the link's own check — the link's erase is skipped.
+    mockLookupAnswer = null;
+    const device = { deviceId: "dev-1" } as never;
+    await expect(
+      renderFlow().handleLinkedImport({ phrase: "one two three", userId: "user-1", device }),
+    ).rejects.toMatchObject({ reason: "link-account-mismatch" });
+    expect(mockCalls).not.toContain("tellNoAccountFound");
+    expect(mockCalls.filter(c => c.startsWith("purgeWalletArtifacts"))).toEqual([]);
   });
 });

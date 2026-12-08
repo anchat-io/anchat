@@ -73,6 +73,8 @@ import {
 } from "@/features/deviceLink/linkArrival";
 import { eraseAccountRefusedAsRemoved } from "../services/refusedSignIn";
 import { outcomeOfSignupNotice, type SignupNoticeChoice } from "../services/signupNotice";
+import { tellNoAccountFound } from "../services/restorePhraseDialogs";
+import { noteBeforeTypedRestore, unwindTypedRestore } from "../services/typedRestoreUnwind";
 import { DeviceLinkError } from "@/data/crypto/v2/deviceLink";
 import { holdLinkedDeviceKeys, type LinkedDeviceKeys } from "@/data/crypto/v2/linkedDeviceKeys";
 import { holdLiveImport } from "@/shared/liveImports";
@@ -565,7 +567,15 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
        * link to name and erase, never set as this screen's error.
        */
       linked?: { expectUserId: string },
-    ) => {
+      /**
+       * A phrase the person typed: when the server knows no account for it,
+       * nothing is made — "no-account" is answered, and the caller undoes the
+       * attempt. A typed phrase is never made into a new account. A sign-in
+       * that fails before the lookup answers is "sign-in-failed" (its error
+       * set here), undone the same way.
+       */
+      typedPhrase?: boolean,
+    ): Promise<"no-account" | "sign-in-failed" | undefined> => {
       const acct = accountOverride || activeAccount;
       if (!acct) {
         console.warn("[Auth] No active account for authentication");
@@ -582,6 +592,10 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
       // hoisting the provider above AuthProvider.
 
       setIsSigning(true);
+      // Whether the account lookup answered: a typed phrase's sign-in that fails
+      // before it is undone by the caller, one that fails after it is an
+      // account's and is not.
+      let lookedUp = false;
       try {
         console.log("[Auth] handleAuthenticate START");
         const pwd = await getInternalPassword();
@@ -641,6 +655,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         const existingUser = await timedStep("account_lookup", () =>
           getUserByWallet(signerAddress, "SOL"),
         );
+        lookedUp = true;
         // A typed phrase's arrival screen learns whether it is adding a phone (an account) or a
         // new account's signup follows (none). Nothing for a create or a link.
         wordsArrivalLookedUp(existingUser !== null && existingUser !== undefined);
@@ -652,7 +667,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         }
 
         if (!existingUser) {
-          console.log("[Auth] ❌ No user for this wallet — going to onboarding");
+          console.log("[Auth] No account for this wallet");
         }
 
         if (existingUser) {
@@ -750,6 +765,13 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
           await waitForSignInHandoff();
           router.replace("/(tabs)");
         } else {
+          // A typed phrase no account uses is never made into one, on the
+          // server's answer above: no signup, no user.create. The caller undoes
+          // what the attempt wrote and says so.
+          if (typedPhrase) {
+            logger.info("auth.restore.no_account");
+            return "no-account";
+          }
           // New user → onboarding. Nothing is read of the wallet's NFTs here: the
           // avatar step offers a picker of them, and the tier is the
           // server's (`nft-reconcile`, on the first authenticated boot).
@@ -783,9 +805,11 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
             ? formatUserError(deviceKey)
             : humanizeError(err, "Sign-in failed. Please try again."),
         );
+        if (typedPhrase && !lookedUp) return "sign-in-failed";
       } finally {
         setIsSigning(false);
       }
+      return undefined;
     },
     [activeAccount, signMessage, router, clearRecovery],
   );
@@ -893,6 +917,10 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
     async (mnemonic: string, linked?: { userId: string; device: LinkedDeviceKeys }) => {
       let seed: Uint8Array | null = null;
       let releaseLive: (() => void) | null = null;
+      // A typed phrase's attempt, undone unless it ends signed in to (or on its
+      // way into) an account the lookup found: `undo` is set once there is
+      // something to undo, and cleared once it has run or is not owed.
+      let undo: (() => Promise<void>) | null = null;
       try {
         // Compute rootId from mnemonic BEFORE import
         // The seed, ONCE for this import, in the native core: the rootId
@@ -904,6 +932,13 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         // Running from here until it returns: the launch sweep of orphan seeds
         // never clears the seed an import here is writing.
         releaseLive = holdLiveImport(rootId);
+        // A typed phrase may find no account, and is then undone: the pointers
+        // it moves are read as they are now, before anything is written.
+        let address: string | null = null;
+        if (!linked) {
+          const before = await noteBeforeTypedRestore();
+          undo = () => unwindTypedRestore({ rootId, address, before, lockWallet });
+        }
         // FIRST, before anything is written for the rootId (see Create above).
         await settleLockClearBeforeImport(rootId);
         // And the wipe an earlier Forget of it left owed: paid before
@@ -940,6 +975,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
           importWallet({ password: pwd, mnemonic }),
         );
 
+        address = account.addresses.solana;
         const words = mnemonic.trim().split(/\s+/);
         console.log(`[Auth] 📋 Imported wallet (${words.length} words)`);
 
@@ -958,11 +994,37 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         authStore.setState({ ...authStore.getState(), rootId });
 
         // Authenticate with backend
-        await handleAuthenticate(
+        const outcome = await handleAuthenticate(
           rootId,
           account,
           linked ? { expectUserId: linked.userId } : undefined,
+          !linked,
         );
+        // No account uses the typed phrase: it is never made into one. Or the
+        // sign-in failed before the lookup answered (its error is already on
+        // screen). Either way what this attempt wrote is undone first; for no
+        // account the person is then told, and Back leaves them at the field
+        // with the words kept.
+        if (outcome === "no-account" || outcome === "sign-in-failed") {
+          const pending = undo;
+          undo = null;
+          if (pending) {
+            await pending();
+            setConnectedAddress(null);
+            setWalletType(null);
+            setWalletSignature(null);
+            if (outcome === "no-account") await tellNoAccountFound();
+          }
+        } else {
+          // An account the lookup found: nothing of it is undone.
+          undo = null;
+        }
+      } catch (err) {
+        // A write of the attempt threw: undone as well, then said by the caller.
+        const pending = undo;
+        undo = null;
+        if (pending) await pending();
+        throw err;
       } finally {
         // A linked import's keys are NOT dropped on a failure here: they are the
         // link session's (its erase, or its end without one), since an import
@@ -971,7 +1033,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         seed?.fill(0);
       }
     },
-    [importWallet, handleAuthenticate],
+    [importWallet, handleAuthenticate, lockWallet],
   );
 
   const handleRestoreMnemonic = useCallback(

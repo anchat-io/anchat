@@ -5,9 +5,11 @@
 
 import { useTheme } from "@/ui/theme";
 import { IconSymbol } from "@/ui/IconSymbol/IconSymbol";
-import React, { useEffect, useMemo, useState, useCallback } from "react";
+import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { acquireScreenCaptureBlock, releaseScreenCaptureBlock } from "@/features/screenshotBlock";
 import { judgeRestoreEntry } from "@/data/crypto/v2/recoveryWords";
+import { isGuessablePhrase } from "@/data/crypto/mnemonic/guessablePhrase";
+import { refuseGuessablePhrase } from "../services/restorePhraseDialogs";
 import {
   type FriendlyError,
   recoveryPhraseWordCount,
@@ -46,6 +48,9 @@ export default function RestoreMnemonicStep({
   const { theme } = useTheme();
   const [mnemonic, setMnemonic] = useState("");
   const [isImporting, setIsImporting] = useState(false);
+  // Set in the same frame as the press: a second tap before the disabled
+  // button renders is not a second restore of the same words.
+  const importing = useRef(false);
   const net = useNetworkStatus();
   const arrival = useLinkArrival();
   // What Restore said of the entry it was pressed on; cleared by any edit.
@@ -142,6 +147,7 @@ export default function RestoreMnemonicStep({
   );
 
   const handleRestore = useCallback(async () => {
+    if (importing.current) return;
     const judged = judgeRestoreEntry(mnemonic);
     if (judged.kind === "recovery-words") {
       // The 6 recovery words (or phrase + words run together) are never a
@@ -153,14 +159,23 @@ export default function RestoreMnemonicStep({
       setEntryNote(recoveryPhraseWordCount(judged.words));
       return;
     }
+    // A phrase anyone could guess is refused here, before any key is derived
+    // or anything is sent: an account on it is anyone's.
+    if (isGuessablePhrase(mnemonic)) {
+      setEntryNote(null);
+      refuseGuessablePhrase();
+      return;
+    }
     setEntryNote(null);
+    importing.current = true;
     setIsImporting(true);
-    // Yield to the event loop so React paints the spinner before heavy crypto/SDK work starts
-    await new Promise(resolve => requestAnimationFrame(resolve));
     try {
+      // Yield to the event loop so React paints the spinner before heavy crypto/SDK work starts
+      await new Promise(resolve => requestAnimationFrame(resolve));
       const normalized = mnemonic.trim().replace(/\s+/g, " ").toLowerCase();
       await onRestore(normalized);
     } finally {
+      importing.current = false;
       setIsImporting(false);
     }
   }, [mnemonic, onRestore]);

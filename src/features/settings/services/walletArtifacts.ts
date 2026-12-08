@@ -186,9 +186,10 @@ async function clearAddressAndBalanceCaches(rootId: string): Promise<void> {
  * address recorded the key is left to the launch sweep, which removes every
  * device key whose account is no longer on the device.
  */
-async function forgetAccountDeviceKey(rootId: string): Promise<void> {
-  let address: string | null = null;
-  const raw = await AsyncStorage.getItem(WALLET_ADDRESSES_KEY(rootId));
+async function forgetAccountDeviceKey(rootId: string, knownAddress?: string): Promise<void> {
+  // An undone restore knows the address it signed in with and recorded none.
+  let address: string | null = knownAddress ?? null;
+  const raw = address ? null : await AsyncStorage.getItem(WALLET_ADDRESSES_KEY(rootId));
   if (raw) address = (JSON.parse(raw) as CachedAddresses).sol ?? null;
   if (!address) {
     const accounts = await SeedStorage.readDeviceAccountsStrict();
@@ -220,7 +221,7 @@ async function forgetAccountDeviceKey(rootId: string): Promise<void> {
  *   names the artifacts still on the device. Callers on a destructive path
  *   should log and continue, not abort.
  */
-export async function purgeWalletArtifacts(rootId: string): Promise<void> {
+export async function purgeWalletArtifacts(rootId: string, knownAddress?: string): Promise<void> {
   const steps: { artifact: string; run: () => Promise<void> }[] = [
     {
       artifact: "seed+mnemonic",
@@ -262,7 +263,7 @@ export async function purgeWalletArtifacts(rootId: string): Promise<void> {
     },
     // Before the registry entry and the address cache: they are where its
     // address is read from. A session that cannot refresh is the point.
-    { artifact: "device-key", run: () => forgetAccountDeviceKey(rootId) },
+    { artifact: "device-key", run: () => forgetAccountDeviceKey(rootId, knownAddress) },
     { artifact: "device-account", run: () => SeedStorage.removeDeviceAccount(rootId) },
     // The picture the login picker drew for it: a decrypted avatar,
     // kept by root id so that this and only this step finds it. After the
