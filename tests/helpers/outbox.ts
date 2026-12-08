@@ -253,6 +253,8 @@ export function makeDeps(outbox: FakeOutbox, invoke: Invoke) {
       settlePairCodeWrite: async (): Promise<void> => {},
       // A sealed profile mail that stands: its bytes go out.
       mootOfSealedProfileMail: async () => null,
+      // Profile mail is owed to its recipient unless a test says otherwise.
+      profileMailCarried: async () => true,
       prepareProfileMail: async (): Promise<unknown> => {
         throw new Error("prepareProfileMail called by a test that queued no profile mail");
       },

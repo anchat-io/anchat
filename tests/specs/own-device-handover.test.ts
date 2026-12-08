@@ -128,6 +128,7 @@ async function rig(): Promise<Rig> {
       outbox,
       relationOf: async () => "delivery",
       wantRelationOf: async () => "delivery",
+      profileMailCarried: async () => true,
       ownSeal,
       readsIn: tx => ({
         selfUserId: SELF,

@@ -852,17 +852,33 @@ describe(" a profile signer is released by its facts", () => {
 
 describe(" a row's waits are forgotten when it ends", () => {
   const held = () => (flusher as unknown as { waitsOfRow: Map<string, unknown> }).waitsOfRow;
+  /**
+   * The row waits once, then `final` answers. Waited for by facts, never by a clock: the wait
+   * is held once the flusher says the row waits (`outbox_waiting:<op>`, emitted after the row
+   * holds it), and a test of a moot row waits for the row's close (`outbox.profile_mail_moot`).
+   * A wall-clock bound ran out under the full suite's load.
+   */
   const waitThen = async (final: () => unknown) => {
     const id = await enqueue(PROFILE_MAIL_OP, KEYS_MAIL);
     let n = 0;
+    let waited!: () => void;
+    const waiting = new Promise<void>(r => (waited = r));
+    const made = makeDeps(makeOutbox([]), async () => ({}));
     await startFlusher(async () => ({}), {
       prepareProfileMail: async () => {
         n++;
         if (n === 1) throw new ProfileMailRecipientNotPublished("peer-1");
         return final();
       },
+      emitter: {
+        ...made.deps.emitter,
+        emit: (topic: string, payload?: unknown) => {
+          made.deps.emitter.emit(topic, payload);
+          if (topic === `outbox_waiting:${PROFILE_MAIL_OP}`) waited();
+        },
+      },
     });
-    await until(() => held().has(id));
+    await waiting;
     expect(held().has(id)).toBe(true);
     timerElapsed(id);
     flusher!.kick();
@@ -870,8 +886,14 @@ describe(" a row's waits are forgotten when it ends", () => {
   };
 
   it("moot (discarded)", async () => {
+    let closed!: () => void;
+    const moot = new Promise<void>(r => (closed = r));
+    jest.spyOn(logger, "info").mockImplementation((event: string) => {
+      if (event === "outbox.profile_mail_moot") closed();
+    });
     const id = await waitThen(() => ({ kind: "moot", reason: "device-gone" }));
-    await until(() => rowOf(id) === undefined);
+    await moot;
+    expect(rowOf(id)).toBeUndefined();
     // MUTATION: no forgetting on a discard — the entry stays for the life of the flusher.
     expect(held().has(id)).toBe(false);
   });

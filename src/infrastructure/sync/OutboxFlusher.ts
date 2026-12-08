@@ -492,6 +492,12 @@ interface OutboxFlusherDeps {
    * join request that ended), or whose record a newer grant replaced. Null while it still stands.
    */
   mootOfSealedProfileMail: (request: ProfileMailRequest) => Promise<ProfileMailMoot | null>;
+  /**
+   * Whether profile mail to this account is still owed on the account plane
+   * (`profileMailCarried`, planeOf.ts), read from everything committed. Asked when a row is
+   * taken to be sent, before anything is sealed.
+   */
+  profileMailCarried: (recipientUserId: string) => Promise<boolean>;
   prepareArchiveHandOver: (
     input: { conversationId: string; request: ArchiveHandOverRequest },
     store: ArchiveHandOverStore,
@@ -2699,6 +2705,19 @@ export class OutboxFlusher {
     row: OutboxRow,
   ): Promise<{ wire: Record<string, unknown>; stored: Record<string, unknown> | null } | null> {
     const mail = readProfileMail(JSON.parse(row.payload) as Record<string, unknown>);
+    // The relation it was queued for has ended since (a request answered, a member gone, this
+    // account out of the group): owed no more, so closed as moot with no call, before any seal,
+    // with the record rules every moot mail keeps. The server's refusal stays the backstop.
+    // MUTATION: not asked — the row is sealed, sent and refused, and waits at its floor for days.
+    if (!(await this.deps.profileMailCarried(mail.request.recipientUserId))) {
+      await this.closeMootProfileMail(
+        row,
+        mail.request,
+        PROFILE_MAIL_NO_SHARED_CONVERSATION,
+        mail.sealed !== null,
+      );
+      return null;
+    }
     if (mail.sealed) {
       // Sealed by an earlier attempt, or queued sealed: its bytes go again, unless it is owed no
       // more — a rotation replaced the epoch it grants, the audience gives the recipient nothing

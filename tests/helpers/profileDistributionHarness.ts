@@ -17,7 +17,7 @@ import {
   type MailSession,
 } from "@/infrastructure/profile/ProfileDistribution";
 import { NoSharedConversationError } from "@/core/use-cases/peerTrust/noSharedConversation";
-import type { Relation, RelationOf } from "@/infrastructure/delivery/planeOf";
+import type { ProfileMailCarried, Relation, RelationOf } from "@/infrastructure/delivery/planeOf";
 import type { InfraLifetime } from "@/infrastructure/infraLifetime";
 import { readAudience } from "@/infrastructure/profile/profileAudience";
 import type { ProfileEscrow } from "@/infrastructure/profile/ProfileEscrow";
@@ -143,6 +143,8 @@ export async function makeHarness(
     relationOf?: RelationOf;
     /** Where a want goes (the real `wantRelationOf`); absent, `wantRelations` then `relations` answer. */
     wantRelationOf?: RelationOf;
+    /** Whether account-plane profile mail is owed (the real `profileMailCarried`); absent, it is. */
+    profileMailCarried?: ProfileMailCarried;
     /** Awaited before each `devicesOf` answers: a spec holds a pass mid-way with it. */
     devicesGate?: (userId: string) => Promise<void>;
     /** The database to run over (one with a read connection of its own); absent, a fresh one. */
@@ -237,6 +239,7 @@ export async function makeHarness(
       mail: {
         outbox,
         relationOf: over.relationOf ?? (async userId => relations.get(userId) ?? "account"),
+        profileMailCarried: over.profileMailCarried ?? (async () => true),
         wantRelationOf:
           over.wantRelationOf ??
           over.relationOf ??

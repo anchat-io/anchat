@@ -19,7 +19,12 @@ jest.mock("@/infrastructure/logger", () => ({
 import { MAIL_KIND_PROFILE_GRANT, MAIL_KIND_PROFILE_WANT } from "@/data/crypto/v2/profileGrant";
 import { PROFILE_TIER_CARD, PROFILE_TIER_FULL } from "@/data/crypto/v2/profileKeys";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
-import { bindPlaneOf, relationOf, wantRelationOf } from "@/infrastructure/delivery/planeOf";
+import {
+  bindPlaneOf,
+  profileMailCarried,
+  relationOf,
+  wantRelationOf,
+} from "@/infrastructure/delivery/planeOf";
 import {
   enqueueProfileMail,
   PROFILE_MAIL_OP,
@@ -88,6 +93,7 @@ describe("profile mail to a requested co-member, with the real deciders", () => 
         },
         relationOf,
         wantRelationOf,
+        profileMailCarried,
         ownSeal: testOwnSeal,
         readsIn: () => ({
           selfUserId: ME,

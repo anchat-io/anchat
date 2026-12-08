@@ -24,6 +24,7 @@ import {
   readRelationOf,
   relationOf,
   wantRelationOf,
+  profileMailCarried,
 } from "@/infrastructure/delivery/planeOf";
 import { keyReconcileAsker } from "@/infrastructure/crypto/keyReconcileAsk";
 import { listRecordsThenServe } from "@/infrastructure/delivery/servingOrder";
@@ -4199,6 +4200,7 @@ export async function createLocalFirstInfra(
       // A want goes where its profile is read, but never to an account known only from the
       // messages it wrote: that relation is for reads alone.
       wantRelationOf,
+      profileMailCarried,
       ownSeal: ownSealOf(directCrypto),
       readsIn: tx => {
         const selfUserId = opts.currentUserId;
@@ -7042,6 +7044,9 @@ export async function createLocalFirstInfra(
       forgetProfileGrant: (request, tx) => profileDistribution.forgetGrant(request, tx),
       // A profile mail refused for good, or closed with its parent, takes its record with it.
       profileMailRefused: (mail, tx) => profileDistribution.mailRefused(mail, tx),
+      // Profile mail to an account it is no longer owed to on the account plane is closed, not
+      // sealed or sent: judged on the write connection, from everything committed.
+      profileMailCarried: userId => profileMailCarried(userId),
       // A grant already sealed that is owed no more (another epoch, an audience that gives the
       // recipient nothing now, a record replaced) is closed, not sent.
       mootOfSealedProfileMail: request => {

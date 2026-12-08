@@ -53,7 +53,7 @@ import { toBase64 } from "@/data/crypto/utils/encoding";
 import { generateUUID } from "@/shared/uuid";
 import { DM_CONTROL_OP, newEventId } from "@/infrastructure/delivery/doorKeeper";
 import type { DmEventType, OwnSeal } from "@/infrastructure/delivery/interfaces";
-import type { RelationOf } from "@/infrastructure/delivery/planeOf";
+import type { ProfileMailCarried, RelationOf } from "@/infrastructure/delivery/planeOf";
 import { isFriendEntry, type AudienceEntry } from "./profileAudience";
 import { inSessionSendLane } from "@/data/crypto/v2/sessionSendLane";
 
@@ -470,6 +470,11 @@ export interface ProfileMailQueue {
    * the account plane would tell the server about the request.
    */
   wantRelationOf: RelationOf;
+  /**
+   * `profileMailCarried` (planeOf.ts): asked once the relation says `account`. Not carried: not
+   * queued, and its record forgotten, as for no relation at all.
+   */
+  profileMailCarried: ProfileMailCarried;
   ownSeal: Pick<OwnSeal, "seal">;
   /** The facts a mail is made from, read through the enqueue's transaction. */
   readsIn: (tx: Tx) => ProfileMailReads;
@@ -522,6 +527,19 @@ export async function enqueueProfileMail(
     return null;
   }
   if (relation === "account") {
+    // The server carries profile mail only between the people it is owed to; anything else it
+    // refuses, after a seal and a round trip, and the row waits at its floor for days.
+    // MUTATION: not asked — a want to a member of a group this account left is queued, sealed
+    //   and refused.
+    if (!(await queue.profileMailCarried(req.recipientUserId, tx))) {
+      await queue.forgetGrant(request, tx);
+      logger.info("profile.mail_not_queued", {
+        kind: req.intent.kind,
+        recipientDeviceId: req.recipientDeviceId,
+        reason: "not_carried",
+      });
+      return null;
+    }
     // A change notice on the account plane is device mail, which the server refuses for good
     // while this account is incognito (`presence_not_shared`): Ghost Trail queues none there,
     // whoever the recipient. A friend reached through a door is still told, by deposit.

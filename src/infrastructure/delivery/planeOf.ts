@@ -316,6 +316,63 @@ async function decide(
 export type RelationOf = typeof relationOf;
 
 /**
+ * PROFILE MAIL ON THE ACCOUNT PLANE: in a conversation the server hosts (a public group or one
+ * of its rooms, not deleted here), my row is current and accepted and theirs is current and
+ * accepted; or I am a current owner or admin and theirs is an open join request. Arguments:
+ * this account, then the other account.
+ *
+ * Profile keys are given to current accepted co-members alone (`profileAudience`), and between
+ * a requester and the admins that decide on its request. Every other pair the server would
+ * carry mail for is owed none: a member who left (its phone refuses a want; a holder that left
+ * is rotated out, never granted again), an invitee (in nobody's audience until it accepts), a
+ * request someone else sees (a plain member decides nothing).
+ */
+const PROFILE_MAIL_CARRIED_SQL = `SELECT 1 AS c
+   FROM conversation_participants me
+   JOIN conversation_participants them ON them.conversation_id = me.conversation_id
+   JOIN conversations c ON c.conversation_id = me.conversation_id
+  WHERE me.user_id = ? AND them.user_id = ?
+    AND c.conversation_type != 'DIRECT' AND c.crypto_model = 'archive' AND c.deleted_at IS NULL
+    AND me.left_at IS NULL AND them.left_at IS NULL
+    AND (me.acceptance_status IS NULL OR me.acceptance_status = 'ACCEPTED')
+    AND ((them.acceptance_status IS NULL OR them.acceptance_status = 'ACCEPTED')
+         OR (me.role IN ('OWNER', 'ADMIN')
+             AND them.acceptance_status = 'PENDING' AND them.requested_by = them.user_id))
+  LIMIT 1`;
+
+/**
+ * Whether profile mail to `userId` on the ACCOUNT plane is still owed: the rule above, or a
+ * pending join request of this account that asked them (`ASKED_ADMIN_SQL`). Asked by profile
+ * mail alone, once `relationOf` / `wantRelationOf` has said `account`: at its enqueue, before a
+ * want reads the owner's devices, and again when its row is taken to be sent.
+ *
+ * NEVER inside `decide`. `relationOf` is also asked by the public-group key hand-over, where a
+ * wrong `none` leaves a member unable to read the group, by retry requests and by session
+ * confirms: none of them is profile mail, and none of them may change with this. The server's
+ * refusal stays the backstop for the moment the phone is ahead of the server or behind it.
+ *
+ * Read through `tx` when given; otherwise on the write connection, from everything committed: the
+ * row taken to be sent is judged on the commit that ended the relation, never on a lagging read.
+ */
+export async function profileMailCarried(userId: string, tx?: Tx): Promise<boolean> {
+  if (!source)
+    throw boundStackEnded ? new StackClosedError("planeOf") : new NotWiredError("planeOf");
+  if (source.closing()) throw new StackClosedError("planeOf");
+  if (userId === source.selfUserId) return true;
+  const db = source.db;
+  const via: Pick<Tx, "get"> = tx ?? { get: (sql, args) => db.getFresh(sql, args) };
+  // MUTATION: my-row term dropped — mail goes to the members of a group this account left.
+  // MUTATION: the admin term dropped — an admin's want to a requester is never queued.
+  if (await via.get<{ c: number }>(PROFILE_MAIL_CARRIED_SQL, [source.selfUserId, userId])) {
+    return true;
+  }
+  return (await via.get<{ c: number }>(ASKED_ADMIN_SQL, [source.selfUserId, userId])) !== null;
+}
+
+/** The asker's shape, for the callers that are handed it. */
+export type ProfileMailCarried = (userId: string, tx?: Tx) => Promise<boolean>;
+
+/**
  * `decide`'s rule as one SQL predicate over a column holding a user id: true when `readRelationOf`
  * answers anything but "none" for that id (a related contact, or a member of an archive
  * conversation). For a reader that picks related ids out of many rows in one query instead of

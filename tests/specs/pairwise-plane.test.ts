@@ -77,6 +77,7 @@ function mailQueue(plane: Relation, over: Partial<ProfileMailReads> = {}) {
     outbox,
     relationOf: async () => plane,
     wantRelationOf: async () => plane,
+    profileMailCarried: async () => true,
     ownSeal: testOwnSeal,
     readsIn: () => reads(over),
     forgetGrant: async req => void forgotten.push(req.recipientDeviceId),
@@ -181,6 +182,7 @@ describe("profile mail", () => {
         outbox,
         relationOf: async () => "delivery",
         wantRelationOf: async () => "delivery",
+        profileMailCarried: async () => true,
         ownSeal: testOwnSeal,
         readsIn: () =>
           reads({
@@ -298,6 +300,7 @@ describe("the deposits land (planner and applier)", () => {
       },
       relationOf: async () => "delivery",
       wantRelationOf: async () => "delivery",
+      profileMailCarried: async () => true,
       ownSeal: testOwnSeal,
       readsIn: () => reads({ selfUserId: A.userId, selfDeviceId: async () => A.deviceId }),
       forgetGrant: async () => undefined,

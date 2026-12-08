@@ -21,6 +21,7 @@ import { PROFILE_TIER_CARD, PROFILE_TIER_FULL } from "@/data/crypto/v2/profileKe
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import {
   bindPlaneOf,
+  profileMailCarried,
   readRelationOf,
   relationOf,
   wantRelationOf,
@@ -108,6 +109,7 @@ describe("enqueueProfileMail: a want, with the real deciders", () => {
         },
         relationOf,
         wantRelationOf,
+        profileMailCarried,
         ownSeal: testOwnSeal,
         readsIn: () => ({
           selfUserId: ME,
@@ -222,7 +224,7 @@ describe("the composition root", () => {
     // MUTATION: `readRelationOf` wired as the queue's want decider — every former member whose
     //   messages this device holds is sent a want.
     expect(source).toMatch(
-      /mail: \{\s*outbox: outboxRepo,\s*relationOf,\s*(?:\/\/[^\n]*\n\s*)*wantRelationOf,\s*ownSeal: ownSealOf\(directCrypto\),/,
+      /mail: \{\s*outbox: outboxRepo,\s*relationOf,\s*(?:\/\/[^\n]*\n\s*)*wantRelationOf,\s*profileMailCarried,\s*ownSeal: ownSealOf\(directCrypto\),/,
     );
   });
 });

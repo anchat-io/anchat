@@ -1799,6 +1799,18 @@ export class ProfileDistribution {
       return;
     }
     this.wantsWaiting.delete(waitKey);
+    // On the account plane, asked before the owner's roster is read: a want that will not be
+    // queued makes no read the server would refuse. Nothing is recorded, so the relation that
+    // begins (its participant row, `PROFILE_WANTED` → a read → a key missing) asks at once.
+    // MUTATION: asked after the read — a refused roster read for every want not owed.
+    if (
+      door === "not-needed" &&
+      (await this.deps.mail.wantRelationOf(ownerUserId)) === "account" &&
+      !(await this.deps.mail.profileMailCarried(ownerUserId))
+    ) {
+      logger.info("profile.want_not_sent", { ownerUserId, tier, reason: "not-carried" });
+      return;
+    }
     let devices;
     try {
       devices = await this.deps.directCrypto.devicesOf(ownerUserId);
