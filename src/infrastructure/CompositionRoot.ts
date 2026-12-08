@@ -8304,6 +8304,28 @@ export async function createLocalFirstInfra(
             // reconnect fullSync pulls deltas, never a from-0 replay. If this failed,
             // the ungated foreground (AppState) fullSync still covers catch-up.
             hasSyncedOnce = true;
+            // Once per device after the update that converges departed members: a whole
+            // snapshot, so the members this device still holds after they left are closed
+            // without anyone opening the group.
+            // MUTATION: not run — a phone that missed a departure keeps the member, and the
+            //   group's safety check reads them as someone nobody added.
+            const membersUser = opts.currentUserId;
+            if (membersUser) {
+              lifetime.run(
+                "sync.members_snapshot_once",
+                async () => {
+                  const { runMembersSnapshotOnce } =
+                    await import("@/infrastructure/sync/backfillSnapshot");
+                  const { reconcileConversationParticipants } =
+                    await import("@/infrastructure/sync/reconcileConversations");
+                  const live = ownInfra();
+                  await runMembersSnapshotOnce(live, membersUser, cid =>
+                    reconcileConversationParticipants(live, cid),
+                  );
+                },
+                err => logStepFailure("sync.members_snapshot_once_failed", err),
+              );
+            }
           } catch (err) {
             // Offline at boot is the ordinary way for this to fail, and the
             // foreground sync covers it. A stack that closed under it is not a

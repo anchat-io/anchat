@@ -1167,3 +1167,57 @@ func TestBackfill_page0StatesTheSuspension_withTheAccountTipFirst(t *testing.T) 
 		t.Fatalf("left out; got %s", failedAck)
 	}
 }
+
+// A page names the groups whose member list it states whole: the caller's own
+// row read as an ACCEPTED member, and a GROUP. An invitee, a requester (served
+// its own row alone) and a room are never named — a device closes the members
+// a named list leaves out.
+func TestBackfill_statesCompleteMemberListsOnlyWhereTheCallerIsAnAcceptedMemberOfAGroup(t *testing.T) {
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-1"
+	oh.Host.QueryResults = []string{
+		`[{"user_id":"user-1"}]`,
+		`[{"revoked":0}]`,
+	}
+	oh.Host.BatchResults = []string{
+		rows(`[{"conversation_id":"g-member","conversation_type":"GROUP"},` +
+			`{"conversation_id":"g-invited","conversation_type":"GROUP"},` +
+			`{"conversation_id":"r-room","conversation_type":"CHANNEL"},` +
+			`{"conversation_id":"g-unread","conversation_type":"GROUP"}]`),
+		tipped(`[]`), // participants
+		tipped(`[` +
+			`{"conversation_id":"g-member","acceptance_status":"ACCEPTED"},` +
+			`{"conversation_id":"g-invited","acceptance_status":"PENDING"},` +
+			`{"conversation_id":"r-room","acceptance_status":"ACCEPTED"}]`),
+	}
+	ack := oh.RunMain(t, main, `{"cursor":1,"device_id":"ios-new"}`)
+	var got struct {
+		Result struct {
+			ParticipantLists []string `json:"participant_lists"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(ack), &got); err != nil {
+		t.Fatalf("ack: %v (%s)", err, ack)
+	}
+	// MUTATION: every conversation of the page named — a requester's one-row list, or an
+	// invitee's, closes every member its device held.
+	// MUTATION: the key left out — no device ever converges a departure it missed.
+	if len(got.Result.ParticipantLists) != 1 || got.Result.ParticipantLists[0] != "g-member" {
+		t.Fatalf("only the accepted member's group is stated whole; got %v (%s)",
+			got.Result.ParticipantLists, ack)
+	}
+}
+
+// A page with no conversation says no list is complete — with the key: a server that states
+// lists says so on every page, so a device's run of empty pages knows it.
+func TestBackfill_anEmptyPageStatesNoListWithTheKey(t *testing.T) {
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-1"
+	oh.Host.QueryResults = []string{`[{"user_id":"user-1"}]`, `[{"revoked":0}]`}
+	oh.Host.BatchResults = []string{rows(`[]`)}
+	ack := oh.RunMain(t, main, `{"cursor":1,"device_id":"ios-new"}`)
+	// MUTATION: the key left out of the empty page — the device never learns the server states them.
+	if !strings.Contains(ack, `"participant_lists":[]`) {
+		t.Fatalf("an empty page carries participant_lists: []; got %s", ack)
+	}
+}

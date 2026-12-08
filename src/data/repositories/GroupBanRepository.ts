@@ -108,14 +108,15 @@ async function isServerGroup(tx: Tx, conversationId: string): Promise<boolean> {
 
 /**
  * This account is an owner or admin of the group: its admins' topic is
- * registered at the cursor 0 (a cursor that is already there is kept) and the
- * engine is told to sync it. Idempotent: nothing is emitted for a topic already
+ * registered at `atSeq` — 0, or the tip a snapshot read the group's bans and requests at,
+ * which already holds everything at or below it — (a cursor that is already there is kept)
+ * and the engine is told to sync it. Idempotent: nothing is emitted for a topic already
  * registered. Called where the device learns the role — a promotion it applies,
  * a snapshot that states the group's list. Answers whether it registered the
  * topic now (the caller that learned it from a promotion then asks for the
  * group's open requests, GROUP_JOIN_REQUESTS_WANTED).
  */
-export async function startAdminTopic(tx: Tx, conversationId: string): Promise<boolean> {
+export async function startAdminTopic(tx: Tx, conversationId: string, atSeq = 0): Promise<boolean> {
   // Only a group the server holds has an admins' topic: a private group's bans and
   // requests are deposits among its admins, and the router refuses the topic
   // of a group it does not know (`sync.subscription_refused`).
@@ -125,7 +126,7 @@ export async function startAdminTopic(tx: Tx, conversationId: string): Promise<b
     topic,
   ]);
   if (held) return false;
-  await tx.execute(`INSERT INTO local_sync_state (topic, last_seq) VALUES (?, 0)`, [topic]);
+  await tx.execute(`INSERT INTO local_sync_state (topic, last_seq) VALUES (?, ?)`, [topic, atSeq]);
   tx.emit(GROUP_ADMIN_TOPIC_STARTED, { conversationId, topic });
   return true;
 }

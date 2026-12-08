@@ -11,6 +11,7 @@ import { isUserPurged } from "./purgedUsers";
 import { ensureParticipantUser } from "./userStub";
 import { isConversationClosed } from "./conversationWipes";
 import { forgetEndedInvitationKeys } from "./RequestsSeenRepository";
+import { logger } from "@/infrastructure/logger";
 
 /**
  * The account a participant row names exists in this device's world now: a stub `users` row, so the joins that read it work, and
@@ -100,6 +101,95 @@ export async function dropOthersOpenJoinRequests(
     tx.emit("conversations_changed", { conversationId: input.conversationId });
   }
   return result.rowsAffected;
+}
+
+/**
+ * A GROUP'S WHOLE MEMBER LIST, AS A READ STATED IT, CLOSES THE MEMBERS IT LEFT OUT.
+ *
+ * A snapshot used to state who is in a group by upserts alone: a member who left while this
+ * device was away (a plain sign-out, a week behind) is not in the page, so the row it held
+ * stayed active — and the cursor seeded past the departure never pulled it. A list the server
+ * states COMPLETELY (`participant_lists`), read at the conversation seq `atOrBelowSeq` (its
+ * tip, read first in the same batch), names everyone in the group at or after that seq. In the
+ * caller's transaction, every local row that is still active and is:
+ *   - not listed,
+ *   - not this account's own row,
+ *   - not another person's open join request (those are the admins' topic's, with their own
+ *     rule: `dropOthersOpenJoinRequests`),
+ *   - and at a seq below the tip (or none: a row this device wrote before any answer),
+ * is marked left AT THE TIP — the committed end the sender-key retirement reads
+ * (`left_seq`) — and its Ghost Trail exceptions end with it, as on a live removal. A member
+ * admitted after the tip has a higher seq and stays; the delta pass from the tip brings the
+ * real removal's seq for one who left just after it.
+ *
+ * Never on an empty list (the caller's own row is always in a stated list). Answers the
+ * members it closed.
+ */
+export async function closeUnlistedMembers(
+  tx: Tx,
+  repo: Pick<ConversationParticipantRepository, "markLeftLocal">,
+  input: {
+    conversationId: string;
+    selfUserId: string;
+    keep: readonly string[];
+    atOrBelowSeq: number;
+    leftAt: string;
+  },
+): Promise<string[]> {
+  if (input.keep.length === 0) return [];
+  const rows = await tx.getAll<{ user_id: string }>(
+    `SELECT user_id FROM conversation_participants
+      WHERE conversation_id = ? AND user_id != ? AND left_at IS NULL
+        AND NOT (${OPEN_JOIN_REQUEST_SQL})
+        AND user_id NOT IN (SELECT value FROM json_each(?))
+        AND (server_seq IS NULL OR server_seq < ?)`,
+    [input.conversationId, input.selfUserId, JSON.stringify(input.keep), input.atOrBelowSeq],
+  );
+  for (const r of rows) {
+    // MUTATION: no seq — `left_seq` stays empty, and the retired chain's reader keeps reading
+    //   the member who left as one who never did.
+    await repo.markLeftLocal(input.conversationId, r.user_id, input.leftAt, tx, input.atOrBelowSeq);
+    await endExceptionsOfLeftMember(tx, input.conversationId, r.user_id);
+  }
+  return rows.map(r => r.user_id);
+}
+
+/**
+ * The conversation seq at which a complete member list was read here (`members_stated_seq`):
+ * raised, never lowered, in the caller's transaction.
+ */
+export async function recordMembersStated(
+  tx: Tx,
+  conversationId: string,
+  seq: number,
+): Promise<void> {
+  await tx.execute(
+    `UPDATE conversations SET members_stated_seq = ?
+      WHERE conversation_id = ? AND (members_stated_seq IS NULL OR members_stated_seq < ?)`,
+    [seq, conversationId, seq],
+  );
+}
+
+/**
+ * Whether an incoming participant state would SEAT someone a complete list read at or above its
+ * seq left out: no row is held for them, the state is a membership (not left, not declined, not
+ * their own open join request — the admins' topic's, with its own rule), and its seq is at or
+ * below `members_stated_seq`. A row already held is ordered by its own seq as before.
+ * MUTATION: not asked — a replayed approval on the admins' topic seats a member who left before
+ *   this device was linked, and the group shows someone nobody added.
+ */
+async function belowStatedMembers(tx: Tx, row: ParticipantSyncInput): Promise<boolean> {
+  if (row.left_at !== null || row.acceptance_status === "DECLINED") return false;
+  if (row.acceptance_status === "PENDING" && row.requested_by === row.user_id) return false;
+  const floor = await tx.get<{ seq: number | null; held: number | null }>(
+    `SELECT c.members_stated_seq AS seq,
+            (SELECT 1 FROM conversation_participants p
+              WHERE p.conversation_id = c.conversation_id AND p.user_id = ?) AS held
+       FROM conversations c WHERE c.conversation_id = ?`,
+    [row.user_id, row.conversation_id],
+  );
+  if (!floor || floor.held === 1 || floor.seq === null) return false;
+  return row.server_seq <= floor.seq;
 }
 
 export type ParticipantRole = "OWNER" | "ADMIN" | "MEMBER";
@@ -1086,6 +1176,15 @@ export class ConversationParticipantRepository {
     // This is the guard that keeps a vanished member out of group member lists
     // permanently (the "unknown ghost re-appears in the group" we hit).
     if (await isUserPurged(tx, row.user_id)) return;
+    // A complete list read at a seq at or above this state's did not name them: an older
+    // event seats nobody the list left out (`members_stated_seq`).
+    if (await belowStatedMembers(tx, row)) {
+      logger.info("participant.below_stated_members", {
+        conversationId: row.conversation_id,
+        seq: row.server_seq,
+      });
+      return;
+    }
     await stubUserOfParticipant(tx, row.user_id);
     const end = committedEnd(row);
     // The one comparison. Every membership column below takes `excluded` under

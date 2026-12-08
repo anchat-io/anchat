@@ -287,7 +287,10 @@ func main() {
 			"conversations": []interface{}{},
 			"participants":  []interface{}{},
 			"messages":      []interface{}{},
-			"cursor":        nil,
+			// A page with no group states no list: said, so a device knows this
+			// server states them (and a run of empty pages writes its mark).
+			"participant_lists": []string{},
+			"cursor":            nil,
 		}
 		if req.Cursor == 0 {
 			userGlobal(empty)
@@ -393,7 +396,6 @@ func main() {
 		return
 	}
 
-
 	// WHAT IS SERVED AT ALL. A conversation's messages are served only where
 	// this caller's membership row was READ, and only to a member: an invitee or
 	// a join requester still PENDING in a group is listed (so the invitation
@@ -437,6 +439,7 @@ func main() {
 		}
 		served[r.ConversationID] = true
 	}
+	participantLists := statedMemberLists(conversations, served)
 
 	// Recent messages per conversation. We do one query per conversation to
 	// honor the per-conv LIMIT (RQLite/SQLite have no LATERAL JOIN).
@@ -708,7 +711,11 @@ func main() {
 		// neither of which a snapshot delivers. A device asks for what it is
 		// missing and any holder answers, so there is nothing here to attach.
 		"group_rooms": groupRooms,
-		"cursor":      nil,
+		// The groups whose member list above is COMPLETE (see statedMemberLists): a
+		// device closes the members it holds active that the list leaves out. A build
+		// that does not know the key reads none of it.
+		"participant_lists": participantLists,
+		"cursor":            nil,
 	}
 	if bansRead {
 		// Page-scoped, never null, the administered groups' alone.
@@ -867,4 +874,25 @@ func (c *topicTips) attach(page map[string]interface{}) {
 		oh.LogError("sync-backfill: reads failed for " + strings.Join(unread, ",") +
 			" — those topics are seeded nowhere and pulled from 0")
 	}
+}
+
+// statedMemberLists names the groups of the page whose member list the
+// participants read states COMPLETELY: every row not left, every other person's
+// join request aside (admins-only data, served apart). That holds where the
+// caller's own row was read as a member, ACCEPTED (`served`) — never a group it
+// only asked to join or is only invited to, where it is served its own row alone
+// — and only for a GROUP: a room's members are its group's. A device closes the
+// members it holds active that such a list leaves out, at or below the
+// conversation's tip; a group not named closes nothing, so an absent key (an
+// older server) and an unnamed group are the same answer: unknown is not "left".
+func statedMemberLists(conversations []map[string]interface{}, served map[string]bool) []string {
+	out := []string{}
+	for _, c := range conversations {
+		id, _ := c["conversation_id"].(string)
+		kind, _ := c["conversation_type"].(string)
+		if id != "" && kind == "GROUP" && served[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }

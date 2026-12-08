@@ -29,6 +29,7 @@ import { logger } from "@/infrastructure/logger";
 import type { JobScope } from "@/infrastructure/infraLifetime";
 import { departureSigningRequest } from "@/core/use-cases/groupState/departureSigning";
 import { endExceptionsOfLeftMember } from "@/data/repositories/ConversationPrivacyExceptionRepository";
+import { recordMembersStated } from "@/data/repositories/ParticipantRoomRepositories";
 import { authStore } from "@/state/stores/authStore";
 import type { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { fetchHistoryPage } from "./messageHistory";
@@ -43,6 +44,23 @@ interface SummaryEntry {
 }
 
 /**
+ * One group's membership as the summary read it: the highest conversation seq among the
+ * participant rows the caller may hold (`members_seq`), the same set
+ * `conversation.participants-snapshot` serves it. A device whose own highest is lower missed a
+ * membership event — the events stream can drop one while the cursor passes it.
+ */
+interface MembershipSeqEntry {
+  conversation_id: string;
+  members_seq: number;
+}
+
+interface SummaryAnswer {
+  conversations?: SummaryEntry[];
+  /** Absent from an older server: no membership is compared. */
+  membership_seqs?: MembershipSeqEntry[];
+}
+
+/**
  * The server's AUTHORITATIVE view of the caller's live conversations: one entry
  * per conversation the server has an active, ACCEPTED, non-deleted participant
  * row for, with that conversation's newest message id. This is the same source
@@ -50,11 +68,15 @@ interface SummaryEntry {
  * read-state against the membership set itself.
  */
 async function fetchSyncSummary(infra: Infra): Promise<SummaryEntry[]> {
-  const result = await infra.rpc.invoke<Record<string, never>, { conversations?: SummaryEntry[] }>(
+  return (await fetchSyncSummaryAnswer(infra)).conversations ?? [];
+}
+
+async function fetchSyncSummaryAnswer(infra: Infra): Promise<SummaryAnswer> {
+  const result = await infra.rpc.invoke<Record<string, never>, SummaryAnswer>(
     "conversation.sync-summary",
     {},
   );
-  return result?.conversations ?? [];
+  return result ?? {};
 }
 
 /**
@@ -78,8 +100,9 @@ async function fetchMembershipSnapshot(infra: Infra): Promise<Set<string>> {
  * and for any we don't hold locally, fetch + upsert that conversation's newest
  * page. Returns the number of conversations recovered.
  */
-async function reconcileConversations(infra: Infra): Promise<number> {
-  const convs = await fetchSyncSummary(infra);
+export async function reconcileConversations(infra: Infra): Promise<number> {
+  const answer = await fetchSyncSummaryAnswer(infra);
+  const convs = answer.conversations ?? [];
   let recovered = 0;
 
   for (const c of convs) {
@@ -110,7 +133,62 @@ async function reconcileConversations(infra: Infra): Promise<number> {
   if (recovered > 0) {
     logger.info("conversation.reconcile_recovered", { checked: convs.length, recovered });
   }
+  await reconcileMissedMemberships(infra, answer.membership_seqs);
   return recovered;
+}
+
+/**
+ * A MEMBERSHIP EVENT THIS DEVICE NEVER APPLIED: the group's highest membership seq on the
+ * server is above every participant row this device holds of it — a departure dropped by the
+ * events stream while the cursor passed it, which nothing else ever repairs. That one group is
+ * read whole (`reconcileConversationParticipants`, a leader read) and converged. Equal or lower
+ * is nothing: a device ahead of a lagging follower, or holding rows the server serves it no more,
+ * is not behind. A group this device holds no row of is the snapshot's to bring.
+ */
+/**
+ * The summary's seq each group was last read whole at, in this process: a group whose highest
+ * row this device cannot hold (a vanished account's row the converge does not write) is read
+ * once per seq, never on every connect.
+ */
+const membershipReadAt = new Map<string, number>();
+
+async function reconcileMissedMemberships(
+  infra: Infra,
+  entries: MembershipSeqEntry[] | undefined,
+): Promise<number> {
+  if (!Array.isArray(entries)) return 0;
+  let behind = 0;
+  for (const e of entries) {
+    if (!e?.conversation_id || typeof e.members_seq !== "number") continue;
+    // The highest this device holds: a row's seq, or the seq a whole list was read at
+    // (`members_stated_seq`) — a vanished member's row the converge cannot write is still read.
+    // MUTATION: the rows alone — a group with a vanished member is read whole on every start.
+    const local = await infra.db.get<{ held: number; seq: number | null }>(
+      `SELECT 1 AS held,
+              MAX(COALESCE((SELECT MAX(p.server_seq) FROM conversation_participants p
+                             WHERE p.conversation_id = c.conversation_id), 0),
+                  COALESCE(c.members_stated_seq, 0)) AS seq
+         FROM conversations c WHERE c.conversation_id = ?`,
+      [e.conversation_id],
+    );
+    if (!local) continue;
+    // MUTATION: `!==` — every group a lagging follower answers for is read whole on each connect.
+    if (e.members_seq <= (local.seq ?? 0)) continue;
+    if (membershipReadAt.get(e.conversation_id) === e.members_seq) continue;
+    behind += 1;
+    try {
+      await reconcileConversationParticipants(infra, e.conversation_id);
+      membershipReadAt.set(e.conversation_id, e.members_seq);
+    } catch (err) {
+      logger.warn("conversation.membership_behind_reconcile_failed", {
+        conversationId: e.conversation_id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  if (behind > 0)
+    logger.info("conversation.membership_behind", { checked: entries.length, behind });
+  return behind;
 }
 
 /**
@@ -551,6 +629,11 @@ export async function reconcileConversationParticipants(
     for (const r of toEvict) {
       await infra.participantRepo.markLeftLocal(conversationId, r.user_id, ts, tx);
       await endExceptionsOfLeftMember(tx, conversationId, r.user_id);
+    }
+    // The whole list at the topic's seq then: an older event seats nobody it left out.
+    // MUTATION: not recorded — a replayed approval seats a member this list just closed.
+    if (typeof result?.owner_seq === "number") {
+      await recordMembersStated(tx, conversationId, result.owner_seq);
     }
     const localOwner = (await infra.conversationRepo.findById(conversationId, tx))?.created_by;
     if (serverOwner !== null && serverOwner !== localOwner) {

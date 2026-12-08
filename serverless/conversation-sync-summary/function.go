@@ -37,6 +37,26 @@ const summarySQL = `SELECT cp.conversation_id AS conversation_id,
    AND (cp.acceptance_status = 'ACCEPTED' OR cp.acceptance_status IS NULL)
    AND c.status != 'DELETED'`
 
+// membershipSQL is, per GROUP the caller is an accepted member of, the highest
+// conversation seq among the participant rows it may hold — the very set
+// conversation.participants-snapshot serves it: every row, left ones included,
+// another person's join request only to an accepted owner or admin. A row's
+// server_seq moves with its membership alone (a read or a seen cursor moves it
+// not), so a device whose own highest is lower missed a membership event and
+// reads that one group whole. A room's members are its group's.
+var membershipSQL = `SELECT cp.conversation_id AS conversation_id,
+        (SELECT MAX(p.server_seq) FROM conversation_participants p
+          WHERE p.conversation_id = cp.conversation_id
+            AND (` + oh.NotOthersJoinRequestSQL("p") + `
+                 OR cp.role IN ('OWNER', 'ADMIN'))) AS members_seq
+ FROM conversation_participants cp
+ INNER JOIN conversations c ON c.conversation_id = cp.conversation_id
+ WHERE cp.user_id = ?
+   AND cp.left_at IS NULL
+   AND (cp.acceptance_status = 'ACCEPTED' OR cp.acceptance_status IS NULL)
+   AND c.status != 'DELETED'
+   AND c.conversation_type = 'GROUP'`
+
 func main() {
 	// Input-less, so ReadStdin never runs: capture the router's __reply_id
 	// first, or an async dispatch's answer goes to stdout and is lost.
@@ -51,9 +71,13 @@ func main() {
 		ConversationID  string `json:"conversation_id"`
 		LatestMessageID string `json:"latest_message_id"`
 	}
+	var memberships []struct {
+		ConversationID string `json:"conversation_id"`
+		MembersSeq     *int64 `json:"members_seq"`
+	}
 	if err := oh.DBQueryBatchIntoConsistency(
-		[]oh.DBOp{oh.Query(summarySQL, caller)},
-		[]interface{}{&rows},
+		[]oh.DBOp{oh.Query(summarySQL, caller), oh.Query(membershipSQL, caller, caller)},
+		[]interface{}{&rows, &memberships},
 		"none",
 	); err != nil {
 		oh.AckDBError("conversation summary read failed", err)
@@ -71,5 +95,17 @@ func main() {
 			"latest_message_id": r.LatestMessageID,
 		})
 	}
-	oh.AckOk(map[string]interface{}{"conversations": out})
+	// A key of its own, beside `conversations`, whose entries stay as they were: a
+	// build that does not know it reads none of it.
+	seqs := make([]map[string]interface{}, 0, len(memberships))
+	for _, m := range memberships {
+		if m.ConversationID == "" || m.MembersSeq == nil {
+			continue
+		}
+		seqs = append(seqs, map[string]interface{}{
+			"conversation_id": m.ConversationID,
+			"members_seq":     *m.MembersSeq,
+		})
+	}
+	oh.AckOk(map[string]interface{}{"conversations": out, "membership_seqs": seqs})
 }

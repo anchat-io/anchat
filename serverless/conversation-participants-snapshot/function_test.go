@@ -22,9 +22,9 @@ func TestSnapshot_answersTheOwnerWithTheParticipants(t *testing.T) {
 	oh.Host.CallerJWT = "wallet-me"
 	oh.Host.QueryResults = []string{`[{"user_id":"me"}]`, `[{"c":1}]`}
 	oh.Host.BatchResults = []string{oh.BatchOf(
+		[]map[string]interface{}{{"created_by": "me", "owner_seq": 41}},
 		[]map[string]interface{}{{"participant_id": "p-me", "user_id": "me", "role": "OWNER",
 			"acceptance_status": "ACCEPTED", "joined_at": "t"}},
-		[]map[string]interface{}{{"created_by": "me", "owner_seq": 41}},
 	)}
 
 	ack := oh.RunMain(t, main, body)
@@ -46,9 +46,9 @@ func TestSnapshot_anOwnerItCouldNotFindIsAbsentNotEmpty(t *testing.T) {
 	oh.Host.CallerJWT = "wallet-me"
 	oh.Host.QueryResults = []string{`[{"user_id":"me"}]`, `[{"c":1}]`}
 	oh.Host.BatchResults = []string{oh.BatchOf(
+		[]map[string]interface{}{},
 		[]map[string]interface{}{{"participant_id": "p-me", "user_id": "me", "role": "OWNER",
 			"acceptance_status": "ACCEPTED", "joined_at": "t"}},
-		[]map[string]interface{}{},
 	)}
 
 	ack := oh.RunMain(t, main, body)
@@ -65,13 +65,13 @@ func TestSnapshot_carriesEachMembersGhostTrailException(t *testing.T) {
 	oh.Host.CallerJWT = "wallet-me"
 	oh.Host.QueryResults = []string{`[{"user_id":"me"}]`, `[{"c":1}]`}
 	oh.Host.BatchResults = []string{oh.BatchOf(
+		[]map[string]interface{}{{"created_by": "me", "owner_seq": 41}},
 		[]map[string]interface{}{
 			{"participant_id": "p-me", "user_id": "me", "role": "OWNER", "acceptance_status": "ACCEPTED",
 				"joined_at": "t", "ghost_trail_exempt": 0},
 			{"participant_id": "p-ann", "user_id": "ann", "role": "MEMBER", "acceptance_status": "ACCEPTED",
 				"joined_at": "t", "ghost_trail_exempt": 1},
 		},
-		[]map[string]interface{}{{"created_by": "me", "owner_seq": 41}},
 	)}
 
 	ack := oh.RunMain(t, main, body)
@@ -97,9 +97,9 @@ func TestSnapshot_bug1218_otherPeoplesRequestsOnlyToAnAdmin(t *testing.T) {
 	oh.Host.CallerJWT = "wallet-me"
 	oh.Host.QueryResults = []string{`[{"user_id":"me"}]`, `[{"c":1}]`}
 	oh.Host.BatchResults = []string{oh.BatchOf(
+		[]map[string]interface{}{{"created_by": "owner", "owner_seq": 41}},
 		[]map[string]interface{}{{"participant_id": "p-me", "user_id": "me", "role": "MEMBER",
 			"acceptance_status": "ACCEPTED", "joined_at": "t", "ghost_trail_exempt": 0}},
-		[]map[string]interface{}{{"created_by": "owner", "owner_seq": 41}},
 	)}
 
 	oh.RunMain(t, main, body)
@@ -110,7 +110,7 @@ func TestSnapshot_bug1218_otherPeoplesRequestsOnlyToAnAdmin(t *testing.T) {
 	if err := json.Unmarshal([]byte(oh.Host.TxOps[0]), &batch); err != nil {
 		t.Fatal(err)
 	}
-	read := batch.Ops[0]
+	read := batch.Ops[1]
 	// MUTATION: the filter dropped (every member reconciles other people's
 	// requests into its device), the admin clause dropped (an admin's reconcile
 	// loses the group's requests), or a role on a row still pending taken for one.
@@ -153,5 +153,31 @@ func TestBug1231_anUnreadableMembershipIsRetryable(t *testing.T) {
 	// MUTATION: oh.IsParticipant again — a failed read answers AUTH_FORBIDDEN.
 	if !strings.Contains(out, `"STORAGE_ERROR"`) || !strings.Contains(out, `"retryable":true`) {
 		t.Fatalf("could-not-tell is retryable; got %s", out)
+	}
+}
+
+// The topic's seq is read BEFORE the list, in the same batch: the list then reflects every
+// membership event at or below it, and a device holds the list as whole at that seq.
+func TestSnapshot_theSeqIsReadBeforeTheList(t *testing.T) {
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-me"
+	oh.Host.QueryResults = []string{`[{"user_id":"me"}]`, `[{"c":1}]`}
+	oh.Host.BatchResults = []string{oh.BatchOf(
+		[]map[string]interface{}{{"created_by": "me", "owner_seq": 41}},
+		[]map[string]interface{}{{"participant_id": "p-me", "user_id": "me", "role": "OWNER",
+			"acceptance_status": "ACCEPTED", "joined_at": "t", "ghost_trail_exempt": 0}},
+	)}
+	oh.RunMain(t, main, body)
+	var batch struct {
+		Ops []oh.TxOp `json:"ops"`
+	}
+	if err := json.Unmarshal([]byte(oh.Host.TxOps[0]), &batch); err != nil {
+		t.Fatal(err)
+	}
+	// MUTATION: the list first — a membership event committed between the two reads is in
+	// the seq and missing from the list, and a device floors a member it never saw.
+	if len(batch.Ops) != 2 || !strings.Contains(batch.Ops[0].SQL, "AS owner_seq") ||
+		!strings.Contains(batch.Ops[1].SQL, "FROM conversation_participants p") {
+		t.Fatalf("the seq first, then the list: %v", batch.Ops)
 	}
 }

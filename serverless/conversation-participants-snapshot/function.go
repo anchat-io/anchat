@@ -109,6 +109,12 @@ func main() {
 	}
 	if err := oh.DBQueryBatchIntoConsistency(
 		[]oh.DBOp{
+			// The owner and the topic's seq FIRST: the participants read after it in
+			// the same batch reflect at least every membership event at or below that
+			// seq, so a device may hold the list as whole at it (members_stated_seq).
+			oh.Query(`SELECT c.created_by,
+			                 COALESCE((SELECT next_seq FROM event_seq WHERE topic = 'conversation/' || c.conversation_id), 0) AS owner_seq
+			          FROM conversations c WHERE c.conversation_id = ?`, req.ConversationID),
 			// Another person's join request only to an accepted owner or admin of
 			// the group (a pending request is admins-only data, as a ban
 			// is) — decided in the read, on the state it reads. The caller's own
@@ -124,11 +130,8 @@ func main() {
 				                     AND me.left_at IS NULL AND me.role IN ('OWNER', 'ADMIN')
 				                     AND `+oh.AcceptedMemberAsMeSQL+`))`,
 				req.ConversationID, caller, caller),
-			oh.Query(`SELECT c.created_by,
-			                 COALESCE((SELECT next_seq FROM event_seq WHERE topic = 'conversation/' || c.conversation_id), 0) AS owner_seq
-			          FROM conversations c WHERE c.conversation_id = ?`, req.ConversationID),
 		},
-		[]interface{}{&rows, &owner},
+		[]interface{}{&owner, &rows},
 		"",
 	); err != nil {
 		oh.AckDBError("participants snapshot read failed", err)

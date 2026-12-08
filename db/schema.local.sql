@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 13 migration(s) applied, through 0358_group_log_peer_invite_rev_at_most.sql.
+-- 14 migration(s) applied, through 0359_conversation_members_stated_seq.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -289,7 +289,7 @@ CREATE TABLE conversations (
     client_unread_count           INTEGER NOT NULL DEFAULT 0,
     server_seq                    INTEGER
 , member_list_hidden INTEGER NOT NULL DEFAULT 0, background_id TEXT, crypto_model TEXT NOT NULL DEFAULT 'sender-keys', owner_seq INTEGER, seq_domain TEXT NOT NULL DEFAULT 'server'
-    CHECK (seq_domain IN ('server','author')));
+    CHECK (seq_domain IN ('server','author')), members_stated_seq INTEGER);
 
 CREATE TABLE deposit_jobs (
     job_id            TEXT PRIMARY KEY,

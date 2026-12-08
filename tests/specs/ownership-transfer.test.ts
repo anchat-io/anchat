@@ -180,7 +180,8 @@ describe("a transfer waiting on its promotion, as the outbox sends it (3116)", (
 describe("a reconcile restores the owner with the participants (3117)", () => {
   function infra(createdBy: unknown, localOwner: string) {
     const ownerWrites: string[] = [];
-    const tx = { emit: () => undefined };
+    // The reconcile records the seq its whole list was read at (`members_stated_seq`).
+    const tx = { emit: () => undefined, execute: async () => ({ rowsAffected: 1 }) };
     return {
       ownerWrites,
       infra: {

@@ -22,7 +22,10 @@ func TestSnapshot_vectors(t *testing.T) {
 	oh.ResetHost()
 	oh.Host.CallerJWT = "wallet-me"
 	oh.Host.QueryResults = []string{`[{"user_id":"me"}]`, `[{"c":1}]`}
-	oh.Host.BatchResults = []string{oh.BatchOf([]map[string]interface{}{}, []map[string]interface{}{})}
+	oh.Host.BatchResults = []string{oh.BatchOf(
+		[]map[string]interface{}{},
+		[]map[string]interface{}{},
+	)}
 	oh.RunMain(t, main, body)
 
 	type vector struct {

@@ -56,7 +56,9 @@ import type {
   ParticipantSyncInput,
 } from "@/data/repositories/ParticipantRoomRepositories";
 import {
+  closeUnlistedMembers,
   dropOthersOpenJoinRequests,
+  recordMembersStated,
   ROOMS_CHANGED,
 } from "@/data/repositories/ParticipantRoomRepositories";
 import { versionOf, type ServerMessageInput } from "@/data/repositories/MessageRepository";
@@ -66,6 +68,7 @@ import type { ReceiptRow } from "@/data/repositories/MessageReceiptRepository";
 import type { ReactionRow } from "@/data/repositories/MessageReactionRepository";
 import {
   endAdminTopic,
+  groupAdminsTopic,
   startAdminTopic,
   type GroupBanRow,
 } from "@/data/repositories/GroupBanRepository";
@@ -142,6 +145,14 @@ export interface BackfillPage {
    * device keeps what it holds.
    */
   join_request_lists?: string[];
+  /**
+   * The groups of the page whose member list the page states COMPLETELY: the caller is an
+   * accepted member there (never a group it only asked to join, where it is served its own row
+   * alone). A member this device holds active that such a list does not name, at or below the
+   * conversation's tip, had left by then (`closeUnlistedMembers`). Absent (an older server): no
+   * list is complete, and nothing is closed.
+   */
+  participant_lists?: string[];
   /** User-global sets — present only on the first page (cursor 0). The call
    *  history is not among them: it is local to the device the call was on,
    * and a new or recovered device starts empty. */
@@ -942,10 +953,12 @@ export interface HeldRows {
   tips: BackfillTips;
   /** Conversations this run wrote, to subscribe once their cursors are seeded. */
   conversations: Set<string>;
+  /** A page of this run stated which member lists are complete (a server that says it). */
+  membersStated: boolean;
 }
 
 export function newHeldRows(tips: BackfillTips = emptyBackfillTips()): HeldRows {
-  return { rooms: [], exceptions: [], tips, conversations: new Set() };
+  return { rooms: [], exceptions: [], tips, conversations: new Set(), membersStated: false };
 }
 
 /**
@@ -1059,6 +1072,8 @@ export async function applyBackfillPage(
       ? groupBy(page.group_join_requests, "conversation_id")
       : null;
   const requestLists = new Set(page.join_request_lists ?? []);
+  const participantLists = new Set(page.participant_lists ?? []);
+  if (page.participant_lists !== undefined) held.membersStated = true;
   const messagePinsByConv = groupBy(page.message_pins ?? [], "conversation_id");
   const pinnedMessagesByConv = groupBy(page.pinned_messages ?? [], "conversation_id");
 
@@ -1302,6 +1317,16 @@ export async function applyBackfillPage(
         );
       }
 
+      // THE LIST IS COMPLETE: whoever it leaves out had left by the tip it was read at.
+      if (participantLists.has(cid)) {
+        await closeMembersTheListLeftOut(infra, tx, {
+          conversationId: cid,
+          selfUserId,
+          listed: participantsByConv.get(cid) ?? [],
+          tip: page.topic_tips?.[`conversation/${cid}`],
+        });
+      }
+
       for (const r of receiptsByConv.get(cid) ?? []) {
         if (!str(r.receipt_id) || !str(r.message_id)) continue;
         await infra.receiptRepo.upsertFromSync(
@@ -1323,7 +1348,13 @@ export async function applyBackfillPage(
             (bansByConv.get(cid) ?? []).map(b => banRowOf(b, cid)),
             tx,
           );
-          await startAdminTopic(tx, cid);
+          // Registered at the tip the page read the list and the requests at: a topic at 0
+          // replays a week of approvals over a member list this page already states, and
+          // one of a member who left since seats them again. A page that could not read
+          // the topic registers it at 0 (`members_stated_seq` holds the line there).
+          // MUTATION: at 0 — the replay races the snapshot's own seeding after the last page.
+          const adminsTip = page.topic_tips?.[groupAdminsTopic(cid)];
+          await startAdminTopic(tx, cid, typeof adminsTip === "number" ? adminsTip : 0);
         } else {
           // Not an admin of this group (any more): nothing of its ban list stays.
           await endAdminTopic(tx, cid, selfUserId);
@@ -1417,6 +1448,44 @@ export async function applyBackfillPage(
   return page.cursor;
 }
 
+/**
+ * A group whose member list the page states completely (`participant_lists`): the members this
+ * device holds active that it does not name are closed at the conversation's tip, and the tip is
+ * recorded as the seq a whole list was read at (`members_stated_seq`). Only when the page lists
+ * this account itself as an accepted member there — a requester is served its own row alone, and
+ * its list is never complete — and only with a tip: no tip proves which held member left before
+ * the read, and unknown is not "left".
+ */
+async function closeMembersTheListLeftOut(
+  infra: Infra,
+  tx: Tx,
+  input: { conversationId: string; selfUserId: string; listed: Row[]; tip: number | undefined },
+): Promise<void> {
+  const { conversationId, selfUserId, listed, tip } = input;
+  const own = listed.find(p => str(p.user_id) === selfUserId);
+  // MUTATION: the own row not required — a requester's one-row page closes every member it held.
+  if (!own || acceptanceStatusOf(own.acceptance_status) !== "ACCEPTED" || str(own.left_at)) {
+    logger.warn("backfill.member_list_not_own", { conversationId });
+    return;
+  }
+  if (typeof tip !== "number") {
+    logger.warn("backfill.member_list_without_tip", { conversationId });
+    return;
+  }
+  const keep = listed.map(p => str(p.user_id)).filter((id): id is string => id !== null);
+  const closed = await closeUnlistedMembers(tx, infra.participantRepo, {
+    conversationId,
+    selfUserId,
+    keep,
+    atOrBelowSeq: tip,
+    leftAt: new Date().toISOString(),
+  });
+  await recordMembersStated(tx, conversationId, tip);
+  if (closed.length > 0) {
+    logger.info("backfill.members_closed", { conversationId, closed: closed.length, tip });
+  }
+}
+
 // ── Resumable backfill runner ───────────────────────────────
 // Per-account AsyncStorage keys — where the app's boot flags persist. All
 // three clear on reinstall → a genuinely fresh device re-runs the full backfill.
@@ -1425,6 +1494,12 @@ const cursorKey = (userId: string) => `@anchat:backfill_cursor:${userId}`;
 const incompleteKey = (userId: string) => `@anchat:backfill_incomplete:${userId}`;
 /** What the pages of a run reported so far, kept with its resume cursor. */
 const tipsKey = (userId: string) => `@anchat:backfill_tips:${userId}`;
+/**
+ * A whole run finished against a server that states which member lists are complete
+ * (`participant_lists`): the group members this device holds were converged once. Not kept
+ * across a sign-out: the sign-in's own initial run converges them, and writes it again.
+ */
+const membersStatedKey = (userId: string) => `@anchat:members_stated_v1:${userId}`;
 
 /**
  * The reports of the pages an interrupted run already applied, for the run
@@ -1564,6 +1639,13 @@ async function backfillFrom(
     await infra.db.runInTransaction(tx =>
       noteRestoreSnapshot(tx, userId, { atMs: Date.now(), error: null }),
     );
+    if (held.membersStated) {
+      try {
+        await AsyncStorage.setItem(membersStatedKey(userId), "1");
+      } catch {
+        /* the next start runs the snapshot once more: idempotent */
+      }
+    }
     if (opts.persist) {
       try {
         await AsyncStorage.removeItem(tipsKey(userId));
@@ -1731,6 +1813,57 @@ export async function runBackfill(infra: Infra, userId: string): Promise<void> {
   } finally {
     gapBackfillInFlight = false;
   }
+}
+
+/**
+ * ONCE PER DEVICE after the update that converges absences: a device that already holds a
+ * group's departed members as active (a sign-out across a departure, a week away, an admins'
+ * topic replayed over a later link) heals without anyone opening the group. Each group this
+ * account is an accepted member of, as this device holds it, is read whole and converged
+ * (`reconcile`: `conversation.participants-snapshot`, which every server already answers) — one
+ * read per group, never a whole snapshot. Run only when this account's initial snapshot is
+ * complete (otherwise that run states the lists itself). The mark is written once every group was
+ * read; a read that failed (offline) leaves it unwritten, and the next start asks again — for
+ * the groups alone. Answers whether it ran.
+ * MUTATION: a whole snapshot again — every start against a server that states no lists runs one.
+ */
+export async function runMembersSnapshotOnce(
+  infra: Infra,
+  userId: string,
+  reconcile: (conversationId: string) => Promise<void>,
+): Promise<boolean> {
+  if ((await AsyncStorage.getItem(membersStatedKey(userId))) !== null) return false;
+  if (!(await isInitialBackfillDone(userId))) return false;
+  const groups = await infra.db.getAll<{ conversation_id: string }>(
+    `SELECT c.conversation_id FROM conversations c
+       JOIN conversation_participants me
+         ON me.conversation_id = c.conversation_id AND me.user_id = ?
+      WHERE c.conversation_type = 'GROUP' AND c.seq_domain = 'server' AND c.deleted_at IS NULL
+        AND me.left_at IS NULL AND me.acceptance_status = 'ACCEPTED'`,
+    [userId],
+  );
+  logger.info("backfill.members_converge_once", { groups: groups.length });
+  let failed = 0;
+  for (const g of groups) {
+    try {
+      await reconcile(g.conversation_id);
+    } catch (err) {
+      failed += 1;
+      logger.warn("backfill.members_converge_failed", {
+        conversationId: g.conversation_id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  // MUTATION: written whatever failed — a group read while offline is never converged.
+  if (failed === 0) {
+    try {
+      await AsyncStorage.setItem(membersStatedKey(userId), "1");
+    } catch {
+      /* asked again at the next start: idempotent */
+    }
+  }
+  return true;
 }
 
 /**

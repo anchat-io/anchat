@@ -74,6 +74,10 @@ describe("a join request's events ride the group's admins' topic alone", () => {
       "conversation-delete/function.go",
       // reads: served only as the rule says (NotOthersJoinRequestSQL / the admins' list)
       "conversation-participants-snapshot/function.go",
+      // reads: each group's membership seq over the rows the participants snapshot serves the
+      // caller — another person's request counted only for an owner or admin
+      // (NotOthersJoinRequestSQL)
+      "conversation-sync-summary/function.go",
       // a refusal's restore and an update's "not an admin" restore go only to an accepted
       // member or a pending invitee, never to a join request
       "conversation-update/function.go",
