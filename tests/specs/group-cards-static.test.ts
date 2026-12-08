@@ -56,12 +56,20 @@ describe("the service is built and its row can be sent", () => {
   it("a message or a reaction that lands tells the service, which asks a pass only while hidden", () => {
     // MUTATION: a subscription dropped — a hidden member's first message, or its
     // first reaction, writes no card until the next foreground.
-    expect(root).toMatch(
-      /emitter\.on\("messages_changed_global", \(\) => groupCards\.writesChanged\(\)\)/,
-    );
-    expect(root).toMatch(
-      /emitter\.on\("reactions_changed_global", \(\) => groupCards\.writesChanged\(\)\)/,
-    );
+    for (const topic of ["messages_changed_global", "reactions_changed_global"]) {
+      expect(root).toMatch(
+        new RegExp(
+          `emitter\\.on\\("${topic}", \\(p\\?: \\{ conversationId\\?: unknown \\}\\) =>\\s*groupCards\\.writesChanged\\(p\\?\\.conversationId\\)`,
+        ),
+      );
+    }
+    // A reaction says which conversation it moved in, on each of its writes.
+    // MUTATION: the payload dropped — a hidden member's first reaction writes no card.
+    const reactions = read("data/repositories/MessageReactionRepository.ts");
+    expect(
+      reactions.match(/tx\.emit\(`reactions_changed_global`, \{ conversationId \}\)/g),
+    ).toHaveLength(4);
+    expect(reactions).not.toMatch(/tx\.emit\(`reactions_changed_global`\)/);
   });
 
   it("the flusher sends a `group-card.publish` row through the service", () => {

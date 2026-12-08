@@ -105,7 +105,11 @@ describe("the public groups this account is a current member of", () => {
         settled: null,
       },
     ]);
-    expect(await repo.ownGroup(ME, "g1", "fresh")).toEqual({ visible: true, newestKeyId: null });
+    expect(await repo.ownGroup(ME, "g1", "fresh")).toEqual({
+      visible: true,
+      hiddenBySetting: false,
+      newestKeyId: null,
+    });
   });
 
   it("a membership with no acceptance status recorded counts as accepted", async () => {
@@ -167,7 +171,11 @@ describe("the public groups this account is a current member of", () => {
     member("g1", ME);
     const tx = db.tx() as never;
     expect((await repo.listOwnGroups(ME, tx)).map(g => g.conversationId)).toEqual(["g1"]);
-    expect(await repo.ownGroup(ME, "g1", tx)).toEqual({ visible: true, newestKeyId: null });
+    expect(await repo.ownGroup(ME, "g1", tx)).toEqual({
+      visible: true,
+      hiddenBySetting: false,
+      newestKeyId: null,
+    });
     expect(await repo.showsCardIn(ME, "g1", tx)).toBe(true);
   });
 });

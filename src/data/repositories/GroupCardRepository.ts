@@ -158,9 +158,14 @@ export class GroupCardRepository {
     selfUserId: string,
     conversationId: string,
     via: ReadVia,
-  ): Promise<{ visible: boolean; newestKeyId: string | null } | null> {
-    const row = await this.one<{ visible: number; newest_key_id: string | null }>(
+  ): Promise<{ visible: boolean; hiddenBySetting: boolean; newestKeyId: string | null } | null> {
+    const row = await this.one<{
+      visible: number;
+      hidden_by_setting: number;
+      newest_key_id: string | null;
+    }>(
       `SELECT ${VISIBLE_SQL} AS visible,
+              ${HIDDEN_BY_SETTING_SQL} AS hidden_by_setting,
               (SELECT k.key_id FROM archive_keys k
                 WHERE k.conversation_id = c.conversation_id
                 ORDER BY k.created_at DESC, k.key_id DESC LIMIT 1) AS newest_key_id
@@ -171,12 +176,65 @@ export class GroupCardRepository {
       [selfUserId, conversationId],
       via,
     );
-    return row ? { visible: row.visible === 1, newestKeyId: row.newest_key_id } : null;
+    return row
+      ? {
+          visible: row.visible === 1,
+          hiddenBySetting: row.hidden_by_setting === 1,
+          newestKeyId: row.newest_key_id,
+        }
+      : null;
   }
 
   /** Whether the account shows its card in a group it is a current member of. */
   async showsCardIn(selfUserId: string, conversationId: string, via: ReadVia): Promise<boolean> {
     return (await this.ownGroup(selfUserId, conversationId, via))?.visible === true;
+  }
+
+  /**
+   * The groups themselves and each of their rooms, as a map from conversation to
+   * its group: the conversations an own write may land in for those groups.
+   */
+  async conversationsOfGroups(
+    groupIds: readonly string[],
+    via: ReadVia,
+  ): Promise<Map<string, string>> {
+    const out = new Map<string, string>(groupIds.map(id => [id, id]));
+    const rows = await this.all<{ conversation_id: string; parent_group_id: string }>(
+      `SELECT conversation_id, parent_group_id FROM group_rooms
+        WHERE parent_group_id IN (SELECT value FROM json_each(?))`,
+      [JSON.stringify(groupIds)],
+      via,
+    );
+    for (const r of rows) out.set(r.conversation_id, r.parent_group_id);
+    return out;
+  }
+
+  /**
+   * Of `conversationIds`, those holding a message of this account's own the server
+   * placed and that stands, or its own placed reaction on such a message: the
+   * conversations where an own write just showed it. Each conversation is asked
+   * by its own key, never the account's whole history.
+   */
+  async ownPlacedWriteIn(
+    selfUserId: string,
+    conversationIds: readonly string[],
+    via: ReadVia,
+  ): Promise<string[]> {
+    if (conversationIds.length === 0) return [];
+    const rows = await this.all<{ conversation_id: string }>(
+      `SELECT x.value AS conversation_id FROM json_each(?) x
+        WHERE EXISTS (SELECT 1 FROM messages m
+                       WHERE m.conversation_id = x.value AND m.sender_id = ?
+                         AND m.deleted_at IS NULL AND m.server_seq IS NOT NULL)
+           OR EXISTS (SELECT 1 FROM message_reactions r
+                        JOIN messages rm ON rm.message_id = r.message_id
+                       WHERE r.user_id = ? AND r.removed = 0
+                         AND r.client_status = 'SYNCED' AND r.server_seq IS NOT NULL
+                         AND rm.conversation_id = x.value AND rm.deleted_at IS NULL)`,
+      [JSON.stringify(conversationIds), selfUserId, selfUserId],
+      via,
+    );
+    return rows.map(r => r.conversation_id);
   }
 
   /** Record what was settled for a group, replacing what was settled before. */

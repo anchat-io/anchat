@@ -125,6 +125,15 @@ async function waitingWhy(d: CardsDevice): Promise<string> {
   return (err as GroupCardWaitingError).why;
 }
 const fetches = () => server.of(GROUP_CARDS_FETCH_OP);
+/** A message as this device holds it: placed by the server unless `seq` is null. */
+function placed(d: CardsDevice, id: string, conv: string, sender: string, seq: number | null = 1) {
+  d.db.raw
+    .prepare(
+      `INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at, server_seq)
+       VALUES (?, ?, ?, 'x', 't', ?)`,
+    )
+    .run(id, conv, sender, seq);
+}
 
 beforeEach(() => {
   server = makeCardServer();
@@ -200,6 +209,16 @@ describe("what a device does about the row that stands", () => {
           "root-behind",
         ]);
       }
+    }
+  });
+
+  it("hidden: written only with no row, or over an older epoch; never at the same epoch", () => {
+    expect(decideCard(null, 3, true, true)).toBe("put");
+    expect(decideCard(stored(2, "writable"), 3, true, true)).toBe("put");
+    expect(decideCard(stored(4, "writable"), 3, true, true)).toBe("root-behind");
+    for (const key of ["writable", "closed", "not-held"] as const) {
+      // MUTATION: the hidden rule dropped — a closed era moves a hidden member's row.
+      expect([key, decideCard(stored(3, key), 3, true, true)]).toEqual([key, "hidden"]);
     }
   });
 
@@ -343,13 +362,8 @@ describe("the reconcile queues one row for each group that owes one", () => {
     const { d } = await device({ ghostTrail: true });
     await d.service.reconcile();
     expect(await d.send()).toEqual({ kind: "skipped", why: "hidden" });
-    d.db.raw
-      .prepare(
-        `INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at, server_seq)
-         VALUES ('m-1', ?, ?, 'x', 't', 1)`,
-      )
-      .run(G, ME);
-    d.service.writesChanged();
+    placed(d, "m-1", G, ME);
+    d.service.writesChanged(G);
     await d.settle();
     // MUTATION: never asked — the first message of a hidden member writes no card.
     expect(d.pending()).toHaveLength(1);
@@ -357,14 +371,84 @@ describe("the reconcile queues one row for each group that owes one", () => {
     expect(d.ledger()[0].visible).toBe(1);
   });
 
-  it("an account hidden nowhere asks no pass for a message", async () => {
+  it("an own message placed in one of the group's rooms asks a pass too", async () => {
+    const { d } = await device({ ghostTrail: true });
+    d.db.raw
+      .prepare(
+        `INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at)
+         VALUES ('r-1', 'room-1', ?, 'room', 'owner', 't')`,
+      )
+      .run(G);
+    await d.service.reconcile();
+    await d.send();
+    placed(d, "m-1", "room-1", ME);
+    const asked = jest.spyOn(d.service, "requestReconcile");
+    d.service.writesChanged("room-1");
+    await d.settle();
+    expect(asked).toHaveBeenCalledWith("own-write");
+  });
+
+  it("an own reaction placed in the group asks a pass; one still pending does not", async () => {
+    const { d } = await device({ ghostTrail: true });
+    await d.service.reconcile();
+    await d.send();
+    placed(d, "m-bob", G, "user-bob");
+    const react = (status: string, seq: number | null) =>
+      d.db.raw
+        .prepare(
+          `INSERT OR REPLACE INTO message_reactions (reaction_id, message_id, user_id, emoji, created_at, client_status, server_seq)
+           VALUES ('r-1', 'm-bob', ?, 'x', 't', ?, ?)`,
+        )
+        .run(ME, status, seq);
+    const asked = jest.spyOn(d.service, "requestReconcile");
+    react("PENDING", null);
+    d.service.writesChanged(G);
+    await d.settle();
+    expect(asked).not.toHaveBeenCalled();
+    react("SYNCED", 2);
+    d.service.writesChanged(G);
+    await d.settle();
+    // MUTATION: reactions left out of the check — a member who only reacts writes no card.
+    expect(asked).toHaveBeenCalledWith("own-write");
+  });
+
+  it("another member's message in a watched group, or a message not yet placed, asks nothing", async () => {
+    const { d } = await device({ ghostTrail: true });
+    await d.service.reconcile();
+    await d.send();
+    placed(d, "m-bob", G, "user-bob");
+    placed(d, "m-mine", G, ME, null);
+    const asked = jest.spyOn(d.service, "requestReconcile");
+    d.service.writesChanged(G);
+    await d.settle();
+    // MUTATION: asked for any write — another member's message runs a pass.
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("a conversation not watched is never read: not hidden, already shown, or no payload", async () => {
     const { d } = await device();
     await d.service.reconcile();
     await d.send();
-    const asked = jest.spyOn(d.service, "requestReconcile");
-    d.service.writesChanged();
-    // MUTATION: asked always — every message of every chat runs a pass.
-    expect(asked).not.toHaveBeenCalled();
+    const read = jest.spyOn(d.cards, "ownPlacedWriteIn");
+    d.service.writesChanged(G);
+    d.service.writesChanged("some-dm");
+    d.service.writesChanged(undefined);
+    await d.settle();
+    // MUTATION: not filtered — every message of every chat reads the database.
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("a burst of writes is read together: one check per run, the rest after it", async () => {
+    const { d } = await device({ ghostTrail: true });
+    await d.service.reconcile();
+    await d.send();
+    placed(d, "m-1", G, ME);
+    const read = jest.spyOn(d.cards, "ownPlacedWriteIn");
+    for (let i = 0; i < 50; i++) d.service.writesChanged(G);
+    await d.settle();
+    // MUTATION: a check per event — a catch-up of fifty messages reads fifty times.
+    expect(read.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(d.pending()).toHaveLength(1);
   });
 
   it("a pass reads the profile key's epoch and never opens the sealed root", async () => {
@@ -465,13 +549,57 @@ describe("a row sent by an account that is hidden in the group", () => {
     expect(await d.service.reconcile()).toBe(0);
   });
 
-  it("a served row that is up to date is left as it stands", async () => {
+  it("a served row at the current epoch is left as it stands", async () => {
     const { d } = await device({ ghostTrail: true });
     server.put(G, ME, { archive_key_id: idOf(K1), profile_epoch: 3, sealed: "kept" });
     await d.service.reconcile();
-    expect(await d.send()).toEqual({ kind: "skipped", why: "up-to-date" });
+    expect(await d.send()).toEqual({ kind: "skipped", why: "hidden" });
     expect(publishes()).toEqual([]);
     expect(server.row(G, ME)?.sealed).toBe("kept");
+  });
+
+  it("an era that closes while hidden rewrites nothing; the account's own rotation does", async () => {
+    const { d, archive } = await device({ ghostTrail: true });
+    server.put(G, ME, { archive_key_id: idOf(K1), profile_epoch: 3, sealed: "kept" });
+    await d.service.reconcile();
+    expect(await d.send()).toEqual({ kind: "skipped", why: "hidden" });
+    // A removal closed K1's era and K2 is the newest: not a reason to move the row.
+    archive.held.set(idOf(K1), "closed");
+    archive.held.set(idOf(K2), "writable");
+    archive.writable = K2;
+    d.holdKey(G, idOf(K2), "2026-11-03T00:00:00.000Z");
+    expect(await d.service.reconcile()).toBe(1);
+    // MUTATION: the hidden rule dropped from `decideCard` — the row moves to K2 at the
+    // moment this phone ran, a sample of its presence for any member who polls.
+    expect(await d.send()).toEqual({ kind: "skipped", why: "hidden" });
+    expect(publishes()).toEqual([]);
+    expect(server.row(G, ME)?.archive_key_id).toBe(idOf(K1));
+    // The account's own rotation: the row is written under the newest era.
+    await d.giveRoot(4, ROOT);
+    expect(await d.service.reconcile()).toBe(1);
+    expect(await d.send()).toEqual({ kind: "published", epoch: 4 });
+    expect(server.row(G, ME)).toMatchObject({ archive_key_id: idOf(K2), profile_epoch: 4 });
+  });
+
+  it("not hidden, an era that closes is rewritten under the newest key, as before", async () => {
+    const { d, archive } = await device();
+    server.put(G, ME, { archive_key_id: idOf(K1), profile_epoch: 3, sealed: "old" });
+    archive.held.set(idOf(K1), "closed");
+    archive.held.set(idOf(K2), "writable");
+    archive.writable = K2;
+    await d.service.reconcile();
+    expect(await d.send()).toEqual({ kind: "published", epoch: 3 });
+    expect(server.row(G, ME)?.archive_key_id).toBe(idOf(K2));
+  });
+
+  it("an exception for the group is not hidden: its era rule is the visible one", async () => {
+    const { d, archive } = await device({ ghostTrail: true });
+    d.setExempt(G, true);
+    server.put(G, ME, { archive_key_id: idOf(K1), profile_epoch: 3, sealed: "old" });
+    archive.held.set(idOf(K1), "closed");
+    archive.writable = K2;
+    await d.service.reconcile();
+    expect(await d.send()).toEqual({ kind: "published", epoch: 3 });
   });
 
   it("refused card_hidden (its last message went meanwhile): settled hidden, not waiting", async () => {

@@ -160,7 +160,7 @@ export class MessageReactionRepository {
     // (incremental) instead of re-querying the window; consumers that
     // don't need it (useReactions) ignore the payload.
     tx.emit(`reactions_changed_conv:${conversationId}`, { messageId: row.message_id });
-    tx.emit(`reactions_changed_global`);
+    tx.emit(`reactions_changed_global`, { conversationId });
   }
 
   /**
@@ -186,7 +186,7 @@ export class MessageReactionRepository {
       [reactionId],
     );
     tx.emit(`reactions_changed_conv:${conversationId}`, { messageId });
-    tx.emit(`reactions_changed_global`);
+    tx.emit(`reactions_changed_global`, { conversationId });
   }
 
   /**
@@ -227,7 +227,7 @@ export class MessageReactionRepository {
       [row.reaction_id, row.message_id, row.user_id, row.emoji, row.created_at, row.server_seq],
     );
     tx.emit(`reactions_changed_conv:${conversationId}`, { messageId: row.message_id });
-    tx.emit(`reactions_changed_global`);
+    tx.emit(`reactions_changed_global`, { conversationId });
   }
 
   /**
@@ -267,6 +267,6 @@ export class MessageReactionRepository {
       [`removed:${messageId}:${userId}`, messageId, userId, serverSeq],
     );
     tx.emit(`reactions_changed_conv:${conversationId}`, { messageId });
-    tx.emit(`reactions_changed_global`);
+    tx.emit(`reactions_changed_global`, { conversationId });
   }
 }

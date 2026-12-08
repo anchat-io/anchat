@@ -146,7 +146,13 @@ export interface GroupCardsDeps {
   db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> };
   cards: Pick<
     GroupCardRepository,
-    "listOwnGroups" | "ownGroup" | "settle" | "forget" | "sharedGroupsOf"
+    | "listOwnGroups"
+    | "ownGroup"
+    | "settle"
+    | "forget"
+    | "sharedGroupsOf"
+    | "conversationsOfGroups"
+    | "ownPlacedWriteIn"
   >;
   keys: Pick<
     ProfileKeyRepository,
@@ -199,10 +205,14 @@ export class GroupCards {
   /** The accounts whose card in a group could not be opened for want of its archive key. */
   private readonly awaitingKey = new Map<string, Set<string>>();
   /**
-   * The last pass found the account hidden by the setting in a public group, where
-   * a message or a reaction of its own landing turns its card on.
+   * The conversations to watch for this account's own placed write, each with its
+   * group: every public group where the last pass found the account hidden by the
+   * setting and not yet shown, and that group's rooms. Empty: no write moves a card.
    */
-  private hiddenSomewhere = false;
+  private watched = new Map<string, string>();
+  /** Conversations a message or a reaction moved in, not checked yet. */
+  private readonly writesSeen = new Set<string>();
+  private checkingWrites = false;
 
   constructor(private readonly deps: GroupCardsDeps) {}
 
@@ -241,14 +251,41 @@ export class GroupCards {
   }
 
   /**
-   * A message or a reaction landed or moved on this device. While the account is
-   * hidden by Ghost Trail in a public group, its own write placed there is what
-   * lets its card show, so the pass looks again; otherwise nothing it writes moves
-   * a card, and nothing is asked.
+   * A message or a reaction landed or moved in `conversationId` on this device.
+   * Only this account's own write, placed by the server, in a public group where
+   * it is hidden by Ghost Trail and not yet shown, lets its card show there: then,
+   * and only then, a pass is asked. Any other conversation costs nothing, and a
+   * burst (a catch-up of many messages) is read in one check per run: what arrives
+   * while a check runs is read by the next, which starts when that one ends.
    */
-  writesChanged(): void {
-    // MUTATION: never asked — the first message of a hidden member writes no card.
-    if (this.hiddenSomewhere) this.requestReconcile("own-write");
+  writesChanged(conversationId: unknown): void {
+    if (typeof conversationId !== "string") return;
+    // MUTATION: not filtered — every message of every chat reads the database.
+    if (!this.watched.has(conversationId)) return;
+    this.writesSeen.add(conversationId);
+    if (this.checkingWrites) return;
+    this.checkingWrites = true;
+    this.deps.run(
+      "group_cards.own_write",
+      async () => {
+        try {
+          while (this.writesSeen.size > 0) {
+            const batch = [...this.writesSeen];
+            this.writesSeen.clear();
+            const self = this.deps.selfUserId();
+            if (!self || !this.deps.isRunning()) return;
+            const shown = await this.deps.cards.ownPlacedWriteIn(self, batch, "fresh");
+            // MUTATION: asked for any write — another member's message runs a pass.
+            if (shown.some(id => this.watched.has(id))) {
+              this.requestReconcile("own-write");
+            }
+          }
+        } finally {
+          this.checkingWrites = false;
+        }
+      },
+      err => logStepFailure("group_cards.own_write_failed", err),
+    );
   }
 
   /** One pass over every public group this account is in. Public for the specs. */
@@ -262,7 +299,11 @@ export class GroupCards {
     // device may take down on a sibling's behalf. The root's arrival asks again.
     if (ownEpoch === null) return 0;
     const groups = await this.deps.cards.listOwnGroups(self, "fresh");
-    this.hiddenSomewhere = groups.some(g => g.hiddenBySetting);
+    const awaiting = groups.filter(g => g.hiddenBySetting && !g.visible).map(g => g.conversationId);
+    this.watched =
+      awaiting.length === 0
+        ? new Map()
+        : await this.deps.cards.conversationsOfGroups(awaiting, "fresh");
     let queued = 0;
     for (const group of groups) {
       const now: GroupCardInputs = {
@@ -366,6 +407,7 @@ export class GroupCards {
         stored ? { epoch: stored.profile_epoch, key: sealing.stored } : null,
         own.epoch,
         sealing.writable !== null,
+        group.hiddenBySetting,
       );
       if (verdict !== "put") {
         if (verdict === "root-behind") {
@@ -903,14 +945,26 @@ export function owesRow(settled: GroupCardInputs | null, now: GroupCardInputs): 
  *    key and that key's era is closed. A row under a writable key is as good as
  *    this device's own, and one under a key this device does not hold cannot be
  *    judged from here: a sibling that holds it will.
+ *
+ * HIDDEN BY GHOST TRAIL (`hidden`), a row is written only on the account's own
+ * acts: its first placed write there (no row yet) or its own rotation (a newer
+ * epoch). At the same epoch it is left whatever key seals it: a rewrite when an
+ * era closes would move the row at the moment this device next runs, a sample of
+ * its presence any member polling the rows could take. The row then holds the old
+ * epoch's key, which whoever left already held; the rotation the removal owes
+ * rewrites it under the newest era.
  */
 export function decideCard(
   stored: { epoch: number; key: "writable" | "closed" | "not-held" | null } | null,
   ownEpoch: number,
   hasWritableKey: boolean,
-): "put" | "up-to-date" | "no-writable-key" | "sibling-key-not-held" | "root-behind" {
+  hidden = false,
+): "put" | "up-to-date" | "no-writable-key" | "sibling-key-not-held" | "root-behind" | "hidden" {
   if (stored && stored.epoch > ownEpoch) return "root-behind";
   if (!stored || stored.epoch < ownEpoch) return hasWritableKey ? "put" : "no-writable-key";
+  // MUTATION: dropped — a hidden member's row moves when an era closes, at a moment
+  //   its phone ran.
+  if (hidden) return "hidden";
   if (stored.key === "writable") return "up-to-date";
   if (stored.key === "not-held") return "sibling-key-not-held";
   // MUTATION: `put` whenever the keys differ — two devices holding two keys of one
