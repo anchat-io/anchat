@@ -352,6 +352,10 @@ public final class AnchatDeviceKeyModule: Module {
         OnStopObserving("deviceUnlocked") {
             self.stopLockObservers()
         }
+        // A reload tears the module down without OnStopObserving.
+        OnDestroy {
+            self.stopLockObservers()
+        }
     }
 
     private var lockObservers: [NSObjectProtocol] = []

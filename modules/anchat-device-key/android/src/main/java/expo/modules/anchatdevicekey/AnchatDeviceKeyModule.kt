@@ -358,6 +358,11 @@ class AnchatDeviceKeyModule : Module() {
     OnStartObserving("deviceUnlocked") { startLockListener() }
     OnStopObserving("deviceLocked") { stopLockListener() }
     OnStopObserving("deviceUnlocked") { stopLockListener() }
+
+    // A reload or a recreated React host tears the module down without
+    // OnStopObserving, while the process, its main Handler and a receiver
+    // registered on the application context live on.
+    OnDestroy { stopLockListener() }
   }
 
   private fun pinEntry(alias: String) = "$PIN_PREFIX$alias"
@@ -376,14 +381,19 @@ class AnchatDeviceKeyModule : Module() {
   // off, at once or after its lock delay, so from SCREEN_OFF the keyguard is
   // asked every second until it says locked (then "deviceLocked") or the screen
   // comes back on unlocked. USER_PRESENT is the unlock ("deviceUnlocked"). The
-  // poll is bounded by a fact: it stops at the lock or at SCREEN_ON.
-  private var lockReceiver: BroadcastReceiver? = null
+  // poll is bounded by a fact: it stops at the lock or at SCREEN_ON, and with
+  // the listener when JS stops observing or the module is destroyed.
+  @Volatile private var lockReceiver: BroadcastReceiver? = null
+  // The context the receiver is registered on, kept so it can be unregistered
+  // and asked after the React context is gone.
+  @Volatile private var lockContext: Context? = null
   private val lockHandler = Handler(Looper.getMainLooper())
   private var lockedSent: Boolean? = null
   private val lockPoll =
     object : Runnable {
       override fun run() {
-        if (keyguard().isDeviceLocked) {
+        val c = lockContext ?: return
+        if ((c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked) {
           emitLock(true)
         } else {
           lockHandler.postDelayed(this, LOCK_POLL_MS)
@@ -392,9 +402,15 @@ class AnchatDeviceKeyModule : Module() {
     }
 
   private fun emitLock(locked: Boolean) {
-    if (lockedSent == locked) return
+    if (lockReceiver == null || lockedSent == locked) return
     lockedSent = locked
-    sendEvent(if (locked) "deviceLocked" else "deviceUnlocked", emptyMap<String, Any>())
+    try {
+      sendEvent(if (locked) "deviceLocked" else "deviceUnlocked", emptyMap<String, Any>())
+    } catch (_: IllegalArgumentException) {
+      // The module left the registry (its app context is being destroyed):
+      // nobody is listening, so the event is dropped.
+      stopLockListener()
+    }
   }
 
   private fun startLockListener() {
@@ -409,7 +425,8 @@ class AnchatDeviceKeyModule : Module() {
             }
             Intent.ACTION_SCREEN_ON -> {
               lockHandler.removeCallbacks(lockPoll)
-              if (keyguard().isDeviceLocked) emitLock(true)
+              val keyguard = c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+              if (keyguard.isDeviceLocked) emitLock(true)
             }
             Intent.ACTION_USER_PRESENT -> {
               lockHandler.removeCallbacks(lockPoll)
@@ -424,16 +441,23 @@ class AnchatDeviceKeyModule : Module() {
         addAction(Intent.ACTION_SCREEN_ON)
         addAction(Intent.ACTION_USER_PRESENT)
       }
-    context().registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    val c = context()
+    c.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    lockContext = c
     lockReceiver = receiver
     lockedSent = keyguard().isDeviceLocked
   }
 
   private fun stopLockListener() {
     val receiver = lockReceiver ?: return
-    lockHandler.removeCallbacks(lockPoll)
-    context().unregisterReceiver(receiver)
     lockReceiver = null
+    lockHandler.removeCallbacks(lockPoll)
+    try {
+      lockContext?.unregisterReceiver(receiver)
+    } catch (_: IllegalArgumentException) {
+      // Already unregistered.
+    }
+    lockContext = null
     lockedSent = null
   }
 
