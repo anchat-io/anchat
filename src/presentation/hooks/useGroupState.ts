@@ -29,6 +29,8 @@ import {
 import { readPrivateGroupState } from "@/core/use-cases/groupState/readPrivateGroupState";
 import { refreshGroupState } from "@/core/use-cases/groupState/refreshGroupState";
 import { chainVanishProofHolds } from "@/core/use-cases/groups/vanishProof";
+import { unattestedMembers } from "@/core/use-cases/groupState/unattestedMembers";
+import { reconcileConversationParticipants } from "@/infrastructure/sync/reconcileConversations";
 
 export type GroupStateStatus =
   | "loading"
@@ -97,17 +99,19 @@ export function useGroupState(conversationId: string | undefined): GroupStateVie
         return;
       }
       const infra = getLocalFirstInfra();
+      const read = () =>
+        refreshGroupState(
+          { conversationId, selfUserId: userId, selfAccountPublicKey },
+          {
+            db: infra.db,
+            groupState: infra.groupStateRepo,
+            vanishProofHolds: chainVanishProofHolds,
+            peerTrust: infra.peerTrustRepo,
+            rpc: infra.rpc,
+          },
+        );
 
-      const { verdict } = await refreshGroupState(
-        { conversationId, selfUserId: userId, selfAccountPublicKey },
-        {
-          db: infra.db,
-          groupState: infra.groupStateRepo,
-          vanishProofHolds: chainVanishProofHolds,
-          peerTrust: infra.peerTrustRepo,
-          rpc: infra.rpc,
-        },
-      );
+      const { verdict, servedMembers } = await read();
 
       if (verdict.kind === "verified") {
         setDigits(groupStateIndicator(verdict.head).digits);
@@ -115,11 +119,34 @@ export function useGroupState(conversationId: string | undefined): GroupStateVie
 
         // THE AUTOMATIC CHECK, and the reason this is worth having without
         // anyone reading digits aloud. The chain says who the members
-        // authorised; the participant list says who the server puts in the
-        // room. Someone in the second and not the first was added by nobody.
-        const authorised = new Set(verdict.members.map(m => m.userId));
-        const present = await infra.participantRepo.listActive(conversationId);
-        const strangers = present.map(p => p.user_id).filter(id => !authorised.has(id));
+        // authorised; the server's members, read with it, say who it puts in the
+        // room. Someone in the second and not the first was added by nobody. This
+        // device's own list is a cache: what only it holds is converged, never
+        // reported (`unattestedMembers`).
+        const strangers = await unattestedMembers(
+          conversationId,
+          { chain: verdict.members.map(m => m.userId), served: servedMembers },
+          {
+            localActive: async () =>
+              (
+                await infra.db.getAllFresh<{ user_id: string }>(
+                  `SELECT user_id FROM conversation_participants
+                    WHERE conversation_id = ? AND acceptance_status = 'ACCEPTED' AND left_at IS NULL`,
+                  [conversationId],
+                )
+              ).map(r => r.user_id),
+            reconcile: () => reconcileConversationParticipants(infra, conversationId),
+            refetch: async () => {
+              const again = await read();
+              return again.verdict.kind === "verified"
+                ? {
+                    chain: again.verdict.members.map(m => m.userId),
+                    served: again.servedMembers,
+                  }
+                : null;
+            },
+          },
+        );
         setUnattested(strangers);
         setStatus(strangers.length > 0 ? "unattested-members" : "verified");
         return;

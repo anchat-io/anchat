@@ -110,8 +110,8 @@ describe("2-4. the callers decide before they call the server", () => {
   it("the indicator reads the local chain first and asks no server for a device-only group", () => {
     const src = read("src/presentation/hooks/useGroupState.ts");
     // MUTATION: the local branch below refreshGroupState.
-    before(src, "isDeviceOnlyConversation(", "await refreshGroupState(");
-    before(src, "readPrivateGroupState(", "await refreshGroupState(");
+    before(src, "isDeviceOnlyConversation(", "refreshGroupState(\n");
+    before(src, "readPrivateGroupState(", "refreshGroupState(\n");
   });
 
   it("no membership record is asked for a device-only group", () => {
