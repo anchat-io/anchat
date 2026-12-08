@@ -102,6 +102,7 @@ const MAPPING = {
 
   // Documents
   "doc.on.doc": "content-copy",
+  "doc.on.clipboard": "content-paste",
   "doc.text": "description",
   doc: "insert-drive-file",
   tablecells: "grid-on",

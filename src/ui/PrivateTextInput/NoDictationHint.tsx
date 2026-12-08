@@ -13,7 +13,7 @@
 import React from "react";
 import { Platform, StyleSheet, Text } from "react-native";
 import { useTheme } from "@/ui/theme";
-import { NO_DICTATION_HINT } from "./privateInputTraits";
+import { NO_DICTATION_HINT, NO_DICTATION_SENTENCE } from "./privateInputTraits";
 
 export function NoDictationHint() {
   const { theme } = useTheme();
@@ -22,6 +22,14 @@ export function NoDictationHint() {
   return (
     <Text style={[styles.hint, { color: theme.colors.textSecondary }]}>{NO_DICTATION_HINT}</Text>
   );
+}
+
+/**
+ * A screen that already has an instruction line can carry the note at its end
+ * instead of a second line: on iPhone the line gains "Don't dictate them.".
+ */
+export function withNoDictation(line: string): string {
+  return Platform.OS === "ios" ? `${line} ${NO_DICTATION_SENTENCE}` : line;
 }
 
 const styles = StyleSheet.create({

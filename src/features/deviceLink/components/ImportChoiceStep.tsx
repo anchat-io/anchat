@@ -75,7 +75,13 @@ export default function ImportChoiceStep({
         <IconSymbol name="chevron.right" size={16} color={theme.colors.textSecondary} />
       </TouchableOpacity>
 
-      <TouchableOpacity onPress={onBack} activeOpacity={0.7} accessibilityRole="button">
+      <TouchableOpacity
+        onPress={onBack}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        style={styles.backButton}
+      >
+        <IconSymbol name="chevron.left" size={16} color={theme.colors.text} />
         <Text style={styles.back}>Back</Text>
       </TouchableOpacity>
     </View>
@@ -137,11 +143,23 @@ const makeStyles = (theme: AppTheme, insetTop: number, insetBottom: number, heig
     },
     optionTitle: { fontSize: 16, fontWeight: "700", color: theme.colors.text },
     optionBody: { fontSize: 13, lineHeight: 18, color: theme.colors.textSecondary },
+    backButton: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      alignSelf: "center",
+      gap: 6,
+      paddingVertical: 12,
+      paddingHorizontal: 24,
+      minWidth: 120,
+      marginTop: theme.spacing.md,
+      borderWidth: 1,
+      borderColor: "rgba(255,255,255,0.25)",
+      borderRadius: theme.borderRadius.md,
+    },
     back: {
-      textAlign: "center",
-      color: theme.colors.textSecondary,
-      fontSize: 15,
-      paddingVertical: 14,
-      marginTop: 6,
+      color: theme.colors.text,
+      fontSize: theme.typography.fontSize.md,
+      fontWeight: theme.typography.fontWeight.bold,
     },
   });

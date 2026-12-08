@@ -33,6 +33,7 @@ import * as ts from "typescript";
 import {
   ALWAYS_PRIVATE_NATIVE_ID,
   NO_DICTATION_HINT,
+  NO_DICTATION_SENTENCE,
   privateInputTraits,
 } from "@/ui/PrivateTextInput/privateInputTraits";
 import {
@@ -511,6 +512,14 @@ describe("an alwaysPrivate field never offers dictation", () => {
     );
   });
 
+  it("a screen's own instruction line can carry the note at its end, on iPhone only", () => {
+    const hint = read(SRC, "ui/PrivateTextInput/NoDictationHint.tsx");
+    expect(NO_DICTATION_SENTENCE).toBe("Don't dictate them.");
+    expect(hint).toMatch(
+      /Platform\.OS === "ios" \? `\$\{line\} \$\{NO_DICTATION_SENTENCE\}` : line/,
+    );
+  });
+
   it("every screen that renders an alwaysPrivate field renders the hint", () => {
     const withAlwaysPrivate = sourceFiles(SRC).filter(f =>
       privateFields(read(f), f).some(field => field.attrs.has("alwaysPrivate")),
@@ -522,10 +531,9 @@ describe("an alwaysPrivate field never offers dictation", () => {
       "features/deviceAdmission/components/RecoveryWordInputs.tsx",
     ]);
     for (const file of withAlwaysPrivate) {
-      expect([path.relative(SRC, file), read(file).includes("<NoDictationHint />")]).toEqual([
-        path.relative(SRC, file),
-        true,
-      ]);
+      const text = read(file);
+      const carries = text.includes("<NoDictationHint />") || text.includes("withNoDictation(");
+      expect([path.relative(SRC, file), carries]).toEqual([path.relative(SRC, file), true]);
     }
   });
 });

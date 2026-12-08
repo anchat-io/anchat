@@ -13,4 +13,4 @@ export {
   useDictationControl,
   useKeyboardSuggestionsAllowed,
 } from "./keyboardPrivacy";
-export { NoDictationHint } from "./NoDictationHint";
+export { NoDictationHint, withNoDictation } from "./NoDictationHint";

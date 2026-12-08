@@ -54,6 +54,8 @@ export const ALWAYS_PRIVATE_NATIVE_ID = "anchat.always-private";
 
 /** Shown under an `alwaysPrivate` field on iPhone, where dictation cannot be hidden per field. */
 export const NO_DICTATION_HINT = "Type the words: don't dictate them.";
+/** The same note as the end of a screen's own instruction line. */
+export const NO_DICTATION_SENTENCE = "Don't dictate them.";
 
 export interface PrivateInputTraits {
   /** Undefined = the keyboard's own default (the setting is on). */

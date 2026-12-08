@@ -26,11 +26,13 @@ import {
   View,
 } from "react-native";
 import { Spinner } from "@/ui/motion";
-import { NoDictationHint, PrivateTextInput } from "@/ui/PrivateTextInput";
+import { PrivateTextInput, withNoDictation } from "@/ui/PrivateTextInput";
 import { ArrivalScreen } from "@/features/deviceAdmission/components/ArrivalScreen";
 import { wordsArrivalView } from "@/shared/arrivalView";
 import { useLinkArrival } from "@/features/deviceLink/linkArrival";
 import { useNetworkStatus } from "@/infrastructure/sync/connection/useNetworkStatus";
+import * as Clipboard from "expo-clipboard";
+import { pastedPhrase } from "../services/pastedPhrase";
 
 const CAPTURE_OWNER = "restore-mnemonic-step";
 
@@ -75,6 +77,19 @@ export default function RestoreMnemonicStep({
     setEntryNote(null);
   }, []);
 
+  // Paste puts the clipboard's words in the field and then empties the
+  // clipboard, so the phrase does not stay where other apps can read it.
+  const onPaste = useCallback(async () => {
+    try {
+      const words = pastedPhrase(await Clipboard.getStringAsync());
+      if (!words) return;
+      onChangeMnemonic(words);
+      await Clipboard.setStringAsync("");
+    } catch {
+      // Nothing pasted: the field keeps what it had.
+    }
+  }, [onChangeMnemonic]);
+
   const styles = useMemo(
     () =>
       StyleSheet.create({
@@ -96,7 +111,35 @@ export default function RestoreMnemonicStep({
           fontSize: theme.typography.fontSize.sm,
           color: theme.colors.textSecondary,
           textAlign: "center",
+          marginBottom: theme.spacing.xs,
+        },
+        hint: {
+          fontSize: theme.typography.fontSize.sm,
+          color: theme.colors.textSecondary,
+          textAlign: "center",
           marginBottom: theme.spacing.lg,
+        },
+        belowInput: {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginBottom: theme.spacing.lg,
+        },
+        fieldActions: { flexDirection: "row", gap: theme.spacing.sm },
+        pasteButton: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          paddingVertical: 6,
+          paddingHorizontal: 12,
+          borderWidth: 1,
+          borderColor: "rgba(255,255,255,0.25)",
+          borderRadius: theme.borderRadius.md,
+        },
+        pasteText: {
+          fontSize: theme.typography.fontSize.sm,
+          fontWeight: theme.typography.fontWeight.medium,
+          color: theme.colors.text,
         },
         input: {
           backgroundColor: "rgba(255,255,255,0.08)",
@@ -115,7 +158,6 @@ export default function RestoreMnemonicStep({
           fontSize: theme.typography.fontSize.xs,
           color: isValid ? theme.colors.primary : theme.colors.textSecondary,
           textAlign: "right",
-          marginBottom: theme.spacing.lg,
         },
         restoreButton: {
           backgroundColor: theme.colors.primary,
@@ -193,6 +235,9 @@ export default function RestoreMnemonicStep({
       >
         <Text style={styles.title}>Recovery Phrase</Text>
         <Text style={styles.subtitle}>Only AnChat recovery phrases are supported.</Text>
+        <Text style={styles.hint}>
+          {withNoDictation("Type the words in order, with a space between each word.")}
+        </Text>
 
         <PrivateTextInput
           style={[styles.input, isImporting && { opacity: 0.5 }]}
@@ -215,9 +260,33 @@ export default function RestoreMnemonicStep({
           editable={!isImporting}
         />
 
-        <NoDictationHint />
-
-        <Text style={styles.wordCount}>{wordCount} words</Text>
+        <View style={styles.belowInput}>
+          <View style={styles.fieldActions}>
+            <TouchableOpacity
+              onPress={() => void onPaste()}
+              disabled={isImporting}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              style={[styles.pasteButton, isImporting && { opacity: 0.4 }]}
+            >
+              <IconSymbol name="doc.on.clipboard" size={14} color={theme.colors.text} />
+              <Text style={styles.pasteText}>Paste</Text>
+            </TouchableOpacity>
+            {hasEntry && (
+              <TouchableOpacity
+                onPress={() => onChangeMnemonic("")}
+                disabled={isImporting}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                style={[styles.pasteButton, isImporting && { opacity: 0.4 }]}
+              >
+                <IconSymbol name="xmark" size={14} color={theme.colors.text} />
+                <Text style={styles.pasteText}>Clear</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          <Text style={styles.wordCount}>{wordCount} words</Text>
+        </View>
 
         {entryNote && <Text style={styles.errorText}>{entryNote.message}</Text>}
         {error && <Text style={styles.errorText}>{error}</Text>}
@@ -251,16 +320,17 @@ export default function RestoreMnemonicStep({
             paddingHorizontal: 24,
             gap: 6,
             marginTop: theme.spacing.md,
-            backgroundColor: theme.colors.primary,
+            borderWidth: 1,
+            borderColor: "rgba(255,255,255,0.25)",
             borderRadius: theme.borderRadius.md,
             minWidth: 120,
             opacity: isImporting ? 0.4 : 1,
           }}
         >
-          <IconSymbol name="chevron.left" size={16} color="#000" />
+          <IconSymbol name="chevron.left" size={16} color={theme.colors.text} />
           <Text
             style={{
-              color: "#000",
+              color: theme.colors.text,
               fontSize: theme.typography.fontSize.md,
               fontWeight: theme.typography.fontWeight.bold,
             }}
