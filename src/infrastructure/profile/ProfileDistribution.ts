@@ -141,9 +141,10 @@ import {
 /**
  * A `profile.want` proves the requester does not hold the key NOW, so a grant
  * recorded earlier is in transit or lost (a distribution that never arrived, a
- * mail not yet drained). It is answered once more only when the record is older
- * than this: one answer per (owner device, recipient device, epoch, tier) per
- * hour is the bound a flood of wants meets.
+ * mail not yet drained). A grant whose mail has left this device is answered once
+ * more only when the record is older than this: one answer per (owner device,
+ * recipient device, epoch, tier) per hour is the bound a flood of wants meets. A
+ * grant whose mail has not left yet is answered at once, its row replaced.
  *
  * The SAME window bounds the asking side: a want is asked again
  * once the one before it is older than this, because the grant it asked for may
@@ -277,6 +278,14 @@ export interface ProfileDistributionDeps {
   outbox: {
     enqueue(tx: Tx, op: OutboxOpInput): Promise<{ outbox_id: string }>;
     hasUnsealedDeviceMail(kind: string, recipientDeviceId: string, tx: Tx): Promise<boolean>;
+    /** The row of this key if nothing is sending it now: waiting, or parked; null otherwise. */
+    unsentStateOfKey(idempotencyKey: string, tx: Tx): Promise<"pending" | "parked" | null>;
+    /** The device-mail grants to one device nothing is sending now (waiting or parked). */
+    unsentGrantMailTo(
+      recipientDeviceId: string,
+      tx: Tx,
+    ): Promise<Array<{ outbox_id: string; idempotency_key: string }>>;
+    discard(outboxId: string, tx?: Tx): Promise<void>;
   };
   directCrypto: Pick<DirectMessageCrypto, "devicesOf">;
   rpc: Pick<RpcClient, "invoke">;
@@ -490,8 +499,17 @@ export class ProfileDistribution {
     );
   }
 
+  /**
+   * Queue a pass for `scope`. A scope asked for while the device does not act for its account
+   * yet (not a roster member, or its session not bound) is KEPT, and runs with the pass its
+   * admission asks for (`requestReconcile("admitted")`): a join request's grant asked for then
+   * was dropped, and nothing asked for it again before the next start of the app. The same scope
+   * twice is kept once. Only a stack that is closing drops what waits.
+   * MUTATION: dropped while not acting — the people a join request asked stay without its card.
+   */
   private enqueueReconcile(scope: ReconcileScope, reason: string): void {
-    this.rerun.push(scope);
+    const key = JSON.stringify(scope);
+    if (!this.rerun.some(s => JSON.stringify(s) === key)) this.rerun.push(scope);
     if (this.draining) return;
     this.draining = true;
     this.deps.run(
@@ -499,8 +517,15 @@ export class ProfileDistribution {
       async () => {
         try {
           while (this.rerun.length > 0) {
-            if (!this.deps.isRunning() || !this.deps.acts()) {
+            if (!this.deps.isRunning()) {
               this.rerun = [];
+              return;
+            }
+            if (!this.deps.acts()) {
+              logger.info("profile.distribution_waits_for_acting", {
+                scopes: this.rerun.length,
+                reason,
+              });
               return;
             }
             const batch = this.rerun;
@@ -526,11 +551,13 @@ export class ProfileDistribution {
     if (!own) return; // no root on this device: nothing to give (see `ownerKeyMissing`)
 
     // A join request that was answered or withdrawn no longer asks anyone.
-    await this.deps.db.runInTransaction(async tx => {
+    const pendingJoins = await this.deps.db.runInTransaction(async tx => {
       await this.deps.keys.pruneJoinAdmins(self, tx);
       // ... and what was remembered of its re-reads goes with it (the table is pruned by
       // `pruneJoinAdmins`; this is the process-local part).
-      this.dropEndedJoinRereads(await this.deps.keys.listPendingJoinRequests(self, tx));
+      const pending = await this.deps.keys.listPendingJoinRequests(self, tx);
+      this.dropEndedJoinRereads(pending);
+      return pending;
     });
     // Records of an older epoch are owed the current one (a re-grant that waited for Ghost Trail
     // to turn off, or a landing that crashed before it): one rule, `regrantNewEpoch`.
@@ -596,8 +623,22 @@ export class ProfileDistribution {
       if (outcome === "relations-not-wired") waitsForRelations += 1;
     };
     // The admins a join request of this device asked, before anyone else in the pass: the
-    // request is shown to nobody until their grants leave.
-    const granted = await this.grantJoinAdmins(self, own.epoch, [...joinRequests], audience);
+    // request is shown to nobody until their grants leave. EVERY pending request's, on every
+    // pass, on any device of the account that holds its admins: the answer's own pass is one
+    // try, and a roster read it could not finish (the app sent to the background a moment after
+    // the request) was tried again only by the primary's unasked pass — on a new account's
+    // first run, by nothing until the next start of the app. The ledger makes a grant already
+    // queued a no-op here, and an unfinished one keeps the pass from being remembered, so the
+    // next trigger (the foreground, a reconnect, any change) queues it.
+    // MUTATION: only the answered request's scope — a grant whose pass failed waits for a restart.
+    const joinOf = new Set([...joinRequests, ...pendingJoins.map(r => r.conversationId)]);
+    const granted = await this.grantJoinAdmins(
+      self,
+      own.epoch,
+      [...joinOf],
+      audience,
+      joinRequests,
+    );
     for (const outcome of granted.values()) count(outcome);
     for (const entry of audience.values()) {
       // Granted above, in this pass. The ledger would make a second grant a no-op, but not its
@@ -651,23 +692,44 @@ export class ProfileDistribution {
     epoch: number,
     conversationIds: readonly string[],
     audience: ReadonlyMap<string, AudienceEntry>,
+    answered: ReadonlySet<string>,
   ): Promise<Map<string, GrantOutcome>> {
     const outcomes = new Map<string, GrantOutcome>();
     if (conversationIds.length === 0) return outcomes;
+    // The people a request just ANSWERED asked are granted afresh, whatever this device recorded
+    // before: a record says a grant was sent for an earlier request, never that its admin holds
+    // the key now, and a new request to the same admin went out with no card (as a DM request
+    // carries its own, `queueRelationGrant`).
+    // MUTATION: the earlier record kept — a second request to the same admin shows "User".
+    const afresh = new Set(
+      answered.size > 0 ? await this.deps.keys.listJoinAdmins([...answered]) : [],
+    );
     const asked = (await this.deps.keys.listJoinAdmins(conversationIds))
       .map(userId => audience.get(userId))
       .filter((e): e is AudienceEntry => e !== undefined && e.askedByOwner);
     await inTurnsOf(JOIN_ADMIN_GRANTS_AT_ONCE, asked, async entry => {
-      outcomes.set(entry.userId, await this.grantAllDevices(self, epoch, entry));
+      outcomes.set(
+        entry.userId,
+        await this.grantAllDevices(
+          self,
+          epoch,
+          entry,
+          afresh.has(entry.userId) ? "always" : "parked",
+        ),
+      );
     });
     // Each outcome counted by name: a pass with one admin unresolved is run again (`count`).
     const tally: Partial<Record<GrantOutcome, number>> = {};
     for (const o of outcomes.values()) tally[o] = (tally[o] ?? 0) + 1;
-    logger.info("profile.join_admins_granted", {
-      requests: conversationIds.length,
-      admins: asked.length,
-      ...tally,
-    });
+    // Said for an answer, and for a pass that could not grant everyone; a pass that found every
+    // grant already queued says nothing.
+    if (answered.size > 0 || [...outcomes.values()].some(o => o !== "granted")) {
+      logger.info("profile.join_admins_granted", {
+        requests: conversationIds.length,
+        admins: asked.length,
+        ...tally,
+      });
+    }
     return outcomes;
   }
 
@@ -717,7 +779,16 @@ export class ProfileDistribution {
     };
     // MUTATION: left to the automatic pass — a co-member's want, and every want a non-primary
     // device receives, is never answered.
-    const queued = await this.deps.db.runInTransaction(tx => this.queueGrant(grant, tx));
+    // The record goes only here, with the grant that replaces it queued in the same transaction:
+    // forgotten when the want arrived, an answer that then waited for a door left the old row to
+    // be sent with no record — no holder for the rotation a departure owes.
+    // MUTATION: the record forgotten at the want — a delivered grant is no holder.
+    const queued = await this.deps.db.runInTransaction(async tx => {
+      const verdict = await this.wantVerdict(grant, tx);
+      if (verdict === "answered") return false;
+      if (verdict === "replace") await this.deps.keys.deleteGrantedOut(grant, tx);
+      return this.queueGrant(grant, tx);
+    });
     logger.info("profile.want_answered", { epoch, tier: entry.tier, queued });
   }
 
@@ -865,7 +936,24 @@ export class ProfileDistribution {
       const door = await this.doorFor(userId, MAIL_KIND_PROFILE_GRANT);
       if (door === "open" || door === "not-needed") opened.push(userId);
     }
-    return JSON.stringify([own.epoch, own.dirty, incognito, primary, people, opened]);
+    // A grant mail that parked out of attempts moves the signature, so the next trigger runs the
+    // pass that queues it again (`grantParked`).
+    // MUTATION: left out — a parked grant waits, remembered as done, for the next start.
+    const parked = await this.deps.db.getAllFresh<{ outbox_id: string }>(
+      `SELECT outbox_id FROM outbox
+        WHERE op = 'device-mail.send' AND status = 'FAILED' AND terminal = 0
+          AND json_extract(payload, '$.kind') = 'profile.grant'
+        ORDER BY outbox_id`,
+    );
+    return JSON.stringify([
+      own.epoch,
+      own.dirty,
+      incognito,
+      primary,
+      people,
+      opened,
+      parked.map(r => r.outbox_id),
+    ]);
   }
 
   /**
@@ -1012,6 +1100,12 @@ export class ProfileDistribution {
     self: string,
     epoch: number,
     entry: AudienceEntry,
+    /**
+     * Granted again whatever was recorded before (`always`: a join request just answered), or
+     * where the recorded grant's mail is parked out of attempts (`parked`: a pending request's
+     * admins — the card would otherwise wait for the next start of the app).
+     */
+    replace: "never" | "always" | "parked" = "never",
   ): Promise<GrantOutcome> {
     // A contact the delivery plane holds no door to for a grant: nothing is queued. The verified
     // roster this device HOLDS still names its devices (`devicesOf` asks a door only when it must
@@ -1100,10 +1194,25 @@ export class ProfileDistribution {
         tier: entry.tier,
       };
       await this.deps.db.runInTransaction(async tx => {
+        if (replace === "always" || (replace === "parked" && (await this.grantParked(grant, tx)))) {
+          await this.deps.keys.deleteGrantedOut(grant, tx);
+        }
         await this.queueGrant(grant, tx);
       });
     }
     return "granted";
+  }
+
+  /**
+   * Whether the grant recorded for this device has a mail parked out of attempts: it waits for the
+   * next start of the app, and every later grant to the device waits behind it. The pass that
+   * finds one queues the grant again (the parked row goes with its record).
+   * MUTATION: a parked row left standing — the card leaves at the next start of the app.
+   */
+  private async grantParked(grant: GrantOut, tx: Tx): Promise<boolean> {
+    const at = await this.deps.keys.grantedOutAt(grant, tx);
+    if (at === null) return false;
+    return (await this.deps.outbox.unsentStateOfKey(grantMailKey(grant, at), tx)) === "parked";
   }
 
   /** The holder's verified roster version as held now, or null when none is held. */
@@ -1126,6 +1235,7 @@ export class ProfileDistribution {
   private async queueGrant(grant: GrantOut, tx: Tx, parentOutboxId?: string): Promise<boolean> {
     const recordedAt = this.iso();
     if (!(await this.deps.keys.recordGrantedOut(grant, recordedAt, tx))) return false;
+    await this.dropSupersededGrantMail(grant, tx);
     await enqueueProfileMail(
       tx,
       this.deps.mail,
@@ -1138,6 +1248,34 @@ export class ProfileDistribution {
       parentOutboxId,
     );
     return true;
+  }
+
+  /**
+   * The grant mail to one device whose record is gone — replaced by the grant being queued, or
+   * forgotten — and that nothing is sending now (waiting, or parked until the next boot) is
+   * removed in the transaction that queues the new one. Grants to one device go in order
+   * (outboxOrder.ts), so such a row held the new grant behind it: one parked out of attempts
+   * held it until the next start of the app. The server keeps only the last grant from this
+   * device to that one anyway (device-mail-send), and the recipient reads a newer ratchet
+   * message with an older one's number skipped.
+   * MUTATION: left queued — the new grant waits behind a row that will never be sent.
+   */
+  private async dropSupersededGrantMail(grant: GrantOut, tx: Tx): Promise<void> {
+    const rows = await this.deps.outbox.unsentGrantMailTo(grant.recipientDeviceId, tx);
+    if (rows.length === 0) return;
+    const records = await this.deps.keys.listGrantedOutTo(
+      grant.recipientUserId,
+      grant.recipientDeviceId,
+      tx,
+    );
+    const standing = new Set(records.map(r => grantMailKey(r.grant, r.sentAt)));
+    let dropped = 0;
+    for (const row of rows) {
+      if (standing.has(row.idempotency_key)) continue;
+      await this.deps.outbox.discard(row.outbox_id, tx);
+      dropped += 1;
+    }
+    if (dropped > 0) logger.info("profile.grant_mail_superseded", { dropped });
   }
 
   /**
@@ -1994,25 +2132,43 @@ export class ProfileDistribution {
     }
     const own = await this.deps.keys.getOwn(self, tx);
     if (!own) return { after: () => undefined };
-    // One answer per (device, epoch, tier) per hour: an earlier grant is still in transit.
+    // Judged here, replaced only where the answer is queued (`answerWant`): nothing recorded is
+    // forgotten before a grant that replaces it is on its way.
     const sent: GrantOut = {
       epoch: own.epoch,
       recipientUserId: session.userId,
       recipientDeviceId: session.deviceId,
       tier: entry.tier,
     };
-    const at = await this.deps.keys.grantedOutAt(sent, tx);
-    if (at !== null) {
-      if (this.now() - Date.parse(at) < WANT_REANSWER_AFTER_MS) {
-        logger.info("profile.want_already_answered", { epoch: own.epoch });
-        return { after: () => undefined };
-      }
-      await this.deps.keys.deleteGrantedOut(sent, tx);
-      // A record forgotten is a grant owed that no signature shows.
-      this.lastSignature = "";
+    if ((await this.wantVerdict(sent, tx)) === "answered") {
+      logger.info("profile.want_already_answered", { epoch: own.epoch });
+      return { after: () => undefined };
     }
     // Answered from this device, to the device that asked (`answerWant`), after the commit.
     return { after: () => this.enqueueReconcile({ automatic: false, want: session }, "want") };
+  }
+
+  /**
+   * What a want for `grant` is owed, by the record of it and that record's row:
+   *   - `grant`: nothing is recorded — granted now;
+   *   - `answered`: the grant's mail has left this device (sent, or in flight) inside the hour —
+   *     it may still be on its way to the wanter, and one answer per (device, epoch, tier) per
+   *     hour is the bound a flood of wants meets;
+   *   - `replace`: its mail has not left (waiting, or parked out of attempts), or left more than
+   *     an hour ago — the want proves it is needed now, and the hour kept an admin seeing "User"
+   *     for a request whose card sat on the requester's phone. The record and its row are
+   *     replaced in the transaction that queues the answer (`dropSupersededGrantMail`), so a flood
+   *     of wants is still one grant on its way.
+   * MUTATION: the hour applied to a grant still queued here — the want is ignored for an hour.
+   * MUTATION: an in-flight row counted as not left — every want in that moment queues another.
+   */
+  private async wantVerdict(grant: GrantOut, tx: Tx): Promise<"grant" | "answered" | "replace"> {
+    const at = await this.deps.keys.grantedOutAt(grant, tx);
+    if (at === null) return "grant";
+    if ((await this.deps.outbox.unsentStateOfKey(grantMailKey(grant, at), tx)) !== null) {
+      return "replace";
+    }
+    return this.now() - Date.parse(at) < WANT_REANSWER_AFTER_MS ? "answered" : "replace";
   }
 
   /**

@@ -1059,18 +1059,51 @@ describe("mootOfSealedProfileMail", () => {
       recordedAt: "2026-11-05T10:00:00.000Z",
     },
   });
-  const keys = (epoch: number | null) => ({
+  const RECORDED = "2026-11-05T10:00:00.000Z";
+  const keys = (epoch: number | null, recordedAt: string | null) => ({
     getOwnFresh: async () =>
       epoch === null ? null : { root: new Uint8Array(32), epoch, version: 1 },
+    grantedOutAt: async () => recordedAt,
+  });
+  const entry = (tier: 1 | 2) => ({
+    userId: "peer",
+    tier,
+    acceptedDirect: false,
+    askedByOwner: true,
+    coMember: false,
+    blocked: false,
+  });
+  const deps = (
+    epoch: number | null,
+    over: { tier?: 1 | 2 | null; recordedAt?: string | null } = {},
+  ) => ({
+    selfUserId: "me",
+    keys: keys(epoch, over.recordedAt === undefined ? RECORDED : over.recordedAt) as never,
+    audienceOf: async () => (over.tier === null ? null : entry(over.tier ?? 1)),
   });
 
-  it("is moot exactly when the owner's current epoch is not the epoch granted", async () => {
-    const deps = (epoch: number | null) => ({ selfUserId: "me", keys: keys(epoch) as never });
+  it("is moot when the owner's current epoch is not the epoch granted", async () => {
     expect(await mootOfSealedProfileMail(grant(8), deps(9))).toBe("epoch-superseded");
     // MUTATION: the comparison dropped — every sealed grant is closed, none is ever delivered.
     expect(await mootOfSealedProfileMail(grant(9), deps(9))).toBeNull();
     // No root here is no statement about the epoch: the bytes are sealed already.
     expect(await mootOfSealedProfileMail(grant(9), deps(null))).toBeNull();
+  });
+
+  it("is moot when the recipient no longer needs it: out of the audience, another tier, its record replaced", async () => {
+    // The join request it was made for ended: the admin is in nobody's audience any more.
+    // MUTATION: the epoch alone — a grant for a request that ended is tried for ever.
+    expect(await mootOfSealedProfileMail(grant(9), deps(9, { tier: null }))).toBe(
+      "not-in-audience",
+    );
+    expect(await mootOfSealedProfileMail(grant(9), deps(9, { tier: 2 }))).toBe("audience-changed");
+    // A newer grant to the same device (a new request, a want answered again) says it instead.
+    expect(
+      await mootOfSealedProfileMail(grant(9), deps(9, { recordedAt: "2026-11-06T10:00:00.000Z" })),
+    ).toBe("grant-superseded");
+    expect(await mootOfSealedProfileMail(grant(9), deps(9, { recordedAt: null }))).toBe(
+      "grant-superseded",
+    );
   });
 
   it("asks nothing of any other kind", async () => {
@@ -1080,9 +1113,7 @@ describe("mootOfSealedProfileMail", () => {
       recipientDeviceId: "peer-1",
       intent: { kind: "profile.keys" as const },
     };
-    expect(
-      await mootOfSealedProfileMail(wants, { selfUserId: "me", keys: keys(99) as never }),
-    ).toBeNull();
+    expect(await mootOfSealedProfileMail(wants, deps(99, { tier: null }))).toBeNull();
   });
 });
 

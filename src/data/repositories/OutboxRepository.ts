@@ -2124,6 +2124,44 @@ export class OutboxRepository implements IOutboxRepository {
   }
 
   /**
+   * Where this account's row of key `idempotencyKey`, on any op, stands if nothing is sending it
+   * now: `pending` (waiting) or `parked` (out of attempts, until the next boot) — the states
+   * `unsentGrantMailTo` reads. Null when it is in flight, landed (SYNCED), was refused for
+   * good, or there is no row at all. In the caller's transaction.
+   */
+  async unsentStateOfKey(idempotencyKey: string, tx: Tx): Promise<"pending" | "parked" | null> {
+    const row = await tx.get<{ status: string }>(
+      `SELECT status FROM outbox
+        WHERE user_id IS ? AND idempotency_key = ?
+          AND (status = 'PENDING' OR (status = 'FAILED' AND terminal = 0))
+        LIMIT 1`,
+      [this.currentUserId, idempotencyKey],
+    );
+    if (!row) return null;
+    return row.status === "PENDING" ? "pending" : "parked";
+  }
+
+  /**
+   * This account's `device-mail.send` grants to `recipientDeviceId` that nothing is sending now:
+   * waiting (PENDING) or parked until the next boot, sealed or not. Not an INFLIGHT one: its
+   * send has begun. Oldest first. In the caller's transaction.
+   */
+  async unsentGrantMailTo(
+    recipientDeviceId: string,
+    tx: Tx,
+  ): Promise<Array<{ outbox_id: string; idempotency_key: string }>> {
+    return tx.getAll<{ outbox_id: string; idempotency_key: string }>(
+      `SELECT outbox_id, idempotency_key FROM outbox
+        WHERE op = 'device-mail.send' AND user_id IS ?
+          AND json_extract(payload, '$.kind') = 'profile.grant'
+          AND json_extract(payload, '$.recipient_device_id') = ?
+          AND (status = 'PENDING' OR (status = 'FAILED' AND terminal = 0))
+        ORDER BY rowid`,
+      [this.currentUserId, recipientDeviceId],
+    );
+  }
+
+  /**
    * This account's newest `dm.control` row of `type` bound to `toDeviceId` that nothing has
    * taken yet: PENDING, never attempted and not planned (a planned row's event is
    * fixed). What a profile change notice coalesces into, as `hasUnsealedDeviceMail` is for the

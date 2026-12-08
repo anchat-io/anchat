@@ -597,6 +597,8 @@ describe("a want-only pass leaves the remembered signature standing", () => {
     dm("bob", ["bob-1"]);
     dm("cleo", ["cleo-1"]);
     await h.dist.reconcile(AUTO);
+    // The grants left: a want inside the hour is answered by nothing (an unsent one is resent).
+    h.db.raw.prepare(`UPDATE outbox SET status = 'SYNCED'`).run();
     const out = await h.db.runInTransaction(tx =>
       h.dist.receive({
         selfDeviceId: SELF_DEVICE,

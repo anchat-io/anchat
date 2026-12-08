@@ -464,14 +464,17 @@ export class ProfileKeyRepository {
     }));
   }
 
-  /** When a grant was recorded, or null when none was (an absent record is not a time). */
+  /**
+   * When a grant was recorded, or null when none was (an absent record is not a time). On the
+   * write connection without a `tx`: a queued mail is judged against the record as committed.
+   */
   async grantedOutAt(g: GrantOut, tx?: Tx): Promise<string | null> {
     const sql = `SELECT sent_at FROM profile_grants_out
                   WHERE epoch = ? AND recipient_user_id = ? AND recipient_device_id = ? AND tier = ?`;
     const args = [g.epoch, g.recipientUserId, g.recipientDeviceId, g.tier];
     const row = tx
       ? await tx.get<{ sent_at: string }>(sql, args)
-      : await this.db.get<{ sent_at: string }>(sql, args);
+      : await this.db.getFresh<{ sent_at: string }>(sql, args);
     return row ? row.sent_at : null;
   }
 

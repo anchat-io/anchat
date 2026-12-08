@@ -257,10 +257,9 @@ describe("rotation: eager on a block, lazy on a departure", () => {
     // The rotation lands (what ProfilePublisher does): epoch 2, older records gone.
     await h.giveRoot(2);
     await h.db.runInTransaction(tx => h.keys.deleteGrantsBelow(2, tx));
-    h.mail(); // before
-    const before = h.mail().length;
     await h.dist.reconcile([{ automatic: false, conversationId: "g" }, ...AUTO]);
-    const fresh = h.mail().slice(before);
+    // The epoch-1 grants still queued are replaced by the new epoch's, not left in front of them.
+    const fresh = h.mail().filter(m => m.profile.epoch === 2);
     // bob shares the group still: card. hal shares nothing: no grant at all.
     expect(fresh.map(m => [m.recipientUserId, m.profile.epoch, m.profile.tier])).toEqual([
       ["bob", 2, PROFILE_TIER_CARD],

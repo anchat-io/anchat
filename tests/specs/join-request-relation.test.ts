@@ -301,7 +301,12 @@ describe("what the relation opens: the keys the card is sealed with", () => {
 
 describe("the requester's card reaches the admins while the request is pending", () => {
   const AUTO = [{ automatic: true as const }];
-  const grants = () => h.mail().map(m => [m.recipientUserId, m.recipientDeviceId, m.profile.tier]);
+  const grants = () =>
+    // Queued a few at a time (`JOIN_ADMIN_GRANTS_AT_ONCE`): their order is no fact.
+    h
+      .mail()
+      .map(m => [m.recipientUserId, m.recipientDeviceId, m.profile.tier])
+      .sort((a, b) => `${a[0]}/${a[1]}`.localeCompare(`${b[0]}/${b[1]}`));
   const devices = () => {
     h.setDevices(OWNER, ["o-1"]);
     h.setDevices(ADMIN, ["a-1", "a-2"]);

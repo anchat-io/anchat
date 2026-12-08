@@ -25,7 +25,7 @@ import {
 import type { StoredFileSession } from "@/data/attachments/storedFileUpload";
 import { AccountEndedError, markAccountEnded } from "@/infrastructure/account/accountEnded";
 import { AccountRecordError } from "@/data/crypto/v2/accountRecord";
-import { MAIL_KIND_PROFILE_WANT } from "@/data/crypto/v2/profileGrant";
+import { MAIL_KIND_PROFILE_GRANT, MAIL_KIND_PROFILE_WANT } from "@/data/crypto/v2/profileGrant";
 import {
   ADMISSION_ANSWER_OPS,
   ADMISSION_ANSWER_SETTLED,
@@ -488,7 +488,8 @@ interface OutboxFlusherDeps {
   profileMailRefused: (mail: ClosedProfileMail, tx: Tx) => Promise<void>;
   /**
    * Whether a profile mail ALREADY SEALED has become moot before it is sent: a grant for an
-   * epoch a later rotation replaced. Null while it still stands.
+   * epoch a later rotation replaced, for a recipient the audience no longer gives that tier (a
+   * join request that ended), or whose record a newer grant replaced. Null while it still stands.
    */
   mootOfSealedProfileMail: (request: ProfileMailRequest) => Promise<ProfileMailMoot | null>;
   prepareArchiveHandOver: (
@@ -700,6 +701,12 @@ const SHARED_CONVERSATION_OPS: ReadonlySet<string> = new Set([
   // A group invitation accepted. A DM is no shared conversation on the server:
   // a contact's keys are read on its door (`door.keys`).
   "message-request.accept",
+  // A join request taken: while it is pending the server serves the group's owner and admins'
+  // keys to the requester and carries its mail to them (KeyAccess), so a grant to them that
+  // was sealed before the request landed (a re-request, a grant queued by another pass) and
+  // waits for a shared conversation goes now, not at its floor.
+  // MUTATION: left out — that grant waits its growing floor, up to minutes, or the next start.
+  "join-request.create",
 ]);
 
 /**
@@ -2613,13 +2620,24 @@ export class OutboxFlusher {
   ): Promise<{ wire: Record<string, unknown>; stored: Record<string, unknown> | null } | null> {
     const mail = readProfileMail(JSON.parse(row.payload) as Record<string, unknown>);
     if (mail.sealed) {
-      // Sealed by an earlier attempt, or queued sealed: its bytes go again, unless a rotation
-      // since replaced the epoch it grants — the newer grant says it, and this one would only
-      // take a slot in the recipient's mailbox.
+      // Sealed by an earlier attempt, or queued sealed: its bytes go again, unless it is owed no
+      // more — a rotation replaced the epoch it grants, the audience gives the recipient nothing
+      // now, or a newer grant replaced its record (`mootOfSealedProfileMail`).
       const moot = await this.deps.mootOfSealedProfileMail(mail.request);
       if (moot === null) return { wire: { ...mail.sealed }, stored: null };
-      await this.closeMootProfileMail(row, mail.request, moot);
+      await this.closeMootProfileMail(row, mail.request, moot, true);
       return null;
+    }
+    // Not sealed yet, by a try that failed before it sealed, say: a grant whose record a newer
+    // grant replaced meanwhile goes before it is sealed, the same rule as a sealed one.
+    // MUTATION: judged only when sealed — an unsealed row in flight when a newer grant replaced
+    //   it is sealed and sent a second time.
+    if (mail.request.intent.kind === MAIL_KIND_PROFILE_GRANT) {
+      const moot = await this.deps.mootOfSealedProfileMail(mail.request);
+      if (moot !== null) {
+        await this.closeMootProfileMail(row, mail.request, moot, false);
+        return null;
+      }
     }
     let stored: Record<string, unknown> | null = null;
     const prepared = await this.deps.prepareProfileMail(mail.request, async (tx, sealed) => {
@@ -2627,21 +2645,47 @@ export class OutboxFlusher {
       stored = sealed;
     });
     if (prepared.kind === "moot") {
-      await this.closeMootProfileMail(row, mail.request, prepared.reason);
+      await this.closeMootProfileMail(row, mail.request, prepared.reason, false);
       return null;
     }
     return { wire: { ...prepared.wire }, stored };
   }
 
   /**
+   * A grant row about to park that is owed no more (its record replaced by a newer grant, the
+   * epoch moved, the audience gives the recipient nothing now) is closed as moot instead: parked,
+   * it held every later grant to the same device behind it until the next start of the app
+   * (grants to one device go in order). True when it was closed.
+   * MUTATION: parked whatever it owes — the newer grant waits for the next start.
+   */
+  private async closeIfMootGrant(row: OutboxRow): Promise<boolean> {
+    if (row.op !== PROFILE_MAIL_OP) return false;
+    const payload = JSON.parse(row.payload) as Record<string, unknown>;
+    if (payload.kind !== MAIL_KIND_PROFILE_GRANT) return false;
+    const mail = readProfileMail(payload);
+    const moot = await this.deps.mootOfSealedProfileMail(mail.request);
+    if (moot === null) return false;
+    await this.closeMootProfileMail(row, mail.request, moot, mail.sealed !== null);
+    return true;
+  }
+
+  /**
    * A profile mail that will never be sent was never given: its record goes with the row, in
    * one transaction — a record left behind said the device held the key. A named
    * outcome, not a failure.
+   *
+   * But for a SEALED grant closed because the audience no longer gives the recipient its tier: a
+   * sealed row may have been delivered already (the server took it, its answer was lost). Its
+   * record stays — the recipient may hold the key, and the record is what makes its departure
+   * owe a new epoch (`settleHolders`); forgotten, an admin who got the card and rejected the
+   * request kept reading the profile with no rotation. Only the row goes.
+   * MUTATION: the record forgotten for every moot — a delivered grant's holder is never rotated out.
    */
   private async closeMootProfileMail(
     row: OutboxRow,
     request: ProfileMailRequest,
     reason: ProfileMailMoot,
+    sealed: boolean,
   ): Promise<void> {
     this.forgetWaits(row.outbox_id);
     // The record goes with the row, a grant's and a want's alike: a want's
@@ -2649,9 +2693,10 @@ export class OutboxFlusher {
     // way. A want is the refusal's rule (another copy of the same
     // ask standing keeps it), so it goes through `profileMailRefused`.
     const closed = profileMailOfClosedRow(row);
+    const mayHaveLeft = sealed && (reason === "not-in-audience" || reason === "audience-changed");
     await this.deps.db.runInTransaction(async tx => {
       await this.deps.outbox.discard(row.outbox_id, tx);
-      await this.deps.forgetProfileGrant(request, tx);
+      if (!mayHaveLeft) await this.deps.forgetProfileGrant(request, tx);
       if (closed && closed.kind === MAIL_KIND_PROFILE_WANT) {
         await this.deps.profileMailRefused(closed, tx);
       }
@@ -2661,6 +2706,7 @@ export class OutboxFlusher {
       kind: request.intent.kind,
       recipientDeviceId: request.recipientDeviceId,
       reason,
+      recordKept: mayHaveLeft,
     });
   }
 
@@ -2836,6 +2882,7 @@ export class OutboxFlusher {
     message: string,
     reason: string,
   ): Promise<void> {
+    if (await this.closeIfMootGrant(row)) return;
     const messageId = this.queuedSendMessageId(row);
     // An edit that parks is drawn PARKED, and nothing is undone.
     const edit = this.queuedEditOf(row);

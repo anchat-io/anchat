@@ -51,6 +51,8 @@ export interface Harness {
   devicesAsked: { count: number };
   /** Whether this device is the account's primary (the unasked pass runs only there). */
   primary: { value: boolean };
+  /** Whether this device acts for its account (a roster member, its session bound). */
+  acts: { value: boolean };
   /**
    * Accounts with no open door: the delivery plane holds none it would deposit through
    * (`hasDepositDoor` false), and `devicesOf` throws `no-open-door` for them.
@@ -157,6 +159,7 @@ export async function makeHarness(
   const devices = new Map<string, string[]>();
   const devicesAsked = { count: 0 };
   const primary = { value: true };
+  const acts = { value: true };
   const doorless = new Set<string>();
   const unreadableDoor = new Set<string>();
   const noDepositDoor = new Set<string>();
@@ -211,7 +214,7 @@ export async function makeHarness(
   const buildDist = () =>
     (current = new ProfileDistribution({
       selfUserId: () => SELF,
-      acts: () => true,
+      acts: () => acts.value,
       selfDeviceId: async () => SELF_DEVICE,
       db,
       keys,
@@ -317,6 +320,7 @@ export async function makeHarness(
     devices,
     devicesAsked,
     primary,
+    acts,
     doorless,
     unreadableDoor,
     noDepositDoor,

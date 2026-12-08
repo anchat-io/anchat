@@ -35,7 +35,12 @@ beforeEach(async () => {
 afterEach(() => h.db.close());
 
 const AUTO = [{ automatic: true as const }];
-const grants = () => h.mail().map(m => [m.recipientUserId, m.recipientDeviceId, m.profile.tier]);
+const grants = () =>
+  // Queued a few at a time (`JOIN_ADMIN_GRANTS_AT_ONCE`): their order is no fact.
+  h
+    .mail()
+    .map(m => [m.recipientUserId, m.recipientDeviceId, m.profile.tier])
+    .sort((a, b) => `${a[0]}/${a[1]}`.localeCompare(`${b[0]}/${b[1]}`));
 
 /** This account's own PENDING join request in `conv`, as `useJoinRequest` writes it. */
 function myJoinRequest(conv: string) {

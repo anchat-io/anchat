@@ -248,7 +248,12 @@ async function answered(admins: string[] = [ADMIN, OWNER]) {
   await w.h.settle();
 }
 
-const cards = () => w.h.mail().map(m => [m.recipientUserId, m.recipientDeviceId, m.profile.tier]);
+const cards = () =>
+  // Queued a few at a time (`JOIN_ADMIN_GRANTS_AT_ONCE`): their order is no fact.
+  w.h
+    .mail()
+    .map(m => [m.recipientUserId, m.recipientDeviceId, m.profile.tier])
+    .sort((a, b) => `${a[0]}/${a[1]}`.localeCompare(`${b[0]}/${b[1]}`));
 const ALL_ASKED = [
   [ADMIN, "a-1", PROFILE_TIER_CARD],
   [ADMIN, "a-2", PROFILE_TIER_CARD],

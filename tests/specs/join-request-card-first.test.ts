@@ -237,16 +237,17 @@ const cards = () =>
     .map(m => [m.recipientUserId, m.recipientDeviceId, m.profile.tier]);
 
 describe("round trips from the answer to the last admin's card", () => {
-  it("as it was: five rounds, and five reads of two rosters", async () => {
+  it("the whole pass alone: the people asked still first, but every seal reads the roster again", async () => {
     w = await world({ before: true });
     await requesterWithContacts();
     await answered();
-    // Owner's roster (1), then the admin's (2), each one's devices sealed after another read of
-    // the same roster, their prekeys and the send: the admin's last card leaves in round 5.
-    expect(lastAdminCard()).toBe(5);
+    // The whole pass grants every pending request's admins before anyone else: both rosters
+    // together (1), then each device's seal reads its roster again (2), its prekeys (3), the
+    // send (4) — five roster reads in all.
+    expect(lastAdminCard()).toBe(4);
     expect(w.server.calls.filter(c => c.startsWith("roster.chain")).length).toBe(5);
-    // And the people asked were reached only after every contact.
-    expect(w.asked.slice(0, CONTACTS.length).sort()).toEqual([...CONTACTS].sort());
+    // MUTATION: only the answer's scope grants the people asked — they come after every contact.
+    expect(w.asked.slice(0, 2).sort()).toEqual([ADMIN, OWNER]);
   });
 
   it("now: three rounds, one read per roster", async () => {
@@ -275,11 +276,13 @@ describe("round trips from the answer to the last admin's card", () => {
 });
 
 describe("a device of the account that is not its primary", () => {
-  it("as it was, its own request showed the requester to nobody", async () => {
+  it("the whole pass alone shows the requester from it too: the request is this device's act", async () => {
     w = await world({ before: true, primary: false });
     await requesterWithContacts();
     await answered();
-    expect(cards()).toEqual([]);
+    // MUTATION: the people asked granted by the primary's unasked pass alone — nobody here.
+    expect(cards()).toHaveLength(3);
+    expect(w.h.mail().filter(m => CONTACTS.includes(m.recipientUserId))).toHaveLength(0);
   });
 
   it("now, the request is its own act: the card goes from it", async () => {

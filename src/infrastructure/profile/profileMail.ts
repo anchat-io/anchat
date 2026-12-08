@@ -177,6 +177,8 @@ export type ProfileMailMoot =
   | "audience-changed"
   /** A rotation moved the account to another epoch; its grants are queued for that one. */
   | "epoch-superseded"
+  /** The grant record this row stood for is gone: forgotten, or replaced by a newer grant. */
+  | "grant-superseded"
   /** The recipient device is no longer listed, or has lapsed. */
   | "device-gone"
   /** A root mail is for this account's own devices and nothing else. */
@@ -660,21 +662,43 @@ export interface PrepareProfileMailDeps {
 
 /**
  * Whether a mail ALREADY SEALED has become moot before it is sent.
- * Only a grant can: it gives the key of one epoch, and a rotation since made the owner's
- * current epoch another — the rotation queued a grant for that one, so this one would only
- * take a slot in the recipient's mailbox. Every other kind says the same thing whenever it
- * is sent. The audience is not asked again here: a sealed grant already stepped the session,
- * and the epoch is the one fact that makes its content wrong.
+ * Only a grant can, and for the facts that make an unsealed one moot, read again at each try:
+ *   - a rotation since made the owner's current epoch another — the rotation queued a grant for
+ *     that one, so this one would only take a slot in the recipient's mailbox;
+ *   - the audience no longer gives the recipient this tier, or anything: the join request it
+ *     was made for ended (answered, rejected, withdrawn), a block, a departure. A grant must
+ *     never leave for an account the table no longer gives it to;
+ *   - the record it stands for is gone: forgotten, or replaced by a newer grant to the same
+ *     device (a new request, a want answered again), which says it instead.
+ * A sealed grant already stepped the session; dropping it is safe — the recipient reads a later
+ * message with this one's number skipped. Kept, it was tried for ever. Every other kind says
+ * the same thing whenever it is sent.
+ * MUTATION: the epoch alone — a grant for a request that ended is retried until the next rotation.
  */
 export async function mootOfSealedProfileMail(
   req: ProfileMailRequest,
-  deps: { selfUserId: string; keys: Pick<ProfileKeyRepository, "getOwnFresh"> },
+  deps: {
+    selfUserId: string;
+    keys: Pick<ProfileKeyRepository, "getOwnFresh" | "grantedOutAt">;
+    /** The audience entry of one account NOW, or null. */
+    audienceOf: (userId: string) => Promise<AudienceEntry | null>;
+  },
 ): Promise<ProfileMailMoot | null> {
-  if (req.intent.kind !== MAIL_KIND_PROFILE_GRANT) return null;
+  const intent = req.intent;
+  if (intent.kind !== MAIL_KIND_PROFILE_GRANT) return null;
   const own = await deps.keys.getOwnFresh(deps.selfUserId);
   // No root here at all is not a statement about the epoch: the bytes are already sealed.
-  if (!own) return null;
-  return own.epoch === req.intent.epoch ? null : "epoch-superseded";
+  if (own && own.epoch !== intent.epoch) return "epoch-superseded";
+  const entry = await deps.audienceOf(req.recipientUserId);
+  if (!entry) return "not-in-audience";
+  if (entry.tier !== intent.tier) return "audience-changed";
+  const recordedAt = await deps.keys.grantedOutAt({
+    epoch: intent.epoch,
+    recipientUserId: req.recipientUserId,
+    recipientDeviceId: req.recipientDeviceId,
+    tier: intent.tier,
+  });
+  return recordedAt === intent.recordedAt ? null : "grant-superseded";
 }
 
 /** The facts a profile mail is made from, read where the caller reads. */

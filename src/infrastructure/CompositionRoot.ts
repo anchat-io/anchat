@@ -4444,6 +4444,10 @@ export async function createLocalFirstInfra(
     // `acting`: not beside a push wake's pull; the release's admission asks it.
     if (state === "connected" && membership.acting()) {
       profileDistribution.restoreOwnRootIfMissing("connected");
+      // What a pass could not finish while the connection was down (a join request's grant
+      // whose admins' rosters were being read) is looked at again: a remembered pass costs one
+      // signature read.
+      profileDistribution.requestReconcile("connected");
     }
   });
   const ownRootForeground = AppState.addEventListener("change", (state: AppStateStatus) => {
@@ -7004,11 +7008,19 @@ export async function createLocalFirstInfra(
       forgetProfileGrant: (request, tx) => profileDistribution.forgetGrant(request, tx),
       // A profile mail refused for good, or closed with its parent, takes its record with it.
       profileMailRefused: (mail, tx) => profileDistribution.mailRefused(mail, tx),
-      // A grant already sealed for an epoch a rotation replaced is closed, not sent.
+      // A grant already sealed that is owed no more (another epoch, an audience that gives the
+      // recipient nothing now, a record replaced) is closed, not sent.
       mootOfSealedProfileMail: request => {
         const selfUserId = opts.currentUserId;
         if (!selfUserId) throw new Error("[CompositionRoot] profile mail needs an account");
-        return mootOfSealedProfileMail(request, { selfUserId, keys: profileKeyRepo });
+        return mootOfSealedProfileMail(request, {
+          selfUserId,
+          keys: profileKeyRepo,
+          audienceOf: async userId =>
+            (await readAudience({ getAll: dbHandle.getAllFresh }, selfUserId, [userId])).get(
+              userId,
+            ) ?? null,
+        });
       },
       // A profile grant, want or key bundle is sealed as it is sent.
       prepareProfileMail: (request, store) => {
