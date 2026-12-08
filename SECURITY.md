@@ -119,8 +119,8 @@ proven vanish. A plain member and a hostile server together cannot add, remove o
   of each change and the size of the pseudonymous token set. There is no cover traffic: an
   observer of both ends can correlate timing.
 - **Public groups:** membership and the group's profile are known to the server.
-- **Push** goes through Apple (APNs, PushKit), Google (FCM, for the Google Play build) or AnChat's
-  own push server (the direct APK). A wake carries no message text, no sender and no conversation
+- **Push** goes through Apple (APNs, PushKit), Google (FCM, for the Google Play build) or the
+  Orama Network's ntfy push server (the direct APK). A wake carries no message text, no sender and no conversation
   id; the phone composes the notification itself (`serverless/oramahost/pushwake.go`). The push
   provider still learns that a device was woken, when, and the kind of wake.
 - **A compromised unlocked phone** exposes what that phone can read. A device removed from the
