@@ -2,8 +2,9 @@
 
 // One definition of "hidden" (ghosttrail.go). The predicate's truth table — on
 // and off, an exception on the group or none, asked for the group or one of its
-// rooms, an exception left with its membership — and its agreement with the
-// group-card triggers are EXECUTED on a real SQLite by
+// rooms, an exception left with its membership — what "showed itself" holds (a
+// message or a reaction that stands, in the group or a room), and their agreement
+// with the group-card triggers are EXECUTED on a real SQLite by
 // tests/specs/hidden-predicate-agrees.test.ts, from the vectors written here.
 // The mention filter's statement is executed by tests/specs/mention-filter-sql.test.ts.
 // Regenerate after a deliberate change:
@@ -22,6 +23,10 @@ func TestGhostTrail_vector(t *testing.T) {
 		// Arguments: the account, then the conversation (HiddenIn's order).
 		{Name: "hidden in", Kind: "query", SQL: `SELECT ` + HiddenIn("u", "c").SQL + ` AS hidden`},
 		{Name: "ghost trail on", Kind: "query", SQL: `SELECT ` + GhostTrailOnSQL("?") + ` AS ghost`},
+		// Arguments: the account, the group twice, the account, the group twice (ShowedIn's order).
+		{Name: "showed in", Kind: "query", SQL: `SELECT ` + ShowedIn("u", "g").SQL + ` AS showed`},
+		// Arguments: HiddenIn's, then ShowedIn's.
+		{Name: "card may stand", Kind: "query", SQL: `SELECT ` + CardMayStand("u", "g").SQL + ` AS may_stand`},
 		// Arguments: the ids as a JSON array, the conversation three times.
 		{Name: "mentionable", Kind: "query", SQL: MentionableQuery("c", nil).SQL},
 	})
@@ -42,6 +47,22 @@ func TestHiddenIn_bindsTheAccountTwiceThenTheConversationTwice(t *testing.T) {
 	if !strings.Contains(c.SQL, "ghost_trail_enabled") || strings.Contains(c.SQL, "read_receipts_enabled") ||
 		strings.Contains(c.SQL, "conversation_privacy_exceptions") {
 		t.Fatalf("one flag and the participant row's exception: %s", c.SQL)
+	}
+}
+
+// ShowedIn binds the account, then the group twice, once for messages and once
+// for reactions; CardMayStand binds HiddenIn's arguments, then ShowedIn's.
+func TestShowedIn_bindsItsArgumentsInTheExpressionsOrder(t *testing.T) {
+	c := ShowedIn("user-1", "g-1")
+	// MUTATION: the arguments in another order — a group named as an account finds no message.
+	if !reflect.DeepEqual(c.Args, []interface{}{"user-1", "g-1", "g-1", "user-1", "g-1", "g-1"}) ||
+		strings.Count(c.SQL, "?") != len(c.Args) {
+		t.Fatalf("ShowedIn binds %v for %d placeholders", c.Args, strings.Count(c.SQL, "?"))
+	}
+	m := CardMayStand("user-1", "g-1")
+	want := append(append([]interface{}{}, HiddenIn("user-1", "g-1").Args...), c.Args...)
+	if !reflect.DeepEqual(m.Args, want) || strings.Count(m.SQL, "?") != len(m.Args) {
+		t.Fatalf("CardMayStand binds %v for %d placeholders", m.Args, strings.Count(m.SQL, "?"))
 	}
 }
 

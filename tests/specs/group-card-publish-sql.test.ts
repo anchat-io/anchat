@@ -10,8 +10,9 @@
  *
  *  - a card is stored only for a current, accepted member of the conversation;
  *  - only in a group that stands, never in one of its rooms;
- *  - never for a member Ghost Trail hides there (unless it made an exception for
- *    that group);
+ *  - never for a member Ghost Trail hides there, unless it made an exception for
+ *    that group or showed itself there (a message or a reaction of its own that
+ *    stands, in the group or one of its rooms);
  *  - only at the profile's current epoch;
  *  - only over exactly the row the writer read (compare-and-set);
  *  - a refusal names the FIRST of those that failed, in that order, built from the
@@ -317,6 +318,85 @@ describe("never for a member Ghost Trail hides in that group", () => {
     ghostTrail(1);
     profileAt(7);
     stands(B);
+    expect(committed(FIRST).answer).toEqual(hidden);
+  });
+});
+
+describe("a hidden member that showed itself in the group keeps its card there", () => {
+  const hidden = refusal("CONFLICT", "card_hidden");
+  const message = (
+    id: string,
+    conv = "g-1",
+    over: { sender?: string; seq?: number | null; deleted?: string | null } = {},
+  ) =>
+    db
+      .prepare(
+        `INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at, server_seq, deleted_at)
+         VALUES (?, ?, ?, 'x', 't', ?, ?)`,
+      )
+      .run(
+        id,
+        conv,
+        over.sender ?? "user-1",
+        over.seq === undefined ? 1 : over.seq,
+        over.deleted ?? null,
+      );
+  const reaction = (messageId: string, user = "user-1") =>
+    db
+      .prepare(
+        `INSERT INTO message_reactions (reaction_id, message_id, user_id, emoji, created_at, server_seq)
+         VALUES (?, ?, ?, 'x', 't', 2)`,
+      )
+      .run(`r-${messageId}-${user}`, messageId, user);
+
+  test("a hidden author's put lands", () => {
+    ghostTrail(1);
+    message("m-1");
+    // MUTATION: back to `NOT hidden` alone — an author's card is refused and a newcomer draws no name.
+    expect(committed(FIRST).applied).toBe(1);
+    expect(rows()).toEqual([A]);
+  });
+
+  test("a hidden member's own reaction alone lets the card stand", () => {
+    ghostTrail(1);
+    message("m-1", "g-1", { sender: "other" });
+    reaction("m-1");
+    // MUTATION: reactions left out of the rule — a member who only reacted is refused.
+    expect(committed(FIRST).applied).toBe(1);
+  });
+
+  test("a message in one of the group's rooms counts for the group", () => {
+    ghostTrail(1);
+    room("room-1", "g-1");
+    message("m-1", "room-1");
+    // MUTATION: the room clause dropped — a member who wrote only in a room is refused.
+    expect(committed(FIRST).applied).toBe(1);
+  });
+
+  test("a hidden non-author is refused card_hidden", () => {
+    ghostTrail(1);
+    message("m-1", "g-1", { sender: "other" });
+    expect(committed(FIRST).answer).toEqual(hidden);
+    expect(rows()).toEqual([]);
+  });
+
+  test("a deleted message, an unplaced one, one in another group, or a removed reaction shows nobody", () => {
+    ghostTrail(1);
+    group("g-2");
+    message("m-del", "g-1", { deleted: "t2" });
+    message("m-unplaced", "g-1", { seq: null });
+    message("m-far", "g-2");
+    message("m-other", "g-1", { sender: "other" });
+    reaction("m-other");
+    db.exec(`UPDATE message_reactions SET removed = 1`);
+    // MUTATION: `deleted_at IS NULL`, `server_seq IS NOT NULL` or `removed = 0` dropped.
+    expect(committed(FIRST).answer).toEqual(hidden);
+  });
+
+  test("a reaction on a message that was deleted shows nobody", () => {
+    ghostTrail(1);
+    message("m-1", "g-1", { sender: "other", deleted: "t2" });
+    reaction("m-1");
     expect(committed(FIRST).answer).toEqual(hidden);
   });
 });

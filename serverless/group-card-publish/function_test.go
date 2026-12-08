@@ -67,10 +67,10 @@ func without(field string) string {
 	return string(raw)
 }
 
-// stands is the read before the commit: a member of a group, visible, the profile
-// at `profileEpoch`, and the stored row (key "" for none).
-func stands(member, group, visible, profileEpoch int, key string, cardEpoch int) string {
-	row := map[string]interface{}{"member": member, "group_only": group, "visible": visible,
+// stands is the read before the commit: a member of a group, whether its card may
+// stand there, the profile at `profileEpoch`, and the stored row (key "" for none).
+func stands(member, group, mayStand, profileEpoch int, key string, cardEpoch int) string {
+	row := map[string]interface{}{"member": member, "group_only": group, "may_stand": mayStand,
 		"profile_epoch": profileEpoch, "archive_key_id": nil, "card_epoch": cardEpoch}
 	if key != "" {
 		row["archive_key_id"] = key
@@ -155,7 +155,7 @@ func TestPublish_theGuardJudgesMembershipGroupVisibilityEpochAndTheStoredRowInTh
 		"a current accepted member":   "FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL",
 		"a group that stands":         "conversation_type = 'GROUP' AND deleted_at IS NULL",
 		"no room":                     "NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?)",
-		"not hidden, or an exception": "(NOT " + oh.HiddenInSQL("?", "?") + ")",
+		"not hidden, or shown":        oh.CardMayStandSQL("?", "?"),
 		"the profile's current epoch": "COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0) = ?",
 		"the row the writer read":     "archive_key_id || ':' || profile_epoch FROM group_card_keys",
 	} {
@@ -164,11 +164,11 @@ func TestPublish_theGuardJudgesMembershipGroupVisibilityEpochAndTheStoredRowInTh
 		}
 	}
 	// The guard's arguments, as the record's insert first binds them: the member,
-	// the group twice, the visibility, the profile and its epoch, the stored row
-	// and the mark of what the writer read.
+	// the group twice, whether the card may stand (hidden, then shown), the profile
+	// and its epoch, the stored row and the mark of what the writer read.
 	want := "[[group-card.publish:"
 	args := oh.ArgsOf(ops, "INSERT INTO idempotency_log")
-	guard := "g-1 user-1 g-1 g-1 user-1 user-1 g-1 g-1 user-1 3 g-1 user-1 " + keyA + ":2 "
+	guard := "g-1 user-1 g-1 g-1 user-1 user-1 g-1 g-1 user-1 g-1 g-1 user-1 g-1 g-1 user-1 3 g-1 user-1 " + keyA + ":2 "
 	if !strings.HasPrefix(args, want) || strings.Count(args, guard) != 3 {
 		t.Fatalf("the guard is bound three times (applied, seq, answer) with its facts in order; got %s", args)
 	}
@@ -300,8 +300,8 @@ func TestPublish_theReadBeforeTheCommitAsksAboutThisAccountInThisConversation(t 
 		}
 	}
 	// MUTATION: an argument out of place — the visibility of the conversation id, read as an account, is "not hidden".
-	if read.Args != `["g-1","user-1","g-1","g-1","user-1","user-1","g-1","g-1","user-1","g-1","user-1","g-1","user-1"]` {
-		t.Fatalf("the membership, the group, the visibility, the profile, the stored row twice; got %s", read.Args)
+	if read.Args != `["g-1","user-1","g-1","g-1","user-1","user-1","g-1","g-1","user-1","g-1","g-1","user-1","g-1","g-1","user-1","g-1","user-1","g-1","user-1"]` {
+		t.Fatalf("the membership, the group, whether the card may stand, the profile, the stored row twice; got %s", read.Args)
 	}
 }
 

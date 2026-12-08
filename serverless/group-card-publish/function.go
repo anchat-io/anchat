@@ -12,7 +12,8 @@
 //   - the caller is a current, accepted member of the conversation, and the
 //     conversation is a group — a room has no card rows of its own;
 //   - a member hidden by Ghost Trail has no row unless it made an exception for
-//     this group, so the list of rows never names someone the member list hides;
+//     this group or showed itself there (a message or a reaction of its own that
+//     stands), so the list of rows never names someone the history does not;
 //   - the key is the one of the profile's CURRENT epoch: a device that is behind a
 //     sibling's rotation must not put an old key back;
 //   - compare-and-set on what is stored, so two devices of one account converge:
@@ -106,11 +107,14 @@ const groupOnlySQL = `(EXISTS (SELECT 1 FROM conversations
 	                WHERE conversation_id = ? AND conversation_type = 'GROUP' AND deleted_at IS NULL)
 	  AND NOT EXISTS (SELECT 1 FROM group_rooms WHERE conversation_id = ?))`
 
-// visibleSQL: the account is not hidden in this group — Ghost Trail off, or its
-// own exception for the group: the one definition every server site shares
-// (oramahost/ghosttrail.go), so a card and a read receipt never disagree about
-// the same member. Args: the account twice, the conversation twice.
-var visibleSQL = `(NOT ` + oh.HiddenInSQL("?", "?") + `)`
+// mayStandSQL: the account's card may stand in this group — it is not hidden
+// there (Ghost Trail off, or its own exception for the group), or it showed
+// itself there by a message or a reaction that stands: the one definition every
+// server site shares (oramahost/ghosttrail.go). Args: mayStandArgs.
+var mayStandSQL = oh.CardMayStandSQL("?", "?")
+
+// mayStandArgs are mayStandSQL's, in the order oh.CardMayStand binds them.
+func mayStandArgs(conv, user string) []interface{} { return oh.CardMayStand(user, conv).Args }
 
 // currentEpochSQL: the epoch of the account's profile, 0 with none. Args: the account.
 const currentEpochSQL = `COALESCE((SELECT epoch FROM profiles WHERE user_id = ?), 0)`
@@ -129,7 +133,7 @@ const storedJSONSQL = `json((SELECT json_object('archive_key_id', archive_key_id
 
 // putGuardSQL: where a card may be stored, beside the membership (oh.MemberStands).
 // Args: putGuardArgs.
-var putGuardSQL = groupOnlySQL + ` AND ` + visibleSQL + ` AND ` + currentEpochSQL + ` = ? AND ` + storedMarkSQL + ` = ?`
+var putGuardSQL = groupOnlySQL + ` AND ` + mayStandSQL + ` AND ` + currentEpochSQL + ` = ? AND ` + storedMarkSQL + ` = ?`
 
 // downGuardSQL: where a card may be taken down. Hiding and the epoch are rules of
 // what may STAND; removing a row breaks neither. Args: downGuardArgs.
@@ -161,7 +165,7 @@ const hiddenRefusalSQL = `json_object('result', NULL, 'error', json_object(
 // failing fact under its own name (after the membership, which
 // oh.MemberWriteRefusal names first). Args: putRefusedArgs.
 var putRefusedSQL = `CASE WHEN NOT ` + groupOnlySQL + ` THEN ` + groupOnlyRefusalSQL + `
-	     WHEN NOT ` + visibleSQL + ` THEN ` + hiddenRefusalSQL + `
+	     WHEN NOT ` + mayStandSQL + ` THEN ` + hiddenRefusalSQL + `
 	     WHEN ` + currentEpochSQL + ` != ? THEN ` + epochRefusalSQL + `
 	     ELSE ` + changedRefusalSQL + ` END`
 
@@ -189,7 +193,7 @@ const downSQL = `DELETE FROM group_card_keys WHERE conversation_id = ? AND user_
 type standing struct {
 	Member       int     `json:"member"`
 	GroupOnly    int     `json:"group_only"`
-	Visible      int     `json:"visible"`
+	MayStand     int     `json:"may_stand"`
 	ProfileEpoch int64   `json:"profile_epoch"`
 	ArchiveKeyID *string `json:"archive_key_id"`
 	CardEpoch    int64   `json:"card_epoch"`
@@ -200,7 +204,7 @@ var standingSQL = `SELECT EXISTS (SELECT 1 FROM conversation_participants
 	                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL
 	                  AND ` + oh.AcceptedMemberSQL + `) AS member,
 	       ` + groupOnlySQL + ` AS group_only,
-	       ` + visibleSQL + ` AS visible,
+	       ` + mayStandSQL + ` AS may_stand,
 	       ` + currentEpochSQL + ` AS profile_epoch,
 	       (SELECT archive_key_id FROM group_card_keys WHERE conversation_id = ? AND user_id = ?) AS archive_key_id,
 	       COALESCE((SELECT profile_epoch FROM group_card_keys WHERE conversation_id = ? AND user_id = ?), 0) AS card_epoch`
@@ -273,7 +277,7 @@ func main() {
 		oh.AckReason("VALIDATION_FAILED", reasonGroupOnly, false, nil)
 		return
 	}
-	if put != nil && now.Visible == 0 {
+	if put != nil && now.MayStand == 0 {
 		oh.AckReason("CONFLICT", reasonCardHidden, false, nil)
 		return
 	}
@@ -300,12 +304,14 @@ func store(w oh.ClientWrite, req request, expected *position, c card) {
 	applied := w.Applied()
 	args := append([]interface{}{conv, user, c.ArchiveKeyID, c.ProfileEpoch, c.Sealed}, applied.Args...)
 	w.Commit(oh.Write{
-		Guard: oh.AndCond(oh.MemberStands(conv, user), oh.Cond{SQL: putGuardSQL, Args: []interface{}{
-			conv, conv, user, user, conv, conv, user, c.ProfileEpoch, conv, user, markOf(expected)}}),
+		Guard: oh.AndCond(oh.MemberStands(conv, user), oh.Cond{SQL: putGuardSQL, Args: joinArgs(
+			[]interface{}{conv, conv}, mayStandArgs(conv, user),
+			[]interface{}{user, c.ProfileEpoch, conv, user, markOf(expected)})}),
 		Change: []oh.DBOp{oh.Exec(putSQL+applied.SQL+putConflictSQL, args...)},
 	}, oh.Done(map[string]interface{}{"stored": true}),
-		oh.MemberWriteRefusal(conv, user, oh.RefusedFrom(putRefusedSQL,
-			conv, conv, user, user, conv, conv, user, c.ProfileEpoch, user, conv, user)))
+		oh.MemberWriteRefusal(conv, user, oh.RefusedFrom(putRefusedSQL, joinArgs(
+			[]interface{}{conv, conv}, mayStandArgs(conv, user),
+			[]interface{}{user, c.ProfileEpoch, user, conv, user})...)))
 }
 
 // takeDown commits the removal of exactly the row the writer read. With no row
@@ -323,10 +329,20 @@ func takeDown(w oh.ClientWrite, req request, expected *position) {
 		oh.MemberWriteRefusal(conv, user, oh.RefusedFrom(downRefusedSQL, conv, conv, conv, user)))
 }
 
-// standingArgs are standingSQL's: the membership, the group, the visibility, the
-// profile, the stored row twice.
+// standingArgs are standingSQL's: the membership, the group, whether the card
+// may stand, the profile, the stored row twice.
 func standingArgs(conv, user string) []interface{} {
-	return []interface{}{conv, user, conv, conv, user, user, conv, conv, user, conv, user, conv, user}
+	return joinArgs([]interface{}{conv, user, conv, conv}, mayStandArgs(conv, user),
+		[]interface{}{user, conv, user, conv, user})
+}
+
+// joinArgs is the argument lists in order, as one.
+func joinArgs(parts ...[]interface{}) []interface{} {
+	var out []interface{}
+	for _, p := range parts {
+		out = append(out, p...)
+	}
+	return out
 }
 
 // readExpected decodes `expected`: nil for JSON null (the writer read no row), or

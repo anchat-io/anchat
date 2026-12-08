@@ -161,6 +161,30 @@ describe("a hidden member's row is not served", () => {
     expect(servedIds()).toEqual([]);
   });
 
+  test("a hidden author's row is served, and no longer once its last message is deleted", () => {
+    card("a");
+    card("d");
+    ghostTrail("d", 1);
+    db.exec(`INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at, server_seq)
+             VALUES ('m-1', 'g-1', 'd', 'x', 't', 1)`);
+    // MUTATION: back to `NOT hidden` alone — the author's card is withheld from a newcomer.
+    expect(servedIds()).toEqual(["a", "d"]);
+    db.exec(`UPDATE messages SET deleted_at = 't2' WHERE message_id = 'm-1'`);
+    expect(servedIds()).toEqual(["a"]);
+  });
+
+  test("a hidden member's standing reaction serves its row; removed, it does not", () => {
+    card("d");
+    ghostTrail("d", 1);
+    db.exec(`INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at, server_seq)
+             VALUES ('m-1', 'g-1', 'a', 'x', 't', 1)`);
+    db.exec(`INSERT INTO message_reactions (reaction_id, message_id, user_id, emoji, created_at, server_seq)
+             VALUES ('r-1', 'm-1', 'd', 'x', 't', 2)`);
+    expect(servedIds()).toEqual(["d"]);
+    db.exec(`UPDATE message_reactions SET removed = 1`);
+    expect(servedIds()).toEqual([]);
+  });
+
   test("Ghost Trail off, with or without a settings row, is visible", () => {
     card("a");
     card("e");

@@ -7,7 +7,9 @@
  * ghosttrail_test.go, which fails when the code stops producing it):
  *   - its truth table: on and off, an exception on the group or none, asked for
  *     the group or one of its rooms, an exception whose membership ended;
- *   - its agreement with the group-card triggers (migration 0341), which delete
+ *   - what "showed itself" holds (a message or a reaction that stands, in the
+ *     group or a room) and where a card may stand (not hidden, or showed);
+ *   - its agreement with the group-card triggers (migrations 0341, 0360), which delete
  *     a member's card the moment the member becomes hidden in a group: after any
  *     change the triggers react to, a card stands exactly where the predicate
  *     says the member is not hidden.
@@ -144,5 +146,91 @@ describe("agreement with the group-card triggers", () => {
 
     expect(cardStands("u")).toBe(false);
     expect(hidden("u", "g-1")).toBe(true);
+  });
+});
+
+describe("showed itself: a message or a reaction of its own that stands", () => {
+  const showed = (user: string, group: string): boolean =>
+    (
+      db.prepare(VECTORS["showed in"]).get(user, group, group, user, group, group) as {
+        showed: number;
+      }
+    ).showed === 1;
+  const mayStand = (user: string, group: string): boolean =>
+    (
+      db
+        .prepare(VECTORS["card may stand"])
+        .get(user, user, group, group, user, group, group, user, group, group) as {
+        may_stand: number;
+      }
+    ).may_stand === 1;
+  function message(id: string, conv: string, sender = "u", seq: number | null = 1) {
+    db.prepare(
+      `INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at, server_seq)
+       VALUES (?, ?, ?, 'x', 't', ?)`,
+    ).run(id, conv, sender, seq);
+  }
+  const react = (messageId: string, user = "u") =>
+    db
+      .prepare(
+        `INSERT INTO message_reactions (reaction_id, message_id, user_id, emoji, created_at, server_seq)
+         VALUES (?, ?, ?, 'x', 't', 2)`,
+      )
+      .run(`r-${messageId}`, messageId, user);
+
+  test("a placed message in the group, or in one of its rooms", () => {
+    expect(showed("u", "g-1")).toBe(false);
+    message("m-room", "room-1");
+    // MUTATION: the room clause dropped — a member who wrote only in a room never showed.
+    expect(showed("u", "g-1")).toBe(true);
+  });
+
+  test("a deleted or unplaced message, or one in another group, is not one", () => {
+    message("m-del", "g-1");
+    db.exec(`UPDATE messages SET deleted_at = 't2'`);
+    message("m-unplaced", "g-1", "u", null);
+    message("m-far", "g-2");
+    // MUTATION: `server_seq IS NOT NULL` dropped — a card is tried before its message lands.
+    expect(showed("u", "g-1")).toBe(false);
+  });
+
+  test("a standing reaction on a standing message, in the group or a room", () => {
+    message("m-other", "room-1", "other");
+    react("m-other");
+    // MUTATION: reactions left out — a member who only reacted never showed.
+    expect(showed("u", "g-1")).toBe(true);
+    db.exec(`UPDATE message_reactions SET removed = 1`);
+    expect(showed("u", "g-1")).toBe(false);
+    db.exec(`UPDATE message_reactions SET removed = 0`);
+    db.exec(`UPDATE messages SET deleted_at = 't2'`);
+    expect(showed("u", "g-1")).toBe(false);
+  });
+
+  test("a card may stand where the member is not hidden, or where it showed itself", () => {
+    member("u", "g-1", 0);
+    settings("u", 1);
+    expect(mayStand("u", "g-1")).toBe(false);
+    message("m-1", "g-1");
+    expect(mayStand("u", "g-1")).toBe(true);
+    settings("u", 0);
+    db.exec(`DELETE FROM messages`);
+    expect(mayStand("u", "g-1")).toBe(true);
+  });
+
+  test("the triggers agree: a card stands exactly where it may, as writes come and go", () => {
+    member("u", "g-1", 0);
+    settings("u", 0);
+    message("m-1", "g-1");
+    db.prepare(
+      `INSERT INTO group_card_keys (conversation_id, user_id, archive_key_id, profile_epoch, sealed)
+       VALUES ('g-1', 'u', 'k', 1, 's')`,
+    ).run();
+    const stands = () => db.prepare(`SELECT 1 FROM group_card_keys`).get() !== undefined;
+    settings("u", 1);
+    expect(stands()).toBe(mayStand("u", "g-1"));
+    expect(stands()).toBe(true);
+    db.exec(`UPDATE messages SET deleted_at = 't2'`);
+    expect(stands()).toBe(mayStand("u", "g-1"));
+    expect(stands()).toBe(false);
   });
 });

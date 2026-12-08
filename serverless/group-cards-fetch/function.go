@@ -9,8 +9,9 @@
 //   - THE CALLER is a current, accepted member of the conversation. Anyone else is
 //     refused by name, and a membership that could not be read is "could not
 //     tell", retryable — never "not a member".
-//   - THE ROWS SERVED are those of current, accepted members that are visible in
-//     the group, judged by the statement itself on every read. A row stops existing
+//   - THE ROWS SERVED are those of current, accepted members whose card may stand
+//     in the group — not hidden there, or shown by a message or a reaction of
+//     their own that stands — judged by the statement itself on every read. A row stops existing
 //     in the commit that ends its member's place or visibility (the table's
 //     triggers); the read asks again all the same, so what it serves never rests
 //     on a deletion having happened.
@@ -50,8 +51,9 @@ type cardRow struct {
 
 // readSQL: the rows of the ids asked for, in one conversation, each joined to its
 // member's own participant row — served only while that member is current,
-// accepted and visible there (Ghost Trail off, or its exception for this group:
-// the one definition every server site shares, oramahost/ghosttrail.go).
+// accepted and its card may stand there (Ghost Trail off, its exception for this
+// group, or a message or reaction of its own that stands there: the one
+// definition every server site shares, oramahost/ghosttrail.go).
 // Args: the conversation, the ids as a JSON array.
 var readSQL = `SELECT k.user_id, k.archive_key_id, k.profile_epoch, k.sealed
   FROM group_card_keys k
@@ -61,7 +63,7 @@ var readSQL = `SELECT k.user_id, k.archive_key_id, k.profile_epoch, k.sealed
    AND k.user_id IN (SELECT value FROM json_each(?))
    AND p.left_at IS NULL
    AND COALESCE(p.acceptance_status, 'ACCEPTED') = 'ACCEPTED'
-   AND NOT ` + oh.HiddenInSQL("k.user_id", "k.conversation_id") + `
+   AND ` + oh.CardMayStandSQL("k.user_id", "k.conversation_id") + `
  ORDER BY k.user_id`
 
 func main() {

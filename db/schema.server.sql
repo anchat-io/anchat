@@ -4,7 +4,7 @@
 -- End state of the server (RQLite namespace) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 10 migration(s) applied, through 0356_deleted_groups_chain_rows.sql.
+-- 11 migration(s) applied, through 0360_group_card_shown_by_writing.sql.
 
 CREATE TABLE abuse_reports (
     report_id               TEXT PRIMARY KEY,
@@ -1438,6 +1438,9 @@ CREATE INDEX idx_messages_conversation_created_seq
 
 CREATE INDEX idx_messages_sender ON messages(sender_id);
 
+CREATE INDEX idx_messages_sender_standing
+    ON messages (sender_id, conversation_id) WHERE deleted_at IS NULL;
+
 CREATE INDEX idx_messages_ts_for_prune
     ON messages(server_timestamp) WHERE encrypted_content != '';
 
@@ -1470,6 +1473,9 @@ CREATE INDEX idx_payment_intents_status_created
     ON payment_intents(status, created_at);
 
 CREATE INDEX idx_reactions_message ON message_reactions(message_id);
+
+CREATE INDEX idx_reactions_user_standing
+    ON message_reactions (user_id) WHERE removed = 0;
 
 CREATE INDEX idx_receipts_message ON message_receipts(message_id);
 
@@ -1580,7 +1586,21 @@ AFTER UPDATE OF ghost_trail_exempt ON conversation_participants
 WHEN OLD.ghost_trail_exempt = 1 AND NEW.ghost_trail_exempt = 0
  AND COALESCE((SELECT ghost_trail_enabled FROM user_settings WHERE user_id = NEW.user_id), 0) = 1
 BEGIN
-  DELETE FROM group_card_keys WHERE conversation_id = NEW.conversation_id AND user_id = NEW.user_id; END;
+  DELETE FROM group_card_keys
+   WHERE conversation_id = NEW.conversation_id AND user_id = NEW.user_id
+     AND NOT EXISTS (SELECT 1 FROM messages sm
+                      WHERE sm.sender_id = NEW.user_id AND sm.deleted_at IS NULL
+                        AND sm.server_seq IS NOT NULL
+                        AND sm.conversation_id IN (SELECT NEW.conversation_id UNION ALL
+                              SELECT sg.conversation_id FROM group_rooms sg
+                               WHERE sg.parent_group_id = NEW.conversation_id))
+     AND NOT EXISTS (SELECT 1 FROM message_reactions sr
+                       JOIN messages srm ON srm.message_id = sr.message_id
+                      WHERE sr.user_id = NEW.user_id AND sr.removed = 0
+                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.conversation_id IN (SELECT NEW.conversation_id UNION ALL
+                              SELECT sh.conversation_id FROM group_rooms sh
+                               WHERE sh.parent_group_id = NEW.conversation_id)); END;
 
 CREATE TRIGGER group_card_keys_hidden
 AFTER UPDATE OF ghost_trail_enabled ON user_settings
@@ -1591,7 +1611,20 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM conversation_participants p
                       WHERE p.conversation_id = group_card_keys.conversation_id
                         AND p.user_id = group_card_keys.user_id
-                        AND p.ghost_trail_exempt = 1); END;
+                        AND p.ghost_trail_exempt = 1)
+     AND NOT EXISTS (SELECT 1 FROM messages sm
+                      WHERE sm.sender_id = group_card_keys.user_id AND sm.deleted_at IS NULL
+                        AND sm.server_seq IS NOT NULL
+                        AND sm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
+                              SELECT sg.conversation_id FROM group_rooms sg
+                               WHERE sg.parent_group_id = group_card_keys.conversation_id))
+     AND NOT EXISTS (SELECT 1 FROM message_reactions sr
+                       JOIN messages srm ON srm.message_id = sr.message_id
+                      WHERE sr.user_id = group_card_keys.user_id AND sr.removed = 0
+                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
+                              SELECT sh.conversation_id FROM group_rooms sh
+                               WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;
 
 CREATE TRIGGER group_card_keys_member_deleted
 AFTER DELETE ON conversation_participants
@@ -1603,6 +1636,67 @@ AFTER UPDATE OF left_at, acceptance_status ON conversation_participants
 WHEN NEW.left_at IS NOT NULL OR COALESCE(NEW.acceptance_status, 'ACCEPTED') != 'ACCEPTED'
 BEGIN
   DELETE FROM group_card_keys WHERE conversation_id = NEW.conversation_id AND user_id = NEW.user_id; END;
+
+CREATE TRIGGER group_card_keys_message_deleted
+AFTER UPDATE OF deleted_at ON messages
+WHEN NEW.deleted_at IS NOT NULL AND OLD.deleted_at IS NULL
+BEGIN
+  DELETE FROM group_card_keys
+   WHERE conversation_id = COALESCE((SELECT gr.parent_group_id FROM group_rooms gr
+                                      WHERE gr.conversation_id = NEW.conversation_id),
+                                    NEW.conversation_id)
+     AND (user_id = NEW.sender_id
+          OR user_id IN (SELECT rr.user_id FROM message_reactions rr
+                          WHERE rr.message_id = NEW.message_id AND rr.removed = 0))
+     AND COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs
+                    WHERE gs.user_id = group_card_keys.user_id), 0) = 1
+     AND NOT EXISTS (SELECT 1 FROM conversation_participants p
+                      WHERE p.conversation_id = group_card_keys.conversation_id
+                        AND p.user_id = group_card_keys.user_id
+                        AND p.ghost_trail_exempt = 1 AND p.left_at IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM messages sm
+                      WHERE sm.sender_id = group_card_keys.user_id AND sm.deleted_at IS NULL
+                        AND sm.server_seq IS NOT NULL
+                        AND sm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
+                              SELECT sg.conversation_id FROM group_rooms sg
+                               WHERE sg.parent_group_id = group_card_keys.conversation_id))
+     AND NOT EXISTS (SELECT 1 FROM message_reactions sr
+                       JOIN messages srm ON srm.message_id = sr.message_id
+                      WHERE sr.user_id = group_card_keys.user_id AND sr.removed = 0
+                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
+                              SELECT sh.conversation_id FROM group_rooms sh
+                               WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;
+
+CREATE TRIGGER group_card_keys_reaction_removed
+AFTER UPDATE OF removed ON message_reactions
+WHEN NEW.removed = 1 AND OLD.removed = 0
+BEGIN
+  DELETE FROM group_card_keys
+   WHERE user_id = NEW.user_id
+     AND conversation_id = (SELECT COALESCE(gr.parent_group_id, m.conversation_id)
+                              FROM messages m
+                              LEFT JOIN group_rooms gr ON gr.conversation_id = m.conversation_id
+                             WHERE m.message_id = NEW.message_id)
+     AND COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs
+                    WHERE gs.user_id = NEW.user_id), 0) = 1
+     AND NOT EXISTS (SELECT 1 FROM conversation_participants p
+                      WHERE p.conversation_id = group_card_keys.conversation_id
+                        AND p.user_id = NEW.user_id
+                        AND p.ghost_trail_exempt = 1 AND p.left_at IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM messages sm
+                      WHERE sm.sender_id = NEW.user_id AND sm.deleted_at IS NULL
+                        AND sm.server_seq IS NOT NULL
+                        AND sm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
+                              SELECT sg.conversation_id FROM group_rooms sg
+                               WHERE sg.parent_group_id = group_card_keys.conversation_id))
+     AND NOT EXISTS (SELECT 1 FROM message_reactions sr
+                       JOIN messages srm ON srm.message_id = sr.message_id
+                      WHERE sr.user_id = NEW.user_id AND sr.removed = 0
+                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
+                              SELECT sh.conversation_id FROM group_rooms sh
+                               WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;
 
 CREATE TRIGGER no_private_conversation BEFORE INSERT ON conversations
 WHEN NEW.conversation_type IN ('GROUP', 'CHANNEL') AND NEW.crypto_model != 'archive'

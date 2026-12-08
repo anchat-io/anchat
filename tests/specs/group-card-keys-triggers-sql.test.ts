@@ -221,6 +221,144 @@ describe("Ghost Trail turned on", () => {
   });
 });
 
+/** A message placed by the server: `deleted` stamps it deleted, `seq` null leaves it unplaced. */
+function message(
+  id: string,
+  conv: string,
+  sender = "user-1",
+  over: { seq?: number | null; deleted?: string | null } = {},
+) {
+  db.prepare(
+    `INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at, server_seq, deleted_at)
+     VALUES (?, ?, ?, 'x', 't', ?, ?)`,
+  ).run(id, conv, sender, over.seq === undefined ? 1 : over.seq, over.deleted ?? null);
+}
+const react = (messageId: string, user = "user-1") =>
+  db
+    .prepare(
+      `INSERT INTO message_reactions (reaction_id, message_id, user_id, emoji, created_at, server_seq)
+       VALUES (?, ?, ?, 'x', 't', 2)`,
+    )
+    .run(`r-${messageId}-${user}`, messageId, user);
+const deleteMessage = (id: string) =>
+  db.prepare(`UPDATE messages SET deleted_at = 't3' WHERE message_id = ?`).run(id);
+const unreact = (messageId: string, user = "user-1") =>
+  db
+    .prepare(
+      `UPDATE message_reactions SET removed = 1, emoji = '' WHERE message_id = ? AND user_id = ?`,
+    )
+    .run(messageId, user);
+function room(conv: string, parent: string) {
+  db.prepare(
+    `INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at)
+     VALUES (?, ?, ?, 'room', 'owner', 't')`,
+  ).run(`room:${conv}`, conv, parent);
+}
+
+describe("a hidden member that showed itself keeps its row", () => {
+  test("Ghost Trail on keeps the row where the member wrote, and drops the others", () => {
+    message("m-1", "g-2");
+    setGhostTrail("user-1", 1);
+    // MUTATION: the 0341 trigger kept — an author's card goes and a newcomer draws no name.
+    expect(cards()).toEqual(["g-1:other", "g-2:other", "g-2:user-1"]);
+  });
+
+  test("a reaction alone keeps the row; a message in a room keeps the group's", () => {
+    message("m-other", "g-1", "other");
+    react("m-other");
+    room("room-3", "g-3");
+    message("m-room", "room-3");
+    setGhostTrail("user-1", 1);
+    // MUTATION: the room clause dropped from the trigger — g-3's row goes.
+    expect(cards()).toEqual(["g-1:other", "g-1:user-1", "g-2:other", "g-3:user-1"]);
+  });
+
+  test("a deleted, unplaced or removed write keeps nothing", () => {
+    message("m-del", "g-1", "user-1", { deleted: "t2" });
+    message("m-unplaced", "g-2", "user-1", { seq: null });
+    message("m-other", "g-3", "other");
+    react("m-other");
+    unreact("m-other");
+    setGhostTrail("user-1", 1);
+    expect(cards()).toEqual(["g-1:other", "g-2:other"]);
+  });
+
+  test("an exception taken back keeps the row where the member wrote", () => {
+    exempt("user-1", "g-1", 1);
+    exempt("user-1", "g-2", 1);
+    message("m-1", "g-2");
+    setGhostTrail("user-1", 1);
+    exempt("user-1", "g-1", 0);
+    exempt("user-1", "g-2", 0);
+    // MUTATION: the exception trigger of 0341 kept — the author's row in g-2 goes.
+    expect(cards()).toEqual(["g-1:other", "g-2:other", "g-2:user-1"]);
+  });
+});
+
+describe("what showed a hidden member ends", () => {
+  beforeEach(() => {
+    message("m-1", "g-1");
+    message("m-2", "g-1");
+    setGhostTrail("user-1", 1);
+    expect(cards()).toEqual(["g-1:other", "g-1:user-1", "g-2:other"]);
+  });
+
+  test("the last message deleted drops the row; one deleted while another stands does not", () => {
+    deleteMessage("m-1");
+    expect(cards()).toEqual(["g-1:other", "g-1:user-1", "g-2:other"]);
+    deleteMessage("m-2");
+    // MUTATION: no trigger on `deleted_at` — the card outlives the last message.
+    expect(cards()).toEqual(["g-1:other", "g-2:other"]);
+  });
+
+  test("a standing reaction keeps the row when the last message goes", () => {
+    message("m-other", "g-1", "other");
+    react("m-other");
+    deleteMessage("m-1");
+    deleteMessage("m-2");
+    expect(cards()).toContain("g-1:user-1");
+    // The last reaction removed, with no message left: the row goes.
+    unreact("m-other");
+    // MUTATION: no trigger on `removed` — a member who took back its reaction stays named.
+    expect(cards()).toEqual(["g-1:other", "g-2:other"]);
+  });
+
+  test("the message a hidden member reacted to deleted by its author drops the reactor's row", () => {
+    message("m-other", "g-1", "other");
+    react("m-other");
+    deleteMessage("m-1");
+    deleteMessage("m-2");
+    deleteMessage("m-other");
+    // MUTATION: the reactors left out of the message trigger — the reactor stays named.
+    expect(cards()).toEqual(["g-1:other", "g-2:other"]);
+  });
+
+  test("a reaction removed in a room drops the group's row once nothing stands", () => {
+    room("room-1", "g-1");
+    message("m-room", "room-1", "other");
+    react("m-room");
+    deleteMessage("m-1");
+    deleteMessage("m-2");
+    expect(cards()).toContain("g-1:user-1");
+    unreact("m-room");
+    expect(cards()).not.toContain("g-1:user-1");
+  });
+
+  test("a visible member's row is never touched by a delete", () => {
+    message("m-o", "g-1", "other");
+    deleteMessage("m-o");
+    // MUTATION: the hidden test dropped from the trigger — any author's last delete takes its card down.
+    expect(cards()).toContain("g-1:other");
+  });
+
+  test("an exempt member's row stays when its last write goes", () => {
+    exempt("user-1", "g-1", 1);
+    deleteMessage("m-1");
+    deleteMessage("m-2");
+    expect(cards()).toContain("g-1:user-1");
+  });
+});
+
 describe("an exception for one group taken back", () => {
   test("while Ghost Trail is on: the row in that group goes, the rest stay", () => {
     exempt("user-1", "g-2", 1);

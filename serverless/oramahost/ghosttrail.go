@@ -58,6 +58,59 @@ func HiddenIn(userID, conversationID string) Cond {
 	return Cond{HiddenInSQL("?", "?"), []interface{}{userID, userID, conversationID, conversationID}}
 }
 
+// A HIDDEN MEMBER THAT SHOWED ITSELF IN A PUBLIC GROUP KEEPS ITS CARD THERE.
+//
+// A member hidden by Ghost Trail that wrote in a group, or reacted there, is
+// already drawn beside what it wrote to every member who reads it: its card row
+// (group-card-publish) tells them nothing the history does not, and lets a
+// newcomer draw its name with no device of the member running. So a card may
+// stand where the member is not hidden, OR where it showed itself. The server
+// judges that, not the phone: a new or recovered phone holds only part of the
+// history, while the server holds every message and reaction with its author.
+// Read receipts, presence, mentions and the member list keep HiddenInSQL alone.
+
+// ShowedInSQL: the account `user` showed itself in the GROUP `group` (both SQL
+// expressions): it has a message of its own, placed and not deleted, in the
+// group or one of its rooms, or a reaction of its own, placed and not removed,
+// on such a message. The migration that keeps a card row with it
+// (0360_group_card_shown_by_writing.sql) spells the same rule in its triggers.
+//
+// Each expression appears more than once: a caller that passes `?` binds the
+// user, the group twice, the user, the group twice (ShowedIn does it).
+func ShowedInSQL(user, group string) string {
+	return `(EXISTS (SELECT 1 FROM messages sm
+	                 WHERE sm.sender_id = ` + user + ` AND sm.deleted_at IS NULL
+	                   AND sm.server_seq IS NOT NULL
+	                   AND sm.conversation_id IN (SELECT ` + group + ` UNION ALL
+	                         SELECT sg.conversation_id FROM group_rooms sg
+	                          WHERE sg.parent_group_id = ` + group + `))
+	  OR EXISTS (SELECT 1 FROM message_reactions sr
+	               JOIN messages srm ON srm.message_id = sr.message_id
+	              WHERE sr.user_id = ` + user + ` AND sr.removed = 0
+	                AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+	                AND srm.conversation_id IN (SELECT ` + group + ` UNION ALL
+	                      SELECT sh.conversation_id FROM group_rooms sh
+	                       WHERE sh.parent_group_id = ` + group + `)))`
+}
+
+// ShowedIn is ShowedInSQL over two bound values, with its arguments in the
+// order the expression takes them.
+func ShowedIn(userID, groupID string) Cond {
+	return Cond{ShowedInSQL("?", "?"), []interface{}{userID, groupID, groupID, userID, groupID, groupID}}
+}
+
+// CardMayStandSQL: the account `user` may keep a card row in the GROUP `group`:
+// it is not hidden there, or it showed itself there.
+func CardMayStandSQL(user, group string) string {
+	return `(NOT ` + HiddenInSQL(user, group) + ` OR ` + ShowedInSQL(user, group) + `)`
+}
+
+// CardMayStand is CardMayStandSQL over two bound values: HiddenIn's arguments,
+// then ShowedIn's.
+func CardMayStand(userID, groupID string) Cond {
+	return Cond{CardMayStandSQL("?", "?"), append(HiddenIn(userID, groupID).Args, ShowedIn(userID, groupID).Args...)}
+}
+
 // MENTIONS ARE KEPT ONLY FOR WHO CAN BE MENTIONED, WHEN THE MESSAGE IS WRITTEN.
 //
 // A message's `metadata.mentioned_user_ids` is the sender's to write. Who it
