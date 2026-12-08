@@ -74,8 +74,10 @@ show and what they do not.
 
 ## Install and verify
 
-AnChat is published on the App Store, on Google Play, and as a signed APK for Android phones
-without Google services.
+AnChat is published on the [App Store](https://apps.apple.com/app/id6813949863), on
+[Google Play](https://play.google.com/store/apps/details?id=io.anchat), and as a signed APK for
+Android phones without Google services, such as GrapheneOS, attached to every
+[release](https://github.com/anchat-io/anchat/releases/latest).
 
 Every release publishes the SHA-256 of its builds, signed with the release key. To check a
 download, and to check that its JavaScript and its Rust core are this source, follow
@@ -83,6 +85,13 @@ download, and to check that its JavaScript and its Rust core are this source, fo
 reproducible.
 
 ---
+
+## Beta
+
+Want new versions first and to help with testing? Join the beta on
+[TestFlight](https://testflight.apple.com/join/eeZwPYdr) or
+[Google Play](https://play.google.com/apps/testing/io.anchat). Beta builds can have bugs; for a
+calm life, stay on the store version.
 
 ## Build
 
@@ -146,6 +155,17 @@ config.example/          the shape of a config overlay, with fake values
 
 ---
 
+## Support
+
+Questions and help: the [documentation](https://anchat.io/docs) or `support@anchat.io`. Issues
+on GitHub are for bugs.
+
+## Report a bug
+
+Open an issue with the [bug form](https://github.com/anchat-io/anchat/issues/new/choose). Never
+include a recovery phrase, keys or anyone's messages. A security issue goes to
+`security@anchat.io` instead.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions need the [CLA](legal/CLA.md).
@@ -156,6 +176,12 @@ Report a vulnerability privately to `security@anchat.io`, not in a public issue.
 [SECURITY.md](SECURITY.md) says what to include and what to expect.
 
 ---
+
+## Cryptography notice
+
+This software includes cryptography. The country you live in may restrict the import,
+possession, use or re-export of encryption software. Before using it, check your country's
+laws. The source code is published in full in this repository.
 
 ## Licence
 

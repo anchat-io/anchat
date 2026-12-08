@@ -137,11 +137,26 @@ If you're touching backend serverless code: `orama function invoke <name> --data
 
 ## Commits
 
-- The subject is a sentence that says what is now true, for example "A muted call sends nothing,
-  a sender without a track included". No `feat(x):` prefixes.
+We follow Git's own conventions:
+
+- **Subject:** `area: Summary`, at most 72 characters (aim for 50), capitalised, no full stop,
+  in the imperative ("Fix", "Send", "Drop"; not "Fixed" or "Fixes"). The area is the part that
+  changes, in lower case: `android`, `ios`, `desktop`, `server`, `crypto`, `db`, `groups`,
+  `calls`, `wallet`, `auth`, `docs`, `ci`, `deps`, `release`.
+- **Body:** after one blank line, what changes and why, wrapped at 72 characters. The diff
+  already shows how. A small, obvious change needs no body.
 - One logical change per commit.
 - When your pull request lands, we write the final commit in this style and credit you as
   `Co-authored-by`.
+
+For example:
+
+```
+wallet: Show a spinner while the network fee is worked out
+
+The price button stayed grey with no sign of progress while the
+network fee was estimated, so it looked as if nothing happened.
+```
 
 ## Asking questions
 

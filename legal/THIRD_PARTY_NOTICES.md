@@ -8,7 +8,7 @@ The JavaScript list is the app's whole production dependency tree, so it also na
 
 ## Licences
 
-- MIT: 911
+- MIT: 908
 - Apache-2.0: 51
 - ISC: 47
 - BSD-3-Clause: 34
@@ -863,7 +863,7 @@ From `pnpm licenses list --prod` over the installed packages.
   - Copyright (c) Meta Platforms, Inc. and affiliates.
 - **cross-fetch** 3.2.0 — MIT
   - Copyright (c) 2017 Leonardo Quixadá
-- **cross-spawn** 7.0.6 — MIT
+- **cross-spawn** 7.1.2 — MIT
   - Copyright (c) 2018 Made With MOXY Lda \<hello@moxy.studio\>
 - **css-in-js-utils** 3.1.0 — MIT
   - Copyright (c) 2017 Robin Frischmann
@@ -1012,8 +1012,6 @@ From `pnpm licenses list --prod` over the installed packages.
   - Copyright (c) 2015-present 650 Industries, Inc. (aka Expo)
 - **expo-document-picker** 57.0.3 — MIT
   - Copyright (c) 2015-present 650 Industries, Inc. (aka Expo)
-- **expo-drizzle-studio-plugin** 0.2.1 — MIT
-  - (no copyright line in the component's files)
 - **expo-file-system** 57.0.7 — MIT
   - Copyright (c) 2015-present 650 Industries, Inc. (aka Expo)
 - **expo-font** 57.0.4 — MIT
@@ -1417,7 +1415,7 @@ From `pnpm licenses list --prod` over the installed packages.
   - Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (sindresorhus.com)
 - **min-indent** 1.0.1 — MIT
   - Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (sindresorhus.com), James Kyle \<me@thejameskyle.com\> (thejameskyle.com)
-- **minimatch** 11.0.9 — BlueOak-1.0.0
+- **minimatch** 11.0.10 — BlueOak-1.0.0
   - Isaac Z. Schlueter (the package's author; no copyright line in its files)
 - **minimatch** 3.1.5 — ISC
   - Copyright (c) Isaac Z. Schlueter and Contributors
@@ -1452,7 +1450,7 @@ From `pnpm licenses list --prod` over the installed packages.
   - Copyright (c) 2014-2015 Douglas Christopher Wilson
 - **node-fetch** 2.7.0 — MIT
   - Copyright (c) 2016 David Frank
-- **node-forge** 1.4.3 — (BSD-3-Clause OR GPL-2.0), used under BSD-3-Clause
+- **node-forge** 1.4.4 — (BSD-3-Clause OR GPL-2.0), used under BSD-3-Clause
   - Copyright (c) 2010, Digital Bazaar, Inc.
 - **node-gyp-build** 4.8.4 — MIT
   - Copyright (c) 2017 Mathias Buus
@@ -1600,8 +1598,6 @@ From `pnpm licenses list --prod` over the installed packages.
   - Copyright (c) 2021 Kiryl Ziusko
 - **react-native-qrcode-svg** 6.3.21 — MIT
   - Copyright (c) 2016 JerryShen
-- **react-native-quick-base64** 3.0.1 — MIT
-  - Copyright (c) 2026 Takuya Matsuyama
 - **react-native-reanimated** 4.5.5 — MIT
   - Copyright (c) 2016 Software Mansion \<swmansion.com\>
 - **react-native-safe-area-context** 5.7.0 — MIT
@@ -1791,7 +1787,7 @@ From `pnpm licenses list --prod` over the installed packages.
   - Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (https://sindresorhus.com)
 - **terminal-link** 2.1.1 — MIT
   - Copyright (c) Sindre Sorhus \<sindresorhus@gmail.com\> (sindresorhus.com)
-- **terser** 5.44.0 — BSD-2-Clause
+- **terser** 5.51.4 — BSD-2-Clause
   - Copyright 2012-2018 (c) Mihai Bazon \<mihai.bazon@gmail.com\>
 - **test-exclude** 6.0.0 — ISC
   - Copyright (c) 2016, Contributors
@@ -1914,10 +1910,6 @@ From `pnpm licenses list --prod` over the installed packages.
   - Copyright (c) 2015, Rebecca Turner
 - **ws** 7.5.14 — MIT
   - Copyright (c) 2011 Einar Otto Stangvik \<einaros@gmail.com\>
-- **ws** 8.21.0 — MIT
-  - Copyright (c) 2011 Einar Otto Stangvik \<einaros@gmail.com\>
-  - Copyright (c) 2013 Arnout Kazemier and contributors
-  - Copyright (c) 2016 Luigi Pinca and contributors
 - **ws** 8.23.0 — MIT
   - Copyright (c) 2011 Einar Otto Stangvik \<einaros@gmail.com\>
   - Copyright (c) 2013 Arnout Kazemier and contributors
