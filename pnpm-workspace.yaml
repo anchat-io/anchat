@@ -87,6 +87,8 @@ overrides:
   browserslist@<4.28.7: ^4.29.6
   # @expo/cli's dev server
   compression@<1.8.2: ^1.8.2
+  # @expo/spawn-async (expo CLI, autolinking, prebuild), execa (jest)
+  cross-spawn@>=7.0.0 <7.1.1: ^7.1.1
   # ajv 8 (expo CLI schema checks)
   fast-uri@>=3.0.0 <3.1.9: ^3.1.9
   # eslint's flat-cache
@@ -108,12 +110,15 @@ overrides:
   # `new Minimatch(p, opts)` with `.match` / `.pattern` / `.negate` only
   # (utils/Path.js); nothing calls `makeRe`, `.regexp`, `.set`, `matchOne` or the
   # `debug` option, which 11 removed (read in node_modules).
-  # Remove when @expo/fingerprint asks ^11.0.1 or later.
-  minimatch@>=9.0.0 <11.0.1: ^11.0.9
+  # Remove when @expo/fingerprint asks ^11.0.10 or later.
+  minimatch@>=9.0.0 <11.0.1: ^11.0.10
+  # glob 14 (@expo/cli, @expo/config, @expo/config-plugins),
+  # @typescript-eslint/typescript-estree
+  minimatch@>=11.0.6 <11.0.10: ^11.0.10
   # postcss, @react-navigation/* (in the bundle)
   nanoid@<3.3.18: ^3.3.20
   # @expo/code-signing-certificates
-  node-forge@<1.4.3: ^1.4.3
+  node-forge@<1.4.4: ^1.4.4
   # micromatch, anymatch. (An earlier 3.x entry is gone: its
   # holder, @expo/cli 54.0.15, left with expo 54.0.38, and the entry only
   # rewrote fdir's `^3 || ^4` peer to ^3.0.2 against the 4.x it resolves.)
@@ -126,16 +131,18 @@ overrides:
   source-map-js@>=1.0.0 <1.2.2: ^1.2.2
   # @expo/cli
   tar@<7.5.21: ^7.5.23
+  # metro-minify-terser (Metro's minifier: the release bundle)
+  terser@<5.51.3: ^5.51.3
   # @expo/cli
   undici@>=6.0.0 <6.29.1: ^6.29.1
   # xcode (prebuild), rpc-websockets (@solana/web3.js).
   # Crosses 7.x/8.x → 11 for xcode; it calls require("uuid").v4, which
   # 11's CommonJS build keeps.
   uuid@<11.1.1: ^11.1.1
-  # react-native's dev server, react-devtools-core, @expo/cli, ethers,
-  # rpc-websockets
+  # react-native's dev server, react-devtools-core, @expo/cli, rpc-websockets;
+  # ethers 6.17.0 (@rootwallet-io/root-core) asks 8.21.0 exactly
   ws@>=6.0.0 <6.2.4: ^6.2.7
   ws@>=7.0.0 <7.5.11: ^7.5.14
-  ws@>=8.0.0 <8.21.0: ^8.23.0
+  ws@>=8.0.0 <8.23.0: ^8.23.0
   # metro-config, lint-staged, umi-eddsa-web3js
   yaml@>=2.0.0 <2.8.3: ^2.9.1

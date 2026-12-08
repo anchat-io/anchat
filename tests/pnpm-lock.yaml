@@ -13,25 +13,28 @@ overrides:
   brace-expansion@>=2.0.0 <2.1.7: ^2.1.8
   browserslist@<4.28.7: ^4.29.6
   compression@<1.8.2: ^1.8.2
+  cross-spawn@>=7.0.0 <7.1.1: ^7.1.1
   fast-uri@>=3.0.0 <3.1.9: ^3.1.9
   flatted@<3.4.2: ^3.4.4
   jayson@<5.0.0: 5.0.0
   js-yaml@<3.15.2: ^3.15.2
   js-yaml@>=4.0.0 <4.3.2: ^4.3.2
   minimatch@<3.1.4: ^3.1.5
-  minimatch@>=9.0.0 <11.0.1: ^11.0.9
+  minimatch@>=9.0.0 <11.0.1: ^11.0.10
+  minimatch@>=11.0.6 <11.0.10: ^11.0.10
   nanoid@<3.3.18: ^3.3.20
-  node-forge@<1.4.3: ^1.4.3
+  node-forge@<1.4.4: ^1.4.4
   picomatch@<2.3.2: ^2.3.2
   postcss@<8.5.23: ^8.5.33
   shell-quote@<1.9.0: ^1.12.0
   source-map-js@>=1.0.0 <1.2.2: ^1.2.2
   tar@<7.5.21: ^7.5.23
+  terser@<5.51.3: ^5.51.3
   undici@>=6.0.0 <6.29.1: ^6.29.1
   uuid@<11.1.1: ^11.1.1
   ws@>=6.0.0 <6.2.4: ^6.2.7
   ws@>=7.0.0 <7.5.11: ^7.5.14
-  ws@>=8.0.0 <8.21.0: ^8.23.0
+  ws@>=8.0.0 <8.23.0: ^8.23.0
   yaml@>=2.0.0 <2.8.3: ^2.9.1
 
 patchedDependencies:
@@ -675,8 +678,8 @@ packages:
     engines: {node: ^14.15.0 || ^16.10.0 || >=18.0.0}
     hasBin: true
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   debug@4.4.3:
@@ -2077,7 +2080,7 @@ snapshots:
       - supports-color
       - ts-node
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -2115,7 +2118,7 @@ snapshots:
 
   execa@5.1.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       get-stream: 6.0.1
       human-signals: 2.1.0
       is-stream: 2.0.1
