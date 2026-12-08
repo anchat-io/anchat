@@ -38,14 +38,7 @@
  * download/decrypt path to drift either.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  FlatList,
-  Text,
-  TouchableOpacity,
-  View,
-  useWindowDimensions,
-  type ViewToken,
-} from "react-native";
+import { FlatList, Text, View, useWindowDimensions, type ViewToken } from "react-native";
 import { Spinner } from "@/ui/motion";
 import { LockAwareModal } from "@/ui/LockAwareModal";
 import { SealedImage } from "@/ui/SealedImage";
@@ -60,7 +53,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { showAlert } from "@/shared/alert";
 import { IconSymbol } from "@/ui/IconSymbol";
 import { logger } from "@/infrastructure/logger";
@@ -68,7 +61,9 @@ import { copyWithFriendlyFilename } from "@/shared/mediaFilename";
 import { isVideoItem } from "./isVideoItem";
 import { MediaViewerVideoPage } from "./MediaViewerVideoPage";
 import { saveMediaToPhotos } from "@/shared/saveToPhotos";
-import { createViewerStyles, viewerColors } from "./MediaViewer.styles";
+import { createViewerStyles } from "./MediaViewer.styles";
+import { MediaViewerChrome } from "./MediaViewerChrome";
+import { chromeShownFor } from "./viewerChrome";
 import { useLockSuppressed } from "@/shared/hooks/useLockSuppressed";
 
 export interface MediaViewerItem {
@@ -266,10 +261,9 @@ export function MediaViewer({
   onDelete,
   onImageError,
 }: MediaViewerProps) {
-  const insets = useSafeAreaInsets();
   const suppressWhile = useLockSuppressed();
   const { width } = useWindowDimensions();
-  const styles = useMemo(() => createViewerStyles(insets), [insets]);
+  const styles = useMemo(() => createViewerStyles(), []);
 
   const [showControls, setShowControls] = useState(true);
   const [showSavedIndicator, setShowSavedIndicator] = useState(false);
@@ -296,7 +290,7 @@ export function MediaViewer({
   // A video page keeps the chrome: it has no tap of ours to bring it back (the
   // player's taps are its own), and the player is laid out between it. Hidden on
   // an image page, it comes back on a video page.
-  const chromeShown = showControls || (!!item && isVideoItem(item));
+  const chromeShown = chromeShownFor({ showControls, isVideo: !!item && isVideoItem(item) });
   // The chrome's measured heights, which a video page is inset by.
   const [headerHeight, setHeaderHeight] = useState(0);
   const [footerHeight, setFooterHeight] = useState(0);
@@ -474,22 +468,17 @@ export function MediaViewer({
             style={styles.fullImage}
           />
 
-          {chromeShown && (
-            <Animated.View
-              entering={FadeIn.duration(200)}
-              exiting={FadeOut.duration(200)}
-              style={styles.header}
-              onLayout={e => setHeaderHeight(e.nativeEvent.layout.height)}
-            >
-              {items.length > 1 && (
-                <Text style={styles.counter}>{`${page + 1} / ${items.length}`}</Text>
-              )}
-              <TouchableOpacity style={styles.closeButton} onPress={onClose} activeOpacity={0.7}>
-                <Text style={styles.closeButtonText}>Close</Text>
-                <IconSymbol name="xmark.circle" size={20} color={viewerColors.white} />
-              </TouchableOpacity>
-            </Animated.View>
-          )}
+          <MediaViewerChrome
+            shown={chromeShown}
+            counter={items.length > 1 ? `${page + 1} / ${items.length}` : null}
+            canDelete={isFromUser}
+            onClose={onClose}
+            onSave={handleSaveToPhotos}
+            onShare={handleShare}
+            onDelete={handleDelete}
+            onHeaderLayout={setHeaderHeight}
+            onFooterLayout={setFooterHeight}
+          />
 
           {showSavedIndicator && (
             <Animated.View
@@ -501,45 +490,6 @@ export function MediaViewer({
                 <IconSymbol name="checkmark.circle.fill" size={60} color="#4CD964" />
                 <Text style={styles.savedIndicatorText}>Done</Text>
               </View>
-            </Animated.View>
-          )}
-
-          {chromeShown && (
-            <Animated.View
-              entering={FadeIn.duration(200)}
-              exiting={FadeOut.duration(200)}
-              style={styles.footer}
-              onLayout={e => setFooterHeight(e.nativeEvent.layout.height)}
-            >
-              {isFromUser ? (
-                <TouchableOpacity
-                  style={styles.footerActionButton}
-                  onPress={handleDelete}
-                  activeOpacity={0.7}
-                >
-                  <IconSymbol name="trash" size={20} color={viewerColors.white} />
-                </TouchableOpacity>
-              ) : (
-                <View style={styles.footerSpacer} />
-              )}
-
-              <TouchableOpacity
-                style={styles.footerActionButton}
-                onPress={handleSaveToPhotos}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.footerActionText}>Save</Text>
-                <IconSymbol name="arrow.down.circle" size={20} color={viewerColors.white} />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.footerActionButton}
-                onPress={handleShare}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.footerActionText}>Share</Text>
-                <IconSymbol name="arrow.up" size={20} color={viewerColors.white} />
-              </TouchableOpacity>
             </Animated.View>
           )}
         </SafeAreaView>

@@ -33,6 +33,9 @@ const MAPPING = {
   "arrow.up.right.and.arrow.down.left": "open-in-full",
   "arrow.down.left.and.arrow.up.right": "close-fullscreen",
   "arrow.down": "file-download",
+  // The full-screen viewer's Save and Share: each system's own symbols.
+  "square.and.arrow.down": "save-alt",
+  "square.and.arrow.up": "share",
   plus: "add",
   magnifyingglass: "search",
   // Add friend in person: the choice screen's QR card.

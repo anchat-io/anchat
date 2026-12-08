@@ -1,0 +1,174 @@
+/**
+ * The full-screen viewer's buttons: round, icon-only, on each system's own
+ * surface, hidden and shown by a tap on the picture.
+ *
+ * The rules live in `viewerChrome.ts` and are tested here. The suite renders
+ * no JSX, so how the components use them is read from their source: the
+ * viewer's Modal is never mounted on open, both viewers draw the one chrome,
+ * the chrome uses the motion tokens, and every button has a role and a name.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  chromeFadeMs,
+  chromePointerEvents,
+  chromeShownFor,
+  chromeSurfaceOf,
+  glassSeconds,
+} from "@/ui/MediaViewer/viewerChrome";
+import { motion } from "@/ui/theme/motion";
+
+/** A source file without its comments: a comment naming the bug is not the bug. */
+const read = (rel: string) =>
+  readFileSync(join(__dirname, "..", "..", "src", rel), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "")
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
+
+const VIEWER = "ui/MediaViewer/MediaViewer.tsx";
+const CHROME = "ui/MediaViewer/MediaViewerChrome.tsx";
+const BUTTON = "ui/MediaViewer/ViewerButton.tsx";
+const RULES = "ui/MediaViewer/viewerChrome.ts";
+const BUBBLE = "ui/AttachmentBubble/AttachmentBubble.tsx";
+
+describe("the viewer's buttons: the rules", () => {
+  it("a video page keeps the buttons whatever the toggle says; a picture follows the toggle", () => {
+    // MUTATION: `chromeShownFor` returns `showControls` alone.
+    expect(chromeShownFor({ showControls: false, isVideo: true })).toBe(true);
+    expect(chromeShownFor({ showControls: true, isVideo: true })).toBe(true);
+    expect(chromeShownFor({ showControls: false, isVideo: false })).toBe(false);
+    expect(chromeShownFor({ showControls: true, isVideo: false })).toBe(true);
+  });
+
+  it("hidden buttons take no taps; shown, a tap between them reaches the picture", () => {
+    // MUTATION: `chromePointerEvents(false)` returns "box-none".
+    expect(chromePointerEvents(false)).toBe("none");
+    expect(chromePointerEvents(true)).toBe("box-none");
+  });
+
+  it("glass only where the OS has it, the blur on an older iPhone, Material on Android", () => {
+    // MUTATION: `chromeSurfaceOf("ios", false)` returns "glass".
+    expect(chromeSurfaceOf("ios", true)).toBe("glass");
+    expect(chromeSurfaceOf("ios", false)).toBe("blur");
+    expect(chromeSurfaceOf("android", false)).toBe("material");
+    expect(chromeSurfaceOf("android", true)).toBe("material");
+  });
+
+  it("the fade is on the motion tokens, and the glass is given it in seconds", () => {
+    expect(chromeFadeMs(true, false)).toBe(motion.duration.normal);
+    expect(chromeFadeMs(false, false)).toBe(motion.duration.fast);
+    expect(chromeFadeMs(true, true)).toBe(motion.duration.reduced);
+    expect(chromeFadeMs(false, true)).toBe(motion.duration.reduced);
+    // MUTATION: `glassSeconds` returns the milliseconds.
+    expect(glassSeconds(motion.duration.normal)).toBeCloseTo(motion.duration.normal / 1000);
+    expect(read(BUTTON)).toMatch(
+      /animationDuration: glassSeconds\(chromeFadeMs\(shown, reduced\)\)/,
+    );
+  });
+});
+
+describe("the viewer's buttons: the source", () => {
+  it("the viewer's Modal is mounted whether or not the viewer is open", () => {
+    const viewer = read(VIEWER);
+    // MUTATION: wrap `<LockAwareModal>` in `visible &&`.
+    expect(viewer).toMatch(/return \(\s*<LockAwareModal visible=\{visible\}/);
+    expect(viewer).not.toMatch(
+      /(visible|showControls|chromeShown|isOpen)\s*&&\s*\(?\s*<LockAwareModal/,
+    );
+    expect(viewer).not.toMatch(/if \(!visible\) return null/);
+    // The single video's player: on whether its file is held, never on open.
+    const bubble = read(BUBBLE);
+    expect(bubble).not.toMatch(/showVideoPlayer\s*&&\s*\(?\s*<LockAwareModal/);
+    expect(bubble.match(/<LockAwareModal\s+visible=\{showVideoPlayer\}/g)).toHaveLength(2);
+  });
+
+  it("the buttons stay mounted: `shown` fades them and takes their taps, never unmounts them", () => {
+    const chrome = read(CHROME);
+    expect(chrome).not.toMatch(/\bshown\s*&&/);
+    expect(chrome).not.toMatch(/\bshown\s*\?\s*\(?\s*</);
+    expect(chrome.match(/pointerEvents=\{pointerEvents\}/g)).toHaveLength(2);
+    expect(chrome).toMatch(/const pointerEvents = chromePointerEvents\(shown\);/);
+    // The viewer hands the chrome its rule's answer.
+    expect(read(VIEWER)).toMatch(/<MediaViewerChrome\s+shown=\{chromeShown\}/);
+  });
+
+  it("both viewers draw the one chrome", () => {
+    const viewer = read(VIEWER);
+    const bubble = read(BUBBLE);
+    expect(viewer.match(/<MediaViewerChrome\b/g)).toHaveLength(1);
+    expect(bubble.match(/<MediaViewerChrome\b/g)).toHaveLength(1);
+    // Drawn in both of the player's branches.
+    expect(bubble.match(/\{viewerChrome\}/g)).toHaveLength(2);
+    // MUTATION: restore `renderViewerHeader`.
+    for (const src of [viewer, bubble]) {
+      expect(src).not.toMatch(/renderViewerHeader|renderViewerFooter/);
+      expect(src).not.toMatch(/\bTouchableOpacity\b/);
+    }
+    // Save, share and delete stay with the viewer that holds the file.
+    expect(read(CHROME)).not.toMatch(
+      /Sharing|saveMediaToPhotos|showAlert|copyWithFriendlyFilename/,
+    );
+    expect(read(BUTTON)).not.toMatch(
+      /Sharing|saveMediaToPhotos|showAlert|copyWithFriendlyFilename/,
+    );
+  });
+
+  it("the player's two branches stay distinct: glass on a SafeAreaView without fullscreen, the other on a View", () => {
+    const bubble = read(BUBBLE);
+    expect(bubble).toMatch(
+      /<SafeAreaView style=\{styles\.videoPlayerContainer\}>[\s\S]*?allowsFullscreen=\{false\}[\s\S]*?\{viewerChrome\}\s*<\/SafeAreaView>/,
+    );
+    expect(bubble).toMatch(
+      /<View style=\{styles\.videoPlayerContainer\}>\s*<AttachmentVideoPlayer\s+source=\{imageUri\}\s+playing=\{showVideoPlayer\}\s+style=\{styles\.videoPlayer\}\s*\/>[\s\S]*?\{viewerChrome\}\s*<\/View>/,
+    );
+    // Its swipe-down still closes it.
+    expect(bubble).toMatch(/<GestureDetector gesture=\{panGesture\}>/);
+  });
+
+  it("the chrome's files use the motion tokens and no TouchableOpacity", () => {
+    for (const rel of [CHROME, BUTTON, RULES]) {
+      const src = read(rel);
+      expect(src).not.toMatch(/\bTouchableOpacity\b/);
+      // MUTATION: `FadeIn.duration(200)` in the chrome.
+      expect(src).not.toMatch(/\.duration\(\s*\d/);
+      expect(src).not.toMatch(/duration:\s*\d/);
+    }
+    expect(read(BUTTON)).toMatch(
+      /timingFor\(reduced, shown \? motion\.duration\.normal : motion\.duration\.fast\)/,
+    );
+    // The glass fades by its own style, never by a parent's opacity.
+    expect(read(BUTTON)).toMatch(
+      /<GlassView\s+style=\{styles\.iosCircle\}\s+glassEffectStyle=\{glassEffect\}\s+colorScheme="dark"\s+isInteractive\s*>/,
+    );
+  });
+
+  it("every button has a role and a name, and the names are today's words", () => {
+    const chrome = read(CHROME);
+    const buttons = chrome.match(/<ViewerButton\b[\s\S]*?\/>/g) ?? [];
+    expect(buttons).toHaveLength(4);
+    // MUTATION: drop one label.
+    const labels = buttons.map(b => b.match(/\blabel="([^"]+)"/)?.[1] ?? null);
+    expect(labels.sort()).toEqual(["Close", "Delete", "Save", "Share"]);
+    const icons = Object.fromEntries(
+      buttons.map(b => [b.match(/\blabel="([^"]+)"/)?.[1], b.match(/\bicon="([^"]+)"/)?.[1]]),
+    );
+    expect(icons).toEqual({
+      Close: "xmark",
+      Delete: "trash",
+      Save: "square.and.arrow.down",
+      Share: "square.and.arrow.up",
+    });
+
+    // Each surface's press target carries the role and the name it is given.
+    const button = read(BUTTON);
+    const targets = button.match(/<(PlainPressable|Pressable)\b[\s\S]*?>/g) ?? [];
+    expect(targets).toHaveLength(3);
+    for (const target of targets) {
+      expect(target).toMatch(/accessibilityRole="button"/);
+      expect(target).toMatch(/accessibilityLabel=\{label\}/);
+    }
+    // The Material target: no press motion of ours, the system ripple.
+    expect(button).toMatch(/feedback="none"\s+android_ripple=\{/);
+  });
+});

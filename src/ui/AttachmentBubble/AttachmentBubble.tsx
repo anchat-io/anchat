@@ -44,21 +44,14 @@ import Animated, {
 import { isTransportDown } from "@/shared/transportDown";
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import { getJwtSessionManager } from "@/infrastructure/auth";
-import {
-  InteractionManager,
-  Platform,
-  Pressable,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { InteractionManager, Platform, Pressable, Text, View } from "react-native";
 import { Spinner } from "@/ui/motion";
 import { LockAwareModal } from "@/ui/LockAwareModal";
 import { showAlert } from "@/shared/alert";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { createStyles, overlayColors, backgroundColors } from "./AttachmentBubble.styles";
 import { PrivacyShield } from "@/features/touchReveal";
-import { MediaViewer, type MediaViewerItem } from "@/ui/MediaViewer";
+import { MediaViewer, MediaViewerChrome, type MediaViewerItem } from "@/ui/MediaViewer";
 import { SealedImage } from "@/ui/SealedImage";
 import { AttachmentVideoPlayer } from "./AttachmentVideoPlayer";
 import { useStorageReadyGate } from "@/shared/hooks/useStorageReadyGate";
@@ -101,8 +94,7 @@ export function AttachmentBubble({
 }: ExtendedAttachmentBubbleProps) {
   const { theme } = useTheme();
   const suppressWhile = useLockSuppressed();
-  const insets = useSafeAreaInsets();
-  const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const hasGlassSupport = isLiquidGlassAvailable();
   const [isLoading, setIsLoading] = useState(false);
   // Why the media did not load, by kind: only some kinds are tried
@@ -146,7 +138,6 @@ export function AttachmentBubble({
   const [videoDownloadProgress, setVideoDownloadProgress] = useState<number | null>(null); // null = not downloading, 0-100 = downloading
   const [displayProgress, setDisplayProgress] = useState<number>(0); // Smoothly animated display progress
   const [showSavedIndicator, setShowSavedIndicator] = useState(false); // Brief "Done" feedback after save
-  const [showControls, setShowControls] = useState(true); // Toggle header/footer visibility on tap
 
   // Only what the VIDEO player still needs. Zoom and its pan offsets moved into
   // MediaViewer with the image viewer they belonged to.
@@ -158,7 +149,6 @@ export function AttachmentBubble({
     if (showVideoPlayer) {
       translateY.value = 0;
       viewerOpacity.value = 1;
-      setShowControls(true);
     }
   }, [showVideoPlayer, translateY, viewerOpacity]);
 
@@ -734,83 +724,40 @@ export function AttachmentBubble({
     }
   };
 
-  const renderViewerHeader = (onClose: () => void) => {
-    if (!showControls) return null;
-    return (
-      <Animated.View
-        entering={FadeIn.duration(200)}
-        exiting={FadeOut.duration(200)}
-        style={styles.viewerHeader}
-      >
-        <TouchableOpacity style={styles.closeButton} onPress={onClose} activeOpacity={0.7}>
-          <Text style={styles.closeButtonText}>Close</Text>
-          <IconSymbol name="xmark.circle" size={20} color={overlayColors.white} />
-        </TouchableOpacity>
-      </Animated.View>
-    );
-  };
-
-  const renderViewerFooter = (onClose: () => void) => {
-    if (!showControls) return null;
+  // Delete from the video player. Only the sender is offered it.
+  const handleViewerDelete = () => {
     // Use message_id if available, fallback to attachment_id
     const messageId = attachment.message_id || attachment.attachment_id;
-
-    return (
-      <Animated.View
-        entering={FadeIn.duration(200)}
-        exiting={FadeOut.duration(200)}
-        style={styles.viewerFooter}
-      >
-        {isFromUser ? (
-          <TouchableOpacity
-            style={styles.footerActionButton}
-            onPress={() => {
-              if (!messageId) {
-                showAlert("Error", "Message ID not found");
-                return;
-              }
-              showAlert("Delete Media", "Are you sure you want to delete this?", [
-                { text: "Cancel", style: "cancel" },
-                {
-                  text: "Delete",
-                  style: "destructive",
-                  onPress: () => {
-                    if (onDelete && messageId) {
-                      onDelete(messageId);
-                    }
-                    onClose();
-                  },
-                },
-              ]);
-            }}
-            activeOpacity={0.7}
-          >
-            <IconSymbol name="trash" size={20} color={overlayColors.white} />
-          </TouchableOpacity>
-        ) : (
-          <View style={styles.footerSpacer} />
-        )}
-
-        <TouchableOpacity
-          style={styles.footerActionButton}
-          onPress={handleSaveToPhotos}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.footerActionText}>Save</Text>
-          <IconSymbol name="arrow.down.circle" size={20} color={overlayColors.white} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.footerActionButton}
-          onPress={handleShare}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.footerActionText}>Share</Text>
-          <IconSymbol name="arrow.up" size={20} color={overlayColors.white} />
-        </TouchableOpacity>
-      </Animated.View>
-    );
+    if (!messageId) {
+      showAlert("Error", "Message ID not found");
+      return;
+    }
+    showAlert("Delete Media", "Are you sure you want to delete this?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => {
+          if (onDelete && messageId) {
+            onDelete(messageId);
+          }
+          closeViewer();
+        },
+      },
+    ]);
   };
+
+  // The player's buttons. Always shown: a tap on a video belongs to the player.
+  const viewerChrome = (
+    <MediaViewerChrome
+      shown
+      canDelete={isFromUser}
+      onClose={() => closeViewer()}
+      onSave={handleSaveToPhotos}
+      onShare={handleShare}
+      onDelete={handleViewerDelete}
+    />
+  );
 
   // A file this device sent and the server refused for good. A file waiting or
   // uploading carries nothing over it: the message's clock says it is on its way. No retry button: nothing re-sends a failed
@@ -1195,7 +1142,6 @@ export function AttachmentBubble({
               <GestureDetector gesture={panGesture}>
                 <Animated.View style={[{ flex: 1 }, animatedViewerStyle]}>
                   <SafeAreaView style={styles.videoPlayerContainer}>
-                    {renderViewerHeader(() => closeViewer())}
                     <AttachmentVideoPlayer
                       source={imageUri}
                       playing={showVideoPlayer}
@@ -1215,7 +1161,7 @@ export function AttachmentBubble({
                         </View>
                       </Animated.View>
                     )}
-                    {renderViewerFooter(() => closeViewer())}
+                    {viewerChrome}
                   </SafeAreaView>
                 </Animated.View>
               </GestureDetector>
@@ -1261,7 +1207,6 @@ export function AttachmentBubble({
             <GestureDetector gesture={panGesture}>
               <Animated.View style={[{ flex: 1 }, animatedViewerStyle]}>
                 <View style={styles.videoPlayerContainer}>
-                  {renderViewerHeader(() => closeViewer())}
                   <AttachmentVideoPlayer
                     source={imageUri}
                     playing={showVideoPlayer}
@@ -1280,7 +1225,7 @@ export function AttachmentBubble({
                       </View>
                     </Animated.View>
                   )}
-                  {renderViewerFooter(() => closeViewer())}
+                  {viewerChrome}
                 </View>
               </Animated.View>
             </GestureDetector>

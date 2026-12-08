@@ -71,7 +71,7 @@ export function MediaViewerVideoPage({
     return (
       <View style={[frame, style.pagePlaceholder]}>
         <IconSymbol name="lock.fill" size={28} color={viewerColors.white} />
-        <Text style={[style.footerActionText, { marginTop: 10 }]}>{VIDEO_LOCKED_LINE}</Text>
+        <Text style={[style.pageNote, { marginTop: 10 }]}>{VIDEO_LOCKED_LINE}</Text>
       </View>
     );
   }

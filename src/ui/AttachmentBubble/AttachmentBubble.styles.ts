@@ -1,4 +1,4 @@
-import { StyleSheet, Dimensions, Platform } from "react-native";
+import { StyleSheet, Dimensions } from "react-native";
 import { Theme } from "@/ui/theme";
 
 // Color constants for overlay and background styles
@@ -27,7 +27,7 @@ const backgroundColors = {
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 export const MAX_IMAGE_WIDTH = SCREEN_WIDTH * 0.7;
 
-export const createStyles = (theme: Theme, insets?: { top: number; bottom: number }) =>
+export const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       marginBottom: 4,
@@ -237,58 +237,6 @@ export const createStyles = (theme: Theme, insets?: { top: number; bottom: numbe
       justifyContent: "center",
       alignItems: "center",
     },
-    closeButton: {
-      flexDirection: "row",
-      paddingVertical: 8,
-      paddingHorizontal: 12,
-      justifyContent: "center",
-      alignItems: "center",
-      gap: 6,
-    },
-    closeButtonText: {
-      color: "#FFFFFF",
-      fontSize: 15,
-      fontWeight: "600",
-    },
-    viewerHeader: {
-      position: "absolute",
-      top: 0,
-      left: 0,
-      right: 0,
-      zIndex: 10,
-      flexDirection: "row",
-      justifyContent: "flex-end",
-      alignItems: "center",
-      backgroundColor: "rgba(0, 0, 0, 0.7)",
-      // Android needs extra padding since SafeAreaView doesn't work well in Modals
-      paddingTop: Platform.OS === "android" ? (insets?.top ?? 0) + 16 : (insets?.top ?? 0),
-    },
-    viewerFooter: {
-      position: "absolute",
-      bottom: 0,
-      left: 0,
-      right: 0,
-      zIndex: 999,
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-      backgroundColor: "rgba(0, 0, 0, 0.7)",
-      // Android needs extra padding since SafeAreaView doesn't work well in Modals
-      paddingBottom: Platform.OS === "android" ? (insets?.bottom ?? 0) + 24 : (insets?.bottom ?? 0),
-    },
-    footerActionButton: {
-      flexDirection: "row",
-      paddingVertical: 12,
-      paddingHorizontal: 16,
-      justifyContent: "center",
-      alignItems: "center",
-      gap: 6,
-    },
-    footerActionText: {
-      color: "#FFFFFF",
-      fontSize: 15,
-      fontWeight: "600",
-    },
     headerActions: {
       flexDirection: "row",
       alignItems: "center",
@@ -378,9 +326,6 @@ export const createStyles = (theme: Theme, insets?: { top: number; bottom: numbe
       flex: 1,
       justifyContent: "center",
       alignItems: "center",
-    },
-    footerSpacer: {
-      width: 40,
     },
     // Centered "Done" indicator overlay
     savedIndicatorOverlay: {

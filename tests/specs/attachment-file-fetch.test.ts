@@ -186,7 +186,7 @@ describe("one fetch, one opener: every caller goes through them", () => {
     expect(page).toMatch(/<AttachmentVideoPlayer/);
     // Between the chrome, which a video page keeps shown.
     expect(viewer).toMatch(
-      /const chromeShown = showControls \|\| \(!!item && isVideoItem\(item\)\);/,
+      /const chromeShown = chromeShownFor\(\{ showControls, isVideo: !!item && isVideoItem\(item\) \}\);/,
     );
     expect(page).toMatch(/paddingTop: insetTop,\s*paddingBottom: insetBottom/);
     // A refused copy goes the image page's way; locked is its own state.
