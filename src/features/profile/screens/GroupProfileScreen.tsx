@@ -1287,6 +1287,8 @@ export default function GroupProfileScreen() {
   const roomsTab = useRoomManagement({
     rooms,
     isAdmin: canEdit,
+    // Read only for members: a public group's rooms alone.
+    canSetReadOnly: isPrivateGroup === false,
     isLoading: roomsLoading,
     background: theme.colors.background,
     onCreateRoom: async (name, emoji, description) => {

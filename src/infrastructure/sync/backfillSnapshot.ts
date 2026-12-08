@@ -911,14 +911,15 @@ async function writeGroupRoom(tx: Tx, r: Row): Promise<void> {
   await tx.execute(
     `INSERT INTO group_rooms
        (room_id, conversation_id, parent_group_id, name, description, emoji,
-        is_default, sort_order, created_by, created_at, client_status, server_seq)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?)
+        is_default, sort_order, posting_admins_only, created_by, created_at, client_status, server_seq)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?)
      ON CONFLICT(room_id) DO UPDATE SET
        name        = excluded.name,
        description = excluded.description,
        emoji       = excluded.emoji,
        is_default  = excluded.is_default,
        sort_order  = excluded.sort_order,
+       posting_admins_only = excluded.posting_admins_only,
        client_status = 'SYNCED',
        server_seq  = excluded.server_seq
      -- A snapshot row never overwrites a newer live room.updated (the same
@@ -935,6 +936,9 @@ async function writeGroupRoom(tx: Tx, r: Row): Promise<void> {
       str(r.emoji),
       num(r.is_default) ?? 0,
       num(r.sort_order) ?? 0,
+      // Who may post: a row a server before the column served has none — the
+      // room was open to every member then.
+      num(r.posting_admins_only) === 1 ? 1 : 0,
       str(r.created_by) ?? "",
       str(r.created_at) ?? new Date().toISOString(),
       seqNum(r.server_seq),

@@ -2,7 +2,7 @@
  * ConversationParticipantRepository + GroupRoomRepository.
  */
 
-import type { Tx } from "@/infrastructure/db";
+import type { SqlArg, Tx } from "@/infrastructure/db";
 import { ACCEPTED_MEMBER_SQL, acceptedMemberOfSql } from "@/data/sql/acceptedMember";
 import { endExceptionsOfLeftMember } from "./ConversationPrivacyExceptionRepository";
 import { unreadReactionCountSql } from "@/data/sql/unreadReactions";
@@ -291,6 +291,12 @@ export interface RoomRow {
   description: string | null;
   sort_order: number;
   is_default: number;
+  /**
+   * 1: only the owner and admins of the room's group post in it (a public
+   * group's read-only room); 0: every member does. Always 0 in a private
+   * group's room. Who may post is `mayPostInRoom` (src/shared/roomPosting.ts).
+   */
+  posting_admins_only: number;
   created_by: string;
   created_at: string;
   client_status: "PENDING" | "SYNCED" | "FAILED";
@@ -1507,18 +1513,46 @@ export interface RoomWithConversation extends RoomRow {
  * server never deleted (`local_row`, 0136) — the rows `where` names, on the
  * tombstone's columns. A room a newer copy wrote back since stays as it is
  * (OR IGNORE). Its args are `where`'s.
+ *
+ * A copy kept before who may post was a column of the room has no
+ * `posting_admins_only`: the room was open to every member then (0). Read as
+ * NULL into a NOT NULL column, the OR IGNORE would drop the room silently.
  */
 export function restoreRoomsSql(where: string): string {
   return `INSERT OR IGNORE INTO group_rooms
      (room_id, conversation_id, parent_group_id, name, description, emoji,
-      is_default, sort_order, created_by, created_at, client_status, server_seq)
+      is_default, sort_order, posting_admins_only, created_by, created_at, client_status, server_seq)
    SELECT json_extract(local_row, '$.room_id'), json_extract(local_row, '$.conversation_id'),
           json_extract(local_row, '$.parent_group_id'), json_extract(local_row, '$.name'),
           json_extract(local_row, '$.description'), json_extract(local_row, '$.emoji'),
           json_extract(local_row, '$.is_default'), json_extract(local_row, '$.sort_order'),
+          COALESCE(json_extract(local_row, '$.posting_admins_only'), 0),
           json_extract(local_row, '$.created_by'), json_extract(local_row, '$.created_at'),
           json_extract(local_row, '$.client_status'), json_extract(local_row, '$.server_seq')
    FROM group_room_tombstones WHERE local_row IS NOT NULL AND ${where}`;
+}
+
+/**
+ * What `mayPostInRoom` judges a write into `conversationId` by, read in `tx`:
+ * the room row it is (null for a conversation that is no room — a group's
+ * General, a DM) and `userId`'s role in the room's GROUP, from an accepted,
+ * current row (null when they hold none). Never the room's own participant row.
+ */
+export async function roomPostingIn(
+  tx: Tx,
+  conversationId: string,
+  userId: string,
+): Promise<{ room: { posting_admins_only: number } | null; groupRole: ParticipantRole | null }> {
+  const row = await tx.get<{ posting_admins_only: number; group_role: ParticipantRole | null }>(
+    `SELECT gr.posting_admins_only,
+            (SELECT p.role FROM conversation_participants p
+              WHERE p.conversation_id = gr.parent_group_id AND p.user_id = ?
+                AND p.left_at IS NULL AND ${acceptedMemberOfSql("p")}) AS group_role
+       FROM group_rooms gr WHERE gr.conversation_id = ?`,
+    [userId, conversationId],
+  );
+  if (!row) return { room: null, groupRole: null };
+  return { room: { posting_admins_only: row.posting_admins_only }, groupRole: row.group_role };
 }
 
 /** The group is deleted, or erased from this device: no room of it is written. */
@@ -1644,8 +1678,8 @@ export class GroupRoomRepository {
     await tx.execute(
       `INSERT INTO group_rooms
         (room_id, parent_group_id, conversation_id, name, emoji, description,
-         sort_order, is_default, created_by, created_at, client_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+         sort_order, is_default, posting_admins_only, created_by, created_at, client_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
       [
         row.room_id,
         row.parent_group_id,
@@ -1655,6 +1689,7 @@ export class GroupRoomRepository {
         row.description,
         row.sort_order,
         row.is_default,
+        row.posting_admins_only,
         row.created_by,
         row.created_at,
       ],
@@ -1662,20 +1697,11 @@ export class GroupRoomRepository {
     emitRoomsChanged(tx, row.parent_group_id);
   }
 
-  async updateLocal(
-    roomId: string,
-    changes: Partial<{
-      name: string;
-      emoji: string | null;
-      description: string | null;
-      sort_order: number;
-    }>,
-    tx: Tx,
-  ): Promise<void> {
-    const keys = Object.keys(changes);
+  async updateLocal(roomId: string, changes: RoomLocalChanges, tx: Tx): Promise<void> {
+    const keys = ROOM_LOCAL_COLUMNS.filter(k => k in changes);
     if (keys.length === 0) return;
     const sets = keys.map(k => `${k} = ?`).join(", ");
-    const args = keys.map(k => (changes as any)[k]);
+    const args: SqlArg[] = keys.map(k => changes[k] as SqlArg);
     args.push(roomId);
     const result = await tx.execute(
       `UPDATE group_rooms SET ${sets}, client_status = 'PENDING' WHERE room_id = ?`,
@@ -1708,6 +1734,7 @@ export class GroupRoomRepository {
                           'parent_group_id', parent_group_id, 'name', name,
                           'description', description, 'emoji', emoji,
                           'is_default', is_default, 'sort_order', sort_order,
+                          'posting_admins_only', posting_admins_only,
                           'created_by', created_by, 'created_at', created_at,
                           'client_status', client_status, 'server_seq', server_seq)
        FROM group_rooms WHERE room_id = ?
@@ -1818,8 +1845,15 @@ export class GroupRoomRepository {
    * - client_status='SYNCED' (canonical server row, NOT a pending local write).
    *   insertLocal/updateLocal keep hardcoding PENDING for the
    *   optimistic local-write path only.
-   * - Monotonic guard (`server_seq IS NULL OR excluded.server_seq > server_seq`)
+   * - Monotonic guard (`server_seq IS NULL OR excluded.server_seq >= server_seq`)
    *   so a stale replay can't revert a newer name/sort_order or downgrade SYNCED.
+   *   AN EVENT AT THE ROW'S OWN SEQ IS APPLIED AGAIN: it is the server's state
+   *   at that seq, so applying it twice writes the same row, and this device's
+   *   own edits still on their way are laid back over it
+   *   (`reapplyPendingUpdates`). What a strict compare lost: a room edit
+   *   refused while the row stood at the parent topic's tip — its refusal hands
+   *   the room back at that same seq, and the phone kept the value the server
+   *   refused (a composer opened or closed for good).
    *   `serverSeq` is the CANONICAL conversation/<parentGroupId> seq (the server
    *   stamps it into the feed-fanned event's data.server_seq; the apply handler
    *   resolves it via canonicalSeq), giving one comparable axis across topics.
@@ -1837,8 +1871,8 @@ export class GroupRoomRepository {
     await tx.execute(
       `INSERT INTO group_rooms
         (room_id, parent_group_id, conversation_id, name, emoji, description,
-         sort_order, is_default, created_by, created_at, client_status, server_seq)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?
+         sort_order, is_default, posting_admins_only, created_by, created_at, client_status, server_seq)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SYNCED', ?
        WHERE NOT EXISTS (SELECT 1 FROM group_room_tombstones t
                          WHERE t.room_id = ? AND t.server_seq >= ?)
        ON CONFLICT(room_id) DO UPDATE SET
@@ -1847,10 +1881,11 @@ export class GroupRoomRepository {
          description = excluded.description,
          sort_order = excluded.sort_order,
          is_default = excluded.is_default,
+         posting_admins_only = excluded.posting_admins_only,
          client_status = 'SYNCED',
          server_seq = excluded.server_seq
        WHERE group_rooms.server_seq IS NULL
-          OR excluded.server_seq > group_rooms.server_seq`,
+          OR excluded.server_seq >= group_rooms.server_seq`,
       [
         row.room_id,
         row.parent_group_id,
@@ -1860,6 +1895,7 @@ export class GroupRoomRepository {
         row.description,
         row.sort_order,
         row.is_default,
+        row.posting_admins_only,
         row.created_by,
         row.created_at,
         serverSeq,
@@ -1867,6 +1903,61 @@ export class GroupRoomRepository {
         serverSeq,
       ],
     );
+    await this.reapplyPendingUpdates(row.room_id, row.parent_group_id, tx);
     emitRoomsChanged(tx, row.parent_group_id);
   }
+
+  /**
+   * This device's own edits of the room still on their way, laid back over the
+   * server's row just written — as `ConversationRepository.reapplyPendingUpdates`
+   * does for a group. Only writes that may still land: waiting, in flight, or
+   * parked to be sent again at boot (`FAILED`, `terminal = 0`) — never one the
+   * server refused, whose value it does not hold. Read in `tx`, on the write
+   * connection: the outbox row was committed by the edit's own transaction.
+   */
+  private async reapplyPendingUpdates(
+    roomId: string,
+    parentGroupId: string,
+    tx: Tx,
+  ): Promise<void> {
+    const pending = await tx.getAll<{ payload: string }>(
+      `SELECT payload FROM outbox
+        WHERE op = 'room.update' AND conversation_id = ?
+          AND json_extract(payload, '$.room_id') = ?
+          AND (status IN ('PENDING', 'INFLIGHT') OR (status = 'FAILED' AND terminal = 0))
+        ORDER BY enqueued_at, rowid`,
+      [parentGroupId, roomId],
+    );
+    for (const { payload } of pending) {
+      const changes = (JSON.parse(payload) as { changes?: RoomLocalChanges }).changes ?? {};
+      const keys = ROOM_LOCAL_COLUMNS.filter(k => k in changes);
+      if (keys.length === 0) continue;
+      const sets = keys.map(k => `${k} = ?`).join(", ");
+      await tx.execute(
+        `UPDATE group_rooms SET ${sets}, client_status = 'PENDING' WHERE room_id = ?`,
+        [...keys.map(k => changes[k] as SqlArg), roomId],
+      );
+    }
+  }
 }
+
+/** What an own `room.update` writes to the room's row ahead of the server. */
+export type RoomLocalChanges = Partial<{
+  name: string;
+  emoji: string | null;
+  description: string | null;
+  sort_order: number;
+  posting_admins_only: number;
+}>;
+
+/**
+ * The columns an own `room.update` writes locally, in a fixed list, so no key a
+ * payload holds becomes SQL.
+ */
+const ROOM_LOCAL_COLUMNS = [
+  "name",
+  "emoji",
+  "description",
+  "sort_order",
+  "posting_admins_only",
+] as const satisfies readonly (keyof RoomLocalChanges)[];

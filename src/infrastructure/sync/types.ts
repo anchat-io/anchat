@@ -103,6 +103,11 @@ export type RpcErrorCode =
   // An invitee can't be added (participant-add — a new group's first
   // admission included): final, and names nobody.
   | "USER_BLOCKED"
+  // A send or an edit into a read-only room of a public group by an account
+  // that is no owner or admin of its group (message-create, message-edit;
+  // reason `posting_admins_only`). Final, and never a membership refusal: the
+  // member stays in the room.
+  | "ROOM_READ_ONLY"
   | "RATE_LIMITED"
   // The account is suspended (the router's gate): never retryable, and
   // a WAIT in the outbox (outboxWait.ts), released by the lift.

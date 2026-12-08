@@ -36,7 +36,15 @@ interface UseMessageContextMenuReturn {
  */
 const messageClipboard = createMessageClipboard({ setSensitiveString });
 
-export function useMessageContextMenu(userId: string | null): UseMessageContextMenuReturn {
+/**
+ * `mayPost`: whether this account may post in the conversation shown
+ * (`mayPostInRoom`) — in a read-only room a member's own message offers no
+ * Edit, as it offers no Reply: an edit is new text there.
+ */
+export function useMessageContextMenu(
+  userId: string | null,
+  mayPost = true,
+): UseMessageContextMenuReturn {
   const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
   const [contextMenuVisible, setContextMenuVisible] = useState(false);
   const [selectedImageUri, setSelectedImageUri] = useState<string | null>(null);
@@ -47,7 +55,7 @@ export function useMessageContextMenu(userId: string | null): UseMessageContextM
       setSelectedImageUri(null);
 
       // Check if message can be edited
-      setCanEdit(userId ? canEditMessage(message, userId, new Date()) : false);
+      setCanEdit(userId && mayPost ? canEditMessage(message, userId, new Date()) : false);
 
       const isMedia = message.content_type === "IMAGE" || message.content_type === "VIDEO";
       const attachment = isMedia ? (message as any).attachments?.[0] : null;
@@ -117,7 +125,7 @@ export function useMessageContextMenu(userId: string | null): UseMessageContextM
         }
       }
     },
-    [userId],
+    [userId, mayPost],
   );
 
   const handleCopyMessage = useCallback(() => {

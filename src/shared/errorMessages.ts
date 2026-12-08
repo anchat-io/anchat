@@ -20,7 +20,12 @@
 
 import { StorageSessionMissingError, isSessionMissing } from "@/auth/sessionMissing";
 import type { DbKeyFailure } from "@/infrastructure/db/dbKey";
-import { fileTooLargeLimitOf, REFUSED_NOT_A_PARTICIPANT, SEND_REFUSED } from "@/shared/sendFailure";
+import {
+  fileTooLargeLimitOf,
+  REFUSED_NOT_A_PARTICIPANT,
+  REFUSED_ROOM_READ_ONLY,
+  SEND_REFUSED,
+} from "@/shared/sendFailure";
 import { MAX_FILE_BYTES } from "@/features/subscription/constants";
 import type { Tier } from "@/features/subscription/types";
 import { deviceLimitOf, deviceLimitText, isDeviceLimit } from "@/shared/deviceLimit";
@@ -875,6 +880,16 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
     where:
       "messageFailureNote / editFailureNote (client_failed_reason / edit_failed_reason recipient-mailbox-full)",
   },
+  "MSG-026": {
+    summary:
+      "Message not sent: the room is read only and this account is no owner or admin of its group (rejected:ROOM_READ_ONLY) — the room was switched while the message waited; still a member, and sending it again would be refused the same way",
+    where: "messageFailureNote (a FAILED message: client_failed_reason)",
+  },
+  "MSG-027": {
+    summary:
+      "Edit not made: the room is read only and this account is no owner or admin of its group (rejected:ROOM_READ_ONLY); the message shows the text the server holds",
+    where: "editFailureNote (an edit_state FAILED message: edit_failed_reason)",
+  },
   "MSG-025": {
     summary:
       "Message not sent yet: the account is suspended and the send is one the suspension holds (a public group's message); nothing was tried or refused, and it is sent by itself when the suspension is lifted (send_hold SUSPENDED)",
@@ -1551,6 +1566,11 @@ const NOT_IN_CONVERSATION: FriendlyError = {
   code: "MSG-017",
 };
 
+const ROOM_READ_ONLY: FriendlyError = {
+  message: "Not sent — this room is read only.",
+  code: "MSG-026",
+};
+
 const FILE_LOST: FriendlyError = {
   message: "Not sent — the file is no longer on this phone. Pick it again to send it.",
   code: "UPL-008",
@@ -1649,6 +1669,8 @@ export function messageFailureNote(reason: string | null | undefined): string | 
       return formatUserError(STORAGE_FULL);
     case REFUSED_NOT_A_PARTICIPANT:
       return formatUserError(NOT_IN_CONVERSATION);
+    case REFUSED_ROOM_READ_ONLY:
+      return formatUserError(ROOM_READ_ONLY);
     default: {
       const limit = fileTooLargeLimitOf(reason);
       return limit === null ? undefined : formatUserError(fileTooLargeForTier(limit));
@@ -1672,6 +1694,10 @@ const EDIT_STALE: FriendlyError = {
 const EDIT_OF_DELETED: FriendlyError = {
   message: "Not edited — the message was deleted.",
   code: "MSG-020",
+};
+const EDIT_IN_READ_ONLY_ROOM: FriendlyError = {
+  message: "Not edited — this room is read only.",
+  code: "MSG-027",
 };
 const EDIT_OF_UNSENT: FriendlyError = {
   message: "Not edited — the message itself was not sent.",
@@ -1702,6 +1728,8 @@ export function editFailureNote(reason: string | null | undefined): string {
       return formatUserError(EDIT_STALE);
     case EDIT_REFUSED.messageDeleted:
       return formatUserError(EDIT_OF_DELETED);
+    case REFUSED_ROOM_READ_ONLY:
+      return formatUserError(EDIT_IN_READ_ONLY_ROOM);
     case SEND_REFUSED.parentFailed:
     case SEND_REFUSED.parentGone:
       return formatUserError(EDIT_OF_UNSENT);

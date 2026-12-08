@@ -93,6 +93,7 @@ function roomData(seq: number, name: string) {
     description: null,
     sort_order: 0,
     is_default: 0,
+    posting_admins_only: 0,
     created_by: ME,
     created_at: T0,
     server_seq: seq,

@@ -30,6 +30,8 @@ import type { DirectMessageCrypto } from "@/infrastructure/crypto/DirectMessageC
 import type { GroupMessageCrypto } from "@/infrastructure/crypto/GroupMessageCrypto";
 import { DIRECT_V2_ENCRYPTION_VERSION } from "@/data/crypto/v2/directEnvelope";
 import { isConversationClosed } from "@/data/repositories/conversationWipes";
+import { roomPostingIn } from "@/data/repositories/ParticipantRoomRepositories";
+import { mayPostInRoom } from "@/shared/roomPosting";
 import { QUEUED_SEND_OP, queuedSendPayload } from "./queuedSend";
 import { DM_SEND_OP, dmSendPayload } from "@/core/use-cases/dm/sendDm";
 import { GRP_SEND_OP, grpSendPayload } from "@/core/use-cases/groups/grpPlanners";
@@ -130,6 +132,13 @@ interface SendTextMessageDeps {
 
 /** The DomainError code of a send into a request the recipient has not accepted. */
 export const MESSAGE_REQUEST_NOT_ACCEPTED = "MESSAGE_REQUEST_NOT_ACCEPTED";
+
+/**
+ * A send or an edit into a read-only room by an account that is no owner or
+ * admin of its group (`mayPostInRoom`): refused on this device before anything
+ * is written. The server's code for the same refusal.
+ */
+export const ROOM_READ_ONLY = "ROOM_READ_ONLY";
 
 export class DomainError extends Error {
   constructor(
@@ -412,6 +421,19 @@ export async function sendTextMessage(
       throw new DomainError(
         MESSAGE_REQUEST_NOT_ACCEPTED,
         "a message request carries no message: it can be written to once it is accepted",
+      );
+    }
+    // A READ-ONLY ROOM IS POSTED IN BY ITS GROUP'S OWNER AND ADMINS. The
+    // composer closes for a member; this is the same line for every other
+    // caller and for the instant between the room closing and the composer
+    // following: nothing is written, because the server refuses it for good
+    // (`ROOM_READ_ONLY`). Read inside the transaction, as this device then
+    // holds the room and the role.
+    const posting = await roomPostingIn(tx, input.conversationId, input.userId);
+    if (!mayPostInRoom(posting.room, posting.groupRole)) {
+      throw new DomainError(
+        ROOM_READ_ONLY,
+        "this room is read only: its group's owner and admins post",
       );
     }
     await deps.messageRepo.insertLocal(

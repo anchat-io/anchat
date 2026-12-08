@@ -386,6 +386,9 @@ function toRoomRow(data: Record<string, unknown>): Omit<RoomRow, "client_status"
     description: (data.description as string | null) ?? null,
     sort_order: (data.sort_order as number) ?? 0,
     is_default: (data.is_default as number) ?? 0,
+    // Who may post. A copy logged before the server carried the key has none:
+    // the room was open to every member then.
+    posting_admins_only: data.posting_admins_only === 1 ? 1 : 0,
     created_by: data.created_by as string,
     created_at: (data.created_at as string) ?? new Date().toISOString(),
   };

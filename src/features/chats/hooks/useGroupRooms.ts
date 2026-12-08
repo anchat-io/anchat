@@ -52,7 +52,7 @@ interface UseGroupRoomsReturn {
   createRoom: (name: string, emoji?: string, description?: string) => Promise<GroupRoom | null>;
   updateRoom: (
     roomId: string,
-    updates: { name?: string; emoji?: string; description?: string },
+    updates: { name?: string; emoji?: string; description?: string; posting_admins_only?: 0 | 1 },
   ) => Promise<void>;
   deleteRoom: (roomId: string) => Promise<void>;
   reorderRooms: (roomIds: string[]) => Promise<void>;
@@ -314,7 +314,10 @@ export function useGroupRooms({
   );
 
   const updateRoom = useCallback(
-    async (roomId: string, updates: { name?: string; emoji?: string; description?: string }) => {
+    async (
+      roomId: string,
+      updates: { name?: string; emoji?: string; description?: string; posting_admins_only?: 0 | 1 },
+    ) => {
       if (!isAdmin) {
         throw new Error("Only admins can update rooms");
       }

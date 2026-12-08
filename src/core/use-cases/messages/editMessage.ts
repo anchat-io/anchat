@@ -23,7 +23,9 @@ import { requireSendableBody } from "@/data/crypto/v2/messageBody";
 import type { LocalDb } from "@/infrastructure/db";
 import type { MessageRepository } from "@/data/repositories/MessageRepository";
 import type { OutboxRepository } from "@/data/repositories/OutboxRepository";
-import { DomainError } from "./sendMessage";
+import { DomainError, ROOM_READ_ONLY } from "./sendMessage";
+import { roomPostingIn } from "@/data/repositories/ParticipantRoomRepositories";
+import { mayPostInRoom } from "@/shared/roomPosting";
 import type { DirectMessageCrypto } from "@/infrastructure/crypto/DirectMessageCrypto";
 import type { GroupMessageCrypto } from "@/infrastructure/crypto/GroupMessageCrypto";
 import { DIRECT_V2_ENCRYPTION_VERSION } from "@/data/crypto/v2/directEnvelope";
@@ -108,6 +110,17 @@ export async function editMessage(
   // (the seal has both: the deposit scheduler's for a DM, `sealQueuedSend` for
   // a group).
   await deps.db.runInTransaction(async tx => {
+    // An edit is new text: in a read-only room it is the group's owner's and
+    // admins' alone, as a send is (the server refuses it, `ROOM_READ_ONLY`).
+    // Nothing is written. Read in the transaction, as this device holds the
+    // room and the role now.
+    const posting = await roomPostingIn(tx, msg.conversation_id, input.userId);
+    if (!mayPostInRoom(posting.room, posting.groupRole)) {
+      throw new DomainError(
+        ROOM_READ_ONLY,
+        "this room is read only: its group's owner and admins post",
+      );
+    }
     await deps.messageRepo.editLocal(input.messageId, selfSealed, editedAt, versionId, tx);
     if (isDirect) {
       // A DM's edit is deposits: ONE `dm.edit` row, placed on the

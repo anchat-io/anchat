@@ -72,6 +72,7 @@ import {
   type ConversationType,
   type ParticipantRole,
 } from "@/shared/messageHelpers";
+import { mayPostInRoom } from "@/shared/roomPosting";
 import { useKeyboardHeight } from "@/shared/hooks/useKeyboardHeight";
 import { ComposerLift } from "../components/ComposerLift";
 import { Stack, useLocalSearchParams, useFocusEffect } from "expo-router";
@@ -925,6 +926,15 @@ export default function ChatScreen() {
     return selectedRoom?.room_id || null;
   }, [isGroupChat, activeRoomConversationId, rooms]);
 
+  // Whether this account may post where the screen is: a read-only room is its
+  // GROUP's owner's and admins' (the role above is the group's, never the
+  // room's). General and every other conversation are no room.
+  const mayPostHere = useMemo(() => {
+    if (!isGroupChat || !activeRoomConversationId) return true;
+    const room = rooms.find(r => r.conversation_id === activeRoomConversationId) ?? null;
+    return mayPostInRoom(room, currentUserRole);
+  }, [isGroupChat, activeRoomConversationId, rooms, currentUserRole]);
+
   // ===========================================
   // ROOM SWITCHING ANIMATION
   // ===========================================
@@ -1639,7 +1649,7 @@ export default function ChatScreen() {
     handleStartEdit,
     handleSeenBy,
     closeContextMenu,
-  } = useMessageContextMenu(userId);
+  } = useMessageContextMenu(userId, mayPostHere);
 
   // State for showing receipts modal from context menu
   const [receiptsMessageId, setReceiptsMessageId] = useState<string | null>(null);
@@ -2425,7 +2435,8 @@ export default function ChatScreen() {
             isBlockedByOther ||
             isBlockedByMe ||
             groupLeaving !== null ||
-            suspendedHere
+            suspendedHere ||
+            !mayPostHere
           }
           disabledMessage={
             // A vanished account says nothing, anywhere (it is being
@@ -2442,9 +2453,11 @@ export default function ChatScreen() {
                       ? PRIVATE_GROUP_LEAVING_COPY[groupLeaving.kind]
                       : suspendedHere
                         ? SUSPENDED_COMPOSER_TEXT
-                        : isBlockedByOther
-                          ? "You have been blocked"
-                          : "You blocked this user"
+                        : !mayPostHere
+                          ? "Read only"
+                          : isBlockedByOther
+                            ? "You have been blocked"
+                            : "You blocked this user"
           }
           replyingTo={replyingToMessage}
           replyingSenderName={
@@ -3162,7 +3175,8 @@ export default function ChatScreen() {
                   enterSelectionMode(selectedMessage.message_id);
                 }
               }}
-              onReply={handleReplyToMessage}
+              // A read-only room offers a member no Reply: a reply is a post.
+              onReply={mayPostHere ? handleReplyToMessage : undefined}
               onPin={() => {
                 if (selectedMessage?.message_id) {
                   void pinMessageAction(selectedMessage.message_id);

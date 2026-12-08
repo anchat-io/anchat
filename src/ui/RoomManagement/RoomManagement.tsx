@@ -11,8 +11,10 @@ import React, { useCallback, useMemo, useState } from "react";
 import {
   Dimensions,
   Keyboard,
+  Platform,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   TouchableOpacity,
   View,
@@ -33,12 +35,18 @@ interface RoomManagementProps {
   onCreateRoom: (name: string, emoji?: string, description?: string) => Promise<void>;
   onUpdateRoom: (
     roomId: string,
-    updates: { name?: string; emoji?: string; description?: string },
+    updates: { name?: string; emoji?: string; description?: string; posting_admins_only?: 0 | 1 },
   ) => Promise<void>;
   onDeleteRoom: (roomId: string) => Promise<void>;
   onReorderRooms?: (roomIds: string[]) => Promise<void>;
   onRoomPress?: (room: GroupRoomWithConversation) => void;
   isAdmin?: boolean;
+  /**
+   * Whether the edit sheet offers who may post (read only for members): a
+   * PUBLIC group's rooms only — a private group's signed state holds no such
+   * rule. Shown to whoever may edit rooms (`isAdmin`) and no one else.
+   */
+  canSetReadOnly?: boolean;
   isLoading?: boolean;
 }
 
@@ -63,6 +71,7 @@ export function useRoomManagement({
   onReorderRooms: _onReorderRooms,
   onRoomPress,
   isAdmin = false,
+  canSetReadOnly = false,
   isLoading: _isLoading = false,
   background,
 }: RoomManagementProps & { background: string }): RoomManagementParts {
@@ -95,6 +104,7 @@ export function useRoomManagement({
   const [roomDescription, setRoomDescription] = useState("");
   const [selectedEmoji, setSelectedEmoji] = useState<string | undefined>(undefined);
   const [editingRoom, setEditingRoom] = useState<GroupRoomWithConversation | null>(null);
+  const [readOnly, setReadOnly] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [emojiSearch, setEmojiSearch] = useState("");
 
@@ -114,6 +124,7 @@ export function useRoomManagement({
     setRoomDescription("");
     setSelectedEmoji(undefined);
     setEditingRoom(null);
+    setReadOnly(false);
     setIsSubmitting(false);
     setEmojiSearch("");
   }, []);
@@ -132,6 +143,7 @@ export function useRoomManagement({
     setRoomDescription(room.description || "");
     setSelectedEmoji(room.emoji ?? undefined);
     setEditingRoom(room);
+    setReadOnly(room.posting_admins_only === 1);
     setSheetVisible(true);
   }, []);
 
@@ -151,10 +163,15 @@ export function useRoomManagement({
 
     try {
       if (editingRoom) {
+        // Who may post is sent only when it changed: an edit of the name alone
+        // decides nothing about it.
+        const postingChanged =
+          canSetReadOnly && readOnly !== (editingRoom.posting_admins_only === 1);
         await onUpdateRoom(editingRoom.room_id, {
           name: roomName.trim(),
           emoji: selectedEmoji,
           description: roomDescription.trim() || undefined,
+          ...(postingChanged ? { posting_admins_only: readOnly ? 1 : 0 } : {}),
         });
       } else {
         await onCreateRoom(roomName.trim(), selectedEmoji, roomDescription.trim() || undefined);
@@ -173,6 +190,8 @@ export function useRoomManagement({
     roomDescription,
     selectedEmoji,
     editingRoom,
+    readOnly,
+    canSetReadOnly,
     isSubmitting,
     onCreateRoom,
     onUpdateRoom,
@@ -352,6 +371,29 @@ export function useRoomManagement({
               style={styles.sheetTextArea}
             />
           </View>
+
+          {editingRoom && canSetReadOnly ? (
+            <View style={styles.readOnlyRow}>
+              <View style={styles.readOnlyText}>
+                <Text style={[styles.readOnlyLabel, { color: theme.colors.text }]}>Read only</Text>
+                <Text style={[styles.readOnlyInfo, { color: theme.colors.textSecondary }]}>
+                  Only the owner and admins can post. Members can read and react.
+                </Text>
+              </View>
+              <Switch
+                value={readOnly}
+                onValueChange={setReadOnly}
+                trackColor={{
+                  false: Platform.OS === "android" ? "#555" : theme.colors.border,
+                  true: theme.colors.primary,
+                }}
+                thumbColor={
+                  Platform.OS === "android" ? (readOnly ? "#FFFFFF" : "#CCCCCC") : undefined
+                }
+                ios_backgroundColor={theme.colors.border}
+              />
+            </View>
+          ) : null}
 
           {/* Emoji Section */}
           <View style={styles.emojiSection}>

@@ -332,6 +332,23 @@ export const createStyles = (theme: Theme) =>
     inputSectionLarge: {
       marginBottom: 20,
     },
+    readOnlyRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      marginBottom: 20,
+    },
+    readOnlyText: {
+      flex: 1,
+    },
+    readOnlyLabel: {
+      fontSize: 16,
+      fontWeight: "500",
+    },
+    readOnlyInfo: {
+      fontSize: 13,
+      marginTop: 2,
+    },
     inputLabelText: {
       color: theme.colors.textSecondary,
       fontSize: 13,

@@ -895,6 +895,7 @@ export async function createGroupRoom(
         description: input.description ?? null,
         sort_order: 0,
         is_default: 0,
+        posting_admins_only: 0,
         created_by: input.adminUserId,
         created_at: ts,
       },
@@ -951,11 +952,25 @@ export async function updateGroupRoom(
     roomId: string;
     parentGroupId: string;
     adminUserId: string;
-    changes: { name?: string; emoji?: string | null; description?: string | null };
+    changes: {
+      name?: string;
+      emoji?: string | null;
+      description?: string | null;
+      /**
+       * 1: only the owner and admins post in the room (read only for members);
+       * 0: every member posts. A public group's room only.
+       */
+      posting_admins_only?: 0 | 1;
+    };
   },
   deps: GroupOpDeps,
 ): Promise<void> {
   if (await isPrivateGroup(deps.db, input.parentGroupId)) {
+    // A private group's rooms are its signed state, which holds no posting
+    // rule: refused by name, never dropped and the rest applied.
+    if (input.changes.posting_admins_only !== undefined) {
+      throw new DomainError("ROOM_READ_ONLY_PUBLIC_GROUPS_ONLY");
+    }
     return updatePrivateRoom(groupFlowsOf(), {
       roomId: input.roomId,
       parentGroupId: input.parentGroupId,

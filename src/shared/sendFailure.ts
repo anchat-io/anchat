@@ -137,6 +137,13 @@ export function depositsRefusedReason(refusal: string | undefined, fallback: str
 export const REFUSED_NOT_A_PARTICIPANT = "rejected:AUTH_FORBIDDEN";
 
 /**
+ * The server's final answer that this room of a public group is read only and this account is
+ * no owner or admin of its group (message-create, message-edit `ROOM_READ_ONLY`). Still a member:
+ * nothing is left or undone, and sending the same text again would be refused the same way.
+ */
+export const REFUSED_ROOM_READ_ONLY = "rejected:ROOM_READ_ONLY";
+
+/**
  * Whether the same text, sent again as a NEW message, could be accepted. False for a refusal whose cause is not the message: a block, a
  * conversation this account is not in, a plan gate, a recipient with no active
  * device, a stopped device. Sending
@@ -152,6 +159,7 @@ export function sendAgainOffered(reason: string | null | undefined): boolean {
     case SEND_REFUSED.noSharedConversation:
     case SEND_REFUSED.groupStateUnverified:
     case REFUSED_NOT_A_PARTICIPANT:
+    case REFUSED_ROOM_READ_ONLY:
     case "rejected:TIER_GATE":
     case "rejected:AUTH_REQUIRED":
       return false;
