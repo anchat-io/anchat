@@ -251,19 +251,6 @@ func main() {
 		oh.AckError("AUTH_FORBIDDEN", "not a participant of this conversation", false)
 		return
 	}
-	// A member, in a read-only room of a public group whose owner or admin
-	// they are not: refused by its own code, never as a non-member
-	// (oramahost/roomposting.go). After the membership check, so a non-member
-	// is told that; after the record check, so a message that landed before
-	// the room closed is still answered delivered. A read that failed is said,
-	// retryable — never taken for "open".
-	if read := readResult.Results[readIdxMayNotPost]; read.Error != "" {
-		oh.AckError("STORAGE_ERROR", "could not read who may post in this room", true)
-		return
-	} else if len(read.Rows) > 0 {
-		oh.AckRoomReadOnly()
-		return
-	}
 	// And the DEVICE may write as this account — after the record check, which
 	// answers a retry of a message that already landed: a phone removed
 	// between the write and its ack must still hear it was delivered, not that
@@ -275,6 +262,20 @@ func main() {
 		*req.SenderDeviceID,
 		readResult.Results[readIdxDeviceStanding:readIdxDeviceStanding+len(standingOps)],
 	)) {
+		return
+	}
+	// A member, in a read-only room of a public group whose owner or admin
+	// they are not: refused by its own code, never as a non-member
+	// (oramahost/roomposting.go). After the membership check, so a non-member
+	// is told that; after the device's standing, so a removed device is told
+	// that; after the record check, so a message that landed before
+	// the room closed is still answered delivered. A read that failed is said,
+	// retryable — never taken for "open".
+	if read := readResult.Results[readIdxMayNotPost]; read.Error != "" {
+		oh.AckError("STORAGE_ERROR", "could not read who may post in this room", true)
+		return
+	} else if len(read.Rows) > 0 {
+		oh.AckRoomReadOnly()
 		return
 	}
 	// An attachment id another message holds is that message's: refused for

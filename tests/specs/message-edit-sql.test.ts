@@ -365,6 +365,47 @@ describe("only an accepted, current member edits", () => {
     });
   });
 
+  describe("the read before the commit names a read-only room to a member alone", () => {
+    const [read] = VECTORS["the author read of m-1"];
+    const answer = () => all(read.sql, ...(read.args ?? []));
+    const room = (flag: number, groupRole: string | null) => {
+      db.exec(`INSERT INTO conversations (conversation_id, conversation_type, created_by, created_at, updated_at, status)
+               VALUES ('g-1', 'GROUP', 'user-9', 't', 't', 'ACTIVE');
+               INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at, posting_admins_only)
+               VALUES ('room-1', 'c-1', 'g-1', 'Announcements', 'user-9', 't', ${flag});`);
+      if (groupRole) {
+        db.exec(`INSERT INTO conversation_participants (participant_id, conversation_id, user_id, role, joined_at, acceptance_status)
+                 VALUES ('g-1:user-1', 'g-1', 'user-1', '${groupRole}', 't', 'ACCEPTED')`);
+      }
+    };
+
+    test("a member of a read-only room: read only", () => {
+      room(1, "MEMBER");
+      expect(answer()).toEqual([{ sender_id: "user-1", read_only: 1 }]);
+    });
+
+    test("the group's admin: may edit", () => {
+      room(1, "ADMIN");
+      expect(answer()).toEqual([{ sender_id: "user-1", read_only: 0 }]);
+    });
+
+    test("an author no longer in the room: not read only, so the commit names them not a participant", () => {
+      room(1, "MEMBER");
+      db.exec(
+        `UPDATE conversation_participants SET left_at = 't2' WHERE participant_id = 'c-1:user-1'`,
+      );
+      // MUTATION: the membership dropped from the read — a removed member is
+      // told "read only" and keeps the room on their phone.
+      expect(answer()).toEqual([{ sender_id: "user-1", read_only: 0 }]);
+    });
+
+    test("a room open to members, and a conversation that is no room: may edit", () => {
+      expect(answer()).toEqual([{ sender_id: "user-1", read_only: 0 }]);
+      room(0, "MEMBER");
+      expect(answer()).toEqual([{ sender_id: "user-1", read_only: 0 }]);
+    });
+  });
+
   test("no statement of the edit names a DM or a person's block", () => {
     // MUTATION: a DIRECT branch or a block read back in the commit — a DM has
     // no server row, and a person's block is the blocker's own record.

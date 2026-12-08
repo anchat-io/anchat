@@ -70,6 +70,24 @@ func deviceCommit(t *testing.T, did, version, content string, base int) json.Raw
 	return batch.Ops
 }
 
+// ownerRead is the edit's read of its message's author, as a query op.
+func ownerRead(t *testing.T) json.RawMessage {
+	t.Helper()
+	edits()
+	oh.RunMain(t, main, edit)
+	q := oh.Host.Queries[2]
+	if !strings.Contains(q.Query, "AS read_only") {
+		t.Fatalf("the third read is the author read; got %s", q.Query)
+	}
+	out, err := json.Marshal([]map[string]interface{}{
+		{"kind": "query", "sql": q.Query, "args": json.RawMessage(q.Args)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func TestEdit_vectors(t *testing.T) {
 	withMetadata := strings.Replace(edit, `"sender_device_id"`, `"metadata":"{\"mentions\":[]}","sender_device_id"`, 1)
 	got := []sqlVector{
@@ -81,6 +99,9 @@ func TestEdit_vectors(t *testing.T) {
 		{"A edits again at base 5", deviceCommit(t, "did-A", "dddddddddddddddddddddddddddddddd", "A-AGAIN", 5)},
 		{"B edits at base 5", deviceCommit(t, "did-B", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "B-TEXT", 5)},
 		{"B edits at base 6", deviceCommit(t, "did-B", "cccccccccccccccccccccccccccccccc", "B-KNEW", 6)},
+		// The read before the commit: the author of m-1, and whether this is a
+		// read-only room the author is a member of and may not post in.
+		{"the author read of m-1", ownerRead(t)},
 	}
 	out, err := json.MarshalIndent(got, "", "  ")
 	if err != nil {

@@ -92,6 +92,20 @@ func TestEdit_whenTheRoomIsReadOnlyForTheAuthor_thenRefusedByItsOwnCode(t *testi
 	wroteNothing(t)
 }
 
+// A removed device of a member of a read-only room is told it was removed.
+func TestEdit_whenARemovedDeviceEditsInAReadOnlyRoom_thenRefusedAsRevoked(t *testing.T) {
+	script(oh.NoRecord, removedDevice)
+	oh.Host.QueryResults[2] = `[{"sender_id":"user-1","read_only":1}]`
+
+	out := oh.RunMain(t, main, edit)
+
+	// MUTATION: the read-only answer before the device's standing.
+	if !strings.Contains(out, `"DEVICE_REVOKED"`) || strings.Contains(out, "ROOM_READ_ONLY") {
+		t.Fatalf("a removed device is told so first; got %s", out)
+	}
+	wroteNothing(t)
+}
+
 func TestEdit_whenItsReadAsksReadOnly_thenOnlyForAMember(t *testing.T) {
 	edits()
 

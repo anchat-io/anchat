@@ -1457,5 +1457,24 @@
         ]
       }
     ]
+  },
+  {
+    "name": "the author read of m-1",
+    "ops": [
+      {
+        "args": [
+          "c-1",
+          "user-1",
+          "c-1",
+          "user-1",
+          "c-1",
+          "c-1",
+          "m-1",
+          "c-1"
+        ],
+        "kind": "query",
+        "sql": "SELECT sender_id, CASE WHEN (EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND NOT (NOT EXISTS (SELECT 1 FROM group_rooms\n\t         WHERE conversation_id = ? AND posting_admins_only = 1) OR EXISTS (SELECT 1 FROM conversation_participants gr\n\t       WHERE gr.user_id = ? AND gr.left_at IS NULL AND gr.role IN ('OWNER', 'ADMIN')\n\t         AND COALESCE(gr.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t         AND gr.conversation_id = COALESCE(\n\t           (SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?), ?))) THEN 1 ELSE 0 END AS read_only\n\t\t FROM messages WHERE message_id = ? AND conversation_id = ? LIMIT 1"
+      }
+    ]
   }
 ]

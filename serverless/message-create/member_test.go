@@ -126,6 +126,22 @@ func TestCreate_whenANonMemberSendsIntoAReadOnlyRoom_thenRefusedAsANonMember(t *
 	storedNothing(t)
 }
 
+// A removed device of a member of a read-only room is told it was removed: the
+// final fact about the sender's phone, which the phone acts on.
+func TestCreate_whenARemovedDeviceSendsIntoAReadOnlyRoom_thenRefusedAsRevoked(t *testing.T) {
+	mayNotPost = `[{"c":1}]`
+	removed()
+	oh.Host.QueryResults = []string{oh.NoRecord}
+
+	out := oh.RunMain(t, main, send)
+
+	// MUTATION: the read-only answer before the device's standing.
+	if !strings.Contains(out, `"DEVICE_REVOKED"`) || strings.Contains(out, "ROOM_READ_ONLY") {
+		t.Fatalf("a removed device is told so first; got %s", out)
+	}
+	storedNothing(t)
+}
+
 func TestCreate_whenThePostingReadFailed_thenSaidAndRetriedNeverOpen(t *testing.T) {
 	standing()
 	oh.Host.BatchResults = []string{strings.Replace(oh.Host.BatchResults[0],

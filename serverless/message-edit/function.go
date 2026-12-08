@@ -141,17 +141,18 @@ func main() {
 		oh.AckError("AUTH_FORBIDDEN", "only the sender can edit", false)
 		return
 	}
-	// An edit is new text: in a read-only room it is the owner's and admins'
-	// alone, as a send is. Deleting one's own message stays open.
-	if owner[0].ReadOnly == 1 {
-		oh.AckRoomReadOnly()
-		return
-	}
 
 	// The device may write as this account (oh.RequireActiveDevice) — after
 	// the record check, so a retry of an edit that already landed is still
 	// answered as delivered even if the device was removed in between.
 	if !oh.RequireActiveDevice(caller, *req.SenderDeviceID) {
+		return
+	}
+	// An edit is new text: in a read-only room it is the owner's and admins'
+	// alone, as a send is. Deleting one's own message stays open. After the
+	// device's standing, so a removed device is told that.
+	if owner[0].ReadOnly == 1 {
+		oh.AckRoomReadOnly()
 		return
 	}
 
