@@ -11,9 +11,10 @@
  *
  * Expected means all of: no name of the requester is known (a name already held is drawn, never
  * hidden behind a spinner), the account has not vanished, its row holds no profile because no key
- * for it has arrived yet (`STUB_PROFILE_STATE`, the state a requester's stub is written with), and
- * this process first drew that request less than the wait ago. Any other named state (a profile
- * refused, never published) is not waited for: it is drawn by its name at once. Counted from the
+ * for it has arrived yet (`STUB_PROFILE_STATE`, the state a requester's stub is written with) or
+ * the server held none when asked (`profile-not-published`: a first publish may land a moment
+ * later), and this process first drew that request less than the wait ago. Any other named state
+ * (a profile refused) is not waited for: it is drawn by its name at once. Counted from the
  * first time THIS process drew the request, not from the request's own time: an admin who comes
  * online hours later receives the card with the request, and is owed the same short wait.
  *
@@ -58,10 +59,22 @@ export function requesterCardRowOf(r: IncomingJoinRequest): RequesterCardRow {
   };
 }
 
+/**
+ * The states a card is still waited for in: no key for the profile yet (the stub's), and no
+ * profile on the server yet — a new account's first publish may land moments after its request.
+ */
+const CARD_ON_ITS_WAY: ReadonlySet<string> = new Set([STUB_PROFILE_STATE, "profile-not-published"]);
+
 /** Whether a row waits for a card at all, whatever the time. */
 function waitsForCard(row: RequesterCardRow): boolean {
   // MUTATION: the name not consulted — a requester already known is hidden behind "Loading…".
-  return !row.nameKnown && !row.deleted && row.profileState === STUB_PROFILE_STATE;
+  // MUTATION: the stub's state alone — a requester read before their publish shows "User" at once.
+  return (
+    !row.nameKnown &&
+    !row.deleted &&
+    typeof row.profileState === "string" &&
+    CARD_ON_ITS_WAY.has(row.profileState)
+  );
 }
 
 /**

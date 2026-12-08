@@ -73,8 +73,14 @@ describe("the name of someone who asked to message this account", () => {
       expect(text).not.toBe("");
       expect(text).not.toBe("Unknown");
     }
-    expect(profilePlaceholder("profile-grant-missing")).not.toBe(
-      profilePlaceholder("profile-not-published"),
+    // No profile on the server when asked says nothing about the person (a first publish may land
+    // a moment later): the neutral placeholder, the same as for a key on its way.
+    // MUTATION: the sentence back — a sentence about the person on a requester who has a profile.
+    expect(profilePlaceholder("profile-not-published")).toBe("User");
+    expect(profilePlaceholder("profile-not-published", true)).toBe("Group member");
+    expect(requesterDisplayName({ profile_state: "profile-not-published" })).toBe("User");
+    expect(requesterDisplayName({ profile_state: "profile-not-published" }, true)).toBe(
+      "Group member",
     );
     // A person this device holds only an id for.
     expect(profilePlaceholder(null)).toBe("User");

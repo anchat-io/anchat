@@ -99,7 +99,11 @@ export function profilePlaceholder(state?: string | null, inGroup = false): stri
     case "profile-key-stale":
       return "Waiting for their updated profile";
     case "profile-not-published":
-      return "Hasn't set up a profile yet";
+      // The server held no profile when this device asked: one server answer, also true in the
+      // moment before a new account's first publish lands, so it says nothing about the person
+      // — the neutral placeholder, as for a key on its way.
+      // MUTATION: a sentence about the person — "hasn't set up a profile" on someone who has.
+      return inGroup ? "Group member" : "User";
     case undefined:
     case null:
       return "User";

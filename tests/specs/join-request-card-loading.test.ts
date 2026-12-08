@@ -61,11 +61,25 @@ describe("when a requester's card is expected", () => {
     expect(requesterCardExpected(waiting("k"), T0, T0 + REQUESTER_CARD_WAIT_MS)).toBe(false);
   });
 
-  it("not for a profile held, nor for a missing profile with a name of its own", () => {
+  it("not for a profile held, nor for a profile refused", () => {
     expect(requesterCardExpected(waiting("k", { profileState: undefined }), T0, T0)).toBe(false);
     expect(requesterCardExpected(waiting("k", { profileState: null }), T0, T0)).toBe(false);
     expect(
+      requesterCardExpected(waiting("k", { profileState: "profile-signature-invalid" }), T0, T0),
+    ).toBe(false);
+  });
+
+  it("for a requester the server held no profile of when asked: their first publish may follow", () => {
+    // MUTATION: the stub's state alone — the row says "User" at once, then changes under the eyes.
+    expect(
       requesterCardExpected(waiting("k", { profileState: "profile-not-published" }), T0, T0),
+    ).toBe(true);
+    expect(
+      requesterCardExpected(
+        waiting("k", { profileState: "profile-not-published" }),
+        T0,
+        T0 + REQUESTER_CARD_WAIT_MS,
+      ),
     ).toBe(false);
   });
 
