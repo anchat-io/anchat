@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <!-- AnchatBackgroundTimeService holds its own partial wake lock while a hold runs. -->
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+  <application>
+    <!-- Background time for work already on its way when the app leaves the
+         screen (AnchatBackgroundTimeService). No UI, no notification. Not
+         exported: only our own process starts it. -->
+    <service
+      android:name="expo.modules.anchatbackgroundtask.AnchatBackgroundTimeService"
+      android:exported="false" />
+  </application>
+</manifest>

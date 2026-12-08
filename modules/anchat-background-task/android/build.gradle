@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.anchat.backgroundtask'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.anchatbackgroundtask"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // The headless JS task, which holds the time. React is provided by the app at
+  // runtime; compile against it only, as modules/anchat-ntfy does.
+  compileOnly "com.facebook.react:react-android:+"
+}

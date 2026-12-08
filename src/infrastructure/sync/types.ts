@@ -742,6 +742,8 @@ export interface RpcClient {
  *   is usually closed already, and the pull must not wait on a dead one.
  * - `prekeys_low_wake`: the same, for the one-time prekey look.
  * - `archive_wants_wake`: the same, for a holder's wants-pending pass.
+ * - `background_send`: a write queued with the app behind is about to be sent
+ *   in background time (OutboxLifecycleGuard). Strong, for the same reason.
  */
 export type LivenessHint =
   | "foreground"
@@ -750,7 +752,8 @@ export type LivenessHint =
   | "call_answer"
   | "deposit_wake"
   | "prekeys_low_wake"
-  | "archive_wants_wake";
+  | "archive_wants_wake"
+  | "background_send";
 
 export interface InvokeOptions {
   idempotencyKey?: string;

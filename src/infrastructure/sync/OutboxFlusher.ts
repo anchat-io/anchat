@@ -1142,6 +1142,25 @@ export class OutboxFlusher {
     return { drained: due === 0, due, waiting: await this.deps.outbox.countUnsettled() };
   }
 
+  /**
+   * Told each time a write is queued (`outbox_changed`), beside the kick it
+   * gets: the lifecycle guard holds background time for a row queued after the
+   * app left the screen (OutboxLifecycleGuard). Returns the unsubscribe.
+   */
+  onQueued(listener: () => void): () => void {
+    return this.deps.emitter.on("outbox_changed", () => listener());
+  }
+
+  /**
+   * Before a drain in background time for a row queued behind: the socket may
+   * have died while the timers that watch it stood still, or be waiting out a
+   * reconnect backoff. It is asked to prove itself, and one waiting reconnects
+   * now, so the drain does not spend its time on a dead socket.
+   */
+  checkConnection(): void {
+    this.deps.rpc.checkLiveness?.("background_send");
+  }
+
   /** Pause sending (e.g. during JWT refresh). Resume with resume(). */
   pause(): void {
     this.paused = true;
