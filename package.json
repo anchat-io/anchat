@@ -2,7 +2,7 @@
   "name": "anchat",
   "description": "An end-to-end encrypted, local-first messenger for iOS and Android.",
   "main": "index.js",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "AGPL-3.0-only",
   "homepage": "https://github.com/anchat-io/anchat",
   "repository": {
