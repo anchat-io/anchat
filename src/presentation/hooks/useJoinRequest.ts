@@ -12,6 +12,7 @@ import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { logger } from "@/infrastructure/logger";
 import { withdrawJoinRequestWithin } from "@/core/use-cases/groups/withdrawJoinRequest";
 import { writeJoinRequest } from "@/core/use-cases/groups/writeJoinRequest";
+import { setUpProfileFirst } from "@/presentation/prompts/setUpProfileFirst";
 
 type JoinRequestState = "idle" | "submitting" | "pending" | "approved" | "rejected" | "error";
 
@@ -72,6 +73,12 @@ export function useJoinRequest(userId: string): UseJoinRequestReturn {
         setError(null);
         setState("submitting");
         const infra = getLocalFirstInfra();
+        // No name: the admins would read nobody. Asked first; nothing is sent.
+        // MUTATION: not asked — a nameless account's request reaches the admins as nobody.
+        if (!(await setUpProfileFirst(infra.db, userId, "join"))) {
+          setState("idle");
+          return;
+        }
 
         // 1. Validate group is public. The conversation may NOT be in the local
         // DB yet — public groups are discovered via a remote search and are not

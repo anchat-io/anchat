@@ -10,6 +10,7 @@
  * 5. Navigate to actual /chat/{conversationId}
  */
 
+import { setUpProfileFirst } from "@/presentation/prompts/setUpProfileFirst";
 import React, { useCallback, useMemo, useState, useEffect } from "react";
 import { View, Text, Platform, Pressable } from "react-native";
 import { Spinner } from "@/ui/motion";
@@ -156,6 +157,9 @@ export default function ComposeScreen() {
 
     setIsSending(true);
     try {
+      // No name: the person asked would read nobody. Asked first; nothing is sent.
+      // MUTATION: not asked — a nameless account's request reaches them as nobody.
+      if (!(await setUpProfileFirst(getLocalFirstInfra().db, userId, "message"))) return;
       // The request: deposited through the intro door the
       // private lookup found — the server never learns who asked whom. Without
       // a found door there is nothing to deposit through: the person looks the
