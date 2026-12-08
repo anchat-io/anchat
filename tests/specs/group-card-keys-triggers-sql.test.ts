@@ -344,6 +344,28 @@ describe("what showed a hidden member ends", () => {
     expect(cards()).not.toContain("g-1:user-1");
   });
 
+  test("the room that held its only writes deleted drops the row; a room it never wrote in does not", () => {
+    room("room-1", "g-1");
+    room("room-2", "g-1");
+    message("m-room", "room-1");
+    deleteMessage("m-1");
+    deleteMessage("m-2");
+    expect(cards()).toContain("g-1:user-1");
+    db.exec(`DELETE FROM group_rooms WHERE room_id = 'room:room-2'`);
+    expect(cards()).toContain("g-1:user-1");
+    // As room-delete commits it: the room's row goes.
+    db.exec(`DELETE FROM group_rooms WHERE room_id = 'room:room-1'`);
+    // MUTATION: no trigger on a room's deletion — the row stands, served to nobody.
+    expect(cards()).toEqual(["g-1:other", "g-2:other"]);
+  });
+
+  test("a room deleted leaves a row shown by a message in the group itself", () => {
+    room("room-1", "g-1");
+    message("m-room", "room-1");
+    db.exec(`DELETE FROM group_rooms WHERE room_id = 'room:room-1'`);
+    expect(cards()).toContain("g-1:user-1");
+  });
+
   test("a visible member's row is never touched by a delete", () => {
     message("m-o", "g-1", "other");
     deleteMessage("m-o");
@@ -402,5 +424,60 @@ describe("an exception for one group taken back", () => {
     exempt("user-1", "g-2", 0);
     // MUTATION: the setting read without the account.
     expect(cards()).toEqual(["g-1:user-1", "g-2:user-1", "g-3:user-1"]);
+  });
+});
+
+describe("what a trigger costs: the rows it reaches by key", () => {
+  /** The plan of a trigger's statement, NEW and OLD bound as parameters. */
+  function planOf(trigger: string): string[] {
+    const row = db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`)
+      .get(trigger) as { sql: string } | undefined;
+    const body = /BEGIN\s*([\s\S]*?);\s*END/.exec(row?.sql ?? "")?.[1];
+    if (!body) throw new Error(`no trigger ${trigger}`);
+    const sql = body.replace(/\b(NEW|OLD)\.(\w+)/g, ":$1_$2");
+    return (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all({}) as { detail: string }[]).map(
+      r => r.detail,
+    );
+  }
+
+  test("a message deleted reaches its author's and its reactors' rows by key, never the whole group", () => {
+    // An account that vanishes deletes all its messages in one commit: each delete
+    // must touch only the rows of whoever it may concern.
+    // MUTATION: `user_id = NEW.sender_id OR user_id IN (...)` — the plan searches by
+    //   the group alone and reads every card row of it on every delete.
+    expect(planOf("group_card_keys_message_deleted")[0]).toMatch(
+      /^SEARCH group_card_keys USING (COVERING )?INDEX \S+ \(conversation_id=\? AND user_id=\?\)$/,
+    );
+  });
+
+  test("a reaction removed and an exception taken back reach one row by key", () => {
+    for (const t of ["group_card_keys_reaction_removed", "group_card_keys_exception_ended"]) {
+      expect([t, planOf(t)[0]]).toEqual([
+        t,
+        expect.stringMatching(/\(conversation_id=\? AND user_id=\?\)$/),
+      ]);
+    }
+  });
+
+  test("what a member showed is read through its own standing rows, never a scan", () => {
+    for (const t of [
+      "group_card_keys_hidden",
+      "group_card_keys_exception_ended",
+      "group_card_keys_message_deleted",
+      "group_card_keys_reaction_removed",
+      "group_card_keys_room_deleted",
+    ]) {
+      const plan = planOf(t);
+      // MUTATION: a partial index dropped — the rule scans messages or reactions.
+      expect([
+        t,
+        plan.filter(d => /^SCAN (sm|sr|srm|messages|message_reactions)\b/.test(d)),
+      ]).toEqual([t, []]);
+      expect(plan).toContain(
+        "SEARCH sm USING INDEX idx_messages_sender_standing (sender_id=? AND conversation_id=?)",
+      );
+      expect(plan).toContain("SEARCH sr USING INDEX idx_reactions_user_standing (user_id=?)");
+    }
   });
 });

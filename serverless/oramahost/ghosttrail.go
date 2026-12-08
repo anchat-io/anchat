@@ -71,8 +71,8 @@ func HiddenIn(userID, conversationID string) Cond {
 
 // ShowedInSQL: the account `user` showed itself in the GROUP `group` (both SQL
 // expressions): it has a message of its own, placed and not deleted, in the
-// group or one of its rooms, or a reaction of its own, placed and not removed,
-// on such a message. The migration that keeps a card row with it
+// group or one of its rooms, or a reaction of its own that is not removed, on
+// such a message (a reaction row exists only once reaction-add placed it). The migration that keeps a card row with it
 // (0360_group_card_shown_by_writing.sql) spells the same rule in its triggers.
 //
 // Each expression appears more than once: a caller that passes `?` binds the
@@ -87,7 +87,7 @@ func ShowedInSQL(user, group string) string {
 	  OR EXISTS (SELECT 1 FROM message_reactions sr
 	               JOIN messages srm ON srm.message_id = sr.message_id
 	              WHERE sr.user_id = ` + user + ` AND sr.removed = 0
-	                AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+	                AND srm.deleted_at IS NULL
 	                AND srm.conversation_id IN (SELECT ` + group + ` UNION ALL
 	                      SELECT sh.conversation_id FROM group_rooms sh
 	                       WHERE sh.parent_group_id = ` + group + `)))`

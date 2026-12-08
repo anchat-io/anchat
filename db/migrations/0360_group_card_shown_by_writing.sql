@@ -7,15 +7,16 @@
 -- nothing the history does not, and lets a newcomer draw its name with no device of
 -- the member running. So a row may stand where the member is not hidden OR where it
 -- showed itself: a message of its own, placed and not deleted, in the group or one
--- of its rooms, or a reaction of its own, placed and not removed, on such a message
+-- of its rooms, or a reaction of its own that is not removed, on such a message
 -- (`oh.ShowedInSQL`, which group-card-publish and group-cards-fetch ask; the triggers
 -- below spell the same rule).
 --
 -- The two triggers of 0341 that took a row down when the member became hidden now
 -- keep the row of a member that showed itself. Two new triggers take the row down
 -- when what showed the member ends while it is hidden: its last standing message
--- there deleted, or its last standing reaction there removed, or the message it
--- reacted to deleted. A row of a member that is not hidden is never touched here.
+-- there deleted, its last standing reaction there removed, the message it reacted
+-- to deleted, or the room that held them deleted. A row of a member that is not
+-- hidden is never touched here.
 
 DROP TRIGGER IF EXISTS group_card_keys_hidden;
 
@@ -40,7 +41,7 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM message_reactions sr
                        JOIN messages srm ON srm.message_id = sr.message_id
                       WHERE sr.user_id = group_card_keys.user_id AND sr.removed = 0
-                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.deleted_at IS NULL
                         AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
                               SELECT sh.conversation_id FROM group_rooms sh
                                WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;
@@ -66,7 +67,7 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM message_reactions sr
                        JOIN messages srm ON srm.message_id = sr.message_id
                       WHERE sr.user_id = NEW.user_id AND sr.removed = 0
-                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.deleted_at IS NULL
                         AND srm.conversation_id IN (SELECT NEW.conversation_id UNION ALL
                               SELECT sh.conversation_id FROM group_rooms sh
                                WHERE sh.parent_group_id = NEW.conversation_id)); END;
@@ -83,9 +84,9 @@ BEGIN
    WHERE conversation_id = COALESCE((SELECT gr.parent_group_id FROM group_rooms gr
                                       WHERE gr.conversation_id = NEW.conversation_id),
                                     NEW.conversation_id)
-     AND (user_id = NEW.sender_id
-          OR user_id IN (SELECT rr.user_id FROM message_reactions rr
-                          WHERE rr.message_id = NEW.message_id AND rr.removed = 0))
+     AND user_id IN (SELECT NEW.sender_id UNION ALL
+                     SELECT rr.user_id FROM message_reactions rr
+                      WHERE rr.message_id = NEW.message_id AND rr.removed = 0)
      AND COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs
                     WHERE gs.user_id = group_card_keys.user_id), 0) = 1
      AND NOT EXISTS (SELECT 1 FROM conversation_participants p
@@ -101,7 +102,7 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM message_reactions sr
                        JOIN messages srm ON srm.message_id = sr.message_id
                       WHERE sr.user_id = group_card_keys.user_id AND sr.removed = 0
-                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.deleted_at IS NULL
                         AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
                               SELECT sh.conversation_id FROM group_rooms sh
                                WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;
@@ -133,7 +134,36 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM message_reactions sr
                        JOIN messages srm ON srm.message_id = sr.message_id
                       WHERE sr.user_id = NEW.user_id AND sr.removed = 0
-                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.deleted_at IS NULL
+                        AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
+                              SELECT sh.conversation_id FROM group_rooms sh
+                               WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;
+
+-- A room deleted (room-delete removes its group_rooms row): its messages and
+-- reactions no longer count for the group. A hidden member of the group that has
+-- nothing left standing elsewhere there loses its row. Rooms are deleted rarely,
+-- so the group's rows are each asked once.
+CREATE TRIGGER group_card_keys_room_deleted
+AFTER DELETE ON group_rooms
+BEGIN
+  DELETE FROM group_card_keys
+   WHERE conversation_id = OLD.parent_group_id
+     AND COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs
+                    WHERE gs.user_id = group_card_keys.user_id), 0) = 1
+     AND NOT EXISTS (SELECT 1 FROM conversation_participants p
+                      WHERE p.conversation_id = group_card_keys.conversation_id
+                        AND p.user_id = group_card_keys.user_id
+                        AND p.ghost_trail_exempt = 1 AND p.left_at IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM messages sm
+                      WHERE sm.sender_id = group_card_keys.user_id AND sm.deleted_at IS NULL
+                        AND sm.server_seq IS NOT NULL
+                        AND sm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
+                              SELECT sg.conversation_id FROM group_rooms sg
+                               WHERE sg.parent_group_id = group_card_keys.conversation_id))
+     AND NOT EXISTS (SELECT 1 FROM message_reactions sr
+                       JOIN messages srm ON srm.message_id = sr.message_id
+                      WHERE sr.user_id = group_card_keys.user_id AND sr.removed = 0
+                        AND srm.deleted_at IS NULL
                         AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
                               SELECT sh.conversation_id FROM group_rooms sh
                                WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;

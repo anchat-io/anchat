@@ -1597,7 +1597,7 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM message_reactions sr
                        JOIN messages srm ON srm.message_id = sr.message_id
                       WHERE sr.user_id = NEW.user_id AND sr.removed = 0
-                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.deleted_at IS NULL
                         AND srm.conversation_id IN (SELECT NEW.conversation_id UNION ALL
                               SELECT sh.conversation_id FROM group_rooms sh
                                WHERE sh.parent_group_id = NEW.conversation_id)); END;
@@ -1621,7 +1621,7 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM message_reactions sr
                        JOIN messages srm ON srm.message_id = sr.message_id
                       WHERE sr.user_id = group_card_keys.user_id AND sr.removed = 0
-                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.deleted_at IS NULL
                         AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
                               SELECT sh.conversation_id FROM group_rooms sh
                                WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;
@@ -1645,9 +1645,9 @@ BEGIN
    WHERE conversation_id = COALESCE((SELECT gr.parent_group_id FROM group_rooms gr
                                       WHERE gr.conversation_id = NEW.conversation_id),
                                     NEW.conversation_id)
-     AND (user_id = NEW.sender_id
-          OR user_id IN (SELECT rr.user_id FROM message_reactions rr
-                          WHERE rr.message_id = NEW.message_id AND rr.removed = 0))
+     AND user_id IN (SELECT NEW.sender_id UNION ALL
+                     SELECT rr.user_id FROM message_reactions rr
+                      WHERE rr.message_id = NEW.message_id AND rr.removed = 0)
      AND COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs
                     WHERE gs.user_id = group_card_keys.user_id), 0) = 1
      AND NOT EXISTS (SELECT 1 FROM conversation_participants p
@@ -1663,7 +1663,7 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM message_reactions sr
                        JOIN messages srm ON srm.message_id = sr.message_id
                       WHERE sr.user_id = group_card_keys.user_id AND sr.removed = 0
-                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.deleted_at IS NULL
                         AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
                               SELECT sh.conversation_id FROM group_rooms sh
                                WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;
@@ -1693,7 +1693,32 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM message_reactions sr
                        JOIN messages srm ON srm.message_id = sr.message_id
                       WHERE sr.user_id = NEW.user_id AND sr.removed = 0
-                        AND sr.server_seq IS NOT NULL AND srm.deleted_at IS NULL
+                        AND srm.deleted_at IS NULL
+                        AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
+                              SELECT sh.conversation_id FROM group_rooms sh
+                               WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;
+
+CREATE TRIGGER group_card_keys_room_deleted
+AFTER DELETE ON group_rooms
+BEGIN
+  DELETE FROM group_card_keys
+   WHERE conversation_id = OLD.parent_group_id
+     AND COALESCE((SELECT gs.ghost_trail_enabled FROM user_settings gs
+                    WHERE gs.user_id = group_card_keys.user_id), 0) = 1
+     AND NOT EXISTS (SELECT 1 FROM conversation_participants p
+                      WHERE p.conversation_id = group_card_keys.conversation_id
+                        AND p.user_id = group_card_keys.user_id
+                        AND p.ghost_trail_exempt = 1 AND p.left_at IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM messages sm
+                      WHERE sm.sender_id = group_card_keys.user_id AND sm.deleted_at IS NULL
+                        AND sm.server_seq IS NOT NULL
+                        AND sm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
+                              SELECT sg.conversation_id FROM group_rooms sg
+                               WHERE sg.parent_group_id = group_card_keys.conversation_id))
+     AND NOT EXISTS (SELECT 1 FROM message_reactions sr
+                       JOIN messages srm ON srm.message_id = sr.message_id
+                      WHERE sr.user_id = group_card_keys.user_id AND sr.removed = 0
+                        AND srm.deleted_at IS NULL
                         AND srm.conversation_id IN (SELECT group_card_keys.conversation_id UNION ALL
                               SELECT sh.conversation_id FROM group_rooms sh
                                WHERE sh.parent_group_id = group_card_keys.conversation_id)); END;
