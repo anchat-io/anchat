@@ -375,6 +375,7 @@ const OP_SITES: Record<string, Record<string, Site>> = {
         /if \(relation === "none"\) \{\s*await queue\.forgetGrant\(request, tx\);[\s\S]{0,260}?return null;\s*\}\s*if \(relation === "account"\) \{/,
       ],
     },
+    "infrastructure/sync/outboxLanes.ts": { kind: "not-a-sender", why: "the lanes table" },
     "infrastructure/sync/outboxOrder.ts": { kind: "not-a-sender", why: "the ordering table" },
     "infrastructure/sync/outboxVersion.ts": { kind: "not-a-sender", why: "the version table" },
   },

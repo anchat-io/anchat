@@ -17,11 +17,13 @@ import type { SqlArg, Tx, TxOptions } from "@/infrastructure/db";
 import { OUTBOX_SETTLED_TOPIC } from "@/infrastructure/db/changeEmitter";
 import {
   PROFILE_MAIL_NO_SHARED_CONVERSATION,
+  RECIPIENT_MAILBOX_FULL,
   type OutboxRow,
   type OutboxOpInput,
   type OutboxStatus,
 } from "@/infrastructure/sync/types";
 import { PAIR_CODE_ORDER_KEY, orderKeyOf } from "@/infrastructure/sync/outboxOrder";
+import { LANE_SQL } from "@/infrastructure/sync/outboxLanes";
 import { DELIVERY_OPS, GRP_OPS } from "@/infrastructure/delivery/interfaces";
 import { AWAITING_DOOR_PARK_MS } from "@/config/deliveryTiming";
 import { baseSeqOf } from "@/infrastructure/sync/outboxVersion";
@@ -72,19 +74,22 @@ export type StartClaim =
 
 export interface IOutboxRepository {
   enqueue(tx: Tx, op: OutboxOpInput): Promise<{ outbox_id: string }>;
-  peekDue(limit: number): Promise<OutboxRow[]>;
+  /**
+   * The due rows, in the order they go, leaving out the rows of `runningLanes` (`LANE_SQL`): a
+   * lane running now is not fed again until it ends, and its rows must not fill the batch that
+   * feeds every other lane.
+   */
+  peekDue(limit: number, runningLanes?: readonly string[]): Promise<OutboxRow[]>;
   /**
    * peekDue of these ops only: what can be sent while the namespace refuses
    * this build — selected, so held rows ahead of them in the
    * GLOBAL lane can never keep a device removal or a vanish out of a batch.
    */
-  peekDueOfOps(ops: readonly string[], limit: number): Promise<OutboxRow[]>;
-  /**
-   * peekDue of one conversation only: what a lane's own sends released during
-   * the pass (a creation's children, an admission's hand-over), read again so
-   * the lane goes on with them instead of waiting for every other lane.
-   */
-  peekDueInConversation(conversationId: string, limit: number): Promise<OutboxRow[]>;
+  peekDueOfOps(
+    ops: readonly string[],
+    limit: number,
+    runningLanes?: readonly string[],
+  ): Promise<OutboxRow[]>;
   /**
    * Claim a row for sending and read it back: `claimed` with the row
    * as it stands now, INFLIGHT and owned by this caller, or the named reason it
@@ -1175,7 +1180,7 @@ export class OutboxRepository implements IOutboxRepository {
     return { outbox_id, replaced: false };
   }
 
-  async peekDue(limit: number): Promise<OutboxRow[]> {
+  async peekDue(limit: number, runningLanes: readonly string[] = []): Promise<OutboxRow[]> {
     const now = new Date().toISOString();
     // Only return rows the current user owns. Rows with NULL user_id
     // (legacy / pre-migration data) are excluded so they can't infect a
@@ -1223,11 +1228,14 @@ export class OutboxRepository implements IOutboxRepository {
          AND NOT (${HELD_BY_UNCONFIRMED_VANISH("o")})
          -- Nor a write the account's suspension holds: it waits for the lift.
          AND NOT (${HELD_BY_SUSPENSION("o")})
+         -- Nor a row of a lane running now: that lane is fed again when it ends.
+         -- MUTATION: not left out — the rows of one hung lane fill every batch.
+         AND (${LANE_SQL("o")}) NOT IN (SELECT value FROM json_each(?))
        -- rowid breaks a tie (one transaction, one millisecond) by insertion
        -- order, which the drain's count reads the same way.
        ORDER BY o.conversation_id, o.enqueued_at, o.rowid
        LIMIT ?`,
-      [userId, now, awaitsDoorCutoff(), now, limit],
+      [userId, now, awaitsDoorCutoff(), now, JSON.stringify(runningLanes), limit],
     );
   }
 
@@ -1298,7 +1306,11 @@ export class OutboxRepository implements IOutboxRepository {
     for (const id of [...this.heldSaid.keys()]) if (!held.has(id)) this.heldSaid.delete(id);
   }
 
-  async peekDueOfOps(ops: readonly string[], limit: number): Promise<OutboxRow[]> {
+  async peekDueOfOps(
+    ops: readonly string[],
+    limit: number,
+    runningLanes: readonly string[] = [],
+  ): Promise<OutboxRow[]> {
     if (this.currentUserId === null) return [];
     const userId = this.currentUserId;
     const now = new Date().toISOString();
@@ -1317,34 +1329,18 @@ export class OutboxRepository implements IOutboxRepository {
          AND NOT (${AWAITS_DEADLINE_PARENTS("o")})
          AND NOT (${HELD_BY_UNCONFIRMED_VANISH("o")})
          AND NOT (${HELD_BY_SUSPENSION("o")})
+         AND (${LANE_SQL("o")}) NOT IN (SELECT value FROM json_each(?))
        ORDER BY o.conversation_id, o.enqueued_at, o.rowid
        LIMIT ?`,
-      [userId, now, JSON.stringify(ops), awaitsDoorCutoff(), now, limit],
-    );
-  }
-
-  async peekDueInConversation(conversationId: string, limit: number): Promise<OutboxRow[]> {
-    if (this.currentUserId === null) return [];
-    const userId = this.currentUserId;
-    const now = new Date().toISOString();
-    // Same connection, same holds and order as peekDue, one conversation.
-    return this.db.getAllFresh<OutboxRow>(
-      `SELECT o.* FROM outbox o
-       WHERE o.status = 'PENDING'
-         AND o.user_id = ?
-         AND o.conversation_id = ?
-         AND (o.next_attempt_at IS NULL OR o.next_attempt_at <= ?)
-         AND NOT EXISTS (SELECT 1 FROM outbox h WHERE ${BEHIND_OLDER_OF_KEY("o", "h")})
-         AND NOT EXISTS (SELECT 1 FROM outbox c WHERE ${AWAITS_CREATE("o", "c")})
-         AND NOT EXISTS (SELECT 1 FROM outbox m WHERE ${AWAITS_MINTED_KEY("o", "m")})
-         AND NOT EXISTS (SELECT 1 FROM outbox a WHERE ${AWAITS_OWN_ACCEPT("o", "a")})
-         AND NOT (${AWAITS_DOOR("o")})
-         AND NOT (${AWAITS_DEADLINE_PARENTS("o")})
-         AND NOT (${HELD_BY_UNCONFIRMED_VANISH("o")})
-         AND NOT (${HELD_BY_SUSPENSION("o")})
-       ORDER BY o.enqueued_at, o.rowid
-       LIMIT ?`,
-      [userId, conversationId, now, awaitsDoorCutoff(), now, limit],
+      [
+        userId,
+        now,
+        JSON.stringify(ops),
+        awaitsDoorCutoff(),
+        now,
+        JSON.stringify(runningLanes),
+        limit,
+      ],
     );
   }
 
@@ -1743,6 +1739,10 @@ export class OutboxRepository implements IOutboxRepository {
     // Nor a profile mail waiting for a shared conversation: the connection is no part of that
     // answer, and its fact releases it (`releaseWaiting`).
     // MUTATION: released too — every reconnect sends each such row to be refused again.
+    // Nor a mail waiting for a full recipient mailbox: the reconnect says nothing of the
+    // recipient's mailbox, and the wait spends no attempt, so every return to the app sent each
+    // such row again.
+    // MUTATION: released too — every reconnect sends each such row to be refused again.
     const res = await this.db.execute(
       `UPDATE outbox
        SET next_attempt_at = NULL
@@ -1750,8 +1750,8 @@ export class OutboxRepository implements IOutboxRepository {
          AND user_id = ?
          AND next_attempt_at IS NOT NULL
          AND attempts < 3
-         AND failed_reason IS NOT ?`,
-      [this.currentUserId, PROFILE_MAIL_NO_SHARED_CONVERSATION],
+         AND (failed_reason IS NULL OR failed_reason NOT IN (?, ?))`,
+      [this.currentUserId, PROFILE_MAIL_NO_SHARED_CONVERSATION, RECIPIENT_MAILBOX_FULL],
     );
     return { updated: res.rowsAffected };
   }

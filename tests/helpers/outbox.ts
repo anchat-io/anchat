@@ -68,8 +68,6 @@ export function makeOutbox(rows: OutboxRow[]) {
     },
     peekDue: async () => rows,
     peekDueOfOps: async (ops: readonly string[]) => rows.filter(r => ops.includes(r.op)),
-    peekDueInConversation: async (conversationId: string) =>
-      rows.filter(r => r.conversation_id === conversationId && r.status === "PENDING"),
     // The row as claimed (INFLIGHT, read back), i.e. this row is ours to send. A fake
     // returning nothing would read as a lost claim and silently skip every row.
     claimForStart: (...args: unknown[]): Promise<StartClaim> => {

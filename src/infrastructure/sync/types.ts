@@ -521,6 +521,15 @@ export class DeviceIdentityPendingError extends OutboxWait {
 export const PROFILE_MAIL_NO_SHARED_CONVERSATION = "no-shared-conversation";
 
 /**
+ * The reason a device mail waits when the recipient device's mailbox is full: the server's
+ * bound on mail waiting from one device for one (`device-mail-send`, `recipient_mailbox_full`).
+ * Not a failure of the mail: the recipient takes its mail on its next fetch and makes room. A
+ * reconnect says nothing of that mailbox, so it does not release the wait
+ * (`clearBackoffForCurrentUser`).
+ */
+export const RECIPIENT_MAILBOX_FULL = "recipient_mailbox_full";
+
+/**
  * The recheck floor of a growing wait, by how many times the same row has
  * waited already: 10 s, 30 s, 60 s, then 300 s at most.
  */

@@ -85,6 +85,7 @@ import { DeliveryWriteBatch, WriteTurnFailedError } from "./deliveryWriteBatch";
 import { inSessionSendLane, KeyedLanes } from "@/data/crypto/v2/sessionSendLane";
 import type { GroupDepositSealer } from "./groupDeposit";
 import type { HeldCopyKeys } from "./groupKeyWant";
+import { Turns } from "@/shared/turns";
 import { handedDoorProof, handedDoorProofFits, ROSTER_PROOF_UNFIT } from "./rosterProofSource";
 import {
   DmRowRefusedError,
@@ -114,31 +115,6 @@ import {
 
 /** The topic a contact's doors changed on: defined once, by the door keeper. */
 export { DOORS_CHANGED } from "./doorKeeper";
-
-/**
- * A bounded number of turns, handed out first come first served. A turn is held only for the
- * step it bounds (never across a sleep or a wait for a door), and taken inside the `try` that
- * gives it back.
- */
-class Turns {
-  private held = 0;
-  private readonly waiting: Array<() => void> = [];
-
-  constructor(private readonly bound: number) {}
-
-  async run<T>(work: () => Promise<T>): Promise<T> {
-    if (this.held >= this.bound) await new Promise<void>(resolve => this.waiting.push(resolve));
-    else this.held += 1;
-    try {
-      return await work();
-    } finally {
-      // The turn passes to the next waiter as it is; with none, it is given back.
-      const next = this.waiting.shift();
-      if (next) next();
-      else this.held -= 1;
-    }
-  }
-}
 
 /** How long a wait is kept in this process rather than handed back to the outbox. */
 const IN_PROCESS_WAIT_MS = 10_000;

@@ -17,7 +17,8 @@
  */
 import { CircuitBreaker } from "@/infrastructure/sync/CircuitBreaker";
 import { ResilientRpcClient } from "@/infrastructure/sync/ResilientRpcClient";
-import { RpcError } from "@/infrastructure/sync/types";
+import { CircuitOpenError, RpcError } from "@/infrastructure/sync/types";
+import { logger } from "@/infrastructure/logger";
 
 /** Manual clock — the breaker takes `now` precisely so cooldown needs no timers. */
 function makeClock(start = 1_000_000) {
@@ -184,5 +185,128 @@ describe("ResilientRpcClient contract", () => {
     // Three real attempts reached the wire; the fourth must not.
     expect(calls).toHaveLength(3);
     expect(cb.isOpen(OP)).toBe(true);
+  });
+});
+
+describe("half-open lets ONE probe through", () => {
+  const BOUND = 50_000;
+  const opened = (clock: ReturnType<typeof makeClock>) => {
+    const cb = new CircuitBreaker({ now: clock.now, cooldownMs: 30_000 });
+    for (let i = 0; i < 3; i++) cb.recordFailure(OP, "TIMEOUT");
+    clock.advance(30_000);
+    return cb;
+  };
+
+  it("refuses a second caller while the probe is in the air; the probe's success closes it", () => {
+    const clock = makeClock();
+    const cb = opened(clock);
+    const probe = cb.admit(OP, BOUND);
+    expect(probe?.probe).not.toBeNull();
+    // MUTATION: every caller let through once the cooldown passed — a hung op gets a probe
+    // per caller, each for the whole round trip.
+    expect(cb.admit(OP, BOUND)).toBeNull();
+    cb.recordSuccess(OP);
+    cb.release(probe!);
+    expect(cb.admit(OP, BOUND)).toEqual({ op: OP, probe: null });
+  });
+
+  it("a trip code opens it again; the next probe waits for the next cooldown", () => {
+    const clock = makeClock();
+    const cb = opened(clock);
+    const probe = cb.admit(OP, BOUND)!;
+    cb.recordFailure(OP, "TIMEOUT");
+    cb.release(probe);
+    expect(cb.admit(OP, BOUND)).toBeNull();
+    clock.advance(30_000);
+    expect(cb.admit(OP, BOUND)?.probe).not.toBeNull();
+  });
+
+  it("NOT_CONNECTED and an interruption free the slot and leave the circuit half-open", () => {
+    for (const code of ["NOT_CONNECTED", "INTERRUPTED"]) {
+      const clock = makeClock();
+      const cb = opened(clock);
+      const probe = cb.admit(OP, BOUND)!;
+      cb.recordFailure(OP, code);
+      cb.release(probe);
+      // MUTATION: NOT_CONNECTED read as a business code — the half-open circuit closes on a
+      // socket that said nothing of the server, and every caller is let through again.
+      const next = cb.admit(OP, BOUND);
+      expect([code, next?.probe ?? null]).toEqual([code, expect.any(Number)]);
+      expect(cb.admit(OP, BOUND)).toBeNull();
+    }
+  });
+
+  it("a probe that outlives its bound stops counting, said as an error", () => {
+    const errors = jest.spyOn(logger, "error").mockImplementation(() => {});
+    const clock = makeClock();
+    const cb = opened(clock);
+    cb.admit(OP, BOUND);
+    clock.advance(BOUND);
+    expect(cb.admit(OP, BOUND)).toBeNull();
+    clock.advance(1);
+    // MUTATION: no bound — a lost settle shuts the op until the app restarts.
+    expect(cb.admit(OP, BOUND)?.probe).not.toBeNull();
+    expect(errors.mock.calls.map(c => c[0])).toEqual(["rpc.circuit_probe_outlived"]);
+    errors.mockRestore();
+  });
+});
+
+describe("one probe through the client every caller shares", () => {
+  function opened() {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now, cooldownMs: 30_000 });
+    for (let i = 0; i < 3; i++) cb.recordFailure(OP, "TIMEOUT");
+    clock.advance(30_000);
+    return cb;
+  }
+  function client(cb: CircuitBreaker, invoke: () => Promise<unknown>) {
+    const calls: string[] = [];
+    const inner = {
+      invoke: async (op: string) => {
+        calls.push(op);
+        return invoke();
+      },
+      subscribe: () => () => {},
+      onStateChange: () => () => {},
+      getConnectionState: () => "connected",
+      start: async () => {},
+      stop: async () => {},
+    };
+    return { calls, client: new ResilientRpcClient(inner as never, cb) };
+  }
+
+  it("an interactive call made while the probe hangs fails fast, without the wire", async () => {
+    let answer: (v: unknown) => void = () => {};
+    const cb = opened();
+    let n = 0;
+    const { calls, client: c } = client(cb, () =>
+      ++n === 1 ? new Promise(r => (answer = r)) : Promise.resolve({ ok: true }),
+    );
+    const probe = c.invoke(OP, {});
+    const second = await c.invoke(OP, {}).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(second).toBeInstanceOf(CircuitOpenError);
+    expect(calls).toEqual([OP]);
+    answer({ ok: true });
+    await probe;
+    // Closed by the probe's answer.
+    await c.invoke(OP, {});
+    expect(calls).toEqual([OP, OP]);
+  });
+
+  it("a throw that is no RPC answer frees the slot in finally and changes nothing", async () => {
+    const cb = opened();
+    let n = 0;
+    const { calls, client: c } = client(cb, async () => {
+      n++;
+      if (n === 1) throw new Error("not an answer");
+      return { ok: true };
+    });
+    await expect(c.invoke(OP, {})).rejects.toThrow("not an answer");
+    // MUTATION: the slot not given back in finally — every later call fails fast for ever.
+    await expect(c.invoke(OP, {})).resolves.toEqual({ ok: true });
+    expect(calls).toEqual([OP, OP]);
   });
 });

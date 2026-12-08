@@ -18,9 +18,11 @@
  * so VALIDATION_FAILED / TIER_GATE / etc. pass straight through.
  */
 
-import { CircuitBreaker } from "./CircuitBreaker";
+import { CircuitBreaker, type CircuitPass } from "./CircuitBreaker";
 import {
   CircuitOpenError,
+  RPC_QUEUE_WAIT_MS,
+  RPC_ROUND_TRIP_MS,
   RequestNeverSentError,
   RpcError,
   type ConnectionState,
@@ -54,13 +56,20 @@ export class ResilientRpcClient implements RpcClient {
     payload: TIn,
     opts: InvokeOptions = {},
   ): Promise<TOut> {
-    if (!opts.bypassCircuit && this.breaker.isOpen(op)) {
-      const secs = Math.ceil(this.breaker.retryAfterMs(op) / 1000);
-      // The outbox DEFERS this without consuming an attempt (`spentNothing`),
-      // so a long cold spell can't exhaust maxAttempts and drop the write.
-      throw new CircuitOpenError(
-        `circuit open for '${op}' — cooling down (~${secs}s) after repeated transient failures`,
-      );
+    let pass: CircuitPass | null = null;
+    if (!opts.bypassCircuit) {
+      // Bounded by the call's own bound: the wait for a socket, then the round trip.
+      pass = this.breaker.admit(op, RPC_QUEUE_WAIT_MS + (opts.timeoutMs ?? RPC_ROUND_TRIP_MS));
+      if (pass === null) {
+        const secs = Math.ceil(this.breaker.retryAfterMs(op) / 1000);
+        // The outbox DEFERS this without consuming an attempt (`spentNothing`),
+        // so a long cold spell can't exhaust maxAttempts and drop the write.
+        throw new CircuitOpenError(
+          secs > 0
+            ? `circuit open for '${op}' — cooling down (~${secs}s) after repeated transient failures`
+            : `circuit half-open for '${op}' — one probe is in the air`,
+        );
+      }
     }
     let neverSent = false;
     try {
@@ -69,9 +78,12 @@ export class ResilientRpcClient implements RpcClient {
       return result;
     } catch (err) {
       neverSent = err instanceof RequestNeverSentError;
+      // A throw that is no RPC answer records nothing: the slot is freed below and the state
+      // left as it was.
       if (err instanceof RpcError) this.breaker.recordFailure(op, err.code);
       throw err;
     } finally {
+      if (pass) this.breaker.release(pass);
       if (!neverSent) this.sentCalls++;
     }
   }

@@ -184,6 +184,8 @@ import { AVATAR_UPLOAD_OP } from "@/core/use-cases/profile/queuedAvatarUpload";
 import type { AvatarUploadOutcome } from "@/core/use-cases/profile/runAvatarUpload";
 import { QUIESCE_BUDGET_MS, settleWithin } from "@/infrastructure/infraLifetime";
 import { isDeliveryOp } from "@/infrastructure/delivery/interfaces";
+import { laneOf, orderedByKeysAndParentsAlone } from "@/infrastructure/sync/outboxLanes";
+import { Turns } from "@/shared/turns";
 import { GROUP_LOG_APPEND_OP } from "@/infrastructure/grouplog/GroupLogWriter";
 import { SEND_REFUSED, type SendFailureReason } from "@/shared/sendFailure";
 import {
@@ -304,17 +306,9 @@ function isUploadOp(op: string): boolean {
   return op === QUEUED_UPLOAD_OP || op === AVATAR_UPLOAD_OP;
 }
 
-/**
- * Whether `row` goes in the lane of the account's deliveries with no conversation
- * (`GLOBAL_DELIVERY`): a DM request, an accept, a door hand-over, profile mail. One predicate for
- * the grouping and for the lane's judgement of an unsettled parent.
- */
-function inDeliveryLane(row: Pick<OutboxRow, "conversation_id" | "op">): boolean {
-  return row.conversation_id === null && isDeliveryOp(row.op);
-}
-
 const DEFAULTS = {
   BATCH_SIZE: 50,
+  // Awaited calls in the air at once (`sendTurns`), across every lane.
   PARALLELISM: 4,
   KICK_DEBOUNCE_MS: 50,
   // Per-attempt backoff in ms; capped at last entry. attempts: 1, 2, 3, 4, 5, 6+
@@ -730,6 +724,24 @@ export const ROSTER_WRITING_OPS = new Set(["roster.publish", "device.revoke", "d
 /** What a lane does after a start path: go on to the next row, or stop at this one (a wall). */
 type LaneStep = "next" | "wall";
 
+/**
+ * One lane's run: whether it settled anything — a row claimed to send, or a child failed with
+ * its parent. A lane that did not, and saw no kick since the scan that fed it, asks for no scan
+ * when it ends: the rows it passed over (a hand-over held behind this account's link, a child
+ * behind its parent) are still PENDING and due, and a scan started for them would pass them over
+ * again, at once, for as long as what they wait for is backing off. What makes them sendable
+ * starts a scan of its own: the enqueue, the release, reconnect, foreground, the drain, the idle
+ * timer.
+ */
+interface LaneRun {
+  progressed: boolean;
+}
+
+/** A lane named in a log line: a conversation's lane by its kind alone, never its id. */
+function laneLabel(key: string): string {
+  return key.startsWith("GLOBAL") ? key : "conversation";
+}
+
 /** An `account-record.put` whose record seals past `MAX_RECORD_BLOB_BASE64`: no retry changes it. */
 function isRecordTooLarge(row: OutboxRow, err: unknown): err is AccountRecordError {
   return (
@@ -747,21 +759,36 @@ export class OutboxFlusher {
   private offEmitter: (() => void) | null = null;
   private offRpcState: (() => void) | null = null;
   private lastRpcState: ConnectionState = "disconnected";
-  private flushInFlight = false;
   /**
-   * Whether the pass running now settled anything — a row claimed to send, or
-   * a child failed with its parent — and whether a kick arrived while it ran.
-   * A pass that did neither ends WITHOUT starting the next one: the rows it
-   * passed over (a hand-over held behind this account's link, a child behind
-   * its parent) are still PENDING and due, and a pass started for them would
-   * pass them over again, at once, for as long as what they wait for is
-   * backing off — minutes of reads on the write connection. What makes them sendable starts a pass of its own: the
-   * enqueue, the release, reconnect, foreground, the drain, the idle timer.
+   * THE SCHEDULER. A scan reads one batch of due rows, groups it by lane (`laneOf`) and starts
+   * a lane for each key that is not running; it never waits for a lane. A lane runs its rows in
+   * order (`processGroupSerially`) and leaves the running set when it ends. So a call that
+   * hangs holds its own lane and nothing else: a row queued in another conversation after it
+   * started is scanned and sent while it hangs. Before, a pass read its batch once and ended
+   * only when its slowest lane did, and every row queued meanwhile, in any conversation, waited
+   * for that call (up to the round trip, per hanging row of the account lane).
+   *
+   * One scan at a time: a scan asked for while one runs is run once after it (`scanAgain`).
    */
-  private passProgressed = false;
-  private kickedDuringPass = false;
-  /** Rows this flusher claimed to send, ever: a lane reads it to tell whether it sent anything. */
-  private claimedToSend = 0;
+  private scanInFlight: Promise<void> | null = null;
+  private scanAgain = false;
+  /** The first kick after a quiet spell, armed on the next microtask. */
+  private scanQueued = false;
+  /** Kicks so far: a lane that ends asks a scan when one arrived after the scan that fed it. */
+  private kicks = 0;
+  /** The lanes running now, by key: the scan starts none of these and its selector leaves their rows out. */
+  private readonly runningLanes = new Set<string>();
+  /** Every lane's whole run, its end included: `stop()` and the drain wait for these. */
+  private readonly laneWork = new Set<Promise<void>>();
+  /**
+   * The bound on awaited calls in the air: a turn is taken around claim, send and settle of a
+   * row that is awaited (`processOne`), and nowhere else. A row that only starts work (the
+   * delivery plane, the group log, an upload) takes none, so a DM is started the moment its lane
+   * is scanned, whatever hangs elsewhere. The claim is inside the turn: a row waiting for one
+   * stays PENDING.
+   * MUTATION: the bound taken per lane — four hung lanes hold a fifth conversation's DM.
+   */
+  private readonly sendTurns: Turns;
   /**
    * The order of the facts an attempt in flight cannot see: a link landing, a
    * key collected. A counter, never a clock: an attempt that started in the same
@@ -800,11 +827,6 @@ export class OutboxFlusher {
    * every wake goes on to the attempt schedule after `FREE_INTERRUPTIONS`.
    */
   private readonly freeInterruptions = new Map<string, number>();
-  // Promise representing the currently-running flushNow(), if any. `stop()`
-  // awaits this to guarantee no flush body is mid-RPC / mid-DB-write when
-  // we return. Without this the `db.close()` in `CompositionRoot.shutdown`
-  // raced an in-flight outbox UPDATE and crashed natively on logout.
-  private currentFlush: Promise<void> | null = null;
   // The stuck FAILED row. A row marked terminally FAILED kept coming back from
   // peekDue — same outbox_id, same rejection, attempts stuck at 0, forever — and
   // the mechanism was never established. Every candidate considered was
@@ -877,7 +899,9 @@ export class OutboxFlusher {
   constructor(
     private readonly deps: OutboxFlusherDeps,
     private readonly opts: Required<OutboxFlusherOptions>,
-  ) {}
+  ) {
+    this.sendTurns = new Turns(opts.parallelism);
+  }
 
   static create(deps: OutboxFlusherDeps, opts: OutboxFlusherOptions = {}): OutboxFlusher {
     return new OutboxFlusher(deps, {
@@ -1017,16 +1041,15 @@ export class OutboxFlusher {
     this.idleTimer = null;
     this.offEmitter = null;
     this.offRpcState = null;
-    // Drain the in-flight flush. `running=false` above causes every
-    // sub-await in flushNow / processGroupSerially / processRow to bail at
-    // its next yield point, so this awaits a graceful unwind, not the full
-    // batch. Promise wrapped in catch so a stop() never throws.
-    if (this.currentFlush) {
-      try {
-        await this.currentFlush;
-      } catch {
-        // isolate: errors during stop-time drain are non-actionable
-      }
+    // Drain the scan and every lane, so no RPC or database write of theirs is pending when we
+    // return: the `db.close()` in `CompositionRoot.shutdown` raced an in-flight outbox UPDATE
+    // and crashed natively on logout. `running = false` above makes each of them bail at its
+    // next yield point (a lane waiting for a send turn asks again once it has one), so this
+    // awaits a graceful unwind, not the full batch; a lane inside a hung call ends with that
+    // call, which the client bounds. Settled, never thrown: a stop() never throws.
+    // MUTATION: the scan alone awaited — a lane writes after the database closed.
+    while (this.scanInFlight || this.laneWork.size > 0) {
+      await Promise.allSettled([this.scanInFlight, ...this.laneWork]);
     }
     // The uploads run beside the pass: abort them at the socket, and wait for
     // each to unwind, so no write of theirs is pending when the db closes. An
@@ -1071,20 +1094,46 @@ export class OutboxFlusher {
    */
   kick(): void {
     if (!this.running) return;
-    // A debounced kick that fires while this pass still runs is turned away by
-    // flushNow's guard; the pass's end is what honours it.
-    if (this.flushInFlight) this.kickedDuringPass = true;
-    if (this.kickTimer) return;
-    if (!this.flushInFlight) {
-      // Fast path: nothing in-flight, fire on the next microtask so the
-      // caller's tx finishes committing first. Re-entry guarded by
-      // flushInFlight inside flushNow().
-      queueMicrotask(() => void this.flushNow());
+    this.kicks += 1;
+    if (this.scanInFlight || this.laneWork.size > 0) {
+      this.scanSoon();
+      return;
+    }
+    // Fast path: nothing running, fire on the next microtask so the caller's tx finishes
+    // committing first.
+    this.scanNext();
+  }
+
+  /** A scan on the next microtask, unless one is already armed or running. */
+  private scanNext(): void {
+    if (!this.running || this.scanQueued || this.kickTimer) return;
+    if (this.scanInFlight) {
+      this.scanAgain = true;
+      return;
+    }
+    this.scanQueued = true;
+    queueMicrotask(() => {
+      this.scanQueued = false;
+      void this.scan();
+    });
+  }
+
+  /**
+   * A scan behind the debounce: what a kick while work runs asks for, coalesced. A lane that
+   * ends after such a kick asks the same way, never on a microtask: a lane fed again by every
+   * kick its own run makes would run on microtasks alone and starve every timer, the drain's
+   * deadline among them.
+   */
+  private scanSoon(): void {
+    if (!this.running || this.scanQueued || this.kickTimer) return;
+    if (this.scanInFlight) {
+      // Run once more when this scan ends: it may have read before what this is for.
+      this.scanAgain = true;
       return;
     }
     this.kickTimer = setTimeout(() => {
       this.kickTimer = null;
-      void this.flushNow();
+      void this.scan();
     }, this.opts.kickDebounceMs);
   }
 
@@ -1134,7 +1183,17 @@ export class OutboxFlusher {
     this.kick();
     const deadline = Date.now() + Math.max(0, timeoutMs);
     const stillGoing = async () => {
-      if (this.flushInFlight || this.kickTimer !== null) return 1;
+      // A lane counts until its end: after a row's SYNCED come the message's `markSent`, a
+      // hand-over's release and the emits, and iOS would suspend the app in that tail.
+      // MUTATION: lanes not counted — drained while a lane is still settling what it sent.
+      if (
+        this.scanInFlight ||
+        this.scanQueued ||
+        this.kickTimer !== null ||
+        this.laneWork.size > 0
+      ) {
+        return 1;
+      }
       // While this build is refused, what is due is held — but a way out the
       // pass is sending (above). Counted, the held rows kept the background
       // task to its deadline on every backgrounding, sending nothing.
@@ -1207,28 +1266,30 @@ export class OutboxFlusher {
   // ---------------------------------------------------------------------------
 
   /**
-   * Pull a batch of due rows and process them. Per-conversation FIFO,
-   * parallel across conversations.
-   *
-   * Re-entrant guard: if a flush is already in flight, this is a no-op
-   * and the calling kick() returns immediately. The next idle tick or
-   * next outbox_changed event will pick up where we left off.
+   * One scan (see `scanInFlight`): one at a time; one asked for meanwhile runs once after it,
+   * behind the debounce, so a burst of kicks is one more scan.
    */
-  private async flushNow(): Promise<void> {
-    if (!this.running || this.paused || this.flushInFlight) return;
-    if (this.deps.outboxHold() === "all") return;
-    this.flushInFlight = true;
-    // Expose the in-flight promise so `stop()` can await it. Cleared in the
-    // outer finally below so a follow-up flush has a clean slot.
-    const flushPromise = this.runFlushBody();
-    this.currentFlush = flushPromise;
-    try {
-      await flushPromise;
-    } finally {
-      if (this.currentFlush === flushPromise) {
-        this.currentFlush = null;
-      }
+  private async scan(): Promise<void> {
+    if (!this.running || this.paused) return;
+    if (this.scanInFlight) {
+      this.scanAgain = true;
+      return;
     }
+    if (this.deps.outboxHold() === "all") return;
+    const body = this.runScan();
+    this.scanInFlight = body;
+    try {
+      await body;
+    } catch (err) {
+      // The DB can disappear under us during logout/vanish: every await is a yield point and
+      // the next read after `stop()` meets a closed database. Said only while running.
+      if (this.running) logger.error("outbox.scan_failed", err);
+    } finally {
+      this.scanInFlight = null;
+    }
+    if (!this.scanAgain || !this.running) return;
+    this.scanAgain = false;
+    this.scanSoon();
   }
 
   /**
@@ -1354,149 +1415,108 @@ export class OutboxFlusher {
     });
   }
 
-  private async runFlushBody(): Promise<void> {
-    this.passProgressed = false;
-    this.kickedDuringPass = false;
-    try {
-      await this.drainReleases();
-      // While the namespace refuses this build, only the ways out go, and
-      // only on an open socket (the router's refusal): selected, never
-      // skipped over — 50 held rows ahead of a removal would keep it out of
-      // every batch.
-      const refused = this.deps.appRefused();
-      if (refused && this.lastRpcState !== "connected") return;
-      // A genesis on its way sends its version 1 alone, selected the same way.
-      const restricted = refused || this.deps.outboxHold() === "genesis-only";
-      const batch = refused
-        ? await this.deps.outbox.peekDueOfOps([...SENT_ON_ANY_BUILD], this.opts.batchSize)
-        : restricted
-          ? await this.deps.outbox.peekDueOfOps([...GENESIS_SENDS], this.opts.batchSize)
-          : await this.deps.outbox.peekDue(this.opts.batchSize);
-      if (batch.length === 0) return;
-      if (!this.running) return; // stopped between awaits
+  private async runScan(): Promise<void> {
+    // Kicks after this point may be for rows this read does not see: a lane it starts asks a
+    // scan at its end when one came.
+    const kicksAtScan = this.kicks;
+    await this.drainReleases();
+    // While the namespace refuses this build, only the ways out go, and
+    // only on an open socket (the router's refusal): selected, never
+    // skipped over — 50 held rows ahead of a removal would keep it out of
+    // every batch.
+    const refused = this.deps.appRefused();
+    if (refused && this.lastRpcState !== "connected") return;
+    // A genesis on its way sends its version 1 alone, selected the same way.
+    const restricted = refused || this.deps.outboxHold() === "genesis-only";
+    const running = [...this.runningLanes];
+    const batch = refused
+      ? await this.deps.outbox.peekDueOfOps([...SENT_ON_ANY_BUILD], this.opts.batchSize, running)
+      : restricted
+        ? await this.deps.outbox.peekDueOfOps([...GENESIS_SENDS], this.opts.batchSize, running)
+        : await this.deps.outbox.peekDue(this.opts.batchSize, running);
+    if (batch.length === 0) return;
+    if (!this.running) return; // stopped between awaits
 
-      // The stuck FAILED row — did the selector just hand back a row this session
-      // already marked FAILED? AFTER the running guard on purpose: the report
-      // reads through the write connection, and stop() is followed by db.close()
-      // in CompositionRoot.shutdown. A diagnostic must not be the thing racing a
-      // teardown.
-      if (this.markedFailed.size > 0) {
-        for (const row of batch) {
-          if (this.markedFailed.has(row.outbox_id)) {
-            await this.reportResurrectedRow(row);
-          }
+    // The stuck FAILED row — did the selector just hand back a row this session
+    // already marked FAILED? AFTER the running guard on purpose: the report
+    // reads through the write connection, and stop() is followed by db.close()
+    // in CompositionRoot.shutdown. A diagnostic must not be the thing racing a
+    // teardown.
+    if (this.markedFailed.size > 0) {
+      for (const row of batch) {
+        if (this.markedFailed.has(row.outbox_id)) {
+          await this.reportResurrectedRow(row);
         }
       }
-
-      // Group by conversation_id (NULL → "GLOBAL" bucket processed serially too).
-      // The account's deliveries with no conversation (a DM request, an accept,
-      // a door hand-over, profile mail) are a lane of their own beside GLOBAL:
-      // they are started, never awaited, and what orders them is their order key
-      // and parent link, which the selector and the parent check below read in
-      // any lane. In GLOBAL they waited for every awaited write ahead of them, one
-      // round trip each (a friend QR's hand-over and accept sat
-      // 4.5 s behind two record puts, a door revoke and the presence flags).
-      const groups = new Map<string, OutboxRow[]>();
-      for (const row of batch) {
-        const key = row.conversation_id ?? (inDeliveryLane(row) ? "GLOBAL_DELIVERY" : "GLOBAL");
-        const list = groups.get(key) ?? [];
-        list.push(row);
-        groups.set(key, list);
-      }
-
-      // Process conversation groups in parallel up to PARALLELISM
-      // The deliveries' lane is taken first: its rows only start, so it never holds a
-      // worker for long, and past PARALLELISM lanes it would otherwise wait for one.
-      const groupArr = Array.from(groups.entries()).sort(
-        ([a], [b]) => Number(b === "GLOBAL_DELIVERY") - Number(a === "GLOBAL_DELIVERY"),
-      );
-      let cursor = 0;
-      const workers = Array.from(
-        { length: Math.min(this.opts.parallelism, groupArr.length) },
-        async () => {
-          while (cursor < groupArr.length && this.running) {
-            const idx = cursor++;
-            const [key, rows] = groupArr[idx];
-            await this.runLane(key, rows, !restricted);
-          }
-        },
-      );
-      await Promise.all(workers);
-    } catch (err) {
-      // The DB can disappear under us during logout/vanish — every await is
-      // a yield point and the next read after `stop()` will hit "not
-      // initialized". `running=false` already, so future kicks no-op.
-      if (!this.running) return;
-      throw err;
-    } finally {
-      this.flushInFlight = false;
     }
 
-    // If new rows became due during processing, fire another flush — but only
-    // while still running. Post-logout flushes would crash on the closed DB.
-    if (!this.running) return;
-    // Nothing settled and nothing asked for: another pass would only pass over
-    // the same rows again (see `passProgressed`).
-    if (!this.passProgressed && !this.kickedDuringPass) return;
-    try {
-      const more = await this.deps.outbox.countByStatus("PENDING");
-      if (more > 0) this.kick();
-    } catch {
-      // DB torn down between checks — nothing to do.
+    // One lane per conversation; the account's rows by `laneOf`: its deliveries (started,
+    // never awaited), each stand-alone op, and the serial rest. A friend QR's hand-over and
+    // accept sat 4.5 s behind two record puts, a door revoke and the presence flags when they
+    // shared the account's lane.
+    const groups = new Map<string, OutboxRow[]>();
+    for (const row of batch) {
+      const key = laneOf(row);
+      const list = groups.get(key) ?? [];
+      list.push(row);
+      groups.set(key, list);
+    }
+    for (const [key, rows] of groups) {
+      if (!this.running) return;
+      // MUTATION: not asked — two rows of one conversation are in the air together.
+      if (this.runningLanes.has(key)) continue;
+      this.startLane(key, rows, kicksAtScan);
     }
   }
 
   /**
-   * One lane of a pass: its rows, then — for a conversation's lane that sent
-   * something and reached its end — the rows its own sends released, read again
-   * and sent in the same pass.
+   * Start one lane: its rows in order, then — once it has left the running set — a scan if it
+   * settled anything or a kick came since the scan that fed it (`LaneRun`). That scan is what
+   * gives the lane its next due rows, read fresh by the selector with every hold it makes: a
+   * creation's hand-overs, released by the creation this lane just sent.
    *
-   * WHY. The batch is read once, at the start of the pass, and a row held then
-   * (a creation's hand-over, behind the creation; an admission's, behind the
-   * admission) is not in it, though the lane settles what held it a moment
-   * later. The pass ends only when every lane does, so those rows waited for
-   * the slowest call of ANOTHER lane: on a device, one unanswered call held a new
-   * public group's key hand-overs until the app went to the background, and the
-   * member's first message waited for a key still queued on the creator's phone
-   * until the creator came back to the app.
-   *
-   * WHAT IT KEEPS. The read is the selector's, one conversation: every hold it
-   * makes still holds. A lane stopped at a wall goes no further (what is behind
-   * the wall stays behind it). Rounds are bounded, and a read that brings
-   * nothing new ends the lane: a row passed over again is not a reason to read
-   * again. The account lanes (GLOBAL, deliveries) and a pass that sends only
-   * some ops (a refused build, a genesis on its way) read nothing more.
+   * The order matters: a lane leaves the running set BEFORE it asks, so the scan it asks for
+   * may feed it again; and a scan that was mid-read as it left (its exclusion taken while the
+   * lane still ran) runs once more (`scanAgain`).
+   * MUTATION: no rescan — the rows a lane released while a scan was reading wait for the idle
+   * timer.
    */
-  private async runLane(laneKey: string, rows: OutboxRow[], mayFollow: boolean): Promise<void> {
-    const seen = new Set<string>();
-    let batch = rows;
-    for (let round = 0; ; round++) {
-      for (const row of batch) seen.add(row.outbox_id);
-      const claimedBefore = this.claimedToSend;
-      const end = await this.processGroupSerially(batch);
-      // MUTATION: the lane ends with its batch — a hand-over its admission
-      // released waits for the slowest call of another lane.
-      if (
-        end === "walled" ||
-        !mayFollow ||
-        !this.running ||
-        laneKey === "GLOBAL" ||
-        laneKey === "GLOBAL_DELIVERY" ||
-        this.claimedToSend === claimedBefore ||
-        round + 1 >= OutboxFlusher.LANE_FOLLOW_ROUNDS
-      ) {
+  private startLane(key: string, rows: OutboxRow[], kicksAtScan: number): void {
+    this.runningLanes.add(key);
+    const lane: LaneRun = { progressed: false };
+    const work = (async () => {
+      try {
+        await this.processGroupSerially(rows, lane);
+      } catch (err) {
+        if (this.running) logger.error("outbox.lane_failed", err, { lane: laneLabel(key) });
+      } finally {
+        this.runningLanes.delete(key);
+      }
+      if (!this.running) return;
+      // A kick since the scan that fed this lane may be for one of its rows, which every scan
+      // since has left out: honoured now, as it would have been with the lane idle.
+      if (this.kicks !== kicksAtScan) {
+        this.scanSoon();
         return;
       }
-      const next = await this.deps.outbox.peekDueInConversation(laneKey, this.opts.batchSize);
-      if (!next.some(row => !seen.has(row.outbox_id))) return;
-      batch = next;
-    }
+      if (!lane.progressed) return;
+      try {
+        // Settled something, and rows are left: the next scan at once, as a lane's follow-ups
+        // (a creation's hand-overs) went in its own run before.
+        const more = await this.deps.outbox.countByStatus("PENDING");
+        if (more > 0) this.scanNext();
+      } catch {
+        // DB torn down between checks — nothing to do.
+      }
+    })();
+    this.laneWork.add(work);
+    void work.finally(() => this.laneWork.delete(work));
   }
 
-  /** How many times one pass reads a conversation's lane: its batch, then what that released. */
-  private static readonly LANE_FOLLOW_ROUNDS = 4;
-
-  private async processGroupSerially(rows: OutboxRow[]): Promise<"ended" | "walled"> {
+  private async processGroupSerially(
+    rows: OutboxRow[],
+    lane: LaneRun,
+  ): Promise<"ended" | "walled"> {
     for (const row of rows) {
       if (!this.running) return "walled";
       if (
@@ -1543,7 +1563,7 @@ export class OutboxFlusher {
           const affected = await this.markRefused(row, `PARENT_MISSING: ${row.parent_outbox_id}`);
           this.emitOpFailed(row, "PARENT_MISSING", `parent ${row.parent_outbox_id} is gone`);
           await this.recordTerminalMark(row.outbox_id, row.op, affected);
-          this.passProgressed = true;
+          lane.progressed = true;
           continue;
         }
         if (parent.status === "FAILED" && !isParkedRow(parent)) {
@@ -1553,7 +1573,7 @@ export class OutboxFlusher {
           const affected = await this.markRefused(row, `PARENT_FAILED: ${row.parent_outbox_id}`);
           this.emitOpFailed(row, "PARENT_FAILED", `parent ${row.parent_outbox_id} failed`);
           await this.recordTerminalMark(row.outbox_id, row.op, affected);
-          this.passProgressed = true;
+          lane.progressed = true;
           continue;
         }
         if (parent.status !== "SYNCED") {
@@ -1572,16 +1592,16 @@ export class OutboxFlusher {
       if (isDeliveryOp(row.op)) {
         // Started, not awaited: its copies wait out their jitter and their doors
         // beside the pass, and the scheduler settles the row.
-        step = await this.startDelivery(row);
+        step = await this.startDelivery(row, lane);
       } else if (row.op === GROUP_LOG_APPEND_OP) {
         // Started, not awaited: a CAS round reads the log; the writer settles the row.
-        step = await this.startGroupLog(row);
+        step = await this.startGroupLog(row, lane);
       } else if (isUploadOp(row.op)) {
         // Started, not awaited: the lane goes on, past the message waiting for
         // it (a child, passed over until the upload has landed: waitsOnUpload).
-        step = await this.startUpload(row);
+        step = await this.startUpload(row, lane);
       } else {
-        step = await this.processOne(row);
+        step = await this.processOne(row, lane);
       }
       if (step === "wall") return "walled";
     }
@@ -1606,14 +1626,15 @@ export class OutboxFlusher {
     // behind the child do not depend on a parent nothing will send before
     // then.
     if (isParkedRow(parent)) return "pass-over";
-    // The account's deliveries with no conversation: nothing in their lane depends on
+    // The account's deliveries with no conversation, and each stand-alone account op
+    // (`STANDALONE_ACCOUNT_OPS`): nothing in their lane depends on
     // a row ahead of it but through its order key (the selector) and its parent link (this
     // check and the claim, `claimForStart`), so a child whose parent is unsettled is passed
     // over, never a wall. As a wall, one profile grant behind an accept stuck on its hand-over
     // held every later hand-over, accept and grant of the account, to every peer, for the
     // month a door wait lasts — against this lane's own reason to exist.
     // MUTATION: a wall — a stuck parent holds every peer's deliveries behind its child.
-    if (inDeliveryLane(row)) return "pass-over";
+    if (orderedByKeysAndParentsAlone(row)) return "pass-over";
     // A parent that is itself waiting on a PARKED ancestor — a reaction's
     // add behind its remove behind a message that ran out of attempts — is
     // parked with it: nothing sends it before boot, and as a wall it would
@@ -1677,11 +1698,11 @@ export class OutboxFlusher {
    * scheduler settles it — SYNCED, refused, parked — or hands it back PENDING
    * (waiting for a door, or for its next attempt), and kicks when it does.
    */
-  private async startDelivery(selected: OutboxRow): Promise<LaneStep> {
+  private async startDelivery(selected: OutboxRow, lane: LaneRun): Promise<LaneStep> {
     const claim = await this.claimForStart(selected);
     if (!("row" in claim)) return claim.lane;
     const { row } = claim;
-    this.passProgressed = true;
+    lane.progressed = true;
     this.deferredNotSent.delete(row.outbox_id);
     // The row as claimed, never the batch's copy: a planner seals from its payload.
     void this.deps.deliveries.run(row);
@@ -1741,9 +1762,9 @@ export class OutboxFlusher {
    * state (a cascade, or the claim), and nothing behind it goes first.
    */
   private async laneAtRefusedClaim(selected: OutboxRow): Promise<LaneStep> {
-    // The deliveries' lane is ordered by keys and parents alone: a claim its parent
+    // A lane ordered by keys and parents alone: a claim its parent
     // refused holds nothing behind it, whatever the parent turned into since.
-    if (inDeliveryLane(selected)) return "next";
+    if (orderedByKeysAndParentsAlone(selected)) return "next";
     if (!selected.parent_outbox_id) return "wall";
     const parent = await this.deps.outbox.findById(selected.parent_outbox_id);
     if (!parent || parent.status === "SYNCED") return "wall";
@@ -1752,7 +1773,7 @@ export class OutboxFlusher {
   }
 
   /** Claim a `grp.log-append` row and run the group log's write loop on it. */
-  private async startGroupLog(selected: OutboxRow): Promise<LaneStep> {
+  private async startGroupLog(selected: OutboxRow, lane: LaneRun): Promise<LaneStep> {
     const runner = this.deps.groupLog;
     if (!runner) {
       logger.error("outbox.group_log_unwired", undefined, { outbox_id: selected.outbox_id });
@@ -1762,7 +1783,7 @@ export class OutboxFlusher {
     const claim = await this.claimForStart(selected);
     if (!("row" in claim)) return claim.lane;
     const { row } = claim;
-    this.passProgressed = true;
+    lane.progressed = true;
     this.deferredNotSent.delete(row.outbox_id);
     const done = runner
       .run(row)
@@ -1787,12 +1808,12 @@ export class OutboxFlusher {
    * row over the concurrency bound is left PENDING, and the end of a running
    * upload kicks the next pass.
    */
-  private async startUpload(selected: OutboxRow): Promise<LaneStep> {
+  private async startUpload(selected: OutboxRow, lane: LaneRun): Promise<LaneStep> {
     if (this.uploadsInFlight.size >= OutboxFlusher.MAX_UPLOADS_IN_FLIGHT) return "next";
     const claim = await this.claimForStart(selected);
     if (!("row" in claim)) return claim.lane;
     const { row } = claim;
-    this.passProgressed = true;
+    lane.progressed = true;
     this.deferredNotSent.delete(row.outbox_id);
     const abort = new AbortController();
     const done = this.runUpload(row, abort.signal).finally(() => {
@@ -1902,22 +1923,28 @@ export class OutboxFlusher {
   /** No parent chain in this codebase is longer than three; the bound only ends a cycle. */
   private static readonly MAX_PARENT_DEPTH = 16;
 
-  private async processOne(selected: OutboxRow): Promise<LaneStep> {
-    // The claim decides whether this row is ours to send. It matches only out
-    // of PENDING with its parent SYNCED, so a row that was settled between the
-    // select and here is skipped rather than sent again — the guarantee that
-    // was missing, and the one that holds no matter what any reader believed —
-    // and what is sent is the row as claimed, not as selected.
-    const claim = await this.claimForStart(selected);
-    if (!("row" in claim)) return claim.lane;
-    await this.sendClaimed(claim.row);
-    return "next";
+  private async processOne(selected: OutboxRow, lane: LaneRun): Promise<LaneStep> {
+    // One of the send turns (`sendTurns`) around claim, send and settle.
+    return this.sendTurns.run(async () => {
+      // Stopped while this lane waited for its turn: nothing is claimed after `stop()`, whose
+      // database is about to close (the logout crash).
+      // MUTATION: not asked again — a row is claimed and sent while the database closes.
+      if (!this.running) return "wall";
+      // The claim decides whether this row is ours to send. It matches only out
+      // of PENDING with its parent SYNCED, so a row that was settled between the
+      // select and here is skipped rather than sent again — the guarantee that
+      // was missing, and the one that holds no matter what any reader believed —
+      // and what is sent is the row as claimed, not as selected.
+      const claim = await this.claimForStart(selected);
+      if (!("row" in claim)) return claim.lane;
+      lane.progressed = true;
+      await this.sendClaimed(claim.row);
+      return "next";
+    });
   }
 
-  /** Send a row this pass claimed, and settle what it answered. */
+  /** Send a row this lane claimed, and settle what it answered. */
   private async sendClaimed(row: OutboxRow): Promise<void> {
-    this.passProgressed = true;
-    this.claimedToSend += 1;
     // Tried now: whatever it waits for next is decided by this attempt.
     this.deferredNotSent.delete(row.outbox_id);
     this.attemptStartedAt.set(row.outbox_id, this.factSeq);
@@ -1993,7 +2020,7 @@ export class OutboxFlusher {
       // on logout, and the request looks like it vanished).
       //
       // Why the previous "bail if !running" was wrong: stop() now awaits
-      // `currentFlush`, so this processRow runs to completion BEFORE
+      // every lane, so this processRow runs to completion BEFORE
       // clearAllCaches fires. The DB is alive, markSynced is a safe
       // `UPDATE … WHERE outbox_id=?` (no-op if the row was already
       // wiped — never crashes). Wrapped in try/catch for the pathological

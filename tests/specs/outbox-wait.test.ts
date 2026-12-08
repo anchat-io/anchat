@@ -1016,6 +1016,20 @@ describe("a full mailbox is a wait", () => {
     expect(calls(logger.info, "outbox.waiting")).toHaveLength(1);
   });
 
+  it("is not released by a reconnect, which says nothing of the recipient's mailbox", async () => {
+    const full = await enqueue(PROFILE_MAIL_OP, SEALED_GRANT());
+    const offline = await enqueue(PROFILE_MAIL_OP, {
+      ...SEALED_GRANT(),
+      recipient_device_id: "peer-2",
+    });
+    await outbox.deferRetry(full, "2999-01-01T00:00:00.000Z", RECIPIENT_MAILBOX_FULL);
+    await outbox.deferRetry(offline, "2999-01-01T00:00:00.000Z", REQUEST_NOT_SENT_REASON);
+    await outbox.clearBackoffForCurrentUser();
+    // MUTATION: the exemption removed — every return to the app sends each such mail again.
+    expect(rowOf(full)!.next_attempt_at).toBe("2999-01-01T00:00:00.000Z");
+    expect(rowOf(offline)!.next_attempt_at).toBeNull();
+  });
+
   it("closes a sealed grant for an epoch a rotation replaced as moot, sending nothing", async () => {
     await enqueue(PROFILE_MAIL_OP, SEALED_GRANT(8));
     const forgotten: unknown[] = [];

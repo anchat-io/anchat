@@ -32,6 +32,7 @@ import {
   CircuitOpenError,
   GROWING_WAIT_STEPS_MS,
   OutboxWait,
+  RECIPIENT_MAILBOX_FULL,
   REFUSED_DEVICE_WAIT_MS,
   REQUEST_NOT_SENT_REASON,
   RpcError,
@@ -41,12 +42,8 @@ import {
 
 /** How long a row refused for an unbound session waits; the binding releases it sooner. */
 const SESSION_BINDING_WAIT_MS = 5_000;
-/**
- * The reason a device mail waits when the recipient device's mailbox is full: the server's
- * bound on mail waiting from one device for one (`device-mail-send`, `recipient_mailbox_full`).
- * Not a failure of the mail: the recipient takes its mail on its next fetch and makes room.
- */
-export const RECIPIENT_MAILBOX_FULL = "recipient_mailbox_full";
+/** The reason a device mail waits when the recipient device's mailbox is full (`types.ts`). */
+export { RECIPIENT_MAILBOX_FULL } from "./types";
 /** The floor of a wait for the connection (see `spentNothing`). */
 export const NOT_SENT_RECHECK_MS = 30_000;
 /** How long a row whose circuit is open waits before the breaker is asked again. */
