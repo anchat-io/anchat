@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 14 migration(s) applied, through 0359_conversation_members_stated_seq.sql.
+-- 15 migration(s) applied, through 0361_room_posting_admins_only.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -929,7 +929,7 @@ CREATE TABLE group_rooms (
     created_at       TEXT NOT NULL,
     client_status    TEXT NOT NULL DEFAULT 'SYNCED',
     server_seq       INTEGER
-);
+, posting_admins_only INTEGER NOT NULL DEFAULT 0 CHECK (posting_admins_only IN (0, 1)));
 
 CREATE TABLE group_state_links (
     conversation_id  TEXT    NOT NULL,

@@ -80,4 +80,9 @@ export const LOCAL_MIGRATIONS: ReadonlyArray<LocalMigration> = [
     name: "conversation_members_stated_seq",
     sql: "-- @target: local\n--\n-- THE SEQ AT WHICH THIS DEVICE LAST READ A GROUP'S WHOLE MEMBER LIST.\n--\n-- A snapshot that states a group's members completely (`participant_lists` of\n-- `sync.backfill`) and the participants reconcile (`conversation.participants-snapshot`)\n-- record the conversation seq their list was read at. A member the list did not name\n-- had left by then, so an older event that would seat them (a replayed approval on the\n-- admins' topic, an embedded copy of the group's creation) inserts no row for them:\n-- the complete list at that seq did not contain them, and an older event cannot know\n-- better. A join after it carries a higher seq and lands as before.\n--\n-- NULL: no complete list read on this device yet; nothing is refused.\n\nALTER TABLE conversations ADD COLUMN members_stated_seq INTEGER;\n",
   },
+  {
+    version: 361,
+    name: "room_posting_admins_only",
+    sql: "-- @target: server,local\n--\n-- WHO MAY POST IN A ROOM OF A PUBLIC GROUP.\n--\n-- 0: every accepted member posts (every room until now). 1: only the owner and\n-- the admins of the room's group post; members still read, react and delete\n-- their own messages. The room's own fact, set by `room.update`: the right it\n-- gives is read from the group's roles at the moment of each write, so a\n-- demoted admin stops posting at once and a promoted member starts.\n--\n-- A private group's room never holds 1: its rooms are the signed group state,\n-- which carries no such field, and the device refuses the flag for one.\n\nALTER TABLE group_rooms ADD COLUMN posting_admins_only INTEGER NOT NULL DEFAULT 0 CHECK (posting_admins_only IN (0, 1));\n",
+  },
 ];

@@ -4,7 +4,7 @@
 -- End state of the server (RQLite namespace) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 11 migration(s) applied, through 0360_group_card_shown_by_writing.sql.
+-- 12 migration(s) applied, through 0361_room_posting_admins_only.sql.
 
 CREATE TABLE abuse_reports (
     report_id               TEXT PRIMARY KEY,
@@ -605,7 +605,7 @@ CREATE TABLE group_rooms (
     created_at       TEXT NOT NULL,
     client_status    TEXT NOT NULL DEFAULT 'SYNCED',
     server_seq       INTEGER
-);
+, posting_admins_only INTEGER NOT NULL DEFAULT 0 CHECK (posting_admins_only IN (0, 1)));
 
 CREATE TABLE group_state_links (
     conversation_id  TEXT    NOT NULL,
