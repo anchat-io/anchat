@@ -105,8 +105,7 @@ describe("a settle says outbox_settled after its commit", () => {
     const statusOf = (id: string) =>
       (
         f.raw.prepare(`SELECT status FROM outbox WHERE outbox_id = ?`).get(id) as
-          | { status: string }
-          | undefined
+          { status: string } | undefined
       )?.status;
     const a = row();
     const b = row();
@@ -143,7 +142,8 @@ describe("a settle says outbox_settled after its commit", () => {
     // MUTATION: `emitter.on(OUTBOX_SETTLED_TOPIC, …)` (or the literal) in the flusher fails here.
     expect(flusher).not.toMatch(/outbox_settled|OUTBOX_SETTLED_TOPIC/);
     const subscriptions = [...flusher.matchAll(/emitter\.on\(\s*"([^"]+)"/g)].map(m => m[1]);
-    expect(subscriptions).toEqual(["outbox_changed"]);
+    // The kick and `onQueued` both listen to `outbox_changed`, and nothing else is heard.
+    expect(new Set(subscriptions)).toEqual(new Set(["outbox_changed"]));
   });
 });
 

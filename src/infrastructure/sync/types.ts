@@ -475,7 +475,8 @@ export class OutboxWait extends Error {
     /**
      * Rechecks of the same row grow along `GROWING_WAIT_STEPS_MS` instead of
      * staying at `recheckMs`: a fact that no event announces is looked at less
-     * and less often, never for ever.
+     * and less often, never for ever. Never sooner than `recheckMs`: a wait whose
+     * fact an event announces names a long floor, which only bounds a release missed.
      */
     readonly growing = false,
   ) {
@@ -506,6 +507,14 @@ export class DeviceIdentityPendingError extends OutboxWait {
     this.name = "DeviceIdentityPendingError";
   }
 }
+
+/**
+ * The `failed_reason` of a profile mail the server refused because this account shares no
+ * conversation with its recipient (`no_shared_conversation`). Only a fact changes that answer —
+ * a shared conversation, a join request taken (`releaseWaiting`) — never a reconnect, a session
+ * binding or a revival, which leave such a row at its floor (`clearBackoffForCurrentUser`).
+ */
+export const PROFILE_MAIL_NO_SHARED_CONVERSATION = "no-shared-conversation";
 
 /**
  * The recheck floor of a growing wait, by how many times the same row has

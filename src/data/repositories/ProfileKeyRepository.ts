@@ -18,6 +18,9 @@ import type { InboundProfileKey } from "@/data/crypto/v2/profileGrant";
 import type { ProfileTier } from "@/data/crypto/v2/profileKeys";
 import type { Tx } from "@/infrastructure/db";
 
+/** The admins kept for one of this account's join requests were replaced (`{ conversationId }`). */
+export const JOIN_ADMINS_CHANGED = "join_admins_changed";
+
 interface DbHandle {
   get: <T>(sql: string, args?: readonly unknown[]) => Promise<T | null>;
   getAll: <T>(sql: string, args?: readonly unknown[]) => Promise<T[]>;
@@ -283,6 +286,9 @@ export class ProfileKeyRepository {
         [conversationId, id],
       );
     }
+    // Who this account shows itself to changed: mail to them waiting for a shared conversation
+    // looks again (the request is pending, so the server carries it now).
+    tx.emit(JOIN_ADMINS_CHANGED, { conversationId });
   }
 
   /**

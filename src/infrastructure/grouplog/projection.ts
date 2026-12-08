@@ -14,6 +14,7 @@ import type { Tx } from "@/infrastructure/db";
 import type { GroupSeenBody } from "@/data/crypto/v2/accountRecord";
 import type { GroupMemberV4, GroupStateLinkV4Fields } from "@/data/crypto/v2/groupStateV4";
 import { isUserPurged } from "@/data/repositories/purgedUsers";
+import { PARTICIPANT_ROWS_PROJECTED } from "@/data/repositories/ParticipantRoomRepositories";
 import { ensureParticipantUser } from "@/data/repositories/userStub";
 import { armConversationWipe } from "@/data/repositories/conversationWipes";
 import { forgetEndedInvitationKeys } from "@/data/repositories/RequestsSeenRepository";
@@ -213,6 +214,7 @@ export async function projectPrivateGroupHead(
   }
 
   tx.emit(`participants_changed:${conv}`);
+  tx.emit(PARTICIPANT_ROWS_PROJECTED, { conversationId: conv });
   tx.emit(`conversations_changed`, { conversationId: conv });
   tx.emit(`conversation_meta_changed:${conv}`);
   return facts;
@@ -326,7 +328,10 @@ export async function projectRooms(
       );
       changed = true;
     }
-    if (changed) tx.emit(`participants_changed:${room.conversationId}`);
+    if (changed) {
+      tx.emit(`participants_changed:${room.conversationId}`);
+      tx.emit(PARTICIPANT_ROWS_PROJECTED, { conversationId: room.conversationId });
+    }
   }
 }
 

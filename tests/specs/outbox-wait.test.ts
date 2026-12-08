@@ -55,7 +55,10 @@ import {
   UploadWaitingForConnection,
   UploadWaitingForSession,
 } from "@/core/use-cases/attachments/queuedUploadJob";
-import { PROFILE_SIGNER_NOT_PUBLISHED } from "@/infrastructure/profile/profileSigner";
+import {
+  PROFILE_SIGNER_NOT_PUBLISHED,
+  ProfileSignerNotPublishedError,
+} from "@/infrastructure/profile/profileSigner";
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 /**
@@ -580,7 +583,9 @@ describe("a confirm the server refuses presence for", () => {
     await startFlusher(async () => {
       throw rpcErr("AUTH_FORBIDDEN", { reason: "presence_not_shared" });
     });
-    await until(() => rowOf(id) === undefined);
+    await until(
+      () => rowOf(id) === undefined && calls(logger.info, "outbox.session_confirm_moot").length > 0,
+    );
     // MUTATION: the branch removed — the row is refused for good and the user is told.
     expect(rowOf(id)).toBeUndefined();
     expect(calls(logger.info, "outbox.session_confirm_moot")).toHaveLength(1);
@@ -593,7 +598,11 @@ describe("a confirm the server refuses presence for", () => {
     await startFlusher(async () => {
       throw rpcErr("AUTH_FORBIDDEN", { reason: "no_shared_conversation" });
     });
-    await until(() => rowOf(id) === undefined);
+    // The row goes before the moot line is written: wait for both, or a loaded run reads the log
+    // a moment early.
+    await until(
+      () => rowOf(id) === undefined && calls(logger.info, "outbox.session_confirm_moot").length > 0,
+    );
     // MUTATION: the mapping not limited to profile-mail kinds — the confirm waits.
     expect(rowOf(id)).toBeUndefined();
     expect(calls(logger.info, "outbox.session_confirm_moot")).toHaveLength(1);
@@ -768,7 +777,9 @@ describe(" waits are counted per reason", () => {
     const script: Array<() => Error> = [
       () => new ProfileMailRecipientNotPublished("peer-1"),
       () => new ProfileMailRecipientNotPublished("peer-1"),
-      () => new ProfileMailNoSharedConversation("x"),
+      // Another growing wait from the first step (a wait for a shared conversation names a
+      // long floor of its own).
+      () => new ProfileSignerNotPublishedError("peer", "peer-1", "x"),
     ];
     let n = 0;
     await startFlusher(async () => ({}), {

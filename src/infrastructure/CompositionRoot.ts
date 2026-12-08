@@ -355,6 +355,7 @@ import { sweepSkippedKeys } from "@/core/use-cases/crypto/sweepSkippedKeys";
 import { SenderKeyRepository } from "@/data/repositories/SenderKeyRepository";
 import { getSelfAccountPublicKey } from "@/data/crypto/v2/selfAccountIdentity";
 import {
+  JOIN_ADMINS_CHANGED,
   ProfileKeyRepository,
   type ProfileKeySealer,
 } from "@/data/repositories/ProfileKeyRepository";
@@ -785,6 +786,7 @@ import {
   ConversationParticipantRepository,
   GroupRoomRepository,
   PARTICIPANTS_CHANGED,
+  PARTICIPANT_ROWS_PROJECTED,
 } from "@/data/repositories/ParticipantRoomRepositories";
 import { UserRepository, UserSettingsRepository } from "@/data/repositories/UserRepositories";
 import { CallHistoryRepository } from "@/data/repositories/PendingTxCallHistoryRepositories";
@@ -4170,6 +4172,8 @@ export async function createLocalFirstInfra(
       if (e.rotated) rewriteStaleGroupSlots?.("profile-rotated");
     },
   });
+  // The outbox's lifecycle guard is built later: work handed before it is, is not held.
+  let holdWhilePreparing: ((name: string, work: Promise<void>) => void) | null = null;
   const profileDistribution: ProfileDistribution = new ProfileDistribution({
     selfUserId: () => opts.currentUserId ?? null,
     acts: () => membership.isMember(),
@@ -4262,6 +4266,8 @@ export async function createLocalFirstInfra(
     emit: (topic, payload) => emitter.emit(topic, payload),
     run: (label, work, onFailure) => lifetime.run(label, work, onFailure),
     isRunning: () => !shutdownPromise && !lifetime.closing,
+    // A join request's grants, prepared under background time when the app is not on screen.
+    holdBackgroundTime: (name, work) => holdWhilePreparing?.(name, work),
   });
   const joinRequestsOpened = new JoinRequestsOpened({
     selfUserId: opts.currentUserId ?? null,
@@ -4306,12 +4312,26 @@ export async function createLocalFirstInfra(
     // names the account only its rows. No event announces a prekey publication: for a
     // recipient's (or the signer's) keys the roster events are a nudge, and the real bound is
     // the growing recheck floor plus the age cap that parks a wait older than the events horizon.
-    // The event names a conversation, not the account: every mail waiting for a shared
-    // conversation looks again, and a recipient still without one waits on (no attempt spent).
-    emitter.on(PARTICIPANTS_CHANGED, () =>
-      outboxFlusher.releaseOnNextPass({
-        reason: PROFILE_MAIL_NO_SHARED_CONVERSATION,
-        op: PROFILE_MAIL_OP,
+    // The event names a conversation: only mail to someone with a row in it looks again (a
+    // join request that landed, a member let in or gone); a recipient still without a shared
+    // conversation waits on (no attempt spent), and one owed nothing now is judged moot as it
+    // is taken. A change in a conversation the recipient is not in changes nothing for it.
+    // MUTATION: every such mail released — each participant write anywhere sends them all again.
+    // The same for rows a projection wrote (a group log's members, a rejoin restored) and for
+    // the admins kept for one of this account's join requests (a requester holds no row of them).
+    // Coalesced per conversation by the flusher's release (one UPDATE per pass), so a burst of
+    // projections is one release.
+    ...[PARTICIPANTS_CHANGED, PARTICIPANT_ROWS_PROJECTED, JOIN_ADMINS_CHANGED].map(topic =>
+      emitter.on(topic, payload => {
+        const conversationId = (payload as { conversationId?: unknown } | undefined)
+          ?.conversationId;
+        if (typeof conversationId !== "string") return;
+        outboxFlusher.releaseOnNextPass({
+          reason: PROFILE_MAIL_NO_SHARED_CONVERSATION,
+          op: PROFILE_MAIL_OP,
+          payloadPath: "$.recipient_user_id",
+          participantOf: conversationId,
+        });
       }),
     ),
     // A peer's roster advanced: a device it lists may have published its keys by now, a hand-over
@@ -8034,6 +8054,7 @@ export async function createLocalFirstInfra(
   const { OutboxLifecycleGuard } = await import("@/infrastructure/lifecycle/OutboxLifecycleGuard");
   const outboxLifecycleGuard = new OutboxLifecycleGuard(outboxFlusher);
   outboxLifecycleGuard.start();
+  holdWhilePreparing = (name, work) => outboxLifecycleGuard.holdWhilePreparing(name, work);
 
   // ── The account goes live ──────────────────────────────────────────────
   //

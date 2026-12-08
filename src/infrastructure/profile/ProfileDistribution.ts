@@ -337,6 +337,11 @@ export interface ProfileDistributionDeps {
   run: (label: string, work: () => Promise<void>, onFailure: (err: unknown) => void) => void;
   isRunning: () => boolean;
   now?: () => number;
+  /**
+   * Hold the OS's background time while `work` runs, if the app is not on screen or leaves it
+   * before `work` settles (`OutboxLifecycleGuard.holdWhilePreparing`). Absent: no hold.
+   */
+  holdBackgroundTime?: (name: string, work: Promise<void>) => void;
 }
 
 /** Who delivered a piece of mail: the identity the pairwise session proved, never what the payload says. */
@@ -423,6 +428,11 @@ function deviceKey(userId: string, deviceId: string): string {
 export class ProfileDistribution {
   private rerun: ReconcileScope[] = [];
   private draining = false;
+  /**
+   * Answered join requests whose grants are not queued yet: each resolves once the pass that
+   * takes its scope has queued them, or the scope is left for later (`onJoinRequestAnswered`).
+   */
+  private joinGrantsPending: Array<() => void> = [];
   private readonly ownerKeyChecks = new Set<string>();
   /** The reason an unreadable own blob was last said for, per account (said once, `ownBlobUnreadable`). */
   private readonly ownBlobUnreadableSaid = new Map<string, OwnBlobUnreadableReason>();
@@ -493,10 +503,24 @@ export class ProfileDistribution {
    * nothing.
    */
   onJoinRequestAnswered(conversationId: string): void {
+    // The answer often arrives after the user has left the app: on iOS the pass was frozen before
+    // it queued anything, and the outbox had nothing to send in the time it held. The pass's
+    // preparation holds background time of its own, up to the grants being queued — the outbox
+    // sends them in the same time — or the scope being left for later.
+    // MUTATION: no hold — the grants are queued only when the app is next opened.
+    if (this.deps.holdBackgroundTime) {
+      const queued = new Promise<void>(resolve => this.joinGrantsPending.push(resolve));
+      this.deps.holdBackgroundTime("join-grant", queued);
+    }
     this.enqueueReconcile(
       { automatic: false, joinRequestOf: conversationId },
       "join-request-answered",
     );
+  }
+
+  /** Release the holds of the join grants `pending` stands for (`onJoinRequestAnswered`). */
+  private static release(pending: Array<() => void>): void {
+    for (const resolve of pending.splice(0)) resolve();
   }
 
   /**
@@ -530,18 +554,31 @@ export class ProfileDistribution {
             }
             const batch = this.rerun;
             this.rerun = [];
-            await this.reconcile(batch);
+            // The join grants this batch's scopes owe: released as soon as the pass has queued
+            // them, or by its end however it ends.
+            const joinGrants = this.joinGrantsPending;
+            this.joinGrantsPending = [];
+            try {
+              await this.reconcile(batch, () => ProfileDistribution.release(joinGrants));
+            } finally {
+              ProfileDistribution.release(joinGrants);
+            }
           }
         } finally {
           this.draining = false;
+          // Scopes dropped, or kept for when the device acts: nothing is prepared for them now.
+          ProfileDistribution.release(this.joinGrantsPending);
         }
       },
       err => logStepFailure("profile.distribution_failed", err, { reason }),
     );
   }
 
-  /** One pass over everything owed, for every scope asked for since the last. Public for the specs. */
-  async reconcile(scopes: readonly ReconcileScope[]): Promise<void> {
+  /**
+   * One pass over everything owed, for every scope asked for since the last. Public for the
+   * specs. `joinGranted` is told once the join requests' grants are queued.
+   */
+  async reconcile(scopes: readonly ReconcileScope[], joinGranted?: () => void): Promise<void> {
     const self = this.deps.selfUserId();
     if (!self) return;
     // A want this device could not send for want of a door (or of its doors) goes once one is
@@ -639,6 +676,8 @@ export class ProfileDistribution {
       audience,
       joinRequests,
     );
+    // The join grants are queued (or found owed nothing): the rest of the pass needs no hold.
+    joinGranted?.();
     for (const outcome of granted.values()) count(outcome);
     for (const entry of audience.values()) {
       // Granted above, in this pass. The ledger would make a second grant a no-op, but not its

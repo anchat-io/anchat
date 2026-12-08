@@ -34,6 +34,15 @@ async function stubUserOfParticipant(tx: Tx, userId: string): Promise<void> {
 export const PARTICIPANTS_CHANGED = "participants_changed";
 
 /**
+ * Participant rows a projection wrote that say only the conversation's own topic (a group
+ * log's members and rooms, a rejoin a backfill restored), with `{ conversationId }`: what
+ * waits for someone to share a conversation looks again. Its own topic, not
+ * `PARTICIPANTS_CHANGED`, whose listeners (the profile distribution, the group cards, the
+ * notification directory) these writers have never woken.
+ */
+export const PARTICIPANT_ROWS_PROJECTED = "participant_rows_projected";
+
+/**
  * Every room create, rename, reorder and delete says so on TWO topics, as a
  * participant write does: the parent group's own (`rooms_changed:<groupId>`, which
  * that group's room strip reads) and the one global `ROOMS_CHANGED`, because the

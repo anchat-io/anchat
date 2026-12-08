@@ -150,6 +150,8 @@ export async function makeHarness(
     /** The cards a public group's members left on the server; absent, the want alone. */
     groupCards?: { resolve: (ownerUserId: string, heldEpoch: number) => Promise<boolean> };
     /** Whether this account shows its card in a group; absent, no card is handed at admission. */
+    /** Where work that should hold background time is handed (the lifecycle guard); absent, none. */
+    holdBackgroundTime?: (name: string, work: Promise<void>) => void;
   } = {},
 ): Promise<Harness> {
   const dbCallsInsideTx: string[] = [];
@@ -305,6 +307,7 @@ export async function makeHarness(
       },
       isRunning: () => !over.lifetime?.closing,
       now: () => clock.ms,
+      ...(over.holdBackgroundTime ? { holdBackgroundTime: over.holdBackgroundTime } : {}),
     }));
   const dist = buildDist();
 

@@ -15,7 +15,12 @@ import { GATED_WHILE_SUSPENDED, HELD_BY_SUSPENSION } from "@/shared/suspensionOp
 import { generateUUID } from "@/shared/uuid";
 import type { SqlArg, Tx, TxOptions } from "@/infrastructure/db";
 import { OUTBOX_SETTLED_TOPIC } from "@/infrastructure/db/changeEmitter";
-import { type OutboxRow, type OutboxOpInput, type OutboxStatus } from "@/infrastructure/sync/types";
+import {
+  PROFILE_MAIL_NO_SHARED_CONVERSATION,
+  type OutboxRow,
+  type OutboxOpInput,
+  type OutboxStatus,
+} from "@/infrastructure/sync/types";
 import { PAIR_CODE_ORDER_KEY, orderKeyOf } from "@/infrastructure/sync/outboxOrder";
 import { DELIVERY_OPS, GRP_OPS } from "@/infrastructure/delivery/interfaces";
 import { AWAITING_DOOR_PARK_MS } from "@/config/deliveryTiming";
@@ -37,6 +42,13 @@ export interface WaitingRelease {
   /** A JSON path of the payload and the value it must name (both, or neither). */
   payloadPath?: string;
   value?: string;
+  /**
+   * With `payloadPath`, in place of `value`: the payload must name an account that holds a
+   * participant row (in any state) of this conversation, or that the server named an admin of
+   * this account's join request to it (`profile_join_admins`: a requester holds no row of
+   * them) — a fact about that conversation's people reaches only the rows sent to them.
+   */
+  participantOf?: string;
 }
 
 /**
@@ -199,7 +211,8 @@ export interface IOutboxRepository {
    * server errors*, not an offline period. When the connection returns, every
    * deferred row deserves an immediate attempt. The attempts counter is NOT
    * reset, so MAX_ATTEMPTS_EXCEEDED still protects against a permanently
-   * broken op.
+   * broken op. A profile mail waiting for a shared conversation is left at its
+   * floor: only its fact releases it.
    */
   clearBackoffForCurrentUser(): Promise<{ updated: number }>;
   /**
@@ -1633,7 +1646,14 @@ export class OutboxRepository implements IOutboxRepository {
       where.push(`conversation_id = ?`);
       args.push(filter.conversationId);
     }
-    if (filter.payloadPath !== undefined) {
+    if (filter.payloadPath !== undefined && filter.participantOf !== undefined) {
+      where.push(
+        `CASE WHEN json_valid(payload) THEN json_extract(payload, ?) END IN
+           (SELECT user_id FROM conversation_participants WHERE conversation_id = ?
+            UNION SELECT admin_user_id FROM profile_join_admins WHERE conversation_id = ?)`,
+      );
+      args.push(filter.payloadPath, filter.participantOf, filter.participantOf);
+    } else if (filter.payloadPath !== undefined) {
       // CASE, not AND: only it guarantees json_extract never sees a payload that
       // is not JSON (the same guard the conversation erase uses).
       where.push(`CASE WHEN json_valid(payload) THEN json_extract(payload, ?) END = ?`);
@@ -1720,14 +1740,18 @@ export class OutboxRepository implements IOutboxRepository {
     // *chronic* failure (e.g. a cold-WASM op that hangs the gateway ~15s), not a victim of the offline gap this reset is meant for.
     // Re-firing it immediately on every reconnect would hammer the wedged pipe;
     // leave its long backoff schedule intact so it retries sparsely.
+    // Nor a profile mail waiting for a shared conversation: the connection is no part of that
+    // answer, and its fact releases it (`releaseWaiting`).
+    // MUTATION: released too — every reconnect sends each such row to be refused again.
     const res = await this.db.execute(
       `UPDATE outbox
        SET next_attempt_at = NULL
        WHERE status = 'PENDING'
          AND user_id = ?
          AND next_attempt_at IS NOT NULL
-         AND attempts < 3`,
-      [this.currentUserId],
+         AND attempts < 3
+         AND failed_reason IS NOT ?`,
+      [this.currentUserId, PROFILE_MAIL_NO_SHARED_CONVERSATION],
     );
     return { updated: res.rowsAffected };
   }

@@ -239,6 +239,12 @@ export class ProfileSync {
   private readonly changed = new Set<string>();
   /** Asked for in the pass loop now running: a second trigger in the same loop is the same question. */
   private readonly askedThisRun = new Set<string>();
+  /**
+   * Forced ids read ahead of the pass in hand (`readForcedAhead`): that pass does not read them
+   * again. Cleared as each pass starts, so a later ask of the same id is read by the next one.
+   */
+  private readonly readAhead = new Set<string>();
+  private readingAhead = false;
   private draining = false;
   private rerun = false;
   private started = false;
@@ -286,6 +292,7 @@ export class ProfileSync {
     this.sweptOnly.clear();
     this.keptForKey.clear();
     this.openKept.clear();
+    this.readAhead.clear();
     this.wanted.clear();
     this.forced.clear();
     this.changed.clear();
@@ -533,22 +540,73 @@ export class ProfileSync {
 
   /** One pass over everything asked for. Public for the tests that drive it without a timer. */
   async pass(): Promise<void> {
+    this.readAhead.clear();
     const ids = await this.collect();
+    // The forced asks first: collected in the same pass as a sweep, they were read after up to
+    // a batch of paced door reads.
+    // MUTATION: not read first — a requester's grant waits behind the sweep's door reads.
+    await this.readForcedAhead();
     for (let i = 0; i < ids.length; i += PROFILE_FETCH_BATCH) {
       if (!this.started || !this.deps.acts()) return;
+      await this.readForcedAhead();
       await this.fetchBatch(ids.slice(i, i + PROFILE_FETCH_BATCH));
+    }
+  }
+
+  /**
+   * A key that arrived (or another forced ask: `request`) while a pass is reading is read now,
+   * between two reads of that pass, not after all of it. A pass can read for most of a minute:
+   * every contact through its own door, and door sockets open at a paced rate. A join
+   * requester's grant landed on an admin's phone and its read waited behind such a pass while
+   * the request showed "User". Read through `fetchBatch`, so under the same reader rule as any
+   * read; one at a time, as every read of this class is.
+   * MUTATION: not read ahead — a grant's read waits for the whole pass in hand.
+   */
+  private async readForcedAhead(): Promise<void> {
+    if (this.readingAhead || !this.started || !this.deps.acts()) return;
+    const ids = [...this.wanted].filter(id => this.forced.has(id));
+    if (ids.length === 0) return;
+    for (const id of ids) this.wanted.delete(id);
+    this.readingAhead = true;
+    try {
+      for (let i = 0; i < ids.length; i += PROFILE_FETCH_BATCH) {
+        const batch = ids.slice(i, i + PROFILE_FETCH_BATCH);
+        // Asked again (a second key since the last read ahead): read again.
+        for (const id of batch) this.readAhead.delete(id);
+        try {
+          await this.fetchBatch(batch);
+        } catch (err) {
+          // The stack's own end ends the pass as it ends any read.
+          if (!this.deps.isRunning() && isStopError(err)) throw err;
+          // A read ahead that failed is that read's, said by name: the pass it went ahead of
+          // goes on, and these ids are asked again by whatever asks for them next.
+          // MUTATION: thrown — one failed read ahead ends the whole pass in hand.
+          logStepFailure("profile.read_ahead_failed", err);
+          continue;
+        }
+        for (const id of batch) this.readAhead.add(id);
+      }
+    } finally {
+      this.readingAhead = false;
     }
   }
 
   private async collect(): Promise<string[]> {
     const out = new Set<string>();
+    const forcedLeft: string[] = [];
     for (const id of this.wanted) {
+      // A forced ask stays wanted: the pass reads it first (`readForcedAhead`).
+      if (this.forced.has(id)) {
+        forcedLeft.push(id);
+        continue;
+      }
       // Coalesced: an id this very run already asked for is not asked again by a
-      // second trigger — unless the second is a KEY arriving (forced) or the owner
-      // saying its profile moved (changed).
-      if (!this.askedThisRun.has(id) || this.forced.has(id) || this.changed.has(id)) out.add(id);
+      // second trigger — unless the second is the owner saying its profile moved (changed).
+      // A key arriving (forced) is read ahead, above.
+      if (!this.askedThisRun.has(id) || this.changed.has(id)) out.add(id);
     }
     this.wanted.clear();
+    for (const id of forcedLeft) this.wanted.add(id);
     this.changed.clear();
     const self = this.deps.selfUserId();
     const t = this.now();
@@ -568,6 +626,8 @@ export class ProfileSync {
         const tried = this.lastTried.get(r.user_id);
         if (tried !== undefined && t - tried < PROFILE_RETRY_AFTER_MS) continue;
         if (this.askedThisRun.has(r.user_id)) continue;
+        // Read ahead by name, never as the sweep's.
+        if (this.wanted.has(r.user_id)) continue;
         if (!out.has(r.user_id)) this.sweptOnly.add(r.user_id);
         out.add(r.user_id);
       }
@@ -686,6 +746,8 @@ export class ProfileSync {
     const sweptOfBatch = new Set<string>();
     for (const id of ids) if (this.sweptOnly.delete(id)) sweptOfBatch.add(id);
     for (const id of viaDoor) {
+      await this.readForcedAhead();
+      if (this.readAhead.has(id)) continue;
       // MUTATION: read at once — no key yet, `grant-missing`, a want the grant
       // on its way makes pointless, and a push on the owner's phone.
       // Only a row the sweep found bare: a read someone asked for by name (a
@@ -707,6 +769,14 @@ export class ProfileSync {
         continue;
       }
       await this.readThroughDoor(id, rows.get(id) ?? null);
+    }
+    await this.readForcedAhead();
+    // An id read ahead meanwhile was answered by that read: neither asked again nor hinted (the
+    // server is told of no id it is not asked about).
+    for (let i = viaAccount.length - 1; i >= 0; i--) {
+      if (!this.readAhead.has(viaAccount[i])) continue;
+      delete have[viaAccount[i]];
+      viaAccount.splice(i, 1);
     }
     if (viaAccount.length === 0) return;
 

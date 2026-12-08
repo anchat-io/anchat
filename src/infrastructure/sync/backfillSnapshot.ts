@@ -33,6 +33,7 @@ import { logger } from "@/infrastructure/logger";
 import type { Tx } from "@/infrastructure/db";
 import type { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { isUserPurged } from "@/data/repositories/purgedUsers";
+import { PARTICIPANT_ROWS_PROJECTED } from "@/data/repositories/ParticipantRoomRepositories";
 import { isConversationClosed } from "@/data/repositories/conversationWipes";
 import { noteRestoreSnapshot } from "@/data/repositories/AccountRestoreRepository";
 import { RpcError } from "@/infrastructure/sync/types";
@@ -1219,6 +1220,7 @@ export async function applyBackfillPage(
           ],
         );
         tx.emit(`participants_changed:${cid}`);
+        tx.emit(PARTICIPANT_ROWS_PROJECTED, { conversationId: cid });
         tx.emit("conversations_changed", { conversationId: cid });
         return "closed" as const;
       }

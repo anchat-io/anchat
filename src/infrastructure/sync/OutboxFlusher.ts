@@ -784,6 +784,15 @@ export class OutboxFlusher {
    * flight; read when such an attempt settles.
    */
   private readonly archiveKeysCollectedAt = new Map<string, number>();
+  /**
+   * The fact number of the last release of profile mail waiting for a shared conversation. An
+   * attempt in flight is out of that release's reach (it frees PENDING rows only); one that
+   * started before it and comes back refused for want of a shared conversation is due again at
+   * once, not at the wait's long floor.
+   */
+  private sharedConversationReleasedAt = 0;
+  /** The fact number at which each row's attempt in flight started (`sendClaimed`). */
+  private readonly attemptStartedAt = new Map<string, number>();
   // Promise representing the currently-running flushNow(), if any. `stop()`
   // awaits this to guarantee no flush body is mid-RPC / mid-DB-write when
   // we return. Without this the `db.close()` in `CompositionRoot.shutdown`
@@ -1904,6 +1913,7 @@ export class OutboxFlusher {
     this.claimedToSend += 1;
     // Tried now: whatever it waits for next is decided by this attempt.
     this.deferredNotSent.delete(row.outbox_id);
+    this.attemptStartedAt.set(row.outbox_id, this.factSeq);
     const sentBefore = this.deps.sentCallCount();
 
     // What was sent — the row as the flusher completed it (a departure signed
@@ -2720,7 +2730,14 @@ export class OutboxFlusher {
     // way. A want is the refusal's rule (another copy of the same
     // ask standing keeps it), so it goes through `profileMailRefused`.
     const closed = profileMailOfClosedRow(row);
-    const mayHaveLeft = sealed && (reason === "not-in-audience" || reason === "audience-changed");
+    // So may a sealed mail that ended unanswered after a try that spent an attempt (sent, its
+    // answer lost): the server may have taken it before it refused the copies after.
+    // MUTATION: forgotten after such a try — a holder that got the key is never rotated out.
+    const mayHaveLeft =
+      sealed &&
+      (reason === "not-in-audience" ||
+        reason === "audience-changed" ||
+        (reason === "no-shared-conversation" && row.attempts > 0));
     await this.deps.db.runInTransaction(async tx => {
       await this.deps.outbox.discard(row.outbox_id, tx);
       if (!mayHaveLeft) await this.deps.forgetProfileGrant(request, tx);
@@ -3133,6 +3150,7 @@ export class OutboxFlusher {
   /** A row reached an end (synced, discarded, refused, parked, moot): its waits are forgotten. */
   private forgetWaits(rowId: string): void {
     this.waitsOfRow.delete(rowId);
+    this.attemptStartedAt.delete(rowId);
   }
 
   /** A wait is said once by name; a growing wait's later rechecks go to debug (`waitOf`). */
@@ -3164,6 +3182,19 @@ export class OutboxFlusher {
         reason: wait.reason,
       });
       this.forgetWaits(row.outbox_id);
+      // A profile mail no shared conversation came for in all that time is owed no more: it
+      // ends. Parked, a boot revived it and the server refused it again, at every start.
+      // MUTATION: parked — the row is asked about again at each start, for ever.
+      if (row.op === PROFILE_MAIL_OP && wait.reason === PROFILE_MAIL_NO_SHARED_CONVERSATION) {
+        const mail = readProfileMail(JSON.parse(row.payload) as Record<string, unknown>);
+        await this.closeMootProfileMail(
+          row,
+          mail.request,
+          "no-shared-conversation",
+          mail.sealed !== null,
+        );
+        return;
+      }
       await this.parkExhausted(row, wait.reason, wait.message, `WAIT_EXPIRED: ${wait.reason}`);
       return;
     }
@@ -3176,8 +3207,21 @@ export class OutboxFlusher {
       const oldest = this.waitsOfRow.keys().next().value;
       if (oldest !== undefined) this.waitsOfRow.delete(oldest);
     }
+    // A shared conversation may have come while this attempt was in flight: its release could
+    // not reach the row, so the row is due at once rather than at its long floor.
+    // MUTATION: not read — a grant in flight while its join request lands waits five minutes.
+    const startedAt = this.attemptStartedAt.get(row.outbox_id);
+    this.attemptStartedAt.delete(row.outbox_id);
+    const releasedMeanwhile =
+      wait.reason === PROFILE_MAIL_NO_SHARED_CONVERSATION &&
+      startedAt !== undefined &&
+      this.sharedConversationReleasedAt > startedAt;
     // A recheck of 0 is a fact that arrived during the attempt: due at once, whatever the steps.
-    const floorMs = wait.growing && wait.recheckMs > 0 ? growingWaitMs(waits) : wait.recheckMs;
+    const floorMs = releasedMeanwhile
+      ? 0
+      : wait.growing && wait.recheckMs > 0
+        ? Math.max(wait.recheckMs, growingWaitMs(waits))
+        : wait.recheckMs;
     if (wait.reason === REQUEST_NOT_SENT_REASON) this.deferredNotSent.add(row.outbox_id);
     const nextAttemptAt = new Date(Date.now() + floorMs).toISOString();
     await this.deps.outbox.deferRetry(row.outbox_id, nextAttemptAt, wait.reason);
@@ -3198,8 +3242,17 @@ export class OutboxFlusher {
    * same debounce as every kick (`kick`) and by the filter's identity.
    */
   releaseOnNextPass(filter: WaitingRelease): void {
+    this.noteRelease(filter);
     this.pendingReleases.set(JSON.stringify(filter), filter);
     this.kick();
+  }
+
+  /** A release of mail waiting for a shared conversation is a fact an attempt in flight misses. */
+  private noteRelease(filter: WaitingRelease): void {
+    const reasons = typeof filter.reason === "string" ? [filter.reason] : filter.reason;
+    if (reasons.includes(PROFILE_MAIL_NO_SHARED_CONVERSATION)) {
+      this.sharedConversationReleasedAt = ++this.factSeq;
+    }
   }
 
   private async drainReleases(): Promise<void> {
@@ -3217,10 +3270,9 @@ export class OutboxFlusher {
   }
 
   private async releaseNoSharedConversationWaits(): Promise<void> {
-    const { updated } = await this.deps.outbox.releaseWaiting({
-      reason: PROFILE_MAIL_NO_SHARED_CONVERSATION,
-      op: PROFILE_MAIL_OP,
-    });
+    const filter = { reason: PROFILE_MAIL_NO_SHARED_CONVERSATION, op: PROFILE_MAIL_OP };
+    this.noteRelease(filter);
+    const { updated } = await this.deps.outbox.releaseWaiting(filter);
     if (updated > 0) this.kick();
   }
 

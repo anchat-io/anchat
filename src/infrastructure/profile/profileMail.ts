@@ -45,6 +45,7 @@ import { NoSharedConversationError } from "@/core/use-cases/peerTrust/noSharedCo
 import {
   GROWING_WAIT_STEPS_MS,
   OutboxWait,
+  PROFILE_MAIL_NO_SHARED_CONVERSATION,
   RpcError,
   type OutboxOpInput,
 } from "@/infrastructure/sync/types";
@@ -61,7 +62,7 @@ export const PROFILE_MAIL_OP = "device-mail.send";
 /** The recipient device is listed but has not published its prekeys yet. */
 export const PROFILE_MAIL_RECIPIENT_NOT_PUBLISHED = "recipient-not-published";
 /** The server serves no keys of an account this one shares no conversation with. */
-export const PROFILE_MAIL_NO_SHARED_CONVERSATION = "no-shared-conversation";
+export { PROFILE_MAIL_NO_SHARED_CONVERSATION };
 
 /**
  * Did the server refuse a change-notice row because this account is incognito
@@ -105,13 +106,21 @@ export class ProfileMailRecipientNotPublished extends OutboxWait {
  * The recipient's account shares no conversation with this one yet (a message
  * request not accepted): the server will not serve its keys. Final for now,
  * not for ever — a shared conversation releases it.
+ *
+ * Asking again changes nothing until a fact does, and every fact that can is announced: a
+ * participant row written in a conversation the recipient is in (`releaseWaiting` with
+ * `participantOf`: a join request landing, a member let in), a request accepted or a join
+ * request taken by this account (`SHARED_CONVERSATION_OPS`). So the floor is the longest step
+ * from the first wait on, only a bound on a release that was missed: rechecked at the short
+ * steps, a phone holding many such rows kept the outbox asking the server again and again.
+ * Past the events horizon the row ends as moot (`no-shared-conversation`).
  */
 export class ProfileMailNoSharedConversation extends OutboxWait {
   constructor(detail: string) {
     super(
       `profile mail waits for a shared conversation: ${detail}`,
       PROFILE_MAIL_NO_SHARED_CONVERSATION,
-      GROWING_WAIT_STEPS_MS[0],
+      GROWING_WAIT_STEPS_MS[GROWING_WAIT_STEPS_MS.length - 1],
       true,
     );
     this.name = "ProfileMailNoSharedConversation";
@@ -209,7 +218,13 @@ export type ProfileMailMoot =
   /** A root mail is for this account's own devices and nothing else. */
   | "not-an-own-device"
   /** This device holds no root to send (or, for a pair-code mail, neither a root nor a code the server accepted). */
-  | "nothing-to-send";
+  | "nothing-to-send"
+  /**
+   * The server refused it for want of a shared conversation for as long as a wait is kept (the
+   * events horizon): nothing that could change that came. Never delivered, so nothing it stood
+   * for was given.
+   */
+  | "no-shared-conversation";
 
 export type PreparedProfileMail =
   { kind: "moot"; reason: ProfileMailMoot } | { kind: "sealed"; wire: ProfileMailWire };
@@ -707,7 +722,10 @@ export interface PrepareProfileMailDeps {
  *     never leave for an account the table no longer gives it to;
  *   - the record it stands for is gone: forgotten, or replaced by a newer grant to the same
  *     device (a new request, a want answered again), which says it instead.
- * A sealed grant already stepped the session; dropping it is safe — the recipient reads a later
+ * A change notice too, by the audience facts its seal read: owed only to a holder still in the
+ * audience with no block between. Sealed, it waited (for a shared conversation, say) and was
+ * sent again after the recipient had left or been blocked.
+ * A sealed mail already stepped the session; dropping it is safe — the recipient reads a later
  * message with this one's number skipped. Kept, it was tried for ever. Every other kind says
  * the same thing whenever it is sent.
  * MUTATION: the epoch alone — a grant for a request that ended is retried until the next rotation.
@@ -722,6 +740,12 @@ export async function mootOfSealedProfileMail(
   },
 ): Promise<ProfileMailMoot | null> {
   const intent = req.intent;
+  if (intent.kind === MAIL_KIND_PROFILE_CHANGED) {
+    // MUTATION: not judged — a sealed notice goes to someone who left, or was blocked.
+    const entry = await deps.audienceOf(req.recipientUserId);
+    if (!entry) return "not-in-audience";
+    return entry.blocked ? "blocked" : null;
+  }
   if (intent.kind !== MAIL_KIND_PROFILE_GRANT) return null;
   const own = await deps.keys.getOwnFresh(deps.selfUserId);
   // No root here at all is not a statement about the epoch: the bytes are already sealed.

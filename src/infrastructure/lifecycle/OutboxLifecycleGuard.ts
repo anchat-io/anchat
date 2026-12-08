@@ -37,6 +37,15 @@
  * the foreground, as before. One drain at a time: a row queued during one is
  * sent by it, or by the next one it starts as it ends. Nothing polls in the
  * background — each drain is started by the app leaving or by a write queued.
+ *
+ * Nor only rows already queued: the work that queues them may still be under
+ * way when the app leaves, or start behind it. A join request's answer sets
+ * going the grants to the group's admins, and they are queued only once their
+ * devices are read and the grants sealed — on iOS the app was suspended before
+ * that, with nothing due, and the drain at leaving let its time go. Such work
+ * is handed here (`holdWhilePreparing`) and held for, within the same rounds
+ * and the same budget: a round waits for it to settle and then sends what it
+ * queued, in the same background time.
  */
 
 import { AppState, type AppStateStatus } from "react-native";
@@ -74,6 +83,8 @@ export class OutboxLifecycleGuard {
   private draining: Promise<void> | null = null;
   /** A write was queued while the app was not active and a drain was running. */
   private queuedDuringDrain = false;
+  /** Work that will queue rows when it settles, by name (`holdWhilePreparing`). */
+  private readonly preparing = new Map<Promise<void>, string>();
 
   constructor(
     private readonly flusher: OutboxFlusher,
@@ -101,6 +112,25 @@ export class OutboxLifecycleGuard {
     }
   }
 
+  /**
+   * Work that will queue outbox rows when it settles — a join request's grants, set going by
+   * the server's answer. While the app is active nothing is held: the rows go as the flusher
+   * kicks. Not active, now or before the work settles, a round holds background time until it
+   * does and then drains what it queued; a failure settles it as well as a success.
+   */
+  holdWhilePreparing(name: string, work: Promise<unknown>): void {
+    const settled = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.preparing.set(settled, name);
+    void settled.then(() => {
+      this.preparing.delete(settled);
+    });
+    if (this.lastState === "active") return;
+    this.drain({ prev: this.lastState, next: this.lastState, kind: "preparing" });
+  }
+
   private handleChange = (next: AppStateStatus): void => {
     const prev = this.lastState;
     this.lastState = next;
@@ -124,7 +154,7 @@ export class OutboxLifecycleGuard {
     if (prev !== "active" || (next !== "inactive" && next !== "background")) {
       return;
     }
-    this.drain({ prev, next, queued: false });
+    this.drain({ prev, next, kind: "leaving" });
   };
 
   /**
@@ -138,21 +168,23 @@ export class OutboxLifecycleGuard {
       this.queuedDuringDrain = true;
       return;
     }
-    this.drain({ prev: this.lastState, next: this.lastState, queued: true });
+    this.drain({ prev: this.lastState, next: this.lastState, kind: "queued" });
   };
 
   /**
    * Start a drain, the only one: what is queued while it runs starts one more
-   * after it, and only while the app is still not active. Each round is started
-   * by a write, so this ends when the writes do — or when the OS gives no more
-   * time, which ends the round that asked.
+   * after it, and only while the app is still not active — and so does work
+   * still being prepared (`holdWhilePreparing`), first. Each round is started
+   * by a write or by such work, so this ends when they do — or when the OS
+   * gives no more time, which ends the round that asked.
    *
    * Bounded besides the OS, which may never refuse (the APK's push service
    * keeps the process in the foreground state): a round that reached its
    * deadline with rows still due starts no next one — what it could not send
-   * (the socket down) another round would only watch — and all rounds together
-   * hold at most `backgroundBudgetMs` until the app comes back. Past that, a
-   * row queued behind waits for the foreground.
+   * (the socket down) another round would only watch — nor does one whose
+   * preparing work outlasted its window, and all rounds together hold at most
+   * `backgroundBudgetMs` until the app comes back. Past that, a row queued
+   * behind, or work prepared behind, waits for the foreground.
    */
   private drain(round: DrainRound): void {
     if (this.draining) {
@@ -164,22 +196,32 @@ export class OutboxLifecycleGuard {
       while (next) {
         this.queuedDuringDrain = false;
         const stalled = await this.drainOnce(next);
-        next =
-          this.queuedDuringDrain && !stalled && this.lastState !== "active"
-            ? { prev: this.lastState, next: this.lastState, queued: true }
-            : null;
+        const kind: DrainRound["kind"] | null =
+          stalled || this.lastState === "active"
+            ? null
+            : this.preparing.size > 0
+              ? "preparing"
+              : this.queuedDuringDrain
+                ? "queued"
+                : null;
+        next = kind ? { prev: this.lastState, next: this.lastState, kind } : null;
       }
     })().finally(() => {
       this.draining = null;
     });
   }
 
-  /** One round. True when it reached its deadline with rows still due. */
-  private async drainOnce({ prev, next, queued }: DrainRound): Promise<boolean> {
+  /**
+   * One round. True when no round should follow it: it reached its deadline with
+   * rows still due, it got no background time, or its preparing work outlasted it.
+   */
+  private async drainOnce({ prev, next, kind }: DrainRound): Promise<boolean> {
+    const queued = kind !== "leaving";
+    const preparing = kind === "preparing";
     const budgetLeft = this.backgroundBudgetMs - this.heldMs;
     if (queued && budgetLeft <= 0) {
       logger.info("outbox.background_budget_spent", { held_ms: this.heldMs });
-      return false;
+      return true;
     }
     const started = Date.now();
     // Asked for BEFORE the drain starts: the grace iOS gives without it is
@@ -188,25 +230,45 @@ export class OutboxLifecycleGuard {
     // assumed away.
     let taskId: string | null = null;
     try {
-      taskId = await beginBackgroundTime("outbox-drain");
+      taskId = await beginBackgroundTime(preparing ? "outbox-preparing" : "outbox-drain");
     } catch (err) {
       // Behind, an ordinary answer: a process woken by a push, with no screen
       // of its own, is refused on every write it queues.
-      const fields = { queued, err: err instanceof Error ? err.message : String(err) };
+      const fields = { queued, kind, err: err instanceof Error ? err.message : String(err) };
       if (queued) logger.info("outbox.background_time_unavailable", fields);
       else logger.warn("outbox.background_time_unavailable", fields);
       // At leaving the drain runs in whatever time there is. A row queued
       // later, with no time left to ask for, waits for the foreground: there
-      // is none to run it in.
-      if (queued) return false;
+      // is none to run it in; so does work prepared behind, as before it was held for.
+      // MUTATION: chained on — a refused round starts another that asks again.
+      if (queued) return true;
     }
-    // At leaving the socket was in use a moment ago; a row queued later may
-    // find it dead, or waiting for a reconnect its stopped timers never ran.
-    if (queued) this.flusher.checkConnection();
+    const windowMs = taskId
+      ? Math.min(this.backgroundTimeoutMs, Math.max(0, budgetLeft))
+      : this.flushTimeoutMs;
     try {
-      const result = await this.flusher.drainDue(
-        taskId ? Math.min(this.backgroundTimeoutMs, Math.max(0, budgetLeft)) : this.flushTimeoutMs,
-      );
+      if (preparing) {
+        // Nothing to hold where there is no time to ask for (`null`: no OS module).
+        if (!taskId) return true;
+        const names = [...new Set(this.preparing.values())];
+        const settled = await this.untilPrepared(windowMs);
+        logger.info("outbox.held_while_preparing", {
+          work: names,
+          settled,
+          queued: this.queuedDuringDrain,
+          elapsed_ms: Date.now() - started,
+        });
+        // MUTATION: chained on — work that never settles holds round after round to the budget.
+        if (!settled) return true;
+        // Nothing queued: nothing to send, and the time goes back now.
+        if (!this.queuedDuringDrain) return false;
+        // Sent in the same time, not in a round of its own.
+        this.queuedDuringDrain = false;
+      }
+      // At leaving the socket was in use a moment ago; a row queued later may
+      // find it dead, or waiting for a reconnect its stopped timers never ran.
+      if (queued) this.flusher.checkConnection();
+      const result = await this.flusher.drainDue(Math.max(0, windowMs - (Date.now() - started)));
       logger.info(queued ? "outbox.flush_queued_in_background" : "outbox.flush_before_background", {
         prev,
         next,
@@ -231,11 +293,30 @@ export class OutboxLifecycleGuard {
       }
     }
   }
+
+  /**
+   * Until every piece of work being prepared now has settled (true), or `windowMs`
+   * has passed (false): the one bound of a hold that waits for work, not for rows.
+   */
+  private async untilPrepared(windowMs: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<boolean>(resolve => {
+      timer = setTimeout(() => resolve(false), windowMs);
+    });
+    try {
+      return await Promise.race([Promise.all(this.preparing.keys()).then(() => true), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 }
 
-/** What started a drain: the app leaving (`prev` → `next`), or a write queued behind. */
+/**
+ * What started a drain: the app leaving (`prev` → `next`), a write queued
+ * behind, or work that will queue rows still being prepared behind.
+ */
 interface DrainRound {
   prev: AppStateStatus;
   next: AppStateStatus;
-  queued: boolean;
+  kind: "leaving" | "queued" | "preparing";
 }
