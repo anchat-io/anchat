@@ -28,6 +28,7 @@ import {
 } from "@/infrastructure/account/accountEnded";
 import { noStoreFetch } from "@/infrastructure/sdk/noStoreFetch";
 import { isTransientRpcCode } from "@/infrastructure/sync/types";
+import { INTERRUPTED, deadlineHeldBySuspension } from "@/infrastructure/sync/suspension";
 import { isDevicePendingApprovalRefusal } from "@/auth/devicePendingApproval";
 
 export class AuthRpcError extends Error {
@@ -170,6 +171,18 @@ async function authRpcInvokeOnce<
   const startedAt = Date.now();
   const elapsed = () => Date.now() - startedAt;
   const remaining = () => timeoutMs - elapsed();
+  // A deadline found passed far past its due time was held back by the app being
+  // suspended (`suspension.ts`): INTERRUPTED, not the server's TIMEOUT.
+  const timedOut = (phase: string) => {
+    const spent = elapsed();
+    const suspended = deadlineHeldBySuspension(startedAt, timeoutMs, startedAt + spent);
+    return new AuthRpcError(
+      suspended ? INTERRUPTED : "TIMEOUT",
+      `RPC ${op} timed out after ${spent}ms${phase} (budget ${timeoutMs}ms)` +
+        (suspended ? ": interrupted, the app was suspended" : ""),
+      true,
+    );
+  };
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   // Auth: the session's JWT as Bearer, and nothing else — Orama 0.3 takes a
@@ -197,11 +210,7 @@ async function authRpcInvokeOnce<
   }
 
   if (remaining() <= 0) {
-    throw new AuthRpcError(
-      "TIMEOUT",
-      `RPC ${op} timed out after ${elapsed()}ms acquiring an auth token (budget ${timeoutMs}ms)`,
-      true,
-    );
+    throw timedOut(" acquiring an auth token");
   }
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -230,11 +239,7 @@ async function authRpcInvokeOnce<
   } catch (err) {
     if (opts.signal?.aborted) cancelled();
     if ((err as { name?: string })?.name === "AbortError") {
-      throw new AuthRpcError(
-        "TIMEOUT",
-        `RPC ${op} timed out after ${elapsed()}ms (budget ${timeoutMs}ms)`,
-        true,
-      );
+      throw timedOut("");
     }
     throw new AuthRpcError(
       "SERVER_ERROR",

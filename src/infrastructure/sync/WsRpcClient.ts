@@ -44,6 +44,7 @@ import {
   type RpcErrorInfo,
   type WireEvent,
 } from "./types";
+import { INTERRUPTED, deadlineHeldBySuspension } from "./suspension";
 import { wakeMark } from "@/infrastructure/notify/wakeMark";
 
 /**
@@ -148,6 +149,8 @@ interface PendingRpc {
    *  and tell us where the latency lives. */
   op: string;
   sentAt: number;
+  /** The round-trip budget, once the frame is written (`armRoundTrip`). */
+  timeoutMs?: number;
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   /**
@@ -585,15 +588,23 @@ export class WsRpcClient implements RpcClient {
     const p = this.pending.get(id);
     if (!p) return;
     if (p.timer) clearTimeout(p.timer);
-    p.sentAt = Date.now();
+    const sentAt = Date.now();
+    p.sentAt = sentAt;
+    p.timeoutMs = timeoutMs;
     p.timer = setTimeout(() => {
       this.pending.delete(id);
+      // A timer that fired far past its due time was held back by the app being
+      // suspended (`suspension.ts`): INTERRUPTED, not the server's TIMEOUT.
+      const spent = Date.now() - sentAt;
+      const suspended = deadlineHeldBySuspension(sentAt, timeoutMs, sentAt + spent);
       // Include id so the orama team can grep this exact request in
       // function_invocations + journal for joint repro.
       p.reject(
         new RpcError({
-          code: "TIMEOUT",
-          message: `RPC '${op}' timed out after ${timeoutMs}ms (request_id=${id})`,
+          code: suspended ? INTERRUPTED : "TIMEOUT",
+          message: suspended
+            ? `RPC '${op}' timed out after ${spent}ms (budget ${timeoutMs}ms): interrupted, the app was suspended (request_id=${id})`
+            : `RPC '${op}' timed out after ${timeoutMs}ms (request_id=${id})`,
           retryable: true,
         }),
       );
@@ -1081,10 +1092,18 @@ export class WsRpcClient implements RpcClient {
       if (queued.has(id)) continue;
       clearTimeout(p.timer);
       this.pending.delete(id);
+      // A socket that closed at the return from a suspension that outlasted the call's
+      // budget: the deadline passed while the app was suspended (`suspension.ts`), and
+      // the close only won the race with the overdue timer. INTERRUPTED, as the timer says.
+      // MUTATION: always NOT_CONNECTED — whichever fires first decides what a suspension is.
+      const suspended =
+        p.timeoutMs !== undefined && deadlineHeldBySuspension(p.sentAt, p.timeoutMs);
       p.reject(
         new RpcError({
-          code: "NOT_CONNECTED",
-          message: `RPC '${p.op}' lost its answer — the socket it was sent on closed (request_id=${id})`,
+          code: suspended ? INTERRUPTED : "NOT_CONNECTED",
+          message: suspended
+            ? `RPC '${p.op}' lost its answer — the socket it was sent on closed after its budget of ${p.timeoutMs}ms passed: interrupted, the app was suspended (request_id=${id})`
+            : `RPC '${p.op}' lost its answer — the socket it was sent on closed (request_id=${id})`,
           retryable: true,
           details: { answerLost: true },
         }),

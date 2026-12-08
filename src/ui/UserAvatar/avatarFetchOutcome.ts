@@ -65,6 +65,8 @@ interface FailureFacts {
 /** Codes the gateway answers with when IT is the one failing, whatever the connection. */
 const GATEWAY_FAILURE_CODES = new Set([
   "TIMEOUT",
+  // A timeout whose deadline passed while the app was suspended: no answer, as a timeout.
+  "INTERRUPTED",
   "SERVER_ERROR",
   "SERVICE_UNAVAILABLE",
   "STORAGE_ERROR",

@@ -142,12 +142,15 @@ export class SpaceStartUnsettledError extends RpcError {
   }
 }
 
-/** The request reached the wire and no answer came: TIMEOUT, or the socket closed under it. */
+/**
+ * The request reached the wire and no answer came: TIMEOUT (or INTERRUPTED, its deadline
+ * passed while the app was suspended), or the socket closed under it.
+ */
 function sentAnswerUnknown(err: unknown): boolean {
   return (
     err instanceof RpcError &&
     !spentNothing(err, 0) &&
-    (err.code === "TIMEOUT" || err.code === "NOT_CONNECTED")
+    (err.code === "TIMEOUT" || err.code === "INTERRUPTED" || err.code === "NOT_CONNECTED")
   );
 }
 

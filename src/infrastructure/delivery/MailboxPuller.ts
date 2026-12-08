@@ -52,6 +52,7 @@ import type {
 } from "@/data/repositories/MailboxStateRepository";
 import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
+import { isInterruption } from "@/infrastructure/sync/suspension";
 import { RpcError, type RpcClient } from "@/infrastructure/sync/types";
 import type { DepositPipeline, HeldRead, PulledDeposit } from "./depositPipeline";
 import { wakeMark } from "@/infrastructure/notify/wakeMark";
@@ -361,6 +362,11 @@ export class MailboxPuller {
     try {
       await this.pull(reason);
     } catch (err) {
+      // Cut off by the app's suspension: said at info, the next pull runs it again.
+      if (isInterruption(err)) {
+        logger.info("mailbox.pull_failed", { reason, interrupted: true });
+        return;
+      }
       logger.warn("mailbox.pull_failed", {
         reason,
         error: err instanceof Error ? err.message : String(err),

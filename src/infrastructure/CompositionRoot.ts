@@ -375,7 +375,7 @@ import {
 import { DepositJobRepository } from "@/data/repositories/DepositJobRepository";
 import { onAccountEnded } from "@/infrastructure/account/accountEnded";
 import { AccountEndedGate } from "@/infrastructure/sync/AccountEndedGate";
-import { logStepFailure } from "@/infrastructure/sync/failureLog";
+import { logStepFailure, rerunOnceIfInterrupted } from "@/infrastructure/sync/failureLog";
 import {
   GROUP_RESTORE_CHANGED,
   openRestorePath,
@@ -4855,7 +4855,12 @@ export async function createLocalFirstInfra(
             logger.info("glog.reach_awaiting_copy_unwired", {});
             return;
           }
-          await runtime.reachForAwaitingCopy(userId);
+          // Sent again once when the app's suspension cut the call off: the copy waits
+          // for this reach, and the return's own ask may have come before the
+          // cut-off call failed.
+          await rerunOnceIfInterrupted("glog.reach_awaiting_copy", () =>
+            runtime.reachForAwaitingCopy(userId),
+          );
         },
         err => logStepFailure("glog.reach_awaiting_copy_failed", err),
       ),

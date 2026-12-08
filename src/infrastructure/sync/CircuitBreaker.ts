@@ -20,6 +20,8 @@
  * in the app, not a workflow sandbox).
  */
 
+import { INTERRUPTED } from "./suspension";
+
 /**
  * Codes that count toward tripping the breaker: a slow/failed gateway-or-node
  * condition where retrying immediately would keep the pipe wedged. Mirrors
@@ -94,6 +96,10 @@ export class CircuitBreaker {
    * a normal rejection never wedges the breaker.
    */
   recordFailure(op: string, code: string): void {
+    // A call the app's suspension cut off says nothing of the op's server, either way:
+    // the streak and a half-open circuit are left as they were.
+    // MUTATION: read as a business code — a suspension resets the streak of real timeouts.
+    if (code === INTERRUPTED) return;
     if (!TRIP_CODES.has(code)) {
       this.state.delete(op);
       return;

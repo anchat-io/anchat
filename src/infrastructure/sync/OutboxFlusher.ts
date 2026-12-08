@@ -116,6 +116,7 @@ import {
   isParkedRow,
   type RpcClient,
 } from "./types";
+import { INTERRUPTED, isInterruption } from "./suspension";
 
 import { GENESIS_SENDS, type OutboxHold } from "@/infrastructure/crypto/deviceStanding";
 import {
@@ -793,6 +794,12 @@ export class OutboxFlusher {
   private sharedConversationReleasedAt = 0;
   /** The fact number at which each row's attempt in flight started (`sendClaimed`). */
   private readonly attemptStartedAt = new Map<string, number>();
+  /**
+   * The interruptions each row was sent again for without spending an attempt
+   * (`interruptionIsFree`). Kept until the row lands or parks: a row interrupted at
+   * every wake goes on to the attempt schedule after `FREE_INTERRUPTIONS`.
+   */
+  private readonly freeInterruptions = new Map<string, number>();
   // Promise representing the currently-running flushNow(), if any. `stop()`
   // awaits this to guarantee no flush body is mid-RPC / mid-DB-write when
   // we return. Without this the `db.close()` in `CompositionRoot.shutdown`
@@ -2161,6 +2168,7 @@ export class OutboxFlusher {
           markAccountEnded(row.user_id, "vanished");
         }
         this.forgetWaits(row.outbox_id);
+        this.freeInterruptions.delete(row.outbox_id);
         // The server now holds the shared conversation this account's profile mail
         // was waiting for: its keys are served to us from here.
         if (SHARED_CONVERSATION_OPS.has(row.op)) await this.releaseNoSharedConversationWaits();
@@ -2360,6 +2368,14 @@ export class OutboxFlusher {
         // (settleFailure holds the row, no attempt spent). Said by name, so
         // "the write failed" and "it is waiting for X" are two different lines.
         this.logWait(row, wait);
+      } else if (this.interruptionIsFree(sending, err, sentCalls)) {
+        // The app's suspension cut the call off: the device's time, not a failure of
+        // the write. Said at info; the row is due again at once (settleFailure).
+        logger.info("outbox.interrupted", {
+          op: row.op,
+          outbox_id: row.outbox_id,
+          attempts: row.attempts,
+        });
       } else if (serverWaitOverBound(err)) {
         // Said once, as an error, where the row is parked (`outbox.wait_over_bound`).
       } else if (isMootRefusedConfirm(row, err)) {
@@ -2926,6 +2942,7 @@ export class OutboxFlusher {
     message: string,
     reason: string,
   ): Promise<void> {
+    this.freeInterruptions.delete(row.outbox_id);
     if (await this.closeIfMootGrant(row)) return;
     const messageId = this.queuedSendMessageId(row);
     // An edit that parks is drawn PARKED, and nothing is undone.
@@ -3148,6 +3165,22 @@ export class OutboxFlusher {
   }
 
   /** A row reached an end (synced, discarded, refused, parked, moot): its waits are forgotten. */
+  /**
+   * Whether `err` is a call the app's suspension cut off that is sent again without
+   * spending an attempt: the attempt's only call (`sentCalls`; one whose earlier calls
+   * reached the server was tried), and the row has not had `FREE_INTERRUPTIONS` already.
+   */
+  private interruptionIsFree(row: OutboxRow, err: unknown, sentCalls: number): boolean {
+    return (
+      isInterruption(err) &&
+      sentCalls <= 1 &&
+      (this.freeInterruptions.get(row.outbox_id) ?? 0) < OutboxFlusher.FREE_INTERRUPTIONS
+    );
+  }
+
+  /** How many interruptions a row is sent again for before they spend attempts. */
+  private static readonly FREE_INTERRUPTIONS = 3;
+
   private forgetWaits(rowId: string): void {
     this.waitsOfRow.delete(rowId);
     this.attemptStartedAt.delete(rowId);
@@ -3428,6 +3461,23 @@ export class OutboxFlusher {
         overBound.message,
         `${RETRY_AFTER_OVER_BOUND}: ${overBound.reason} ${overBound.seconds}s`,
       );
+      return;
+    }
+    // A CALL THE APP'S SUSPENSION CUT OFF (`INTERRUPTED`): its deadline passed while no JS
+    // ran, so nothing is known of the server (it may hold the write; the same request goes
+    // again, as for a timeout). Not an attempt the server spent: due again at once, so the
+    // pass after the return sends it once, with a full budget — up to
+    // `FREE_INTERRUPTIONS` times per row (`interruptionIsFree`); past them, or when other
+    // calls of the attempt reached the server, it is a failed attempt like any timeout
+    // below, so a row interrupted at every wake still parks.
+    // MUTATION: left to the retry schedule — every suspension spends an attempt and backs off.
+    if (this.interruptionIsFree(row, err, sentCalls)) {
+      this.forgetWaits(row.outbox_id);
+      this.freeInterruptions.set(
+        row.outbox_id,
+        (this.freeInterruptions.get(row.outbox_id) ?? 0) + 1,
+      );
+      await this.deps.outbox.deferRetry(row.outbox_id, new Date().toISOString(), INTERRUPTED);
       return;
     }
     // A WAIT (`waitOf`), the same classification the log used: this device has no

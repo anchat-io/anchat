@@ -21,6 +21,7 @@ import { UserRepository } from "@/data/repositories/UserRepositories";
 import { updatePresence } from "@/core/use-cases/settings";
 import { logger } from "@/infrastructure/logger";
 import { RequestNeverSentError, RpcError } from "@/infrastructure/sync/types";
+import { INTERRUPTED } from "@/infrastructure/sync/suspension";
 import { makeTestDb, type TestDb } from "../helpers/sqlite";
 
 let db: TestDb;
@@ -119,6 +120,22 @@ describe("a presence ping that did not go out is said by what it was", () => {
     expect(r.outcome).toBe("publish_failed");
     expect(r.warn.map(c => c[0])).not.toContain("presence.update.failed");
     expect(r.info.map(c => c[0])).toContain("step.not_sent");
+  });
+
+  it("a ping the app's suspension cut off is said at info, not a WARN", async () => {
+    // MUTATION: the interruption left to the WARN branch — every return from the background warns.
+    const r = await failWith(
+      new RpcError({ code: INTERRUPTED, message: "suspended", retryable: true }),
+    );
+    expect(r.outcome).toBe("publish_failed");
+    expect(r.warn.map(c => c[0])).not.toContain("presence.update.failed");
+    expect(r.info.map(c => c[0])).toContain("step.interrupted");
+  });
+
+  it("a ping that timed out while the app ran stays a WARN", async () => {
+    const r = await failWith(new RpcError({ code: "TIMEOUT", message: "late", retryable: true }));
+    expect(r.warn.map(c => c[0])).toContain("presence.update.failed");
+    expect(r.info.map(c => c[0])).not.toContain("step.interrupted");
   });
 
   it("a refusal or a lost answer stays a WARN", async () => {

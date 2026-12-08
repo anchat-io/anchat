@@ -24,6 +24,7 @@ import type { ProfileField } from "@/core/use-cases/profile/profileContent";
 import { USERNAME_SET_OP, queueProfilePublish } from "@/core/use-cases/profile/publishProfile";
 import { ed25519SignDetached } from "@/data/crypto/core";
 import { logStepFailure, neverSentWhy, notActingWhy } from "@/infrastructure/sync/failureLog";
+import { isInterruption } from "@/infrastructure/sync/suspension";
 
 const nowIso = (now?: () => Date) => (now?.() ?? new Date()).toISOString();
 
@@ -256,10 +257,11 @@ export async function updatePresence(
     return "published";
   } catch (err) {
     const fields = { userId: input.userId, status: input.status };
-    if (neverSentWhy(err) !== null || notActingWhy(err) !== null) {
-      // No connection (or a device not acting) is a state, said at info by
-      // `step.not_sent` / `step.not_acting`: the coalescer reasserts the status
-      // on the reconnect. Only an update the server refused or lost stays WARN.
+    if (neverSentWhy(err) !== null || notActingWhy(err) !== null || isInterruption(err)) {
+      // No connection (or a device not acting, or a call the app's suspension cut off)
+      // is a state, said at info by `step.not_sent` / `step.not_acting` /
+      // `step.interrupted`: the coalescer reasserts the status on the reconnect.
+      // Only an update the server refused or lost stays WARN.
       logStepFailure("presence.update.failed", err, fields);
     } else {
       logger.warn("presence.update.failed", {

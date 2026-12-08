@@ -421,7 +421,11 @@ export class GroupIndexUnknownError extends GlogRefusal {
  * out, the answer was lost. NOT a refusal: a write retries THE SAME BYTES.
  */
 export class GlogTransportError extends Error {
-  constructor(detail: string) {
+  constructor(
+    detail: string,
+    /** The call was cut off by the app being suspended (`INTERRUPTED`), not by the server. */
+    readonly interrupted: boolean = false,
+  ) {
     super(`GLOG_TRANSPORT: ${detail}`);
     this.name = "GlogTransportError";
   }

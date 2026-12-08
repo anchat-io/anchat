@@ -114,6 +114,9 @@ export type RpcErrorCode =
   | "SERVICE_UNAVAILABLE"
   | "STORAGE_ERROR"
   | "TIMEOUT"
+  // The call's deadline passed while the app was suspended (`suspension.ts`):
+  // the device's time, not the server's. Retryable; never a TIMEOUT.
+  | "INTERRUPTED"
   | "NOT_CONNECTED"
   // Gateway-level failure to fetch/instantiate the function WASM (e.g. the node
   // it routed to couldn't `cat` the WASM blob from its local IPFS within the
@@ -440,6 +443,7 @@ export function isTransientRpcCode(code: string): boolean {
     case "UPSTREAM_PARTIAL": // a provider network failed inside a 200
     case "TIER_READ_FAILED": // the tier gate could not read the tier (oh.AckTierReadFailed)
     case "TIMEOUT":
+    case "INTERRUPTED": // the app was suspended under the call (suspension.ts)
     case "NOT_CONNECTED":
     case "INVOKE_FAILED":
     case "FUNCTION_UNAVAILABLE": // Orama 0.3: a cold module

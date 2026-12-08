@@ -31,6 +31,7 @@ import {
   hexOf,
   type GlogEntryParts,
 } from "@/data/crypto/v2/glogWire";
+import { INTERRUPTED } from "@/infrastructure/sync/suspension";
 import { glogRateLimitOf } from "./rateLimit";
 import {
   GLOG_SLOT_GET_MAX,
@@ -792,7 +793,8 @@ export function decodeIndexPutAnswer(fn: string, raw: unknown, entry: Uint8Array
 
 /**
  * The codes that say the request may or may not have landed (`GlogTransportError`, a
- * write retries the same bytes): the client's own timeout and lost connection, the
+ * write retries the same bytes): the client's own timeout (a call the app's suspension
+ * cut off included, `INTERRUPTED`) and lost connection, the
  * gateway that did not answer or did not run the function, and the function's own
  * retryable failures (`SERVER_ERROR`, `STORAGE_ERROR`: a store error at the commit may
  * have committed). `authRpcInvoke` reports a failed fetch and a non-JSON answer (a
@@ -800,6 +802,7 @@ export function decodeIndexPutAnswer(fn: string, raw: unknown, entry: Uint8Array
  */
 const TRANSPORT_CODES: ReadonlySet<string> = new Set([
   "TIMEOUT",
+  INTERRUPTED,
   "NOT_CONNECTED",
   "INVOKE_FAILED",
   "SERVER_ERROR",
@@ -897,6 +900,8 @@ export function glogErrorOf(fn: string, err: unknown): unknown {
       // The wait the server named, read once (`rateLimit.ts`): never a refusal of the log.
       return glogRateLimitOf(fn, err);
   }
-  if (TRANSPORT_CODES.has(code)) return new GlogTransportError(`${fn}: ${code}: ${message}`);
+  if (TRANSPORT_CODES.has(code)) {
+    return new GlogTransportError(`${fn}: ${code}: ${message}`, code === INTERRUPTED);
+  }
   return err;
 }

@@ -26,7 +26,8 @@
  * A server answer is an `RpcError` with the server's code; anything the socket
  * itself did (it never opened, it closed under the request, the request timed
  * out, the pool stopped) is a `DoorSocketError`: a transport fact, retryable,
- * that never reads as an answer.
+ * that never reads as an answer. A deadline that passed while the app was suspended is
+ * `interrupted`, not `timeout` (`suspension.ts`): the device's time ran out, not the door's.
  *
  * UPGRADE REFUSALS ARE NAMED. The gateway judges the capability at the upgrade.
  * Its answers the pool can read are application close codes on the socket
@@ -45,6 +46,7 @@
 import { DOOR_SOCKETS, GROUP_FANOUT } from "@/config/deliveryTiming";
 import { logger } from "@/infrastructure/logger";
 import { RpcError, type RpcErrorInfo } from "@/infrastructure/sync/types";
+import { deadlineHeldBySuspension } from "@/infrastructure/sync/suspension";
 import { generateUUID } from "@/shared/uuid";
 import type { DoorCaller, DoorOp, HeldDoor, TokenDoorCaller } from "./interfaces";
 
@@ -66,6 +68,8 @@ export type DoorSocketFailure =
   | "open_timeout"
   | "closed"
   | "timeout"
+  /** The request's (or the upgrade's) deadline passed while the app was suspended. */
+  | "interrupted"
   | "stopped"
   /** The door's upgrade failed and its backoff has not passed: nothing was tried. */
   | "backing_off";
@@ -119,6 +123,8 @@ interface Pending {
   resolve: (value: unknown) => void;
   reject: (err: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
+  /** When the frame went out, for its deadline (`requestTimeoutMs`). */
+  sentAt: number;
 }
 
 interface Entry {
@@ -213,14 +219,22 @@ export class DoorSocketPool implements DoorCaller, TokenDoorCaller {
     }
     return new Promise((resolve, reject) => {
       const id = generateUUID();
+      const sentAt = this.now();
       const timer = setTimeout(() => {
         entry.pending.delete(id);
         this.armIdle(entry);
-        reject(new DoorSocketError("timeout", `${op} had no answer`));
+        // A timer that fired far past its due time was held back by the app being
+        // suspended (`suspension.ts`): interrupted, not the door's timeout.
+        // MUTATION: always `timeout` — a minute in the background reads as a door that never answered.
+        reject(
+          this.heldBySuspension(sentAt)
+            ? new DoorSocketError("interrupted", `${op} had no answer: the app was suspended`)
+            : new DoorSocketError("timeout", `${op} had no answer`),
+        );
       }, this.cfg.requestTimeoutMs);
-      entry.pending.set(id, { op, resolve, reject, timer });
+      entry.pending.set(id, { op, resolve, reject, timer, sentAt });
       this.disarmIdle(entry);
-      entry.lastUsedMs = this.now();
+      entry.lastUsedMs = sentAt;
       try {
         entry.ws.send(JSON.stringify({ kind: "rpc", id, op, payload }));
       } catch (err) {
@@ -410,9 +424,17 @@ export class DoorSocketPool implements DoorCaller, TokenDoorCaller {
     this.sockets.set(door.doorId, entry);
     // An upgrade the network never answers would hold its caller and its slot
     // for ever: it ends, by name, after the time a request is given.
+    const openedAt = this.now();
     entry.openTimer = setTimeout(() => {
       entry.openTimer = null;
       if (this.sockets.get(door.doorId) !== entry) return;
+      // An upgrade the app's suspension held back says nothing of the door: no backoff.
+      if (this.heldBySuspension(openedAt)) {
+        const why = "the socket did not open: the app was suspended";
+        markUnopened(new DoorSocketError("interrupted", why));
+        this.drop(entry, "interrupted", why);
+        return;
+      }
       const upgrade = this.upgradeFailed(door.doorId, "open_timeout");
       markUnopened(new DoorSocketError("open_timeout", "the socket did not open in time", upgrade));
       this.drop(entry, "open_timeout", "the socket did not open in time", upgrade);
@@ -539,11 +561,31 @@ export class DoorSocketPool implements DoorCaller, TokenDoorCaller {
     if (!entry.isOpen) entry.failOpen(err instanceof RpcError ? err : err("the upgrade"));
     for (const p of entry.pending.values()) {
       clearTimeout(p.timer);
-      p.reject(err instanceof RpcError ? err : err(p.op));
+      p.reject(err instanceof RpcError ? err : this.ownFailure(p, err(p.op)));
     }
     entry.pending.clear();
     // Every waiter looks again: each lane has its own bound, so the first in line may be the wrong lane.
     for (const wake of this.roomWaiters.splice(0)) wake();
+  }
+
+  /**
+   * Whether a deadline of `requestTimeoutMs` counted from `startedAt` passed while the app
+   * was suspended (`suspension.ts`).
+   */
+  private heldBySuspension(startedAt: number): boolean {
+    return deadlineHeldBySuspension(startedAt, this.cfg.requestTimeoutMs, this.now());
+  }
+
+  /**
+   * A request's failure when its socket is dropped: `interrupted` when its deadline passed
+   * while the app was suspended and the close only beat the overdue timer, as the timer says.
+   */
+  private ownFailure(p: Pending, failed: DoorSocketError): DoorSocketError {
+    if (failed.failure === "stopped" || !this.heldBySuspension(p.sentAt)) return failed;
+    return new DoorSocketError(
+      "interrupted",
+      `${p.op}: the socket closed while the app was suspended`,
+    );
   }
 
   /** Make room under `maxOpen`: the least recently used socket with nothing in flight. */

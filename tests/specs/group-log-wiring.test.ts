@@ -31,7 +31,7 @@ import {
 import { GroupLogIndex } from "@/infrastructure/grouplog/GroupLogIndex";
 import { emptyReport } from "@/infrastructure/grouplog/GroupLogApplier";
 import { RosterClaimVerifier } from "@/infrastructure/grouplog/rosterClaims";
-import { GroupIndexUnknownError } from "@/infrastructure/grouplog/transport";
+import { GlogTransportError, GroupIndexUnknownError } from "@/infrastructure/grouplog/transport";
 import {
   buildGroupLogStack,
   GroupLogDuties,
@@ -235,7 +235,12 @@ describe("buildGroupLogStack: the stack the composition root builds", () => {
 });
 
 describe("GroupLogDuties: the rhythm", () => {
-  function rig(convs: string[], failing: string | null = null, notReady: string | null = null) {
+  function rig(
+    convs: string[],
+    failing: string | null = null,
+    notReady: string | null = null,
+    failure: Error = new Error("boom"),
+  ) {
     const ran: string[] = [];
     const timers: Array<{ fn: () => void; ms: number }> = [];
     const jobs: Array<Promise<unknown>> = [];
@@ -253,7 +258,7 @@ describe("GroupLogDuties: the rhythm", () => {
         runtime: {
           daily: async (c: string) => {
             ran.push(`daily:${c}`);
-            if (c === failing) throw new Error("boom");
+            if (c === failing) throw failure;
             return c === notReady ? "not-ready" : "read";
           },
         },
@@ -317,6 +322,39 @@ describe("GroupLogDuties: the rhythm", () => {
       ]);
       expect(warn.mock.calls.filter(([m]) => m === "glog.daily_group_failed")).toEqual([
         ["glog.daily_group_failed", { conversation_id: "c3", error: "boom" }],
+      ]);
+    } finally {
+      info.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it("a group read the app's suspension cut off is said at info; a real transport failure stays a WARN", async () => {
+    const info = jest.spyOn(logger, "info").mockImplementation(() => undefined);
+    const warn = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const said = (spy: jest.SpyInstance) =>
+      spy.mock.calls.filter(([m]) => m === "glog.daily_group_failed");
+    try {
+      const cut = new GlogTransportError("group-log-read: INTERRUPTED: suspended", true);
+      const interrupted = rig(["c1", "c2"], "c1", null, cut);
+      interrupted.duties.start();
+      await Promise.all(interrupted.jobs);
+      // The other groups are read all the same; the pass is not run again for it.
+      expect(interrupted.ran.slice(0, 2)).toEqual(["daily:c1", "daily:c2"]);
+      // MUTATION: said as before — a return from the background draws a WARN per group.
+      expect(said(warn)).toEqual([]);
+      expect(said(info)).toEqual([
+        ["glog.daily_group_failed", { conversation_id: "c1", interrupted: true }],
+      ]);
+
+      info.mockClear();
+      const timedOut = new GlogTransportError("group-log-read: TIMEOUT: no answer");
+      const real = rig(["c1"], "c1", null, timedOut);
+      real.duties.start();
+      await Promise.all(real.jobs);
+      expect(said(info)).toEqual([]);
+      expect(said(warn)).toEqual([
+        ["glog.daily_group_failed", { conversation_id: "c1", error: timedOut.message }],
       ]);
     } finally {
       info.mockRestore();

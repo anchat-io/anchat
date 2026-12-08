@@ -23,6 +23,7 @@
  */
 import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
+import { isInterruption } from "@/infrastructure/sync/suspension";
 import { askContactDoor, type ContactDoorReads } from "./contactDoorRead";
 import type { HeldDoor } from "./doorKeeper";
 
@@ -122,6 +123,11 @@ export class PresenceByDoor {
       for (const peer of peers) {
         if (stopped) return;
         this.pollOnce(peer).catch((err: unknown) => {
+          // Cut off by the app's suspension: said at info, the next tick polls again.
+          if (isInterruption(err)) {
+            logger.info("presence.door_poll_failed", { interrupted: true });
+            return;
+          }
           logger.warn("presence.door_poll_failed", {
             error: err instanceof Error ? err.name : String(err),
           });

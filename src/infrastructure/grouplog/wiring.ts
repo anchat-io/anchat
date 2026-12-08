@@ -35,6 +35,7 @@ import {
 import type { RuleContext } from "@/data/crypto/v2/groupRules";
 import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
+import { isInterruption } from "@/infrastructure/sync/suspension";
 import type { AfterCommit } from "@/infrastructure/delivery/deliveryPorts";
 import type { GlogWayBackStore } from "@/data/crypto/v2/secretStore";
 import type { SenderKeyRepository } from "@/data/repositories/SenderKeyRepository";
@@ -754,6 +755,11 @@ export class GroupLogDuties {
             logger.info("glog.daily_group_not_ready", { conversation_id: conv });
           }
         } catch (err) {
+          // A read the app's suspension cut off is said at info: the next pass reads it.
+          if (isInterruption(err)) {
+            logger.info("glog.daily_group_failed", { conversation_id: conv, interrupted: true });
+            continue;
+          }
           // One group's failure is said by name; the others are read all the same.
           logger.warn("glog.daily_group_failed", {
             conversation_id: conv,
@@ -782,6 +788,10 @@ export class GroupLogDuties {
         try {
           await work();
         } catch (err) {
+          if (isInterruption(err)) {
+            logger.info("glog.daily_step_failed", { step, interrupted: true });
+            continue;
+          }
           logger.warn("glog.daily_step_failed", {
             step,
             error: err instanceof Error ? err.message : String(err),

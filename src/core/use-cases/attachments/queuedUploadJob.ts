@@ -494,10 +494,14 @@ export function refusalOfUpload(err: unknown): SendFailureReason | null {
   return final ? `rejected:${code ?? `HTTP_${status}`}` : null;
 }
 
-/** The SDK's own words for "no answer came": the request did not complete. */
+/**
+ * The SDK's own words for "no answer came": the request did not complete. An RPC
+ * (the claim) says it as TIMEOUT too, or INTERRUPTED when its deadline passed while
+ * the app was suspended.
+ */
 export function isTransportDown(err: unknown): boolean {
   const code = codeOf(err);
-  return code === "NETWORK_ERROR" || code === "TIMEOUT";
+  return code === "NETWORK_ERROR" || code === "TIMEOUT" || code === "INTERRUPTED";
 }
 
 // ── The descriptors the server and the recipients are sent ──────────────────

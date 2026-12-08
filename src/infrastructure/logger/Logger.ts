@@ -23,6 +23,7 @@
  */
 
 import { AccountEndedError } from "@/infrastructure/account/accountEnded";
+import { isInterruption } from "@/infrastructure/sync/suspension";
 
 type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -212,6 +213,14 @@ export class Logger {
     // MUTATION: logged as an error — the vanish's last second reads as a dozen failures.
     if (err instanceof AccountEndedError) {
       this.write("info", msg, { ...fields, account_ended: err.reason, op: err.op });
+      return;
+    }
+    // A call the app's suspension cut off (`suspension.ts`): the device's time ran out, not
+    // the server's, and the step's next pass sends it again. Said at INFO, only for an error
+    // `isInterruption` recognises; a real timeout keeps its ERROR.
+    // MUTATION: logged as an error — every return from the background draws a red box.
+    if (isInterruption(err)) {
+      this.write("info", msg, { ...fields, interrupted: true, error: (err as Error).message });
       return;
     }
     this.write("error", msg, fields, err);

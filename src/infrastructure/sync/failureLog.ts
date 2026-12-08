@@ -8,7 +8,8 @@
  * else (a `LocalDbStalledError`, a refusal, a bug) stays an ERROR. A call this
  * device never sent (offline, stopped, an open circuit) is an INFO: a state, as
  * is a device or stack that is not acting (a session not bound, waiting for an
- * approval, removed from its account, stopping).
+ * approval, removed from its account, stopping). So is a call the app's suspension cut
+ * off (`INTERRUPTED`, `suspension.ts`): the device's time ran out, not the server's.
  * Every failed pull used to be an ERROR, so a normal reconnect drew a red box
  * in a dev build and the log could not tell it from a lane that stalled.
  */
@@ -28,11 +29,14 @@ import {
   type NeverSentWhy,
   type RpcErrorCode,
 } from "./types";
+import { INTERRUPTED, isInterruption } from "./suspension";
 
 /** The step not sent: info, one event for every step, `step` names which. */
 export const STEP_NOT_SENT_EVENT = "step.not_sent";
 /** The step ended by this device's or this stack's standing: info, `why` names which. */
 export const STEP_NOT_ACTING_EVENT = "step.not_acting";
+/** The step's call cut off by the app being suspended: info, `step` names which. */
+export const STEP_INTERRUPTED_EVENT = "step.interrupted";
 
 /**
  * Why this device or this stack is not acting, when that is why `err` happened
@@ -100,7 +104,8 @@ export function transientDoorFailure(err: unknown): string | null {
 
 /**
  * Say `event` for `err`: an INFO when the call was never sent (offline is a
- * state, not a failure), a WARN with the code when transient, else an ERROR.
+ * state, not a failure) or was cut off by a suspension, a WARN with the code
+ * when transient, else an ERROR.
  */
 export function logStepFailure(
   event: string,
@@ -117,6 +122,11 @@ export function logStepFailure(
     logger.info(STEP_NOT_ACTING_EVENT, { ...fields, step: event, why: notActing });
     return;
   }
+  // MUTATION: left to the transport's level — a call the app's suspension cut off is a red ERROR.
+  if (isInterruption(err)) {
+    logger.info(STEP_INTERRUPTED_EVENT, { ...fields, step: event, code: INTERRUPTED });
+    return;
+  }
   // MUTATION: the door socket's failures left out — a door that did not open is a red ERROR.
   const code = transientRpcCode(err) ?? transientDoorFailure(err);
   if (code !== null) {
@@ -124,4 +134,21 @@ export function logStepFailure(
     return;
   }
   logger.error(event, err, fields);
+}
+
+/**
+ * Run `step` once more when its call was cut off by the app being suspended
+ * (`isInterruption`): the app runs again by the time the cut-off call fails, so the
+ * step is sent again at once, with a full budget. Once only: a second
+ * interruption (suspended again) is the step's failure, said at info by
+ * `logStepFailure`, and the step's own next pass picks it up.
+ */
+export async function rerunOnceIfInterrupted<T>(event: string, step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (err) {
+    if (!isInterruption(err)) throw err;
+    logger.info(STEP_INTERRUPTED_EVENT, { step: event, code: INTERRUPTED, rerun: true });
+    return step();
+  }
 }
