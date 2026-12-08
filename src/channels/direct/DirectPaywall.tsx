@@ -215,6 +215,9 @@ export function DirectPaywall({ selectedTier }: PaywallProps) {
   );
 
   const busy = stage.kind === "quoting" || stage.kind === "paying";
+  // The price is in but the network fee is still being worked out, or the wallet is
+  // still opening: the button waits, and says so with the same spinner.
+  const settling = !deps || (stage.kind === "quoted" && !stage.cost && !stage.costError);
   const priceLeft = stage.kind === "quoted" ? timeLeft(stage.quote.validUntil, now) : null;
   const pendingRows = useMemo(() => pending ?? [], [pending]);
 
@@ -294,7 +297,7 @@ export function DirectPaywall({ selectedTier }: PaywallProps) {
             ]}
             onPress={() => void onGetPrice()}
           >
-            {busy ? (
+            {busy || settling ? (
               <Spinner size={20} tone="onPrimary" />
             ) : (
               <Text style={[styles.buttonText, { color: theme.colors.background }]}>

@@ -72,7 +72,7 @@ export function ArrivalScreen({
       {/* What the recovery brings back, once it is the account's. */}
       {recovered ? <AdmissionBody>{RECOVERY_RESTORING_PROFILE}</AdmissionBody> : null}
       {/* The steps sit centred under the title as one block, their icons in a column;
-          a join's wait (code, time, ways off) runs the full width between them. */}
+          a join's wait (code, time, ways off) runs the full width under the first. */}
       <View style={styles.steps}>
         {view.joinWait ? (
           <>
@@ -81,14 +81,9 @@ export function ArrivalScreen({
                 <StepRow step={first} />
               </View>
             ) : null}
+            {/* The rows after the approval appear once it is given: until then they would
+                only show steps that cannot have started. */}
             <JoinWait wait={view.joinWait} actions={actions} />
-            {rest.length > 0 ? (
-              <View style={styles.stepBlock}>
-                {rest.map(step => (
-                  <StepRow key={step.key} step={step} />
-                ))}
-              </View>
-            ) : null}
           </>
         ) : (
           <View style={styles.stepBlock}>

@@ -75,10 +75,11 @@ export default function WelcomeStep({
           marginBottom: 18,
         },
         tagline: {
-          marginTop: 10,
-          fontSize: 13,
-          letterSpacing: 2.2,
-          textTransform: "uppercase",
+          marginTop: 0,
+          fontSize: 18,
+          lineHeight: 26,
+          letterSpacing: 0.2,
+          textAlign: "center",
           color: theme.colors.textSecondary,
           fontWeight: "600",
         },
@@ -186,7 +187,11 @@ export default function WelcomeStep({
 
       <ScrollView
         style={styles.container}
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 24 }]}
+        contentContainerStyle={[
+          styles.content,
+          // The same space below as above, so the block sits in the middle of the screen.
+          { paddingTop: insets.top + 24, paddingBottom: insets.top + 24 },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* Logo + tagline (hidden during loading) */}
@@ -196,7 +201,9 @@ export default function WelcomeStep({
               source={require("@/assets/images/AnChat_Vertical.png")}
               style={{ width: 160, height: 160 }}
             />
-            <Text style={localStyles.tagline}>Private · Decentralized · Yours</Text>
+            <Text style={localStyles.tagline}>
+              {"Chat without being watched.\nNot even by us."}
+            </Text>
           </View>
         )}
 
