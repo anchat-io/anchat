@@ -97,13 +97,16 @@ describe("the name a sender is drawn by", () => {
     expect(peerDisplayName(stub)).toBe(WAITING);
     expect(requesterDisplayName(stub, true)).toBe(GROUP_MEMBER);
     expect(profilePlaceholder("profile-grant-missing", true)).toBe(GROUP_MEMBER);
-    // A named person in a group stays named; the other missing-profile states do not change.
+    // A named person in a group stays named.
     expect(peerDisplayName({ ...stub, display_name: "Marta K", profile_state: null }, true)).toBe(
       "Marta K",
     );
+    // A key gone stale promises nothing either: the same neutral texts.
     expect(peerDisplayName({ ...stub, profile_state: "profile-key-stale" }, true)).toBe(
-      "Waiting for their updated profile",
+      GROUP_MEMBER,
     );
+    expect(peerDisplayName({ ...stub, profile_state: "profile-key-stale" }, false)).toBe(WAITING);
+    expect(profilePlaceholder("profile-key-stale", true)).not.toMatch(/waiting/i);
     expect(profilePlaceholder("profile-grant-missing", true)).not.toMatch(/\d|waiting/i);
   });
 

@@ -97,7 +97,10 @@ export function profilePlaceholder(state?: string | null, inGroup = false): stri
       // A sibling device's last read that held no name: nothing to draw but who they are.
       return inGroup ? "Group member" : "User";
     case "profile-key-stale":
-      return "Waiting for their updated profile";
+      // The key for the newer profile reaches a co-member when its owner next acts, which has
+      // no bound under Ghost Trail: the text promises nothing, as for a key on its way.
+      // MUTATION: a waiting text brought back — a promise of a profile that may not come.
+      return inGroup ? "Group member" : "User";
     case "profile-not-published":
       // The server held no profile when this device asked: one server answer, also true in the
       // moment before a new account's first publish lands, so it says nothing about the person

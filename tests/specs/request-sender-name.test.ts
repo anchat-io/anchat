@@ -171,9 +171,8 @@ describe("a peer's name outside the request card", () => {
   it("is the named state of a missing profile, never 'Unknown', 'Chat' or blank", () => {
     // MUTATION: peerDisplayName's last step back to a caller's fallback ("Unknown").
     expect(peerDisplayName({ profile_state: "profile-grant-missing" })).toBe("User");
-    expect(peerDisplayName({ profile_state: "profile-key-stale" })).toBe(
-      "Waiting for their updated profile",
-    );
+    expect(peerDisplayName({ profile_state: "profile-key-stale" })).toBe("User");
+    expect(peerDisplayName({ profile_state: "profile-key-stale" }, true)).toBe("Group member");
     expect(peerDisplayName(null)).toBe("User");
     expect(peerDisplayName(undefined)).not.toBe("Unknown");
   });
