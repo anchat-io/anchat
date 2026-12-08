@@ -125,6 +125,16 @@ function profileNeedsOther(facts: AccountRestoreFacts, nowMs: number): string | 
   return since(facts.ownRootAskSentMs) ? OWN_HANDOVER_COPY.profileWaitsForAny : null;
 }
 
+/**
+ * When the profile row began waiting: when this device's ask reached another device of the
+ * account, else the restore's start. "No answer yet" is counted from there, never from the
+ * start of the arrival alone: an arrival that took a minute before it could ask was named
+ * silent seconds after the ask left.
+ */
+function profileWaitingSince(facts: AccountRestoreFacts): number {
+  return facts.rootAsk?.depositedMs ?? facts.ownRootAskSentMs ?? facts.startedMs;
+}
+
 export function accountRestoreView(
   facts: AccountRestoreFacts | null,
   ctx: { nowMs: number; online: boolean },
@@ -197,13 +207,20 @@ export function accountRestoreView(
     steps.push(
       other !== null
         ? { key: "profile", label: profileLabel, state: "needs-other", detail: other, error: null }
-        : // A recovery's profile comes from the server's escrow first: its silence is the server's.
-          pending(
-            silent,
-            profileLabel,
-            "profile",
-            facts.path === "recovery" ? "No answer from the server yet" : undefined,
-          ),
+        : facts.ownRootHeld
+          ? // The answer has arrived and the profile is being applied: a spinner, no text.
+            // "No answer yet" here said the opposite of what had happened.
+            // MUTATION: judged silent like any wait — "No answer yet" with the root in hand.
+            { key: "profile", label: profileLabel, state: "waiting", detail: null, error: null }
+          : // A recovery's profile comes from the server's escrow first: its silence is the
+            // server's.
+            pending(
+              // MUTATION: counted from the arrival's start — named silent seconds after the ask.
+              ctx.nowMs - profileWaitingSince(facts) >= RESTORE_STEP_SILENT_MS,
+              profileLabel,
+              "profile",
+              facts.path === "recovery" ? "No answer from the server yet" : undefined,
+            ),
     );
   }
 

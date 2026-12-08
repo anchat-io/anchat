@@ -629,19 +629,28 @@ export interface GroupLogDutiesDeps {
   /** This account (the head it records its own roster under). */
   selfUserId: string;
   /**
-   * The rest of the hand-over to a device handed its groups, in the same transaction
-   * (`ProfileDistribution.queueHandover`): the account's root mail (its arrival reads the
-   * own-device keyring, which holds the contacts' keys) and the count of groups handed
-   * (`handover.groups`, what the new device completes against). False when this device holds no
-   * root: the transaction rolls back and the device stays owed.
+   * The profile part of the hand-over to a device handed its groups, in the same transaction
+   * (`ProfileDistribution.queueHandoverRoot`): the account's root mail, queued FIRST (its
+   * arrival reads the own-device keyring, which holds the contacts' keys), and then — through
+   * what it answers — the count of groups handed (`handover.groups`, what the new device
+   * completes against). Null when this device holds no root: the transaction rolls back and
+   * the device stays owed.
    */
-  handOverProfile: (deviceId: string, groups: number, tx: Tx) => Promise<boolean>;
+  handOverProfile: (deviceId: string, tx: Tx) => Promise<OwnHandoverGroups | null>;
   nowMs: () => number;
   random: () => number;
   /** Timers (tests pass a fake). */
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (t: unknown) => void;
   run: (label: string, work: () => Promise<unknown>) => void;
+}
+
+/**
+ * The rest of an own device's hand-over once its root mail is queued: the count of groups
+ * handed, in the same transaction (`ProfileDistribution.queueHandoverRoot`).
+ */
+export interface OwnHandoverGroups {
+  groupsHanded(groups: number): Promise<void>;
 }
 
 /**
@@ -921,16 +930,22 @@ export class GroupLogDuties {
           // run that claimed it first leaves nothing to hand here.
           // MUTATION: not claimed in the transaction — two triggers hand the device twice.
           if (!(await this.deps.store.takeOwedSibling(deviceId, tx))) return "not-owed" as const;
+          // The root mail first, in this commit: it is what the person on the new phone is
+          // watching ("Your profile"), and the seals to one device run in the order they were
+          // queued, so behind every group's secret it waited for all of them. Without a root
+          // nothing of the hand-over goes, and the claim rolls back.
+          // MUTATION: left out — the new device shows no name and every contact as "User".
+          // MUTATION: queued after the groups — the root waits for every group's seal.
+          const profile = await this.deps.handOverProfile(deviceId, tx);
+          if (!profile) throw new SiblingRootNotHeld();
           let n = 0;
           let unheld = 0;
           for (const conv of await this.deps.store.liveConversations(tx)) {
             if (await this.deps.stack.memberKeys.handToNewSibling(conv, deviceId, tx)) n++;
             else unheld++;
           }
-          // The root mail and the count of groups handed, in this commit: without a root
-          // nothing of the hand-over goes, and the claim rolls back.
-          // MUTATION: left out — the new device shows no name and every contact as "User".
-          if (!(await this.deps.handOverProfile(deviceId, n, tx))) throw new SiblingRootNotHeld();
+          // And the count of groups handed, in the same commit.
+          await profile.groupsHanded(n);
           return { n, unheld };
         });
       } catch (err) {

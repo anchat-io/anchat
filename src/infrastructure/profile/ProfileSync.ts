@@ -569,8 +569,7 @@ export class ProfileSync {
     for (const id of ids) this.wanted.delete(id);
     this.readingAhead = true;
     try {
-      for (let i = 0; i < ids.length; i += PROFILE_FETCH_BATCH) {
-        const batch = ids.slice(i, i + PROFILE_FETCH_BATCH);
+      for (const batch of this.forcedBatches(ids)) {
         // Asked again (a second key since the last read ahead): read again.
         for (const id of batch) this.readAhead.delete(id);
         try {
@@ -589,6 +588,25 @@ export class ProfileSync {
     } finally {
       this.readingAhead = false;
     }
+  }
+
+  /**
+   * The forced asks in the batches they are read in: this account's own profile first and
+   * alone, then the rest. On a new phone the root's arrival forces the own profile, and the
+   * keyring it opens forces every contact a moment later; in one batch every contact was read
+   * through its door, one after another, before the one account-plane read that carries the
+   * own profile, and the person watching "Your profile" waited for all of them.
+   * MUTATION: the own account left in the batch — its read waits for every contact's door.
+   */
+  private forcedBatches(ids: readonly string[]): string[][] {
+    const self = this.deps.selfUserId();
+    const own = self !== null && ids.includes(self) ? [[self]] : [];
+    const rest = ids.filter(id => id !== self);
+    const batches: string[][] = [...own];
+    for (let i = 0; i < rest.length; i += PROFILE_FETCH_BATCH) {
+      batches.push(rest.slice(i, i + PROFILE_FETCH_BATCH));
+    }
+    return batches;
   }
 
   private async collect(): Promise<string[]> {

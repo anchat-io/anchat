@@ -6339,7 +6339,7 @@ export async function createLocalFirstInfra(
           selfUserId: deliveryUserId,
           // The root mail and the count of groups ride the groups' hand-over, in its transaction:
           // the root's arrival reads the own-device keyring.
-          handOverProfile: (id, groups, tx) => profileDistribution.queueHandover(id, groups, tx),
+          handOverProfile: (id, tx) => profileDistribution.queueHandoverRoot(id, tx),
           nowMs: () => serverClock.nowMs(),
           random: secureUnitRandom,
           setTimer: (fn, ms) => setTimeout(fn, ms),

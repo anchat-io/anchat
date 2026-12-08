@@ -464,7 +464,7 @@ class World {
       selfUserId: account,
       handOverProfile: async (id: string) => {
         this.profileHandovers.push({ from: deviceId, toDevice: id });
-        return true;
+        return { groupsHanded: async () => {} };
       },
       nowMs,
       random: () => 0.5,

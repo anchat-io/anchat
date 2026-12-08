@@ -144,7 +144,7 @@ describe("the wiring, read from the source", () => {
   it("the live read is mounted once, while the device serves the account", () => {
     const src = read("src/providers/AuthProvider.tsx");
     // MUTATION: the hook not mounted — nothing reads outside a wallet screen.
-    expect(src).toContain("useNftLiveReread({ ready: deviceServing });");
+    expect(src).toContain("useNftLiveReread({ ready: nftChecksReady });");
     const hook = read("src/features/wallet/hooks/useNftLiveReread.ts");
     expect(hook).toContain('AppState.addEventListener("change"');
     expect(hook).toMatch(/DeviceEventEmitter\.addListener\(\s*WALLET_CHAIN_RECEIVED_EVENT/);

@@ -40,6 +40,8 @@ interface Rig {
   serving: Set<string>;
   primary: { value: boolean };
   jobs: Array<Promise<unknown>>;
+  /** What the handing transaction queued, in order: the root, each group's secret, the count. */
+  queued: string[];
   settle: () => Promise<void>;
 }
 
@@ -54,6 +56,7 @@ async function rig(devices = ["d1", "d2"]): Promise<Rig> {
   const primary = { value: true };
   const admitter: { value: string | null } = { value: "d1" };
   const jobs: Array<Promise<unknown>> = [];
+  const queued: string[] = [];
   db.raw
     .prepare(
       `INSERT INTO own_roster_seen (user_id, roster_version, device_ids, seen_at) VALUES (?, 2, ?, 't')`,
@@ -63,7 +66,12 @@ async function rig(devices = ["d1", "d2"]): Promise<Rig> {
     db,
     store,
     stack: {
-      memberKeys: { handToNewSibling: async () => true },
+      memberKeys: {
+        handToNewSibling: async (conv: string) => {
+          queued.push(`group:${conv}`);
+          return true;
+        },
+      },
     } as never,
     wallet: { prefetchDue: async () => ({ nextAtMs: T0 + 86_400_000 }) },
     wayBack: { run: async () => "none" } as never,
@@ -79,9 +87,10 @@ async function rig(devices = ["d1", "d2"]): Promise<Rig> {
     ownDeviceServes: async id => serving.has(id),
     selfUserId: SELF,
     handOverProfile: async (deviceId: string) => {
-      if (!rootHeld.value) return false;
+      if (!rootHeld.value) return null;
       handed.push({ deviceId });
-      return true;
+      queued.push("root");
+      return { groupsHanded: async (n: number) => void queued.push(`count:${n}`) };
     },
     nowMs: () => clock.ms,
     random: () => 0.5,
@@ -108,6 +117,7 @@ async function rig(devices = ["d1", "d2"]): Promise<Rig> {
     serving,
     primary,
     jobs,
+    queued,
     settle,
   };
 }
@@ -293,11 +303,24 @@ describe("the debt is claimed in the handing transaction", () => {
     expect(r.handed).toHaveLength(1);
   });
 
+  it("queues the root mail before any group's secret, and the count of groups last", async () => {
+    r = await rig();
+    r.serving.add("d2");
+    r.store.liveConversations = async () => ["g1", "g2"];
+    expect(await r.duties.handOverToNewSiblings("roster")).toBe(1);
+    // MUTATION: the root queued after the groups — seals to one device go in queue order, and
+    // the root the person is watching waits for every group's.
+    expect(r.queued).toEqual(["root", "group:g1", "group:g2", "count:2"]);
+  });
+
   it("no root held here: nothing of the hand-over goes and the device stays owed", async () => {
     r = await rig();
     r.serving.add("d2");
     r.rootHeld.value = false;
+    r.store.liveConversations = async () => ["g1"];
     expect(await r.duties.handOverToNewSiblings("roster")).toBe(0);
+    // No root: no group's secret is queued either.
+    expect(r.queued).toEqual([]);
     // MUTATION (the claim kept when the root mail is moot): d2 marked handed with no root sent.
     expect(await r.db.runInTransaction(tx => r.store.owedSiblings(tx))).toEqual(["d2"]);
     r.rootHeld.value = true;

@@ -15,6 +15,7 @@
  *   - THE NOTICE: its states from the facts the device holds, each written (and emitted) where it
  *     happens — never a timer, never an outbox row's SYNCED.
  */
+import type { Tx } from "@/infrastructure/db";
 import {
   MAIL_KIND_PROFILE_KEYS,
   MAIL_KIND_PROFILE_WANT,
@@ -201,6 +202,14 @@ const giveRoot = (r: Rig, root = generateProfileRootKey(), epoch = 1) =>
     r.keys.saveOwn({ userId: SELF, epoch, root, version: 3, dirty: false }, tx),
   );
 
+/** The hand-over's profile part as the handing transaction queues it: the root, then the count. */
+async function queueHandover(r: Rig, deviceId: string, groups: number, tx: Tx) {
+  const handover = await r.dist.queueHandoverRoot(deviceId, tx);
+  if (!handover) return false;
+  await handover.groupsHanded(groups);
+  return true;
+}
+
 describe("the sender: the root mail alone, in the caller's transaction", () => {
   let r: Rig;
   beforeEach(async () => {
@@ -225,7 +234,7 @@ describe("the sender: the root mail alone, in the caller's transaction", () => {
         );
       }
     });
-    expect(await r.db.runInTransaction(tx => r.dist.queueHandover(NEW, 2, tx))).toBe(true);
+    expect(await r.db.runInTransaction(tx => queueHandover(r, NEW, 2, tx))).toBe(true);
     const rows = keysRows(r.db);
     expect(rows).toHaveLength(1);
     expect(rows[0].key).toMatch(new RegExp(`^profile\\.keys:${NEW}:handover:[0-9a-f]{32}:root$`));
@@ -249,7 +258,7 @@ describe("the sender: the root mail alone, in the caller's transaction", () => {
 
   it("answers false and queues nothing when this device holds no root (the claim rolls back)", async () => {
     // MUTATION (true whatever was queued): the device is marked handed with no root sent.
-    expect(await r.db.runInTransaction(tx => r.dist.queueHandover(NEW, 0, tx))).toBe(false);
+    expect(await r.db.runInTransaction(tx => queueHandover(r, NEW, 0, tx))).toBe(false);
     expect(keysRows(r.db)).toEqual([]);
     expect(groupsRows(r.db)).toEqual([]);
   });

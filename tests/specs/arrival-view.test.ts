@@ -524,6 +524,38 @@ describe("4. the profile row names the device to open", () => {
     ).toBe("Waiting for your other device. Open AnChat on it.");
   });
 
+  it("once the answer has arrived, a spinner and no text while the profile is applied", () => {
+    // MUTATION: judged silent like any wait — "No answer yet" with the root in hand.
+    expect(
+      profile(
+        facts({ ownRootHeld: true, rootAsk: { deviceName: "Pixel 8", depositedMs: NOW } }),
+        NOW + 10 * RESTORE_STEP_SILENT_MS,
+      ),
+    ).toMatchObject({ state: "waiting", detail: null });
+    expect(
+      profile(facts({ path: "recovery", ownRootHeld: true }), NOW + 10 * RESTORE_STEP_SILENT_MS),
+    ).toMatchObject({ state: "waiting", detail: null });
+  });
+
+  it("'No answer yet' is counted from when the row began waiting, not from the arrival's start", () => {
+    // The ask reached the sibling 85 s in; at 90 s it is within its grace and only waits.
+    const asked = NOW + 85_000;
+    const f = facts({ rootAsk: { deviceName: "Pixel 8", depositedMs: asked } });
+    // MUTATION: counted from the arrival's start — named silent seconds after the ask.
+    expect(profile(f, NOW + RESTORE_STEP_SILENT_MS)).toMatchObject({
+      state: "waiting",
+      detail: null,
+    });
+    expect(profile(f, asked + PROFILE_ASK_GRACE_MS)?.state).toBe("needs-other");
+    // No ask out yet: the restore's start is when the row began waiting.
+    const notAsked = facts({ rootAsk: { deviceName: "Pixel 8", depositedMs: null } });
+    expect(profile(notAsked, NOW + RESTORE_STEP_SILENT_MS - 1)?.state).toBe("waiting");
+    expect(profile(notAsked, NOW + RESTORE_STEP_SILENT_MS)).toMatchObject({
+      state: "silent",
+      detail: "No answer yet",
+    });
+  });
+
   it("a recovery: the escrow's silence is the server's; an ask to a kept device names them", () => {
     const rec = facts({ path: "recovery" });
     expect(profile(rec, NOW + RESTORE_STEP_SILENT_MS)).toMatchObject({
@@ -543,9 +575,8 @@ describe("4. the profile row names the device to open", () => {
 
   it("the facts are read from what the device holds: the hand-over's ask, a kept device's ask", async () => {
     const { makeTestDb } = await import("../helpers/sqlite");
-    const { AccountRestoreRepository, beginAccountRestore } = await import(
-      "@/data/repositories/AccountRestoreRepository"
-    );
+    const { AccountRestoreRepository, beginAccountRestore } =
+      await import("@/data/repositories/AccountRestoreRepository");
     const db = makeTestDb();
     try {
       const repo = new AccountRestoreRepository(db);
@@ -717,9 +748,8 @@ describe("the typed 12 words, and the recovery words, from their loading step on
 
   it("the phrase's arrival ends with a failed import, and with its account signed out", async () => {
     const { authStore } = await import("@/state/stores/authStore");
-    const { linkArrivalStore, wordsArrivalEnded, wordsArrivalStarted } = await import(
-      "@/features/deviceLink/linkArrival"
-    );
+    const { linkArrivalStore, wordsArrivalEnded, wordsArrivalStarted } =
+      await import("@/features/deviceLink/linkArrival");
     const { wordsArrivalLookedUp } = await import("@/features/deviceLink/linkArrival");
     const before = authStore.getState();
     wordsArrivalStarted();

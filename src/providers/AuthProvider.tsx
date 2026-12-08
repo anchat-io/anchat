@@ -26,6 +26,8 @@ import { useEncryptionSetup } from "./EncryptionSetupContext";
 import { useBiometricAuth } from "./BiometricAuthContext";
 import { useLocalFirstBootstrap } from "./useLocalFirstBootstrap";
 import { useDeviceServing } from "./useDeviceServing";
+import { useThisDeviceStanding } from "@/presentation/hooks/useThisDeviceStanding";
+import { servesWithNoRestoreOpen } from "@/infrastructure/crypto/deviceStanding";
 import { useBackgroundWarm } from "./useBackgroundWarm";
 import { useDeviceRegistration } from "./useDeviceRegistration";
 import { useNftTierReconciliation } from "./useNftTierReconciliation";
@@ -440,6 +442,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // Live AND a member of the account's roster: what only a member does
   // starts on this (`useDeviceServing`).
   const deviceServing = useDeviceServing(userId);
+  const deviceStanding = useThisDeviceStanding();
 
   // Tracks which userIds have had `syncEncryptionToNetwork` run during this
   // session. Replaces the legacy `initialSyncCompleted` module-level boolean
@@ -495,12 +498,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // The NFT tier (VIP/PREMIUM) is the server's: each time the device starts serving
   // the account, the sign-in wallet's NFTs are read once and a reconcile is asked
   // when the set changed, else unless the server acked one within 12 hours
-  // (nftHoldingsWatch.ts `bootNftTier`).
-  useNftTierReconciliation({ userId, ready: deviceServing });
+  // (nftHoldingsWatch.ts `bootNftTier`). Both checks wait for an arrival on this
+  // device to end (`servesWithNoRestoreOpen`).
+  const nftChecksReady = servesWithNoRestoreOpen(deviceServing, deviceStanding);
+  useNftTierReconciliation({ userId, ready: nftChecksReady });
   // ...and read again live at the app's foreground and at an incoming Solana
   // transfer seen on any screen, so a received NFT reaches the picker and the tier
   // without a restart (nftLiveReread.ts).
-  useNftLiveReread({ ready: deviceServing });
+  useNftLiveReread({ ready: nftChecksReady });
 
   // This account's addresses, as the unlocked wallet derives them, recorded as
   // its own rows of `wallets` (the one writer, every device): what the answer to

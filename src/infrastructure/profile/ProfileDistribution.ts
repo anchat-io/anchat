@@ -2796,12 +2796,16 @@ export class ProfileDistribution {
   /**
    * THE HAND-OVER'S PROFILE PART to a device added to the account, in the transaction that claims the device's debt (`GroupLogDuties.handOverToNewSiblings`):
    * the root mail — the root and the pair code alone; the contacts' keys are
-   * the own-device keyring, which the root's arrival reads — and the count of groups
-   * handed in the same commit (`handover.groups`, decision N4), what the new device's notice
-   * completes against. False when the root mail is moot (this device holds no root): the caller
-   * rolls its claim back, so the debt stays owed.
+   * the own-device keyring, which the root's arrival reads — queued BEFORE the groups' secrets,
+   * and then, through what this answers, the count of groups handed in the same commit
+   * (`handover.groups`, decision N4), what the new device's notice completes against. Null when
+   * the root mail is moot (this device holds no root): the caller rolls its claim back, so the
+   * debt stays owed.
    */
-  async queueHandover(deviceId: string, groups: number, tx: Tx): Promise<boolean> {
+  async queueHandoverRoot(
+    deviceId: string,
+    tx: Tx,
+  ): Promise<{ groupsHanded(groups: number): Promise<void> } | null> {
     const self = this.deps.selfUserId();
     if (!self) throw new Error("profile.handover: no account signed in");
     const prefix = ownHandoverKeyPrefix(deviceId, toHex(randomBytes(16)));
@@ -2815,17 +2819,23 @@ export class ProfileDistribution {
       },
       `${prefix}root`,
     );
-    logger.info("profile.handover_queued", { root: queued !== null, groups });
-    if (queued === null) return false;
-    // MUTATION: the count not sent — the new device's notice can never complete.
-    await enqueueOwnHandoverGroups(
-      tx,
-      this.deps.mail,
-      { selfUserId: self, deviceId },
-      groups,
-      `${prefix}groups`,
-    );
-    return true;
+    if (queued === null) {
+      logger.info("profile.handover_queued", { root: false });
+      return null;
+    }
+    return {
+      groupsHanded: async groups => {
+        logger.info("profile.handover_queued", { root: true, groups });
+        // MUTATION: the count not sent — the new device's notice can never complete.
+        await enqueueOwnHandoverGroups(
+          tx,
+          this.deps.mail,
+          { selfUserId: self, deviceId },
+          groups,
+          `${prefix}groups`,
+        );
+      },
+    };
   }
 
   /**

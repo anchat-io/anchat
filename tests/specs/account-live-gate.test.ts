@@ -32,9 +32,18 @@ describe("the account-live gate", () => {
     },
   );
 
+  it("useNftTierReconciliation starts on a device that serves its account, its arrival ended", () => {
+    const call = authProvider.match(/useNftTierReconciliation\(\{[^)]*\}\)/)?.[0];
+    expect(call).toContain("ready: nftChecksReady");
+    // MUTATION: `accountLive` in place of `deviceServing` — it runs behind the recovery-words
+    // cover, on a device its account has not listed yet.
+    expect(authProvider).toContain(
+      "const nftChecksReady = servesWithNoRestoreOpen(deviceServing, deviceStanding);",
+    );
+  });
+
   it.each([
     "useDeviceRegistration",
-    "useNftTierReconciliation",
     "useDeviceAccountTierSync",
     "useDeviceAccountAvatarSync",
     "useStorageAutoCleanup",

@@ -30,6 +30,10 @@ import {
   type NftHoldingsWatchDeps,
 } from "@/features/wallet/nftHoldingsWatch";
 import { SOLANA_NFTS_PAGE_LIMIT, solanaNftsReadOf } from "@/features/wallet/rpc/walletRpc";
+import {
+  servesWithNoRestoreOpen,
+  type ThisDeviceStanding,
+} from "@/infrastructure/crypto/deviceStanding";
 
 jest.mock("@/infrastructure/CompositionRoot", () =>
   jest.requireActual("@/infrastructure/infraSingleton"),
@@ -237,6 +241,37 @@ describe("the boot asks unless the server acked one within 12 hours", () => {
     await expect(note(["a"])).resolves.toBe("unchanged");
     await note(["a", "b"]);
     await expect(reconcileNftTierAtBoot({ userId: USER }, deps as never)).resolves.toBe("fresh");
+  });
+});
+
+describe("the NFT checks wait for an arrival on this device to end", () => {
+  const member = (phase: "none" | "open" | "beginning"): ThisDeviceStanding =>
+    phase === "none"
+      ? { kind: "member", restore: { phase: "none" } }
+      : { kind: "member", restore: { phase, path: "join" } };
+
+  it("neither asks while a restore is open; one ask is made when it ends", () => {
+    // The hook asks once each time its `ready` turns true (below): a restore that opens and
+    // ends turns it true once, at the end.
+    const spell = [member("beginning"), member("open"), member("open"), member("none")];
+    const ready = spell.map(s => servesWithNoRestoreOpen(true, s));
+    // MUTATION: serving alone — the reconcile is asked the moment the device serves, while
+    // the arrival still needs the socket.
+    expect(ready).toEqual([false, false, false, true]);
+    const asks = ready.filter((r, i) => r && !(i > 0 && ready[i - 1])).length;
+    expect(asks).toBe(1);
+    expect(servesWithNoRestoreOpen(false, member("none"))).toBe(false);
+    expect(servesWithNoRestoreOpen(true, null)).toBe(false);
+  });
+
+  it("both hooks take that one fact", () => {
+    const src = read("src/providers/AuthProvider.tsx");
+    expect(src).toMatch(
+      /const nftChecksReady = servesWithNoRestoreOpen\(deviceServing, deviceStanding\);/,
+    );
+    // MUTATION: either hook on serving alone — its read is asked during the arrival.
+    expect(src).toContain("useNftTierReconciliation({ userId, ready: nftChecksReady });");
+    expect(src).toContain("useNftLiveReread({ ready: nftChecksReady });");
   });
 });
 

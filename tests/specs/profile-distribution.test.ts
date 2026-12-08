@@ -878,7 +878,13 @@ describe("This account's own root and its devices", () => {
     h.setDevices(SELF, ["dev-me-2"]);
     await h.giveRoot(2);
     // A hand-over's root mail waiting for the same device.
-    expect(await h.db.runInTransaction(tx => h.dist.queueHandover("dev-me-2", 0, tx))).toBe(true);
+    expect(
+      await h.db.runInTransaction(async tx => {
+        const handover = await h.dist.queueHandoverRoot("dev-me-2", tx);
+        await handover?.groupsHanded(0);
+        return handover !== null;
+      }),
+    ).toBe(true);
     const handoverKeys = keysTo("dev-me-2");
     expect(handoverKeys.some(k => k.includes(":handover:"))).toBe(true);
     h.pairCode.value = { code: "AAAAAA", seq: 32 };

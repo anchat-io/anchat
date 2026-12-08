@@ -210,6 +210,23 @@ describe("a grant that lands while a pass is reading", () => {
   });
 });
 
+describe("this account's own profile, forced with its contacts", () => {
+  it("is read first and alone, before any contact's door", async () => {
+    // A new phone: the root's arrival forces the own profile, the keyring it opens forces
+    // every contact.
+    holdCarol = false;
+    const sync = makeSync();
+    sync.request(["carol", "dora"], "want-answered");
+    sync.request(["admin"], "want-answered");
+    sync.start();
+    await settle();
+    // MUTATION: the own account left in the batch — `fetch:admin` after both door reads.
+    expect(events[0]).toBe("fetch:admin");
+    expect(events).toEqual(expect.arrayContaining(["door:carol", "door:dora"]));
+    expect(events.filter(e => e === "fetch:admin")).toHaveLength(1);
+  });
+});
+
 describe("a grant collected in the same pass as other reads", () => {
   it("is read before that pass's door reads", async () => {
     // The admin's phone comes back: the grant and the contacts are all asked before the pass.

@@ -101,6 +101,23 @@ export function outboxHoldOfPublished(published: ThisDeviceStanding | null): Out
   return published ? outboxHoldOf(published) : "none";
 }
 
+/**
+ * This device serves its account (`useDeviceServing`) and no restore is open on it: what the
+ * NFT checks wait for, both the start-of-serving reconcile and the foreground re-read. The
+ * reconcile is one of the calls the router runs in order on the socket, for many seconds, and
+ * on a newly added phone it held the socket exactly when the arrival needed it (the roster
+ * read, the prekeys, the door pool). The tier comes by sync either way, so the check waits
+ * for the arrival to end: a restore ends `restored` or `continued`, so this never waits for
+ * ever.
+ */
+export function servesWithNoRestoreOpen(
+  serving: boolean,
+  standing: ThisDeviceStanding | null,
+): boolean {
+  // MUTATION: serving alone — the reconcile holds the socket while the arrival needs it.
+  return serving && standing?.kind === "member" && standing.restore.phase === "none";
+}
+
 /** The one published reading of this device's standing. */
 export function makeStandingPublisher(initial: ThisDeviceStanding | null, emitChanged: () => void) {
   return makePublishedValue<ThisDeviceStanding | null>(initial, emitChanged, sameStanding);

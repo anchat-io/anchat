@@ -176,6 +176,27 @@ describe("a stand-alone account op", () => {
     expect(sent).toEqual(["d-2"]);
   });
 
+  it("a new phone's ask for its root leaves while the serial lane hangs", async () => {
+    // The 49 s on a new phone: its ask rode the account's deliveries, but only the next pass
+    // could see it, and the pass in hand walked the serial lane one hung row after another.
+    const hung = gate();
+    const handed: string[] = [];
+    await enqueue("door.revoke", { door_ids: ["d"] });
+    await startFlusher(async () => hung.promise, {
+      deliveries: {
+        run: async (row: { op: string }) => void handed.push(row.op),
+        stop: async () => {},
+      },
+    });
+    await until(() => false, 5);
+    await enqueue("dm.control", { type: "profile.want", peer_user_id: "me", to_device_id: "d-2" });
+    flusher!.kick();
+    // MUTATION: the scan awaits its lanes — the ask waits for the hung door revoke.
+    await until(() => handed.length > 0);
+    expect(handed).toEqual(["dm.control"]);
+    hung.open();
+  });
+
   it("names the ops by their own constants", () => {
     expect(Object.keys(STANDALONE_ACCOUNT_OPS).sort()).toEqual(
       [
