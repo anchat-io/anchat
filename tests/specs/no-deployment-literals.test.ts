@@ -275,6 +275,19 @@ function readScanned(f: string): string | null {
   }
 }
 
+/**
+ * The README links our store listings for readers: the App Store's public URL carries the app's
+ * id. That link, there and only in that form, is not a value written into the code, so it is
+ * taken out of the README's text before the overlay's identifiers are looked for. Anywhere
+ * else, or in any other form, the id is still refused.
+ */
+const STORE_LINK_DOCS = new Set(["README.md"]);
+const APP_STORE_URL = /https:\/\/apps\.apple\.com\/app\/id\d+/g;
+
+function withoutStoreLinks(file: string, text: string): string {
+  return STORE_LINK_DOCS.has(file) ? text.replace(APP_STORE_URL, "") : text;
+}
+
 describe("the guard itself", () => {
   it("finds a value anywhere in a word, in any case, and only with its context", () => {
     // Fingerprints made the same way as the entries': a probe hashed here
@@ -293,6 +306,14 @@ describe("the guard itself", () => {
     // MUTATION: the context ignored — a harmless longer word is refused.
     expect(scan("probe-x1yz").has(probe)).toBe(false);
     expect(scan("probe-x1").has(probe)).toBe(false);
+  });
+  it("lets the README link the App Store, and nothing else carry its id", () => {
+    const link = "on the [App Store](https://apps.apple.com/app/id1234567890), on";
+    expect(withoutStoreLinks("README.md", link)).toBe("on the [App Store](), on");
+    // MUTATION: the link allowed everywhere — the id written into the code passes.
+    expect(withoutStoreLinks("src/app.ts", link)).toBe(link);
+    // MUTATION: any mention allowed in the README — a bare id there passes.
+    expect(withoutStoreLinks("README.md", "appStoreId: 1234567890")).toBe("appStoreId: 1234567890");
   });
 });
 
@@ -326,7 +347,7 @@ describe("the public tree", () => {
     for (const f of new Set(files)) {
       const text = readScanned(f);
       if (text === null) continue;
-      const lower = text.toLowerCase();
+      const lower = withoutStoreLinks(f, text).toLowerCase();
       for (const { value, what } of literals ?? []) {
         if (lower.includes(value)) found.push(`${f}: ${what}`);
       }
