@@ -434,9 +434,10 @@ describe("the restore cover is drawn from facts", () => {
       { logIdHex: "a", conversationId: "c1", source: "index", state: "read", error: null },
       { logIdHex: "b", conversationId: "c2", source: "index", state: "read", error: null },
     ],
+    history: null,
   };
   const at = (f: AccountRestoreFacts, ms = T + 1000, online = true) =>
-    accountRestoreView(f, { nowMs: ms, online });
+    accountRestoreView(f, { nowMs: ms, online, updating: false });
 
   it("is restored only when every fact holds", () => {
     expect(at(base)).toEqual({ kind: "restored" });
@@ -672,6 +673,7 @@ describe("the restore cover's edges", () => {
     snapshotError: null,
     index: { answer: "empty", entries: 0, error: null },
     logs: [],
+    history: null,
   };
 
   it.each(["profile-owner-key-lost", "own-blob-unreadable", "escrow-unsupported-suite"])(
@@ -679,7 +681,7 @@ describe("the restore cover's edges", () => {
     state => {
       const v = accountRestoreView(
         { ...base, profileState: state },
-        { nowMs: T + 10 * RESTORE_STEP_SILENT_MS, online: true },
+        { nowMs: T + 10 * RESTORE_STEP_SILENT_MS, online: true, updating: false },
       );
       // MUTATION: left out — the row spins, then says "No answer yet" with no end.
       expect(v.kind === "failed" && v.error.code).toBe("RST-005");
@@ -1079,8 +1081,7 @@ describe("the way back never settles on a refused follow, and evicts a provision
     const conv = (l: Uint8Array) =>
       (
         db.raw.prepare(`SELECT conversation_id FROM group_logs WHERE log_id = ?`).get(hexOf(l)) as
-          | { conversation_id: string }
-          | undefined
+          { conversation_id: string } | undefined
       )?.conversation_id;
     expect(conv(real)).toBe("conv-real");
     expect(conv(fake)).toBe(provisionalKeyOf(fake));
@@ -1102,9 +1103,14 @@ describe("an own-profile signer refusal on the restore cover", () => {
     snapshotError: null,
     index: null,
     logs: [],
+    history: null,
   };
   const at = (f: AccountRestoreFacts) =>
-    accountRestoreView(f, { nowMs: T + 10 * RESTORE_STEP_SILENT_MS, online: true });
+    accountRestoreView(f, {
+      nowMs: T + 10 * RESTORE_STEP_SILENT_MS,
+      online: true,
+      updating: false,
+    });
 
   it.each(["profile-signed-after-removal", "profile-signer-unknown"])(
     "%s with the root held and no publish on its way is terminal, named",

@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 16 migration(s) applied, through 0362_archive_key_package_received.sql.
+-- 17 migration(s) applied, through 0363_own_handover_key_parts.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -1241,6 +1241,13 @@ CREATE TABLE "own_handover_in" (
     keyring_none_epoch   INTEGER,
     groups_expected      INTEGER CHECK (groups_expected IS NULL OR groups_expected >= 0),
     completed_at_ms      INTEGER
+, key_parts_expected INTEGER, key_parts_said INTEGER);
+
+CREATE TABLE own_handover_key_parts (
+  package_id TEXT    NOT NULL,
+  part_index INTEGER NOT NULL,
+  part_count INTEGER NOT NULL,
+  PRIMARY KEY (package_id, part_index)
 );
 
 CREATE TABLE own_roster_seen (

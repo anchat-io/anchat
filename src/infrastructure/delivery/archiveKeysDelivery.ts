@@ -10,7 +10,9 @@
  *      unknown: never writable on another device's word alone;
  *   3. each era the sender held kept as a CLAIM (`archive_key_era_claims`), judged later by
  *      this device's own chain (`reconcileArchive`);
- *   4. each conversation it carried keys for owed one reconcile (`archive_open_owed`), which
+ *   4. the part recorded as arrived (`own_handover_key_parts`: the arrival's "Your groups" row
+ *      counts a package complete by it);
+ *   5. each conversation it carried keys for owed one reconcile (`archive_open_owed`), which
  *      reopens its rows; queued after the commit in the order the chat list shows them
  *      (`ARCHIVE_PACKAGE_APPLIED`), and again at every start while owed.
  *
@@ -21,6 +23,7 @@
 import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
 import type { ArchiveKeyRepository } from "@/data/repositories/ArchiveKeyRepository";
+import type { OwnHandoverRepository } from "@/data/repositories/OwnHandoverRepository";
 import {
   ArchiveKeyPackageError,
   decodeArchiveKeyPart,
@@ -39,6 +42,8 @@ export const ARCHIVE_PACKAGE_APPLIED = "archive_package_applied";
 export interface ArchiveKeysDeliveryDeps {
   selfUserId: string;
   archiveKeys: Pick<ArchiveKeyRepository, "save" | "saveEraClaim" | "oweOpen">;
+  /** Where the arrival reads which parts of a package arrived. */
+  handover: Pick<OwnHandoverRepository, "keyPartApplied">;
   /** Seals a key for storage (the wrap key's seal). */
   sealKey: (key: Uint8Array) => Promise<string>;
   now: () => Date;
@@ -102,6 +107,11 @@ export async function applyArchiveKeysPart(
   for (const conversationId of conversations) {
     await deps.archiveKeys.oweOpen(conversationId, nowIso, tx);
   }
+  // This part arrived, in its own transaction: what the arrival counts a package complete by.
+  await deps.handover.keyPartApplied(
+    { packageId: part.packageId, partIndex: part.partIndex, partCount: part.partCount },
+    tx,
+  );
   tx.emit(ARCHIVE_PACKAGE_APPLIED);
   if (verified.refused.length > 0) {
     logger.warn("archive.keys_refused", {

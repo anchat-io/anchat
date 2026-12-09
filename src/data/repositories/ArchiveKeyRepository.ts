@@ -27,6 +27,7 @@
  */
 
 import { isConversationClosed } from "./conversationWipes";
+import { OWN_HANDOVER_CHANGED } from "./OwnHandoverRepository";
 
 import type { Tx } from "@/infrastructure/db";
 
@@ -188,11 +189,15 @@ export class ArchiveKeyRepository {
     );
   }
 
-  /** The conversation's reconcile ran its reopen step: nothing owed now. */
+  /**
+   * The conversation's reconcile ran its reopen step: nothing owed now. Told
+   * (`OWN_HANDOVER_CHANGED`): the arrival waits for the last one.
+   */
   async openSettled(conversationId: string, tx: Tx): Promise<boolean> {
     const r = await tx.execute(`DELETE FROM archive_open_owed WHERE conversation_id = ?`, [
       conversationId,
     ]);
+    if (r.rowsAffected > 0) tx.emit(OWN_HANDOVER_CHANGED);
     return r.rowsAffected > 0;
   }
 

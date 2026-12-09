@@ -15,6 +15,10 @@
  *     has ended (left, deleted, moved: settled, not owed). Zero handed is landed at once;
  *     nothing said yet is not landed;
  *   - the account's own doors are held (the `own-doors` record);
+ *   - the hand-over's history keys: how many parts its package has (`handover.groups`
+ *     `key_parts`, zero included; `key_parts_said` 0 when a count came without it, an approver
+ *     on an earlier build), and the parts applied here (`own_handover_key_parts`, migration
+ *     0363): a package is complete with all its parts, either of two packages enough;
  *   - this device's ask for the root is in the sibling's mailbox (`ask_deposited_at_ms`, written
  *     where the ask's row settles `sent`): what tells "the sibling has not answered" from "on its
  *     way".
@@ -48,6 +52,15 @@ export interface OwnHandoverFacts {
   /** Groups this device holds a member secret of, or whose log here ended. */
   groupsHeld: number;
   ownDoorsHeld: boolean;
+  /** How many parts the hand-over's key package has; null until a count said it. */
+  keyPartsExpected: number | null;
+  /**
+   * Whether a count said the parts: 1 said, 0 a count came without the field (an approver on
+   * an earlier build, whose hand-over carries no package), null no count yet.
+   */
+  keyPartsSaid: 0 | 1 | null;
+  /** Some package has all its parts applied here. */
+  keyPackageComplete: boolean;
 }
 
 interface DbHandle {
@@ -62,6 +75,8 @@ interface ExpectedRow {
   keyring_none_epoch: number | null;
   groups_expected: number | null;
   completed_at_ms: number | null;
+  key_parts_expected: number | null;
+  key_parts_said: number | null;
 }
 
 const num = (v: number | null): number | null => (v === null ? null : Number(v));
@@ -122,6 +137,44 @@ export class OwnHandoverRepository {
     if (rowsAffected > 0) tx.emit(OWN_HANDOVER_CHANGED);
   }
 
+  /**
+   * A hand-over's count said how many parts its key package has (`parts`), or came without the
+   * field (`null`: an approver on an earlier build). Said: the larger of two sources stands. Not
+   * said: recorded only while nothing was said.
+   */
+  async keyPartsSaid(userId: string, parts: number | null, tx: Tx): Promise<void> {
+    const { rowsAffected } =
+      parts === null
+        ? await tx.execute(
+            `UPDATE own_handover_in SET key_parts_said = 0
+              WHERE user_id = ? AND key_parts_said IS NULL`,
+            [userId],
+          )
+        : await tx.execute(
+            `UPDATE own_handover_in
+                SET key_parts_said = 1,
+                    key_parts_expected = MAX(COALESCE(key_parts_expected, 0), ?)
+              WHERE user_id = ?
+                AND (key_parts_said IS NOT 1 OR key_parts_expected IS NULL
+                     OR key_parts_expected < ?)`,
+            [parts, userId, parts],
+          );
+    if (rowsAffected > 0) tx.emit(OWN_HANDOVER_CHANGED);
+  }
+
+  /** A part of an own device's key package was applied here, in its apply transaction. */
+  async keyPartApplied(
+    part: { packageId: string; partIndex: number; partCount: number },
+    tx: Tx,
+  ): Promise<void> {
+    const { rowsAffected } = await tx.execute(
+      `INSERT OR IGNORE INTO own_handover_key_parts (package_id, part_index, part_count)
+       VALUES (?, ?, ?)`,
+      [part.packageId, part.partIndex, part.partCount],
+    );
+    if (rowsAffected > 0) tx.emit(OWN_HANDOVER_CHANGED);
+  }
+
   /** Every fact had landed: the notice is done, for good. Only over an open row. */
   async markComplete(userId: string, nowMs: number, tx: Tx): Promise<boolean> {
     const { rowsAffected } = await tx.execute(
@@ -136,7 +189,8 @@ export class OwnHandoverRepository {
   async facts(userId: string, via: ReadVia): Promise<OwnHandoverFacts> {
     const row = await this.one<ExpectedRow>(
       `SELECT from_device_id, from_device_name, listed_at_ms, ask_deposited_at_ms,
-              keyring_none_epoch, groups_expected, completed_at_ms
+              keyring_none_epoch, groups_expected, completed_at_ms,
+              key_parts_expected, key_parts_said
          FROM own_handover_in WHERE user_id = ?`,
       [userId],
       via,
@@ -181,6 +235,13 @@ export class OwnHandoverRepository {
       [],
       via,
     );
+    const complete = await this.one<{ c: number }>(
+      `SELECT 1 AS c FROM own_handover_key_parts
+        GROUP BY package_id HAVING COUNT(*) >= MAX(part_count) LIMIT 1`,
+      [],
+      via,
+    );
+    const said = num(row?.key_parts_said ?? null);
     return {
       expected,
       rootHeld: rootEpoch !== null,
@@ -188,6 +249,9 @@ export class OwnHandoverRepository {
       groupsExpected: num(row?.groups_expected ?? null),
       groupsHeld: Number(held?.n ?? 0),
       ownDoorsHeld: doors !== null,
+      keyPartsExpected: num(row?.key_parts_expected ?? null),
+      keyPartsSaid: said === null ? null : said === 0 ? 0 : 1,
+      keyPackageComplete: complete !== null,
     };
   }
 }

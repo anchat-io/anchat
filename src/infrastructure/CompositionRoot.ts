@@ -5751,6 +5751,7 @@ export async function createLocalFirstInfra(
       registerArchiveKeysDelivery(deliveryRegistrar, {
         selfUserId: deliveryUserId,
         archiveKeys: archiveKeyRepo,
+        handover: ownHandoverRepo,
         // The signed-in seed's wrap key: the one `groupCrypto` seals archive keys under.
         sealKey: async key => sealArchiveKeyBytes(key, await wrapKeyForProfiles()),
         now: () => new Date(),

@@ -35,6 +35,7 @@ import {
 } from "@/shared/accountRestoreState";
 import {
   ARRIVAL_WAIT,
+  KEYS,
   arrivalView,
   arrivalWaitsOnOther,
   WORDS_PENDING_TITLE,
@@ -100,6 +101,7 @@ function facts(over: Partial<AccountRestoreFacts> = {}): AccountRestoreFacts {
     snapshotError: null,
     index: null,
     logs: [],
+    history: null,
     ...over,
   };
 }
@@ -141,7 +143,11 @@ function screen(
   const restoreOpen = m.standing?.kind === "member" && m.standing.restore.phase === "open";
   const restore =
     cover.kind === "arriving" && restoreOpen
-      ? restoreCoverView(cover.path, m.read ?? { status: "unread" }, { nowMs, online })
+      ? restoreCoverView(cover.path, m.read ?? { status: "unread" }, {
+          nowMs,
+          online,
+          updating: false,
+        })
       : null;
   const v = arrivalView({
     cover,
@@ -176,6 +182,7 @@ describe("1. the rows, state by state", () => {
       ["listed", "idle"],
       ["profile", "idle"],
       ["snapshot", "idle"],
+      ["history", "idle"],
     ]);
     expect(v.steps[0].detail).toBe(ARRIVAL_WAIT.receiving);
   });
@@ -251,6 +258,7 @@ describe("1. the rows, state by state", () => {
       ["listed", "waiting"],
       ["profile", "idle"],
       ["snapshot", "idle"],
+      ["history", "idle"],
     ]);
     const failed = arrival({
       standing: beginning("join"),
@@ -281,6 +289,8 @@ describe("1. the rows, state by state", () => {
       ["listed", "done"],
       ["profile", "done"],
       ["snapshot", "waiting"],
+      // No hand-over facts in these facts: nothing for the last row to wait on.
+      ["history", "done"],
     ]);
     expect(v.footer).toEqual({ kind: "none" });
   });
@@ -322,6 +332,27 @@ describe("1. the rows, state by state", () => {
     expect(arrival({ standing: unknown, link: "finishing", online: false }).offline).toBe(true);
     expect(arrival({ standing: open("join"), online: false }).offline).toBe(true);
     expect(arrival({ standing: open("join") }).offline).toBe(false);
+  });
+});
+
+describe("1b. a join's fifth row: its hand-over's history", () => {
+  it("a join has five rows, the history last; a recovery keeps its own five", () => {
+    // MUTATION (the row left out): the cover goes before the chats' history opened.
+    expect(KEYS.join).toEqual(["approval", "listed", "profile", "snapshot", "history"]);
+    expect(KEYS.recovery).toEqual(["recovery", "listed", "profile", "snapshot", "groups"]);
+  });
+
+  it("a done fifth row stays done: once the restore ended, a relaunch draws every row done", () => {
+    // Ended (the read finds no restore in progress), the standing not read again yet: every row
+    // done, the fifth included, whatever is updating now.
+    const ended = arrival({ standing: open("join"), read: { status: "read", facts: null } });
+    expect(states(ended)).toEqual([
+      ["approval", "done"],
+      ["listed", "done"],
+      ["profile", "done"],
+      ["snapshot", "done"],
+      ["history", "done"],
+    ]);
   });
 });
 
@@ -379,7 +410,7 @@ describe("2. the ways in, walked: never the app, never a row back", () => {
       { standing: open("join"), link: "joined", read: { status: "read", facts: null } },
       { standing: member, link: "joined" },
     ]);
-    expect(accountRestoreView(restored, { nowMs: NOW, online: true })).toEqual({
+    expect(accountRestoreView(restored, { nowMs: NOW, online: true, updating: false })).toEqual({
       kind: "restored",
     });
   });
@@ -482,7 +513,7 @@ describe("3. what keeps its own screen", () => {
 
 describe("4. the profile row names the device to open", () => {
   const at = (f: AccountRestoreFacts, nowMs: number) =>
-    accountRestoreView(f, { nowMs, online: true });
+    accountRestoreView(f, { nowMs, online: true, updating: false });
   const profile = (f: AccountRestoreFacts, nowMs: number) => {
     const v = at(f, nowMs);
     if (v.kind !== "restoring" && v.kind !== "failed") throw new Error(v.kind);
@@ -575,9 +606,8 @@ describe("4. the profile row names the device to open", () => {
 
   it("the facts are read from what the device holds: the hand-over's ask, a kept device's ask", async () => {
     const { makeTestDb } = await import("../helpers/sqlite");
-    const { AccountRestoreRepository, beginAccountRestore } = await import(
-      "@/data/repositories/AccountRestoreRepository"
-    );
+    const { AccountRestoreRepository, beginAccountRestore } =
+      await import("@/data/repositories/AccountRestoreRepository");
     const db = makeTestDb();
     try {
       const repo = new AccountRestoreRepository(db);
@@ -661,6 +691,16 @@ describe("5. the wiring", () => {
     expect(hook).toContain("infra.emitter.on(OWN_HANDOVER_CHANGED");
   });
 
+  it("the restore reads the header's updating signal as it stands, and again on each change", () => {
+    const hook = read("src/presentation/hooks/useAccountRestore.ts");
+    // MUTATION (not listened to): the last row waits for a fact that already fell.
+    expect(hook).toMatch(
+      /watchUpdating\(infra\.emitter, next => \{[^}]*void readFacts\(\)\.catch\(fail\);\s*\}\);/,
+    );
+    expect(hook).toMatch(/accountRestoreView\(next, \{[\s\S]{0,80}updating: updatingNow/);
+    expect(hook).toMatch(/restoreCoverView\(path, read, \{ nowMs, online, updating \}\)/);
+  });
+
   it("a failed escrow look is asked again on reconnect and on return", () => {
     const root2 = read("src/infrastructure/CompositionRoot.ts");
     expect(root2).toContain('profileDistribution.restoreOwnRootIfMissing("connected")');
@@ -697,6 +737,7 @@ describe("the typed 12 words, and the recovery words, from their loading step on
       ["listed", "idle"],
       ["profile", "idle"],
       ["snapshot", "idle"],
+      ["history", "idle"],
     ]);
     expect(v.steps[0].detail).toBe(ARRIVAL_WAIT.openingAccount);
     // Before the sign-in the store's phase draws the same screen.
@@ -749,9 +790,8 @@ describe("the typed 12 words, and the recovery words, from their loading step on
 
   it("the phrase's arrival ends with a failed import, and with its account signed out", async () => {
     const { authStore } = await import("@/state/stores/authStore");
-    const { linkArrivalStore, wordsArrivalEnded, wordsArrivalStarted } = await import(
-      "@/features/deviceLink/linkArrival"
-    );
+    const { linkArrivalStore, wordsArrivalEnded, wordsArrivalStarted } =
+      await import("@/features/deviceLink/linkArrival");
     const { wordsArrivalLookedUp } = await import("@/features/deviceLink/linkArrival");
     const before = authStore.getState();
     wordsArrivalStarted();

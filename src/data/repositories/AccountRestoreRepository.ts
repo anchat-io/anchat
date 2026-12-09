@@ -12,6 +12,11 @@
  *     the root in its sibling's mailbox (`own_handover_in.ask_deposited_at_ms`), a recovery's ask
  *     to a kept device settled (`profile.want:<user>:own:%`, SYNCED);
  *   - the snapshot finished (`snapshot_ms`, `finishSnapshotRun`) or failed (`snapshot_error`);
+ *   - a join only, the hand-over's history: the hand-over landed (`OwnHandoverRepository.facts`:
+ *     root, keyring, groups, doors), its key package's parts all arrived or it said none
+ *     (`key_parts_*`, `own_handover_key_parts`), every conversation the package named
+ *     reconciled since (`archive_open_owed` empty), and whether the account lists another device
+ *     at all (`own_roster_seen`);
  *   - a recovery only: the group index read answered (`group_log_way_back_read`: entries, empty,
  *     unknown, none, or failed by name) and every log it named read or failed by name
  *     (`group_log_way_back_logs`).
@@ -21,7 +26,11 @@
  */
 
 import type { ReadVia, SqlArg, Tx } from "@/infrastructure/db";
-import { ownRootAskKey } from "./OwnHandoverRepository";
+import {
+  OwnHandoverRepository,
+  ownRootAskKey,
+  type OwnHandoverFacts,
+} from "./OwnHandoverRepository";
 
 /** Emitted (after commit) by every writer of a restore fact: the cover reads them again. */
 export const GROUP_RESTORE_CHANGED = "account_restore_changed";
@@ -68,6 +77,21 @@ export interface AccountRestoreFacts {
   /** A recovery's index read; null until it answered (always null for a join). */
   index: { answer: WayBackAnswer; entries: number; error: string | null } | null;
   logs: WayBackLogFact[];
+  /** A join's hand-over of history ("Your groups"); null for a recovery. */
+  history: RestoreHistoryFacts | null;
+}
+
+/** What a join's last row waits on, each a fact this device holds. */
+export interface RestoreHistoryFacts {
+  /** The hand-over to this device: what landed, and what its count said. */
+  handover: OwnHandoverFacts;
+  /** Conversations a key package named that have not been reconciled since. */
+  openOwed: number;
+  /**
+   * Whether the account's roster, as recorded here, lists a device besides this one: false,
+   * nobody can hand over; null, no roster recorded yet.
+   */
+  otherDevicesListed: boolean | null;
 }
 
 /** The device was listed by a recovery or a join: the restore begins. Once. */
@@ -226,6 +250,22 @@ export class AccountRestoreRepository {
             [],
           )
         : [];
+    let history: RestoreHistoryFacts | null = null;
+    if (r.path === "join") {
+      const handover = await new OwnHandoverRepository(this.db).facts(userId, via);
+      const owed = await one<{ n: number }>(`SELECT COUNT(*) AS n FROM archive_open_owed`, []);
+      const roster = await one<{ device_ids: string }>(
+        `SELECT device_ids FROM own_roster_seen WHERE user_id = ?`,
+        [userId],
+      );
+      history = {
+        handover,
+        openOwed: Number(owed?.n ?? 0),
+        otherDevicesListed: roster
+          ? roster.device_ids.split(",").filter(id => id !== "").length > 1
+          : null,
+      };
+    }
     return {
       path: r.path,
       startedMs: Number(r.started_ms),
@@ -259,6 +299,7 @@ export class AccountRestoreRepository {
         state: l.state,
         error: l.error,
       })),
+      history,
     };
   }
 

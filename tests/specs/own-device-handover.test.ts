@@ -46,6 +46,7 @@ import { completeOwnHandover } from "@/core/use-cases/deviceIdentity/completeOwn
 import { OWN_HANDOVER_COPY } from "@/shared/ownHandoverCopy";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import { queueArchiveKeyPackage } from "@/core/use-cases/archive/handOverArchiveKey";
+import { encodeDmControl, readDmEvent } from "@/data/crypto/v2/dmEvent";
 import { decodeArchiveKeyPart } from "@/data/crypto/v2/archiveKeyPackage";
 import { archiveKeyId } from "@/data/crypto/v2/archiveKey";
 import { makeLanedTestDb, type LanedTestDb } from "../helpers/localDb";
@@ -210,7 +211,7 @@ const giveRoot = (r: Rig, root = generateProfileRootKey(), epoch = 1) =>
 async function queueHandover(r: Rig, deviceId: string, groups: number, tx: Tx) {
   const handover = await r.dist.queueHandoverRoot(deviceId, tx);
   if (!handover) return false;
-  await handover.groupsHanded(groups);
+  await handover.groupsHanded(groups, 0);
   return true;
 }
 
@@ -254,7 +255,9 @@ describe("the sender: the root mail alone, in the caller's transaction", () => {
           type: "handover.groups",
           peer_user_id: SELF,
           to_device_id: NEW,
-          body: { groups: 2 },
+          // MUTATION (`key_parts` left out when zero): the new phone cannot tell "no keys" from
+          //   "not yet", and its last arrival row waits for parts that never come.
+          body: { groups: 2, key_parts: 0 },
         }),
       },
     ]);
@@ -590,6 +593,44 @@ describe("the notice: named states from facts the device holds, never a timer", 
     //   one want at a time.
     await r.db.runInTransaction(tx => planner.onPeerJobsSettled!(row, "refused", tx));
     expect(r.refused).toEqual([NEW]);
+  });
+
+  it("the count says how many key parts the hand-over carries; its reader ignores a field it does not know", async () => {
+    await r.db.runInTransaction(tx =>
+      r.handover.expect(SELF, { deviceId: OLD, deviceName: "S" }, NOW, tx),
+    );
+    const receive = (fields: Record<string, unknown>) =>
+      r.db.runInTransaction(tx => r.dist.receiveHandoverGroups({ userId: SELF }, fields, tx));
+    // An approver on an earlier build: no `key_parts` — its hand-over carries no package.
+    expect(await receive({ event_id: "e".repeat(32), groups: 1 })).toBe("applied");
+    let f = await r.handover.facts(SELF, "fresh");
+    expect([f.keyPartsSaid, f.keyPartsExpected]).toEqual([0, null]);
+    // This build's count: said, zero included, and a field this build does not know is ignored
+    // as the generic control reader ignores it (an earlier build reading this count).
+    expect(
+      await receive({ event_id: "e".repeat(32), groups: 1, key_parts: 0, later_field: "x" }),
+    ).toBe("applied");
+    f = await r.handover.facts(SELF, "fresh");
+    expect([f.keyPartsSaid, f.keyPartsExpected]).toEqual([1, 0]);
+    // Two sources: the larger count stands.
+    await receive({ event_id: "e".repeat(32), groups: 1, key_parts: 2 });
+    await receive({ event_id: "e".repeat(32), groups: 1, key_parts: 1 });
+    expect((await r.handover.facts(SELF, "fresh")).keyPartsExpected).toBe(2);
+    expect(await receive({ event_id: "e".repeat(32), groups: 1, key_parts: -1 })).toBe("malformed");
+    // The generic reader of a JSON control keeps an unknown field and refuses nothing for it.
+    const read = readDmEvent(
+      encodeDmControl("handover.groups", {
+        event_id: "e".repeat(32),
+        groups: 3,
+        key_parts: 1,
+        later_field: "x",
+      }),
+      1,
+    );
+    expect(read).toMatchObject({
+      type: "handover.groups",
+      fields: { groups: 3, key_parts: 1, later_field: "x" },
+    });
   });
 
   it("every write goes through the caller's transaction", async () => {

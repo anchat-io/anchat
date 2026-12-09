@@ -658,7 +658,8 @@ export interface GroupLogDutiesDeps {
 export interface OwnHandoverGroups {
   /** The outbox key prefix of this one hand-over's rows (`ownHandoverKeyPrefix`). */
   prefix: string;
-  groupsHanded(groups: number): Promise<void>;
+  /** The count of groups handed, with how many parts the history-key package has. */
+  groupsHanded(groups: number, keyParts: number): Promise<void>;
 }
 
 /**
@@ -957,7 +958,7 @@ export class GroupLogDuties {
             else unheld++;
           }
           // And the count of groups handed, in the same commit.
-          await profile.groupsHanded(n);
+          await profile.groupsHanded(n, keyParts);
           return { n, unheld, keyParts };
         });
       } catch (err) {

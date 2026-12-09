@@ -146,7 +146,7 @@ describe("a QR link arriving", () => {
 });
 
 describe("the restoring cover's content (`restoreCoverView`)", () => {
-  const ctx = { nowMs: 1_000, online: true };
+  const ctx = { nowMs: 1_000, online: true, updating: false };
   const facts: AccountRestoreFacts = {
     path: "recovery",
     startedMs: 0,
@@ -161,6 +161,7 @@ describe("the restoring cover's content (`restoreCoverView`)", () => {
     snapshotError: null,
     index: null,
     logs: [],
+    history: null,
   };
 
   it("draws every step of its path waiting while the facts are not read yet", () => {
@@ -177,6 +178,7 @@ describe("the restoring cover's content (`restoreCoverView`)", () => {
       "listed",
       "profile",
       "snapshot",
+      "history",
     ]);
   });
 

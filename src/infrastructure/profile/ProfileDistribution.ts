@@ -234,7 +234,7 @@ export interface ProfileDistributionDeps {
    * What this device, added to the account, has been handed (the notice's facts): its ask for
    * the root reached the sibling's mailbox (`ownAskDeposited`, from the settle of the ask's row).
    */
-  handover: Pick<OwnHandoverRepository, "askDeposited" | "groupsHanded">;
+  handover: Pick<OwnHandoverRepository, "askDeposited" | "groupsHanded" | "keyPartsSaid">;
   /**
    * A hand-over's mail to an own device was refused for good (the device not published yet:
    * `no-device`): the debt the group log's sibling hand-over keeps is put back, in the settling
@@ -2817,7 +2817,10 @@ export class ProfileDistribution {
   async queueHandoverRoot(
     deviceId: string,
     tx: Tx,
-  ): Promise<{ prefix: string; groupsHanded(groups: number): Promise<void> } | null> {
+  ): Promise<{
+    prefix: string;
+    groupsHanded(groups: number, keyParts: number): Promise<void>;
+  } | null> {
     const self = this.deps.selfUserId();
     if (!self) throw new Error("profile.handover: no account signed in");
     const prefix = ownHandoverKeyPrefix(deviceId, toHex(randomBytes(16)));
@@ -2837,14 +2840,15 @@ export class ProfileDistribution {
     }
     return {
       prefix,
-      groupsHanded: async groups => {
-        logger.info("profile.handover_queued", { root: true, groups });
+      groupsHanded: async (groups, keyParts) => {
+        logger.info("profile.handover_queued", { root: true, groups, key_parts: keyParts });
         // MUTATION: the count not sent — the new device's notice can never complete.
         await enqueueOwnHandoverGroups(
           tx,
           this.deps.mail,
           { selfUserId: self, deviceId },
           groups,
+          keyParts,
           `${prefix}groups`,
         );
       },
@@ -2884,7 +2888,17 @@ export class ProfileDistribution {
     if (typeof groups !== "number" || !Number.isSafeInteger(groups) || groups < 0) {
       return "malformed";
     }
+    // How many parts its history-key package has; absent from an approver on an earlier build,
+    // whose hand-over carries no package (its keys come one share at a time).
+    const keyParts = fields?.key_parts;
+    if (
+      keyParts !== undefined &&
+      (typeof keyParts !== "number" || !Number.isSafeInteger(keyParts) || keyParts < 0)
+    ) {
+      return "malformed";
+    }
     await this.deps.handover.groupsHanded(self, groups, tx);
+    await this.deps.handover.keyPartsSaid(self, keyParts === undefined ? null : keyParts, tx);
     return "applied";
   }
 

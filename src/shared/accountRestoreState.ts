@@ -9,7 +9,18 @@
  *     own blob fails it by its state's name; a wait (a key on its way, a signer being judged)
  *     is a wait — except a wait for another device of the account to come online, which is
  *     named, with no spinner (`needs-other`);
- *   - "Your chats and contacts": the snapshot finished, or failed by name;
+ *   - "Your friends" on a join, "Your chats and contacts" on a recovery: the snapshot finished,
+ *     or failed by name;
+ *   - a join only, "Your groups": the update has finished, by local facts — the snapshot
+ *     finished (U1); the hand-over landed: root, keyring, as many groups as it said, own doors
+ *     (U2, `ownHandoverState`); its history-key package's parts all arrived, or it said none, or
+ *     its count came from an earlier build that carries no package (U3); every conversation the
+ *     package named reconciled since (U4, `archive_open_owed` empty, whatever stays shut);
+ *     nothing updating now, the header's own signal down (U5, `ctx.updating`, the one fact
+ *     that is not stored). Done at once when the account lists no other device. A part of it
+ *     only another device can send, missing past `RESTORE_STEP_SILENT_MS` after the profile, is
+ *     named (`needs-other`, "Waiting for <device>. Open AnChat on it."); the rest past it is
+ *     "No answer yet". Either offers the way on; the row never ends by itself;
  *   - a recovery only, "Your private groups": the group index read answered (entries, empty,
  *     unknown, none) and every log it named read; a failed read, or a log that failed, fails it
  *     by name. An empty or unknown index is answered: a group whose entry never landed comes
@@ -31,6 +42,7 @@ import type {
   RestorePath,
 } from "@/data/repositories/AccountRestoreRepository";
 import { OWN_HANDOVER_COPY } from "@/shared/ownHandoverCopy";
+import { ownHandoverState } from "@/shared/ownHandoverState";
 
 /** A step pending this long is named "No answer yet" (it still waits; nothing ends on it). */
 export const RESTORE_STEP_SILENT_MS = 90_000;
@@ -78,7 +90,8 @@ export const PROFILE_ASK_GRACE_MS = 10_000;
 export type RestoreStepState = "done" | "waiting" | "silent" | "failed" | "idle" | "needs-other";
 
 export interface RestoreStep {
-  key: "account" | "approval" | "recovery" | "listed" | "profile" | "snapshot" | "groups";
+  key:
+    "account" | "approval" | "recovery" | "listed" | "profile" | "snapshot" | "groups" | "history";
   label: string;
   state: RestoreStepState;
   /** What the row says beside its label. */
@@ -135,9 +148,70 @@ function profileWaitingSince(facts: AccountRestoreFacts): number {
   return facts.rootAsk?.depositedMs ?? facts.ownRootAskSentMs ?? facts.startedMs;
 }
 
+/** The snapshot's row, by the way in: a join's history arrives on its own row ("Your groups"). */
+export const SNAPSHOT_LABEL: Record<AccountRestoreFacts["path"], string> = {
+  join: "Your friends",
+  recovery: "Your chats and contacts",
+};
+
+/** A join's last row: the hand-over's history, opened. */
+export const HISTORY_LABEL = "Your groups";
+
+/**
+ * A join's "Your groups" row (U1-U5 in the header). `silent` past `RESTORE_STEP_SILENT_MS`
+ * from when the profile was applied (or the restore began): a part only the other device can
+ * send names it; anything else is "No answer yet".
+ */
+function historyStep(
+  facts: AccountRestoreFacts,
+  ctx: { nowMs: number; updating: boolean },
+): RestoreStep {
+  const done: RestoreStep = {
+    key: "history",
+    label: HISTORY_LABEL,
+    state: "done",
+    detail: null,
+    error: null,
+  };
+  const h = facts.history;
+  // A fact, not a wait: the account lists no other device, so nobody can hand anything over.
+  // MUTATION: not asked — the row waits for a hand-over nobody can send.
+  if (!h || h.otherDevicesListed === false) return done;
+  const expected = h.handover.expected;
+  const handoverLanded =
+    expected === null ||
+    expected.completedAtMs !== null ||
+    ownHandoverState(h.handover).kind === "complete";
+  // MUTATION: an earlier build's count (said 0) waited on — the row waits for parts that never
+  //   come.
+  const keysLanded =
+    expected === null ||
+    h.handover.keyPartsSaid === 0 ||
+    h.handover.keyPartsExpected === 0 ||
+    h.handover.keyPackageComplete;
+  const snapshotDone = facts.snapshotMs !== null;
+  // MUTATION: not required — the cover goes with public chats still locked.
+  const opened = h.openOwed === 0;
+  // MUTATION: `ctx.updating` ignored — the app opens on "Updating…" and moving rows.
+  const quiet = !ctx.updating;
+  if (handoverLanded && keysLanded && snapshotDone && opened && quiet) return done;
+  const since = facts.profileMs ?? facts.startedMs;
+  const silent = ctx.nowMs - since >= RESTORE_STEP_SILENT_MS;
+  if (silent && expected !== null && (!handoverLanded || !keysLanded)) {
+    return {
+      key: "history",
+      label: HISTORY_LABEL,
+      state: "needs-other",
+      detail: OWN_HANDOVER_COPY.profileWaitsFor(expected.fromDeviceName),
+      error: null,
+    };
+  }
+  return pending(silent, HISTORY_LABEL, "history");
+}
+
 export function accountRestoreView(
   facts: AccountRestoreFacts | null,
-  ctx: { nowMs: number; online: boolean },
+  ctx: { nowMs: number; online: boolean; updating: boolean },
 ): AccountRestoreView {
   if (!facts) return { kind: "none" };
   const silent = ctx.nowMs - facts.startedMs >= RESTORE_STEP_SILENT_MS;
@@ -224,7 +298,7 @@ export function accountRestoreView(
     );
   }
 
-  const chatsLabel = "Your chats and contacts";
+  const chatsLabel = SNAPSHOT_LABEL[facts.path];
   if (facts.snapshotMs !== null) {
     steps.push({ key: "snapshot", label: chatsLabel, state: "done", detail: null, error: null });
   } else if (facts.snapshotError !== null) {
@@ -238,6 +312,8 @@ export function accountRestoreView(
   } else {
     steps.push(pending(silent, chatsLabel, "snapshot"));
   }
+
+  if (facts.path === "join") steps.push(historyStep(facts, ctx));
 
   if (facts.path === "recovery") {
     const groupsLabel = "Your private groups";
@@ -309,8 +385,9 @@ export function unreadRestoreView(
   const steps: RestoreStep[] = [
     pending(false, "This phone is on your account", "listed"),
     pending(false, "Your profile", "profile"),
-    pending(false, "Your chats and contacts", "snapshot"),
+    pending(false, SNAPSHOT_LABEL[path], "snapshot"),
   ];
+  if (path === "join") steps.push(pending(false, HISTORY_LABEL, "history"));
   if (path === "recovery") steps.push(pending(false, "Your private groups", "groups"));
   return { kind: "restoring", steps, offline: !ctx.online };
 }
@@ -345,7 +422,7 @@ export type RestoreCoverView = Extract<AccountRestoreView, { kind: "restoring" |
 export function restoreCoverView(
   path: RestorePath,
   read: RestoreRead,
-  ctx: { nowMs: number; online: boolean },
+  ctx: { nowMs: number; online: boolean; updating: boolean },
 ): RestoreCoverView | null {
   if (read.status === "unread") return unreadRestoreView(path, ctx);
   // MUTATION: a failed read taken for "no restore" — the app shows over a restore in progress.

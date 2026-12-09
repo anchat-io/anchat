@@ -9,7 +9,7 @@
  * One title per way in, constant ("Adding this phone", "Recovering your account"), and one fixed
  * list of rows per way in; only the rows' states and the footer change:
  *
- *   join      approval · this phone on the account · profile · chats and contacts
+ *   join      approval · this phone on the account · profile · friends · groups
  *   recovery  recovery · this phone on the account · profile · chats and contacts · groups
  *
  * Every row is drawn from a fact this device holds (the standing, the join or recovery row, the
@@ -27,7 +27,13 @@ import type { RestorePath } from "@/data/repositories/AccountRestoreRepository";
 import type { JoinProgress } from "@/core/use-cases/deviceAdmission/joinAsNewDevice";
 import type { RecoveryProgress } from "@/core/use-cases/deviceAdmission/recovery";
 import { recoveryDueNow } from "@/core/use-cases/deviceAdmission/recoverySteps";
-import type { RestoreCoverView, RestoreStep, RestoreStepState } from "./accountRestoreState";
+import {
+  HISTORY_LABEL,
+  SNAPSHOT_LABEL,
+  type RestoreCoverView,
+  type RestoreStep,
+  type RestoreStepState,
+} from "./accountRestoreState";
 import { joinProblemOf, type FriendlyError } from "./errorMessages";
 
 export type ArrivalPath = RestorePath;
@@ -40,12 +46,7 @@ export type ArrivalPath = RestorePath;
  * `words-account`, which goes on to the join's own choice.
  */
 export type LinkArrivalKind =
-  | "receiving"
-  | "importing"
-  | "finishing"
-  | "joined"
-  | "words"
-  | "words-account";
+  "receiving" | "importing" | "finishing" | "joined" | "words" | "words-account";
 
 export const ARRIVAL_TITLE: Record<ArrivalPath, string> = {
   join: "Adding this phone",
@@ -55,18 +56,35 @@ export const ARRIVAL_TITLE: Record<ArrivalPath, string> = {
 /** A typed phrase before the server said whether it has an account: nothing join-specific. */
 export const WORDS_PENDING_TITLE = "Opening your account";
 
-const LABEL: Record<RestoreStep["key"], string> = {
-  account: "Your account",
-  approval: "Approval from your other device",
-  recovery: "Your recovery",
-  listed: "This phone is on your account",
-  profile: "Your profile",
-  snapshot: "Your chats and contacts",
-  groups: "Your private groups",
+const LABEL: Record<ArrivalPath, Record<RestoreStep["key"], string>> = {
+  join: {
+    account: "Your account",
+    approval: "Approval from your other device",
+    recovery: "Your recovery",
+    listed: "This phone is on your account",
+    profile: "Your profile",
+    snapshot: SNAPSHOT_LABEL.join,
+    groups: "Your private groups",
+    history: HISTORY_LABEL,
+  },
+  recovery: {
+    account: "Your account",
+    approval: "Approval from your other device",
+    recovery: "Your recovery",
+    listed: "This phone is on your account",
+    profile: "Your profile",
+    snapshot: SNAPSHOT_LABEL.recovery,
+    groups: "Your private groups",
+    history: HISTORY_LABEL,
+  },
 };
 
-const KEYS: Record<ArrivalPath, RestoreStep["key"][]> = {
-  join: ["approval", "listed", "profile", "snapshot"],
+/**
+ * The rows of each way in. A join's last row waits for its hand-over's history to open
+ * ("Your groups"); a recovery has no sibling hand-over to wait for.
+ */
+export const KEYS: Record<ArrivalPath, RestoreStep["key"][]> = {
+  join: ["approval", "listed", "profile", "snapshot", "history"],
   recovery: ["recovery", "listed", "profile", "snapshot", "groups"],
 };
 
@@ -145,8 +163,13 @@ export interface ArrivalInput {
   online: boolean;
 }
 
-function step(key: RestoreStep["key"], state: RestoreStepState, detail: string | null = null) {
-  return { key, label: LABEL[key], state, detail, error: null } satisfies RestoreStep;
+function step(
+  path: ArrivalPath,
+  key: RestoreStep["key"],
+  state: RestoreStepState,
+  detail: string | null = null,
+) {
+  return { key, label: LABEL[path][key], state, detail, error: null } satisfies RestoreStep;
 }
 
 /** The path's rows: the first with its state, `listed` as given, the rest as given (idle). */
@@ -158,10 +181,10 @@ function rows(
 ): RestoreStep[] {
   return KEYS[path].map((key, i) =>
     i === 0
-      ? step(key, first.state, first.detail ?? null)
+      ? step(path, key, first.state, first.detail ?? null)
       : key === "listed"
-        ? step(key, listed)
-        : step(key, rest),
+        ? step(path, key, listed)
+        : step(path, key, rest),
   );
 }
 
@@ -233,19 +256,19 @@ function linkFirstRow(link: LinkArrivalKind): { state: RestoreStepState; detail:
 
 /** A member with a restore open: the restore's rows, behind the done first row. */
 function restoreRows(path: ArrivalPath, input: ArrivalInput): ArrivalView {
-  const done = step(KEYS[path][0], "done");
+  const done = step(path, KEYS[path][0], "done");
   if (input.restore === null) {
     // Ended, and the standing that takes the cover away is read again (`leaveEndedRestore`).
-    const steps = KEYS[path].map(key => step(key, "done"));
+    const steps = KEYS[path].map(key => step(path, key, "done"));
     return view(path, steps, input, input.ended === "stuck" ? { kind: "stuck" } : { kind: "none" });
   }
   // The standing lists this device: its row is done whatever the facts' read says yet.
   const fromFacts = new Map(input.restore.steps.map(s => [s.key, s]));
   const steps = KEYS[path].map(key => {
     if (key === KEYS[path][0]) return done;
-    if (key === "listed") return step("listed", "done");
+    if (key === "listed") return step(path, "listed", "done");
     // A read that failed names no rows: they wait, and the footer says why.
-    return fromFacts.get(key) ?? step(key, "waiting");
+    return fromFacts.get(key) ?? step(path, key, "waiting");
   });
   if (input.restore.kind === "failed") {
     return view(path, steps, input, { kind: "restore-failed", error: input.restore.error });
@@ -388,7 +411,7 @@ export function wordsArrivalView(accountFound: boolean, online: boolean): Arriva
 /** Before the server said whether the phrase has an account (`WORDS_PENDING_TITLE`). */
 function wordsPendingView(online: boolean): ArrivalView {
   return {
-    ...view("join", [step("account", "waiting", ARRIVAL_WAIT.openingAccount)], { online }),
+    ...view("join", [step("join", "account", "waiting", ARRIVAL_WAIT.openingAccount)], { online }),
     title: WORDS_PENDING_TITLE,
   };
 }

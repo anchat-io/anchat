@@ -881,7 +881,7 @@ describe("This account's own root and its devices", () => {
     expect(
       await h.db.runInTransaction(async tx => {
         const handover = await h.dist.queueHandoverRoot("dev-me-2", tx);
-        await handover?.groupsHanded(0);
+        await handover?.groupsHanded(0, 0);
         return handover !== null;
       }),
     ).toBe(true);

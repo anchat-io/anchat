@@ -641,15 +641,17 @@ export class OwnHandoverPlaneError extends Error {
 
 /**
  * Queue the count of groups a hand-over carried (`handover.groups`, decision N4) to one own
- * device, bound to it, beside the root mail. A fixed-size JSON control: nothing that grows with
- * the contacts or the groups. An own device is reached through an own door: any other plane
- * is a wiring fault, thrown by name.
+ * device, bound to it, beside the root mail, with how many parts its history-key package has
+ * (`key_parts`, zero included: without it "no keys" and "not yet" are the same silence). A
+ * fixed-size JSON control: nothing that grows with the contacts or the groups. An own device is
+ * reached through an own door: any other plane is a wiring fault, thrown by name.
  */
 export async function enqueueOwnHandoverGroups(
   tx: Tx,
   queue: ProfileMailQueue,
   to: { selfUserId: string; deviceId: string },
   groups: number,
+  keyParts: number,
   idempotencyKey: string,
 ): Promise<{ outbox_id: string }> {
   const relation = await relationOf(queue, to.selfUserId, tx);
@@ -663,7 +665,8 @@ export async function enqueueOwnHandoverGroups(
       to_device_id: to.deviceId,
       event_id: newEventId(),
       own_copy: false,
-      body: { groups },
+      // MUTATION: `key_parts` left out when zero — the new phone waits for parts that never come.
+      body: { groups, key_parts: keyParts },
     },
   });
 }

@@ -22,6 +22,7 @@ import { randomBytes } from "node:crypto";
 import { cutArchiveKeyPackage, type PackagedKey } from "@/data/crypto/v2/archiveKeyPackage";
 import { archiveKeyId } from "@/data/crypto/v2/archiveKey";
 import { ArchiveKeyRepository } from "@/data/repositories/ArchiveKeyRepository";
+import { OwnHandoverRepository } from "@/data/repositories/OwnHandoverRepository";
 import {
   ARCHIVE_PACKAGE_APPLIED,
   applyArchiveKeysPart,
@@ -72,6 +73,7 @@ describe("1. a part applied", () => {
         {
           selfUserId: ME,
           archiveKeys: repo,
+          handover: new OwnHandoverRepository(f.db as never),
           sealKey: async key => `sealed:${toBase64(key)}`,
           now: () => new Date("2026-12-09T10:00:00.000Z"),
         },
@@ -161,6 +163,51 @@ describe("1. a part applied", () => {
     expect(stored()).toEqual([
       { conversation_id: "g-a", key_id: good.keyId, group_state_hash: null },
     ]);
+  });
+
+  it("each part applied is recorded in its own transaction; a second package is counted apart", async () => {
+    const parts = cutArchiveKeyPackage(
+      [{ conversationId: "g-a", keys: [newKey(hash(1))] }],
+      new Uint8Array(16).fill(1),
+    );
+    const handover = new OwnHandoverRepository(f.db as never);
+    const partRows = () =>
+      f.raw
+        .prepare(
+          `SELECT package_id, part_index, part_count FROM own_handover_key_parts ORDER BY package_id`,
+        )
+        .all();
+    // A part whose transaction rolls back leaves no part row behind, and no owed open.
+    await expect(
+      f.db.runInTransaction(async tx => {
+        await applyArchiveKeysPart(
+          { sender: { userId: ME, deviceId: "old-phone" }, body: { inner: parts[0] } as never },
+          tx,
+          {
+            selfUserId: ME,
+            archiveKeys: repo,
+            handover,
+            sealKey: async key => `sealed:${toBase64(key)}`,
+            now: () => new Date(),
+          },
+        );
+        throw new Error("the page failed after the part");
+      }),
+    ).rejects.toThrow("the page failed after the part");
+    // MUTATION (recorded after the commit): a part counted that was never stored.
+    expect([partRows(), owed()]).toEqual([[], []]);
+    await apply(ME, parts[0]);
+    // A second package (the primary's, after the admitter's) is its own id.
+    const [other] = cutArchiveKeyPackage(
+      [{ conversationId: "g-b", keys: [newKey(null)] }],
+      new Uint8Array(16).fill(2),
+    );
+    await apply(ME, other);
+    expect(partRows()).toEqual([
+      { package_id: "01".repeat(16), part_index: 1, part_count: 1 },
+      { package_id: "02".repeat(16), part_index: 1, part_count: 1 },
+    ]);
+    expect(owed()).toEqual(["g-a", "g-b"]);
   });
 
   it("a part of a format this build does not read is dropped by name", async () => {
