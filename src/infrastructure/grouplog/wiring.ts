@@ -910,13 +910,27 @@ export class GroupLogDuties {
     });
   }
 
-  private async owedToPay(): Promise<{ owed: string[] }> {
+  private async owedToPay(via?: Pick<Tx, "getAll">): Promise<{ owed: string[] }> {
     const since = this.deps.nowMs() - SIBLING_POLL_WINDOW_MS;
-    const [all, noted] = await this.deps.db.runInTransaction(async tx => [
-      await this.deps.store.owedSiblings(tx),
-      await this.deps.store.owedSiblingsNotedSince(since, tx),
-    ]);
+    const read = async (r: Pick<Tx, "getAll">) =>
+      [
+        await this.deps.store.owedSiblings(r),
+        await this.deps.store.owedSiblingsNotedSince(since, r),
+      ] as const;
+    const [all, noted] = via ? await read(via) : await this.deps.db.runInTransaction(read);
     return { owed: this.payable(all, new Set(noted)) };
+  }
+
+  /**
+   * Whether THIS device will hand `deviceId` its hand-over: the device is owed it here AND
+   * this device is the one that pays it now (`payable`, the payer's own rule). Every device
+   * notes every unseen sibling as owed, and only the payer clears its row, so "owed" alone
+   * is true for ever on a device that never pays. Read through `via` (a read off the write
+   * lane): it is asked on every want of an own device.
+   */
+  async paysNow(deviceId: string, via: Pick<Tx, "getAll">): Promise<boolean> {
+    // MUTATION: owed alone — every device that never pays covers that sibling's wants for ever.
+    return (await this.owedToPay(via)).owed.includes(deviceId);
   }
 
   async handOverToNewSiblings(reason: string): Promise<number> {
@@ -998,4 +1012,20 @@ class SiblingRootNotHeld extends Error {
 export function secureUnitRandom(): number {
   const b = randomBytes(4);
   return (((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0) / 2 ** 32;
+}
+
+/**
+ * The want cover of an own device's hand-over (`GroupMessageCryptoConfig.ownHandOverPending`):
+ * a want of the own device `deviceId` is left to its key package only while THIS device will
+ * send that package — it pays the hand-over now (`paysNow`), or a package row to it is still
+ * unsent. Any other device answers that device's wants as anyone's: it will never send it a
+ * package. No duties running here (`paysNow` null): this device pays nobody.
+ */
+export function ownHandOverPendingOf(deps: {
+  paysNow: ((deviceId: string) => Promise<boolean>) | null;
+  hasUnsentPackageTo: (deviceId: string) => Promise<boolean>;
+}): (deviceId: string) => Promise<boolean> {
+  return async deviceId =>
+    (deps.paysNow !== null && (await deps.paysNow(deviceId))) ||
+    (await deps.hasUnsentPackageTo(deviceId));
 }

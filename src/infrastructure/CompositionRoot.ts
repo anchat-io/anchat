@@ -233,6 +233,7 @@ import { makeGroupLogFacade, type GroupLogFacade } from "@/infrastructure/groupl
 import {
   buildGroupLogStack,
   GroupLogDuties,
+  ownHandOverPendingOf,
   GroupLogWayBack,
   secureUnitRandom,
   type GroupLogStack,
@@ -1712,6 +1713,8 @@ export async function createLocalFirstInfra(
    * that hands it over (`GroupLogDuties.onSiblingAsked`); set while the group log runs.
    */
   let siblingAskedByHandover: ((deviceId: string) => Promise<boolean>) | null = null;
+  /** Whether this device pays an own device's hand-over now (`GroupLogDuties.paysNow`), once built. */
+  let ownSiblingPaidHere: ((deviceId: string) => Promise<boolean>) | null = null;
   /**
    * This account's profile key or a block moved: the private groups whose slot no longer
    * carries what it would carry now have it written again (`GroupLogRuntime.rewriteStaleSlots`).
@@ -2344,9 +2347,11 @@ export async function createLocalFirstInfra(
       },
       // An own device still owed its hand-over, or with a key package row still to go: its
       // wants are the package's to answer.
-      ownHandOverPending: async deviceId =>
-        (await db.runInTransaction(tx => groupLogStore.owedSiblings(tx))).includes(deviceId) ||
-        (await outboxRepo.hasUnsentDmControlTo(ARCHIVE_KEYS_EVENT, deviceId)),
+      ownHandOverPending: deviceId =>
+        ownHandOverPendingOf({
+          paysNow: ownSiblingPaidHere,
+          hasUnsentPackageTo: id => outboxRepo.hasUnsentDmControlTo(ARCHIVE_KEYS_EVENT, id),
+        })(deviceId),
       // Our own key for our own messages; the PINNED anchor for everyone
       // else's. Never the server's copy: an account key taken from the wire at
       // read time is an account key the server chose, which is the whole
@@ -6420,6 +6425,9 @@ export async function createLocalFirstInfra(
         groupLogDuties.start();
         const duties = groupLogDuties;
         siblingAskedByHandover = id => duties.onSiblingAsked(id);
+        // Off the write lane: asked on every want of an own device.
+        ownSiblingPaidHere = id =>
+          duties.paysNow(id, { getAll: (sql, args) => db.getAllFresh(sql, args) });
         rewriteStaleGroupSlots = reason =>
           lifetime.run(
             "glog.slot_profile",
@@ -6504,6 +6512,7 @@ export async function createLocalFirstInfra(
         rewriteStaleGroupSlots = null;
         groupLogDuties?.stop();
         groupLogDuties = null;
+        ownSiblingPaidHere = null;
         heldInvitationsOnWipe = null;
         groupLogStack?.runtime.stop();
         groupLogInvitationPass = null;

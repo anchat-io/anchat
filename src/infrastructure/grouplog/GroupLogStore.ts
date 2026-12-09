@@ -1178,7 +1178,7 @@ export class GroupLogStore {
   }
 
   /** The devices owed the hand-over that were noted at or after `sinceMs` (the poll window). */
-  async owedSiblingsNotedSince(sinceMs: number, tx: Tx): Promise<string[]> {
+  async owedSiblingsNotedSince(sinceMs: number, tx: Pick<Tx, "getAll">): Promise<string[]> {
     const rows = await tx.getAll<{ device_id: string }>(
       `SELECT device_id FROM group_log_sibling_handover
         WHERE state = 'owed' AND noted_at_ms >= ? ORDER BY device_id`,
@@ -1187,7 +1187,7 @@ export class GroupLogStore {
     return rows.map(r => r.device_id);
   }
 
-  async owedSiblings(tx: Tx): Promise<string[]> {
+  async owedSiblings(tx: Pick<Tx, "getAll">): Promise<string[]> {
     const rows = await tx.getAll<{ device_id: string }>(
       `SELECT device_id FROM group_log_sibling_handover WHERE state = 'owed' ORDER BY device_id`,
     );
