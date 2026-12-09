@@ -72,6 +72,7 @@
  */
 import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
+import { HistoryLockedError } from "@/data/crypto/v2/historyVault";
 import { GROWING_WAIT_STEPS_MS, OutboxWait, type OutboxOpInput } from "@/infrastructure/sync/types";
 import {
   ARCHIVE_KEY_PACKAGE_ID_BYTES,
@@ -808,17 +809,34 @@ export async function queueArchiveKeyPackage(
     return 0;
   }
   const conversations: PackagedConversation[] = [];
+  let packed = 0;
+  let unopenable = 0;
   for (const row of held) {
+    let key: Uint8Array;
+    try {
+      key = await deps.openKeyBytes(row.sealed_key);
+    } catch (err) {
+      // History locked: the whole hand-over waits for the unlock (its transaction rolls back).
+      if (err instanceof HistoryLockedError) throw err;
+      // One stored key that does not open is left out by name (never the key itself): the
+      // rest of the package, the root and the private groups still go, and the new device asks
+      // for this one as for any key it does not hold.
+      // MUTATION: thrown — one bad row rolls the whole hand-over back, for every device.
+      unopenable++;
+      logger.warn("archiveCrypto.package_key_unopenable", {
+        conversationId: row.conversation_id,
+        keyId: row.key_id.slice(0, 8),
+        error: err instanceof Error ? err.name : String(err),
+      });
+      continue;
+    }
     let conv = conversations[conversations.length - 1];
     if (!conv || conv.conversationId !== row.conversation_id) {
       conv = { conversationId: row.conversation_id, keys: [] };
       conversations.push(conv);
     }
-    conv.keys.push({
-      keyId: row.key_id,
-      key: await deps.openKeyBytes(row.sealed_key),
-      groupStateHash: row.group_state_hash,
-    });
+    conv.keys.push({ keyId: row.key_id, key, groupStateHash: row.group_state_hash });
+    packed++;
   }
   const parts = cutArchiveKeyPackage(conversations, deps.randomBytes(ARCHIVE_KEY_PACKAGE_ID_BYTES));
   for (const [i, part] of parts.entries()) {
@@ -837,7 +855,8 @@ export async function queueArchiveKeyPackage(
   }
   logger.info("archiveCrypto.package_queued", {
     parts: parts.length,
-    keys: held.length,
+    keys: packed,
+    unopenable,
     conversations: conversations.length,
   });
   return parts.length;

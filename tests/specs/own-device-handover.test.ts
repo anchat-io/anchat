@@ -47,6 +47,8 @@ import { OWN_HANDOVER_COPY } from "@/shared/ownHandoverCopy";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import { queueArchiveKeyPackage } from "@/core/use-cases/archive/handOverArchiveKey";
 import { encodeDmControl, readDmEvent } from "@/data/crypto/v2/dmEvent";
+import { HistoryLockedError } from "@/data/crypto/v2/historyVault";
+import { logger } from "@/infrastructure/logger";
 import { decodeArchiveKeyPart } from "@/data/crypto/v2/archiveKeyPackage";
 import { archiveKeyId } from "@/data/crypto/v2/archiveKey";
 import { makeLanedTestDb, type LanedTestDb } from "../helpers/localDb";
@@ -737,6 +739,71 @@ describe("the sender: the history keys, in one package, in the hand-over's trans
     ).rejects.toThrow("the hand-over failed after its keys");
     // MUTATION (queued outside the claim's transaction): the keys go with no hand-over, and a
     //   second hand-over sends them again.
+    expect(archiveRows()).toEqual([]);
+  });
+
+  it("a stored key that does not open is left out by name; the rest of the package goes", async () => {
+    const warn = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const broken = held[1].sealed_key;
+    const parts = await r.db.runInTransaction(tx =>
+      queueArchiveKeyPackage(
+        tx,
+        { selfUserId: SELF, deviceId: NEW, prefix: PREFIX },
+        {
+          outbox: new OutboxRepository(r.db as never, SELF),
+          heldKeys: async () => held,
+          openKeyBytes: async sealed => {
+            if (sealed === broken) throw new Error("the wrap key does not open this row");
+            return new Uint8Array(Buffer.from(sealed, "base64"));
+          },
+          ownSeal: {
+            seal: async (b: Uint8Array) =>
+              `own:${Buffer.from(b.map(x => x ^ 0x5a)).toString("base64")}`,
+          },
+          randomBytes: n => new Uint8Array(n).fill(3),
+          newEventId: () => "f".repeat(32),
+        },
+      ),
+    );
+    // MUTATION (thrown): one bad row rolls the whole hand-over back, for every device.
+    expect(parts).toBe(1);
+    const part = decodeArchiveKeyPart(
+      unseal((archiveRows()[0].p.body as { self_sealed: string }).self_sealed),
+    );
+    expect(part.conversations.flatMap(c => c.keys.map(k => k.keyId))).toEqual([
+      held[0].key_id,
+      held[2].key_id,
+    ]);
+    const said = warn.mock.calls.find(c => c[0] === "archiveCrypto.package_key_unopenable");
+    expect(said?.[1]).toEqual({
+      conversationId: "g-1",
+      keyId: held[1].key_id.slice(0, 8),
+      error: "Error",
+    });
+    // Never the key itself.
+    expect(JSON.stringify(said)).not.toContain(held[1].sealed_key);
+    warn.mockRestore();
+  });
+
+  it("a key that waits for the unlock rolls the whole hand-over back", async () => {
+    await expect(
+      r.db.runInTransaction(tx =>
+        queueArchiveKeyPackage(
+          tx,
+          { selfUserId: SELF, deviceId: NEW, prefix: PREFIX },
+          {
+            outbox: new OutboxRepository(r.db as never, SELF),
+            heldKeys: async () => held,
+            openKeyBytes: async () => {
+              throw new HistoryLockedError("an archive key");
+            },
+            ownSeal: { seal: async () => "own:" },
+            randomBytes: n => new Uint8Array(n),
+            newEventId: () => "f".repeat(32),
+          },
+        ),
+      ),
+    ).rejects.toBeInstanceOf(HistoryLockedError);
     expect(archiveRows()).toEqual([]);
   });
 
