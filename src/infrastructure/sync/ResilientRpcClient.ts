@@ -80,7 +80,7 @@ export class ResilientRpcClient implements RpcClient {
       neverSent = err instanceof RequestNeverSentError;
       // A throw that is no RPC answer records nothing: the slot is freed below and the state
       // left as it was.
-      if (err instanceof RpcError) this.breaker.recordFailure(op, err.code);
+      if (err instanceof RpcError) this.breaker.recordFailure(op, err.code, pass ?? undefined);
       throw err;
     } finally {
       if (pass) this.breaker.release(pass);

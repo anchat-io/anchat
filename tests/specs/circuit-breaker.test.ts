@@ -190,8 +190,25 @@ describe("ResilientRpcClient contract", () => {
 
 describe("half-open lets ONE probe through", () => {
   const BOUND = 50_000;
+  /** The probe bound's timers, fired by the test as the clock reaches them. */
+  let timers: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
+  const fakeTimers = {
+    set: (fn: () => void, ms: number) => {
+      const t = { fn, ms, cleared: false };
+      timers.push(t);
+      return t;
+    },
+    clear: (t: unknown) => void ((t as { cleared: boolean }).cleared = true),
+  };
+  /** Fire the live timers: the JS thread ran them, on time or late. */
+  const fire = () => {
+    for (const t of timers.splice(0)) if (!t.cleared) t.fn();
+  };
+  beforeEach(() => {
+    timers = [];
+  });
   const opened = (clock: ReturnType<typeof makeClock>) => {
-    const cb = new CircuitBreaker({ now: clock.now, cooldownMs: 30_000 });
+    const cb = new CircuitBreaker({ now: clock.now, cooldownMs: 30_000, timers: fakeTimers });
     for (let i = 0; i < 3; i++) cb.recordFailure(OP, "TIMEOUT");
     clock.advance(30_000);
     return cb;
@@ -241,13 +258,54 @@ describe("half-open lets ONE probe through", () => {
     const clock = makeClock();
     const cb = opened(clock);
     cb.admit(OP, BOUND);
-    clock.advance(BOUND);
+    clock.advance(BOUND - 1);
     expect(cb.admit(OP, BOUND)).toBeNull();
+    // The bound's timer fires on time, the app running.
     clock.advance(1);
+    fire();
     // MUTATION: no bound — a lost settle shuts the op until the app restarts.
     expect(cb.admit(OP, BOUND)?.probe).not.toBeNull();
     expect(errors.mock.calls.map(c => c[0])).toEqual(["rpc.circuit_probe_outlived"]);
     errors.mockRestore();
+  });
+
+  it("time spent suspended does not count against the probe's bound", () => {
+    const errors = jest.spyOn(logger, "error").mockImplementation(() => {});
+    const clock = makeClock();
+    const cb = opened(clock);
+    cb.admit(OP, BOUND);
+    // The app is suspended for ten minutes with the probe in the air; at the wake its bound's
+    // timer fires long past its due time.
+    clock.advance(10 * 60_000);
+    fire();
+    // MUTATION: a late fire read as outlived — an ERROR at every wake, and a second probe.
+    expect(errors).not.toHaveBeenCalled();
+    expect(cb.admit(OP, BOUND)).toBeNull();
+    // Counted again from the wake: outlived only after a bound of time the app ran.
+    clock.advance(BOUND);
+    fire();
+    expect(cb.admit(OP, BOUND)?.probe).not.toBeNull();
+    expect(errors.mock.calls.map(c => c[0])).toEqual(["rpc.circuit_probe_outlived"]);
+    errors.mockRestore();
+  });
+
+  it("a call that is not the probe frees no probe slot when it fails with a trip code", () => {
+    const clock = makeClock();
+    const cb = new CircuitBreaker({ now: clock.now, cooldownMs: 30_000, timers: fakeTimers });
+    // Admitted while closed: a slow call that will fail after the circuit opens.
+    const early = cb.admit(OP, BOUND)!;
+    for (let i = 0; i < 3; i++) cb.recordFailure(OP, "TIMEOUT");
+    clock.advance(30_000);
+    const probe = cb.admit(OP, BOUND)!;
+    expect(probe.probe).not.toBeNull();
+    // The early call fails now: the circuit opens again, the probe keeps its slot.
+    cb.recordFailure(OP, "TIMEOUT", early);
+    cb.release(early);
+    clock.advance(30_000);
+    // MUTATION: freed whoever failed — a second probe goes beside the one in the air.
+    expect(cb.admit(OP, BOUND)).toBeNull();
+    cb.release(probe);
+    expect(cb.admit(OP, BOUND)?.probe).not.toBeNull();
   });
 });
 

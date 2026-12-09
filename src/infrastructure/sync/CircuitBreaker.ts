@@ -34,7 +34,7 @@
  */
 
 import { logger } from "@/infrastructure/logger";
-import { INTERRUPTED } from "./suspension";
+import { INTERRUPTED, deadlineHeldBySuspension } from "./suspension";
 
 /**
  * Codes that say nothing of the op's server, either way: a call the app's suspension cut off,
@@ -64,13 +64,15 @@ interface CircuitBreakerOptions {
   cooldownMs?: number;
   /** Injectable clock for tests. Defaults to Date.now. */
   now?: () => number;
+  /** Injectable timers for tests (the probe's bound). Default setTimeout / clearTimeout. */
+  timers?: { set: (fn: () => void, ms: number) => unknown; clear: (t: unknown) => void };
 }
 
 interface OpState {
   failures: number;
   openUntil: number;
-  /** The probe in the air while half-open, or null. */
-  probe: { id: number; startedAt: number; boundMs: number } | null;
+  /** The probe in the air while half-open, and the timer of its bound; or null. */
+  probe: { id: number; timer: unknown } | null;
 }
 
 /**
@@ -87,6 +89,7 @@ export class CircuitBreaker {
   private readonly threshold: number;
   private readonly cooldownMs: number;
   private readonly now: () => number;
+  private readonly timers: NonNullable<CircuitBreakerOptions["timers"]>;
   private readonly state = new Map<string, OpState>();
   private probes = 0;
 
@@ -94,6 +97,10 @@ export class CircuitBreaker {
     this.threshold = opts.failureThreshold ?? 3;
     this.cooldownMs = opts.cooldownMs ?? 30_000;
     this.now = opts.now ?? (() => Date.now());
+    this.timers = opts.timers ?? {
+      set: (fn, ms) => setTimeout(fn, ms),
+      clear: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+    };
   }
 
   /**
@@ -114,37 +121,62 @@ export class CircuitBreaker {
 
   /**
    * Let a call of `op` through, or refuse it (null): refused while the circuit is open, and
-   * while it is half-open with a probe in the air. A probe older than `boundMs` (the call's own
-   * bound: its queue wait and its round trip) stops counting and is said as an ERROR: its
+   * while it is half-open with a probe in the air. A probe that outlives `boundMs` (the call's
+   * own bound: its queue wait and its round trip) stops counting and is said as an ERROR: its
    * settle was lost, which is a bug, and the op must not stay shut for it.
-   * MUTATION: no bound — one lost settle shuts the op until the app restarts.
    */
   admit(op: string, boundMs: number): CircuitPass | null {
     const s = this.state.get(op);
     if (!s || s.openUntil === 0) return { op, probe: null };
     const now = this.now();
     if (now < s.openUntil) return null;
-    if (s.probe) {
-      const ageMs = now - s.probe.startedAt;
-      // MUTATION: every caller let through half-open — a hung op gets a probe per caller.
-      if (ageMs <= s.probe.boundMs) return null;
+    // MUTATION: every caller let through half-open — a hung op gets a probe per caller.
+    if (s.probe) return null;
+    const id = ++this.probes;
+    s.probe = { id, timer: this.armProbeBound(op, id, boundMs, now) };
+    return { op, probe: id };
+  }
+
+  /**
+   * The probe's bound, counted in time the app RAN. A timer, not a read of the wall clock at
+   * the next admit: no timer fires while the OS holds the app suspended, and one that fires
+   * `SUSPENSION_GAP_MS` or more past its due time was held back by the suspension
+   * (`deadlineHeldBySuspension`, the same fact the RPC client reads for its own deadline).
+   * Such a fire starts the bound again, and the probe's own call, cut off by the same
+   * suspension, comes back `INTERRUPTED` and frees the slot itself. Read off the wall clock,
+   * the first admit on waking found the probe "outlived", said it as an ERROR and let a
+   * second probe through beside it.
+   * MUTATION: no bound — one lost settle shuts the op until the app restarts.
+   * MUTATION: a late fire read as outlived — every wake with a probe in the air is an ERROR.
+   */
+  private armProbeBound(op: string, id: number, boundMs: number, armedAt: number): unknown {
+    return this.timers.set(() => {
+      const s = this.state.get(op);
+      if (s?.probe?.id !== id) return;
+      const now = this.now();
+      if (deadlineHeldBySuspension(armedAt, boundMs, now)) {
+        s.probe.timer = this.armProbeBound(op, id, boundMs, now);
+        return;
+      }
       logger.error("rpc.circuit_probe_outlived", undefined, {
         op,
-        age_ms: ageMs,
-        bound_ms: s.probe.boundMs,
+        age_ms: now - armedAt,
+        bound_ms: boundMs,
       });
       s.probe = null;
-    }
-    const id = ++this.probes;
-    s.probe = { id, startedAt: now, boundMs };
-    return { op, probe: id };
+    }, boundMs);
+  }
+
+  /** The probe slot freed, if `probe` still holds it. */
+  private freeProbe(s: OpState | undefined, probe: number | null): void {
+    if (probe === null || !s?.probe || s.probe.id !== probe) return;
+    this.timers.clear(s.probe.timer);
+    s.probe = null;
   }
 
   /** Give back what `admit` let through: the probe slot, if this call still holds it. */
   release(pass: CircuitPass): void {
-    if (pass.probe === null) return;
-    const s = this.state.get(pass.op);
-    if (s?.probe?.id === pass.probe) s.probe = null;
+    this.freeProbe(this.state.get(pass.op), pass.probe);
   }
 
   /** Seconds until the circuit half-opens (0 if not open) — for messaging/telemetry. */
@@ -156,6 +188,8 @@ export class CircuitBreaker {
 
   /** A success closes the circuit and clears the failure streak. */
   recordSuccess(op: string): void {
+    const s = this.state.get(op);
+    if (s?.probe) this.timers.clear(s.probe.timer);
     this.state.delete(op);
   }
 
@@ -164,7 +198,7 @@ export class CircuitBreaker {
    * circuit at the threshold; any non-trip (business) code resets the streak so
    * a normal rejection never wedges the breaker.
    */
-  recordFailure(op: string, code: string): void {
+  recordFailure(op: string, code: string, pass?: CircuitPass): void {
     // A call the app's suspension cut off, or one that never left, says nothing of the op's
     // server, either way: the streak and a half-open circuit are left as they were (the probe
     // slot is given back by `release`).
@@ -172,21 +206,24 @@ export class CircuitBreaker {
     // MUTATION: NOT_CONNECTED read as a business code — a lost socket closes a half-open circuit.
     if (SAYS_NOTHING_CODES.has(code)) return;
     if (!TRIP_CODES.has(code)) {
-      this.state.delete(op);
+      this.recordSuccess(op);
       return;
     }
     const s = this.state.get(op) ?? { failures: 0, openUntil: 0, probe: null };
     s.failures += 1;
     if (s.failures >= this.threshold) {
       s.openUntil = this.now() + this.cooldownMs;
-      // Open again: the probe, if this was it, is over.
-      s.probe = null;
+      // Open again: the probe, if this call was it, is over. A call admitted before the circuit
+      // opened (or one that bypasses it) frees no slot that is not its own.
+      // MUTATION: freed whoever failed — the probe in the air loses its slot and a second
+      //   probe goes beside it.
+      this.freeProbe(s, pass?.probe ?? null);
     }
     this.state.set(op, s);
   }
 
   /** Force-clear an op's state (e.g. an explicit user-driven retry). */
   reset(op: string): void {
-    this.state.delete(op);
+    this.recordSuccess(op);
   }
 }
