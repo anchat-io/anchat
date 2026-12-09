@@ -23,13 +23,12 @@ interface NoticeBannerProps {
 
 export function NoticeBanner({ notice, onClose }: NoticeBannerProps) {
   const router = useGuardedRouter();
-  const { cta, target } = noticeBannerTap(notice);
+  const { target } = noticeBannerTap(notice);
   return (
     <ClosableCard
       icon="bell.fill"
       title={notice.title}
       detail={notice.body}
-      cta={cta}
       onPress={() => {
         if (target.kind === "plans") router.push(plansHref(target.tier));
         else router.push("/notices");

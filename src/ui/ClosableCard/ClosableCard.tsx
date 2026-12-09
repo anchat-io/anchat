@@ -2,8 +2,9 @@
  * ClosableCard
  *
  * The one card that sits on top of the Chats list and can be closed: an accent
- * tinted card with the icon in a tinted circle, a bold title over a quiet line, a
- * chip saying what a tap does and a small X in the top-right corner. The
+ * tinted card with the icon in a tinted circle, a bold title over a quiet line and
+ * a small X in the top-right corner. The whole card is the tap: no button of its
+ * own, since a tap anywhere opens it. The
  * requests row and the trial notice's banner are both this, so the two cards
  * read as one family and cannot drift apart.
  *
@@ -22,8 +23,6 @@ interface ClosableCardProps {
   icon: IconSymbolName;
   title: string;
   detail: string;
-  /** The chip's text: what a tap does. */
-  cta: string;
   onPress: () => void;
   onClose: () => void;
   /** Read by the screen reader for the tap target. */
@@ -36,7 +35,6 @@ export function ClosableCard({
   icon,
   title,
   detail,
-  cta,
   onPress,
   onClose,
   accessibilityLabel,
@@ -65,11 +63,6 @@ export function ClosableCard({
           </Text>
           <Text style={styles.detail} numberOfLines={1}>
             {detail}
-          </Text>
-        </View>
-        <View style={[styles.cta, { backgroundColor: accent }]}>
-          <Text style={styles.ctaText} numberOfLines={1}>
-            {cta}
           </Text>
         </View>
       </Pressable>

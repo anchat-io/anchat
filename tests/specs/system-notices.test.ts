@@ -226,9 +226,9 @@ describe("what the Notices list shows", () => {
     // MUTATION: the route not the group link's — the button opens another screen.
     expect(noticeActionHref(n.action!)).toBe("/g/support");
     // The Chats banner (owner): the group button is the card's alone; the
-    // banner says "View" and opens the Notices list, where the card carries it.
-    // MUTATION: the label on the banner's chip — the button shows on the banner too.
-    expect(noticeBannerTap(n)).toEqual({ cta: "View", target: { kind: "notices" } });
+    // banner has no button and opens the Notices list, where the card carries it.
+    // MUTATION: the target the group's route — the banner skips the card.
+    expect(noticeBannerTap(n)).toEqual({ target: { kind: "notices" } });
     // The plans actions are unchanged.
     expect(noticeActionHref(SYSTEM_NOTICE_TARGETS["plans:VIP"])).toBe("/plans?tier=VIP");
   });

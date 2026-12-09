@@ -57,25 +57,6 @@ export const createStyles = (theme: Theme) =>
       lineHeight: 16,
       color: theme.colors.textSecondary,
     },
-    // The trial banner's CTA chip (ExpiryBanner `cta`): the accent fill, set in
-    // the component, and the theme's background colour for the text, never white.
-    // At most 45% of the card, one line: a notice's own label (up to 32
-    // characters, AnChat's group button) would otherwise squeeze the title to
-    // nothing. A short label ("View", "Get VIP") is well under the cap and looks
-    // as it did.
-    cta: {
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 8,
-      flexShrink: 1,
-      maxWidth: "45%",
-    },
-    ctaText: {
-      color: theme.colors.background,
-      fontSize: 13,
-      fontWeight: "700",
-      flexShrink: 1,
-    },
     close: {
       position: "absolute",
       top: 6,

@@ -118,13 +118,12 @@ describe("what a tap does", () => {
   // action is the same in every build (no "purchase link allowed" switch left).
   it("opens the Plans screen on the action's tier", () => {
     expect(noticeBannerTap(trial)).toEqual({
-      cta: "Get Premium",
       target: { kind: "plans", tier: "PREMIUM" },
     });
   });
   it("opens the Notices list for a notice with no action", () => {
     const { action: _drop, ...bare } = trial;
-    expect(noticeBannerTap(bare)).toEqual({ cta: "View", target: { kind: "notices" } });
+    expect(noticeBannerTap(bare)).toEqual({ target: { kind: "notices" } });
   });
 });
 

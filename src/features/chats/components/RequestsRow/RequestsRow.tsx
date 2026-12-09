@@ -38,7 +38,6 @@ export function RequestsRow({ received, sent, onClose }: RequestsRowProps) {
       icon="envelope.badge"
       title={title}
       detail={detail}
-      cta="View"
       onPress={() => router.push("/message-requests")}
       onClose={onClose}
       accessibilityLabel={`${title}, ${detail}`}

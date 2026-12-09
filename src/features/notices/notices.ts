@@ -244,19 +244,19 @@ export function bannerNoticesOf(input: {
 }
 
 /**
- * What the banner's chip says and where a tap goes. A notice with a plans action
- * shows the action's label and a tap opens the Plans screen on its tier, in every
- * build (the Plans screen sells through the build's own channel). Any
- * other notice says "View" and opens the Notices list, a group button included:
- * that button belongs on the notice's card only, never on the banner, so the banner leads to the card that carries it.
+ * Where a tap on the banner goes. The banner carries no button: the whole card
+ * is the tap. A notice with a plans action opens the Plans screen on its tier, in
+ * every build (the Plans screen sells through the build's own channel). Any
+ * other notice opens the Notices list, a group button included: that button
+ * belongs on the notice's card only, never on the banner, so the banner leads to
+ * the card that carries it.
  */
 export function noticeBannerTap(notice: Notice): {
-  cta: string;
   target: { kind: "plans"; tier: PurchaseTier } | { kind: "notices" };
 } {
   const { action } = notice;
   if (action?.kind === "plans") {
-    return { cta: action.label, target: { kind: "plans", tier: action.tier } };
+    return { target: { kind: "plans", tier: action.tier } };
   }
-  return { cta: "View", target: { kind: "notices" } };
+  return { target: { kind: "notices" } };
 }
