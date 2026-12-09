@@ -101,6 +101,26 @@ const recordIndex = (ops: Op[]) =>
 const json = (v: unknown) => JSON.parse(String(v)) as Record<string, unknown>;
 
 describe("room.create", () => {
+  test("a room is born open, or read only in the very insert that creates it", () => {
+    committed(VECTORS["create room-1"]);
+    committed(VECTORS["create a read-only room"]);
+
+    expect(
+      all(
+        `SELECT room_id, posting_admins_only FROM group_rooms WHERE room_id IN ('room-1', 'room-4') ORDER BY room_id`,
+      ),
+    ).toEqual([
+      { room_id: "room-1", posting_admins_only: 0 },
+      { room_id: "room-4", posting_admins_only: 1 },
+    ]);
+    // Every member is told of the room as it was born: read only.
+    const announced = all(
+      `SELECT data FROM events WHERE type = 'room.created' AND data LIKE '%room-4%'`,
+    );
+    expect(announced.length).toBeGreaterThan(0);
+    for (const e of announced) expect(json(e.data)).toMatchObject({ posting_admins_only: 1 });
+  });
+
   test("the room is born with its parent's accepted members, each a MEMBER whatever the role in the group, at the room's own seq", () => {
     committed(VECTORS["create room-1"]);
 

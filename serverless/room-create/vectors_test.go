@@ -28,6 +28,8 @@ func TestRoomCreate_vectors(t *testing.T) {
 	}
 	cases := []struct{ name, body string }{
 		{"create room-1", roomBody},
+		{"create a read-only room", strings.NewReplacer(`"room-1"`, `"room-4"`, `"room-conv"`, `"room-conv-4"`,
+			`"name":"R"`, `"name":"R","posting_admins_only":1`).Replace(roomBody)},
 		{"a conversation id another holds", strings.NewReplacer(`"room-1"`, `"room-2"`, `"room-conv"`, `"dm-1"`).Replace(roomBody)},
 		{"a room id another holds", strings.NewReplacer(`"room-1"`, `"room-theirs"`, `"room-conv"`, `"room-conv-3"`).Replace(roomBody)},
 	}

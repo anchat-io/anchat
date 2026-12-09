@@ -19,6 +19,11 @@ type request struct {
 	Emoji          string `json:"emoji,omitempty"`
 	SortOrder      int    `json:"sort_order,omitempty"`
 	CreatedAt      string `json:"created_at"`
+	// 1: the room is born read only — only the owner and admins of its group
+	// post in it (oramahost/roomposting.go). Written in the same insert as the
+	// room, never set by an update after it: a member could post in between.
+	// Absent (an older build) is 0, open to every member.
+	PostingAdminsOnly interface{} `json:"posting_admins_only,omitempty"`
 }
 
 // roomSet names the one conversation the creation marks (oh.Across): the
@@ -55,6 +60,17 @@ func main() {
 		oh.AckErrorWithDetails("VALIDATION_FAILED", problem, false,
 			map[string]interface{}{"reason": oh.ReasonFieldType, "field": "sort_order"})
 		return
+	}
+	// A flag is the 0 or 1 it was checked to be — a JSON boolean or the number
+	// 0 or 1, never a string — and is written as that number.
+	postingAdminsOnly := 0
+	if req.PostingAdminsOnly != nil {
+		if problem := oh.GroupFieldProblem("posting_admins_only", req.PostingAdminsOnly); problem != "" {
+			oh.AckErrorWithDetails("VALIDATION_FAILED", problem, false,
+				map[string]interface{}{"reason": oh.ReasonFieldType, "field": "posting_admins_only"})
+			return
+		}
+		postingAdminsOnly = oh.FlagValue(req.PostingAdminsOnly)
 	}
 
 	caller, ok := oh.RequireFinishedCaller()
@@ -104,6 +120,8 @@ func main() {
 		return
 	}
 	if parentModel[0].CryptoModel != "archive" {
+		// Read only included: a private group's rooms are its signed state,
+		// which holds no posting rule, and none of them is created here.
 		oh.AckError(oh.PrivateGroupNotOnServer, "a private group's rooms are the members' own", false)
 		return
 	}
@@ -191,11 +209,11 @@ func main() {
 			// into the room, oramahost/rooms.go) carries that same version.
 			`INSERT INTO group_rooms
 			   (room_id, conversation_id, parent_group_id, name, description, emoji,
-			    sort_order, created_by, created_at, server_seq)
-			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, `+oh.SeqRefSQL()+` WHERE `+applied.SQL,
+			    sort_order, posting_admins_only, created_by, created_at, server_seq)
+			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+oh.SeqRefSQL()+` WHERE `+applied.SQL,
 			append([]interface{}{req.RoomID, req.ConversationID, req.ParentGroupID,
 				req.Name, nullIfEmpty(req.Description), nullIfEmpty(req.Emoji),
-				req.SortOrder, req.CreatedBy, req.CreatedAt, home}, applied.Args...)...,
+				req.SortOrder, postingAdminsOnly, req.CreatedBy, req.CreatedAt, home}, applied.Args...)...,
 		),
 		oh.Exec(
 			`INSERT INTO conversation_participants

@@ -432,3 +432,88 @@ func TestRoomCreate_b9_aFieldPastItsBoundIsRefusedBeforeAnyRead(t *testing.T) {
 		}
 	}
 }
+
+// postingAdminsOnlyArg is the value the room's INSERT INTO group_rooms writes
+// for who may post in it.
+func postingAdminsOnlyArg(t *testing.T) interface{} {
+	t.Helper()
+	ops := oh.CommitWith(t, "INSERT INTO group_rooms")
+	for _, op := range ops {
+		if strings.Contains(op.SQL, "INSERT INTO group_rooms") {
+			if !strings.Contains(op.SQL, "sort_order, posting_admins_only, created_by") {
+				t.Fatalf("the room's insert names who may post: %s", op.SQL)
+			}
+			return op.Args[7]
+		}
+	}
+	t.Fatal("no room insert")
+	return nil
+}
+
+func createWith(t *testing.T, parentModel, flag string) string {
+	t.Helper()
+	oh.ResetHost()
+	oh.Host.CallerJWT = "user-1"
+	oh.Host.QueryResults = script(parentModel)
+	oh.Host.TxResults = []string{oh.TxAuto}
+	return oh.RunMain(t, main, strings.Replace(roomBody, `"name":"R"`, `"name":"R","posting_admins_only":`+flag, 1))
+}
+
+// A room of a public group may be born read only, in the very insert that
+// creates it: no update after it, in which a member could post.
+func TestRoomCreate_aRoomBornReadOnlyIsWrittenSoInItsOwnInsert(t *testing.T) {
+	for _, flag := range []string{`1`, `true`} {
+		ack := createWith(t, `[{"crypto_model":"archive"}]`, flag)
+		if !strings.Contains(ack, `"ok":true`) {
+			t.Fatalf("%s: created; got %s", flag, ack)
+		}
+		// MUTATION: the flag dropped from the insert — the room is born open.
+		if got := postingAdminsOnlyArg(t); got != float64(1) {
+			t.Fatalf("%s: written as 1; got %v", flag, got)
+		}
+		// MUTATION: a second commit (create, then update) — a member posts in between.
+		if len(oh.Host.TxOps) != 1 {
+			t.Fatalf("%s: one commit; got %d", flag, len(oh.Host.TxOps))
+		}
+	}
+}
+
+// A request that names nothing (an older build) or says 0 creates the room
+// open to every member.
+func TestRoomCreate_aRoomIsOpenByDefault(t *testing.T) {
+	create(t, `[{"crypto_model":"archive"}]`, oh.TxAuto)
+	// MUTATION: the default taken as read only — every new room closed to members.
+	if got := postingAdminsOnlyArg(t); got != float64(0) {
+		t.Fatalf("an absent flag is 0; got %v", got)
+	}
+	for _, flag := range []string{`0`, `false`, `null`} {
+		createWith(t, `[{"crypto_model":"archive"}]`, flag)
+		if got := postingAdminsOnlyArg(t); got != float64(0) {
+			t.Fatalf("%s is 0; got %v", flag, got)
+		}
+	}
+}
+
+// The flag is a flag: anything else is refused by name before anything is read.
+func TestRoomCreate_whoMayPostIsAFlagOrRefused(t *testing.T) {
+	for _, bad := range []string{`"1"`, `2`, `"true"`, `{}`} {
+		ack := createWith(t, `[{"crypto_model":"archive"}]`, bad)
+		// MUTATION: the value not checked — a string written to the column.
+		if !strings.Contains(ack, `"VALIDATION_FAILED"`) || !strings.Contains(ack, `"field":"posting_admins_only"`) ||
+			len(oh.Host.TxOps) != 0 {
+			t.Fatalf("%s is no flag; got %s", bad, ack)
+		}
+	}
+}
+
+// A private group's room is never created here, read only or not: its rooms are
+// the group's signed state, which holds no posting rule.
+func TestRoomCreate_aReadOnlyRoomOfAPrivateGroupIsRefusedByName(t *testing.T) {
+	ack := createWith(t, `[{"crypto_model":"sender-keys"}]`, `1`)
+	if !strings.Contains(ack, `"code":"PRIVATE_GROUP_NOT_ON_SERVER"`) || !strings.Contains(ack, `"retryable":false`) {
+		t.Fatalf("refused for good, by name; got %s", ack)
+	}
+	if len(oh.Host.TxOps) != 0 {
+		t.Fatalf("nothing written; got %v", oh.Host.TxOps)
+	}
+}
