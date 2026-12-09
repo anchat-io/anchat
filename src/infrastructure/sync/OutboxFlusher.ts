@@ -1110,12 +1110,17 @@ export class OutboxFlusher {
     this.scanNext();
   }
 
-  /** A scan on the next microtask, unless one is already armed or running. */
+  /** A scan on the next microtask, unless one is already queued or running. */
   private scanNext(): void {
-    if (!this.running || this.scanQueued || this.kickTimer) return;
+    if (!this.running || this.scanQueued) return;
     if (this.scanInFlight) {
       this.scanAgain = true;
       return;
+    }
+    // A debounced scan armed meanwhile is this one, sooner: one scan, not a second behind it.
+    if (this.kickTimer) {
+      clearTimeout(this.kickTimer);
+      this.kickTimer = null;
     }
     this.scanQueued = true;
     queueMicrotask(() => {
@@ -1434,44 +1439,56 @@ export class OutboxFlusher {
     if (refused && this.lastRpcState !== "connected") return;
     // A genesis on its way sends its version 1 alone, selected the same way.
     const restricted = refused || this.deps.outboxHold() === "genesis-only";
-    const running = [...this.runningLanes];
-    const batch = refused
-      ? await this.deps.outbox.peekDueOfOps([...SENT_ON_ANY_BUILD], this.opts.batchSize, running)
-      : restricted
-        ? await this.deps.outbox.peekDueOfOps([...GENESIS_SENDS], this.opts.batchSize, running)
-        : await this.deps.outbox.peekDue(this.opts.batchSize, running);
-    if (batch.length === 0) return;
-    if (!this.running) return; // stopped between awaits
+    // A full batch that started lanes is read again in the same scan, those lanes now left out,
+    // until a batch comes back short or starts nothing. The selector orders by conversation,
+    // account rows first: 50 due rows of awaited lanes filled the batch, and a conversation's
+    // row already due (an unsent message at start, a retry whose backoff ran out, what the iOS
+    // drain waits for) was read only at the next kick, the idle timer, or the end of those
+    // lanes, which then refilled the next batch. So did 50 rows passed over by every scan.
+    for (;;) {
+      const running = [...this.runningLanes];
+      const batch = refused
+        ? await this.deps.outbox.peekDueOfOps([...SENT_ON_ANY_BUILD], this.opts.batchSize, running)
+        : restricted
+          ? await this.deps.outbox.peekDueOfOps([...GENESIS_SENDS], this.opts.batchSize, running)
+          : await this.deps.outbox.peekDue(this.opts.batchSize, running);
+      if (batch.length === 0) return;
+      if (!this.running) return; // stopped between awaits
 
-    // The stuck FAILED row — did the selector just hand back a row this session
-    // already marked FAILED? AFTER the running guard on purpose: the report
-    // reads through the write connection, and stop() is followed by db.close()
-    // in CompositionRoot.shutdown. A diagnostic must not be the thing racing a
-    // teardown.
-    if (this.markedFailed.size > 0) {
-      for (const row of batch) {
-        if (this.markedFailed.has(row.outbox_id)) {
-          await this.reportResurrectedRow(row);
+      // The stuck FAILED row — did the selector just hand back a row this session
+      // already marked FAILED? AFTER the running guard on purpose: the report
+      // reads through the write connection, and stop() is followed by db.close()
+      // in CompositionRoot.shutdown. A diagnostic must not be the thing racing a
+      // teardown.
+      if (this.markedFailed.size > 0) {
+        for (const row of batch) {
+          if (this.markedFailed.has(row.outbox_id)) {
+            await this.reportResurrectedRow(row);
+          }
         }
       }
-    }
 
-    // One lane per conversation; the account's rows by `laneOf`: its deliveries (started,
-    // never awaited), each stand-alone op, and the serial rest. A friend QR's hand-over and
-    // accept sat 4.5 s behind two record puts, a door revoke and the presence flags when they
-    // shared the account's lane.
-    const groups = new Map<string, OutboxRow[]>();
-    for (const row of batch) {
-      const key = laneOf(row);
-      const list = groups.get(key) ?? [];
-      list.push(row);
-      groups.set(key, list);
-    }
-    for (const [key, rows] of groups) {
-      if (!this.running) return;
-      // MUTATION: not asked — two rows of one conversation are in the air together.
-      if (this.runningLanes.has(key)) continue;
-      this.startLane(key, rows, kicksAtScan);
+      // One lane per conversation; the account's rows by `laneOf`: its deliveries (started,
+      // never awaited), each stand-alone op, and the serial rest. A friend QR's hand-over and
+      // accept sat 4.5 s behind two record puts, a door revoke and the presence flags when they
+      // shared the account's lane.
+      const groups = new Map<string, OutboxRow[]>();
+      for (const row of batch) {
+        const key = laneOf(row);
+        const list = groups.get(key) ?? [];
+        list.push(row);
+        groups.set(key, list);
+      }
+      let started = 0;
+      for (const [key, rows] of groups) {
+        if (!this.running) return;
+        // MUTATION: not asked — two rows of one conversation are in the air together.
+        if (this.runningLanes.has(key)) continue;
+        this.startLane(key, rows, kicksAtScan);
+        started += 1;
+      }
+      // MUTATION: no re-read — a due conversation row waits behind a full batch of other lanes.
+      if (batch.length < this.opts.batchSize || started === 0) return;
     }
   }
 
@@ -1500,20 +1517,27 @@ export class OutboxFlusher {
       }
       if (!this.running) return;
       // A kick since the scan that fed this lane may be for one of its rows, which every scan
-      // since has left out: honoured now, as it would have been with the lane idle.
-      if (this.kicks !== kicksAtScan) {
-        this.scanSoon();
-        return;
+      // since has left out: honoured, as it would have been with the lane idle.
+      const kicked = this.kicks !== kicksAtScan;
+      if (lane.progressed) {
+        try {
+          // Settled something, and rows are left: the next scan at once, kicked or not, as a
+          // lane's follow-ups (a creation's hand-overs) went in its own run before. Behind the
+          // debounce, every hop of a chain of follow-ups paid it under steady kicks.
+          // MUTATION: the kick's debounce taken first — each follow-up hop waits 50 ms.
+          const more = await this.deps.outbox.countByStatus("PENDING");
+          if (more > 0) {
+            this.scanNext();
+            return;
+          }
+        } catch {
+          // DB torn down between checks — nothing to do.
+          return;
+        }
       }
-      if (!lane.progressed) return;
-      try {
-        // Settled something, and rows are left: the next scan at once, as a lane's follow-ups
-        // (a creation's hand-overs) went in its own run before.
-        const more = await this.deps.outbox.countByStatus("PENDING");
-        if (more > 0) this.scanNext();
-      } catch {
-        // DB torn down between checks — nothing to do.
-      }
+      // Nothing settled: only a kick asks, behind the debounce, never on a microtask (a lane
+      // fed again by every kick its own run makes would starve the timers).
+      if (kicked) this.scanSoon();
     })();
     this.laneWork.add(work);
     void work.finally(() => this.laneWork.delete(work));

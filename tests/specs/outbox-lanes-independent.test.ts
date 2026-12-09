@@ -155,8 +155,8 @@ describe("a call that hangs holds its own lane and nothing else", () => {
     for (let i = 0; i < 60; i++) await enqueue("message.delete", "conv-a");
     const b = await enqueue("message.delete", "conv-b");
     await startFlusher(async (_op, p) => (p.conversation_id === "conv-a" ? hung.promise : {}));
-    await turns(5);
-    flusher!.kick();
+    // No kick after the start: the scan that started conv-a's lane reads again on its own.
+    // MUTATION: no re-read in the scan — conv-b waits for the next kick or the idle timer.
     // MUTATION: the selector does not leave running lanes out — 50 rows of conv-a fill
     // every batch and conv-b is never read.
     await until(() => statusOf(b) === "SYNCED");
@@ -226,6 +226,32 @@ describe("a call that hangs holds its own lane and nothing else", () => {
     // again for as long as its parent backs off.
     expect(reads.length).toBeLessThanOrEqual(2);
     expect(statusOf(child)).toBe("PENDING");
+  });
+});
+
+describe("a lane's follow-ups", () => {
+  it("go at once when the lane settled something, even with a kick in its run", async () => {
+    const sent: string[] = [];
+    let second: string | null = null;
+    await enqueue("message.delete", "conv-a");
+    // A debounce longer than the test: only the microtask path can send the follow-up.
+    await startFlusher(
+      async (_op, p) => {
+        sent.push(String(p.message_id));
+        if (p.message_id === "m-1") {
+          // Released by this send, in the lane's own conversation, with a kick beside it.
+          second = await enqueue("message.delete", "conv-a");
+          flusher!.kick();
+        }
+        return {};
+      },
+      {},
+      { kickDebounceMs: 60_000 },
+    );
+    await until(() => second !== null && statusOf(second) === "SYNCED");
+    // MUTATION: the kick's debounce taken before the progressed path — the follow-up waits
+    // for the debounce (here, past the test).
+    expect(sent).toEqual(["m-1", "m-2"]);
   });
 });
 
