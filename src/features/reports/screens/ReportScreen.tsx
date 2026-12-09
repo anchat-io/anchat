@@ -43,6 +43,7 @@ import { REPORT_KINDS, REPORT_KIND_LABELS, type ReportKind } from "../reportKind
 import {
   DESCRIPTION_MAX,
   DESCRIPTION_MIN,
+  descriptionCounter,
   ReportKeyNotPinnedError,
   SCREENSHOTS_MAX,
   ScreenshotsTooLargeError,
@@ -310,8 +311,15 @@ export default function ReportScreen() {
                 { color: c.text, borderColor: c.border, backgroundColor: c.backgroundSecondary },
               ]}
             />
-            <Text style={[styles.small, { color: c.textSecondary }]}>
-              {descriptionLength}/{DESCRIPTION_MAX}
+            <Text
+              style={[
+                styles.small,
+                {
+                  color: descriptionCounter(descriptionLength).short ? c.warning : c.textSecondary,
+                },
+              ]}
+            >
+              {descriptionCounter(descriptionLength).text}
             </Text>
 
             <Text style={[styles.heading, { color: c.textSecondary }]}>

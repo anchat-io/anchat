@@ -46,9 +46,23 @@ export const REPORT_SEAL_LABEL = "anchat-report-v1";
 export const REPORT_SEAL_PARTS = 2;
 export const REPORT_SEAL_PART_BYTES = 1 << 20;
 export const REPORT_SEALED_BYTES = REPORT_SEAL_PARTS * REPORT_SEAL_PART_BYTES;
-/** The description's bounds, in characters (the screen and the seal hold them). */
-export const DESCRIPTION_MIN = 10;
+/**
+ * The description's bounds, in characters (the screen and the seal hold them).
+ * Characters, never words: a language written without spaces would count a whole
+ * sentence as one word. 30 is about one short sentence, enough to judge a report.
+ */
+export const DESCRIPTION_MIN = 30;
 export const DESCRIPTION_MAX = 1000;
+
+/**
+ * The line under the description: the minimum still to reach, said as a count,
+ * until it is reached; the plain counter after. `short` colours it as a warning.
+ */
+export function descriptionCounter(length: number): { text: string; short: boolean } {
+  return length < DESCRIPTION_MIN
+    ? { text: `${length}/${DESCRIPTION_MIN} characters minimum`, short: true }
+    : { text: `${length}/${DESCRIPTION_MAX}`, short: false };
+}
 export const SCREENSHOTS_MAX = 3;
 
 export type ReportTarget =

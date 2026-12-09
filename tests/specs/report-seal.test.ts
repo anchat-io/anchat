@@ -23,6 +23,9 @@ import {
   REPORT_SEAL_PART_BYTES,
   ReportKeyNotPinnedError,
   ScreenshotsTooLargeError,
+  DESCRIPTION_MAX,
+  DESCRIPTION_MIN,
+  descriptionCounter,
   encodeReportPlaintext,
   reportCapacity,
   reportKeyFor,
@@ -207,5 +210,18 @@ describe("the report's seal", () => {
     expect(lib.mergePin(pins, "devnet/other-ns", pins["devnet/other-ns"])).toEqual(pins);
     expect(() => lib.mergePin(pins, "devnet/other-ns", stranger)).toThrow(/another report key/);
     expect(() => lib.parseSeedHex("zz")).toThrow(/64 lowercase hex/);
+  });
+});
+
+describe("the description's counter", () => {
+  it("asks for 30 characters, counted as characters", () => {
+    expect(DESCRIPTION_MIN).toBe(30);
+  });
+  it("says the minimum still to reach, as a warning, until it is reached", () => {
+    expect(descriptionCounter(0)).toEqual({ text: "0/30 characters minimum", short: true });
+    expect(descriptionCounter(29)).toEqual({ text: "29/30 characters minimum", short: true });
+  });
+  it("is the plain counter from the minimum on", () => {
+    expect(descriptionCounter(30)).toEqual({ text: `30/${DESCRIPTION_MAX}`, short: false });
   });
 });
