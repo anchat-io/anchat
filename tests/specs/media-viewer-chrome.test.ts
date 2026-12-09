@@ -213,5 +213,12 @@ describe("the viewer's buttons: the source", () => {
     }
     // The Material target: no press motion of ours, the system ripple.
     expect(button).toMatch(/feedback="none"\s+android_ripple=\{/);
+    // The box-and-arrow symbols are lifted to the optical centre on iOS only.
+    expect(button).toMatch(/"square\.and\.arrow\.down": 1\.5/);
+    expect(button).toMatch(/"square\.and\.arrow\.up": 1\.5/);
+    expect(button).toMatch(/surface === "material" \? 0 :/);
+    // Its ripple is the circle, not the view's rectangle.
+    expect(button).toMatch(/android_ripple=\{MATERIAL_RIPPLE\}/);
+    expect(button).toMatch(/borderless: true,\s+radius: MATERIAL_SIZE \/ 2/);
   });
 });

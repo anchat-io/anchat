@@ -36,6 +36,29 @@ const colors = {
   ripple: "rgba(255, 255, 255, 0.24)",
 };
 
+/**
+ * Optical centring of the two "box and arrow" symbols on the iOS circles. Their
+ * frame centres in the circle, but the box, the part the eye reads, sits low
+ * under its arrow: measured on an iPhone, about 2.5 pt under the centre with the
+ * whole glyph 1 pt low. Raised half that, as optical centring does. The
+ * Material icons draw centred and are left alone.
+ */
+const IOS_OPTICAL_LIFT: Partial<Record<IconSymbolName, number>> = {
+  "square.and.arrow.down": 1.5,
+  "square.and.arrow.up": 1.5,
+};
+
+/**
+ * The Material press: a borderless ripple the size of the circle. A bounded
+ * ripple fills its view's rectangle, and the view's own `overflow: "hidden"`
+ * clips only its children, never its own ripple, so it showed square.
+ */
+const MATERIAL_RIPPLE = {
+  color: colors.ripple,
+  borderless: true,
+  radius: MATERIAL_SIZE / 2,
+} as const;
+
 /** The fade of the chrome: an opacity on the motion tokens, 1 shown and 0 hidden. */
 export function useChromeFade(shown: boolean) {
   const reduced = useReducedMotion();
@@ -65,7 +88,15 @@ export function ViewerButton({
 }) {
   const reduced = useReducedMotion();
   const fade = useChromeFade(shown);
-  const glyph = <IconSymbol name={icon} size={ICON_SIZE} color={colors.icon} />;
+  const lift = surface === "material" ? 0 : (IOS_OPTICAL_LIFT[icon] ?? 0);
+  const glyph = (
+    <IconSymbol
+      name={icon}
+      size={ICON_SIZE}
+      color={colors.icon}
+      style={lift ? { transform: [{ translateY: -lift }] } : undefined}
+    />
+  );
 
   if (surface === "glass") {
     // The glass's own show and hide; its duration is in seconds.
@@ -116,7 +147,7 @@ export function ViewerButton({
       <Pressable
         style={styles.materialCircle}
         feedback="none"
-        android_ripple={{ color: colors.ripple }}
+        android_ripple={MATERIAL_RIPPLE}
         hitSlop={MATERIAL_MARGIN}
         onPress={onPress}
         accessibilityRole="button"
@@ -150,8 +181,6 @@ const styles = StyleSheet.create({
     height: MATERIAL_SIZE,
     margin: MATERIAL_MARGIN,
     borderRadius: MATERIAL_SIZE / 2,
-    // Holds the ripple inside the circle.
-    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.tonal,
