@@ -37,6 +37,8 @@ import {
   type HandedDoor,
 } from "@/infrastructure/delivery/doorKeeper";
 import { generateUUID } from "@/shared/uuid";
+import { layConversationSeen } from "@/infrastructure/records/recordProjections";
+import type { GroupSeenBody } from "@/data/crypto/v2/accountRecord";
 import { peerTrustTopic } from "@/data/crypto/v2/peerTrust";
 import { deviceTag, recordTag } from "@/shared/logTags";
 
@@ -174,6 +176,14 @@ export async function projectDm(
       [generateUUID(), id, user, acceptance, at, invitedBy],
     );
   }
+  // The account's seen cursors of this DM, recorded by another own device before this row
+  // existed (the record's projection lays nothing on a row that is not there): laid now.
+  // MUTATION: not laid — a reaction seen on the other phone stays a badge here for good.
+  const seen = await tx.get<{ body: string }>(
+    `SELECT body FROM account_records_local WHERE kind = 'group-seen' AND key = ? AND deleted = 0`,
+    [id],
+  );
+  if (seen) await layConversationSeen(tx, me, id, JSON.parse(seen.body) as GroupSeenBody);
   // MUTATION: no stub — the requester has no row, nothing sweeps for its profile.
   if ((await ensureUserStubs(tx, [peer], at)).length > 0) {
     tx.emit("users_changed", { userId: peer });

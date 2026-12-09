@@ -453,8 +453,9 @@ export interface DirectorySecretBody {
 }
 
 /**
- * How far this account has seen the mentions and the reactions of a private group
- * (`participant.seen-cursor` of `main`, formerly an own-feed event). Two ISO-8601
+ * How far this account has seen the mentions and the reactions of a conversation that
+ * exists on devices only: a private group, its rooms, a DM (`participant.seen-cursor` of
+ * `main`, formerly an own-feed event). The kind stays `group-seen` on the wire. Two ISO-8601
  * instants as the participant row holds them (`last_seen_mention_at` and
  * `last_seen_reaction_at`), null for "never seen any". The key is the conversation.
  */

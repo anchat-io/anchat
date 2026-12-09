@@ -2,7 +2,8 @@
  * The three things a private group used to keep for this account on a server that read
  * them, written as the account's own sealed records:
  *
- *  - `group-seen:<conversation>`   the seen cursors of mentions and reactions;
+ *  - `group-seen:<conversation>`   the seen cursors of mentions and reactions (also of a DM:
+ *                                   the kind is a protocol constant, the name only history);
  *  - `group-block:<conversation>`  this account blocked the group;
  *  - `group-exempt:<conversation>` this account's exceptions inside the group.
  *
@@ -31,11 +32,11 @@ const laterOf = (a: string | null, b: string | null): string | null =>
   a === null ? b : b === null ? a : a >= b ? a : b;
 
 /**
- * Advance the seen cursors of a group. A cursor only moves forward: what the record already
+ * Advance the seen cursors of a conversation that exists on devices only. A cursor only moves forward: what the record already
  * holds is kept when the new instant is older, and a call that moves nothing writes nothing
  * (a chat scrolling past a hundred mentions queues one put per advance, never a rewrite).
  */
-export async function advanceGroupSeen(
+export async function advanceConversationSeen(
   deps: GroupAccountRecordDeps,
   input: { conversationId: string; mentionAt?: string | null; reactionAt?: string | null },
   tx: Tx,

@@ -18,7 +18,7 @@ import {
   owedNotifications,
 } from "@/infrastructure/delivery/depositNotifications";
 import {
-  advanceGroupSeen,
+  advanceConversationSeen,
   setGroupBlockRecord,
   setGroupExemptRecord,
 } from "@/core/use-cases/groups/groupAccountRecords";
@@ -398,14 +398,14 @@ describe("the group records", () => {
     const T2 = "2026-11-02T10:00:00.000Z";
     expect(
       await f.db.runInTransaction(tx =>
-        advanceGroupSeen(deps, { conversationId: "g", mentionAt: T2, reactionAt: T1 }, tx),
+        advanceConversationSeen(deps, { conversationId: "g", mentionAt: T2, reactionAt: T1 }, tx),
       ),
     ).toBe(true);
     expect(seenOf()).toEqual({ m: T2, r: T1 });
     // MUTATION: a plain overwrite — the older instant rewinds the cursor and a read mention is unread again.
     expect(
       await f.db.runInTransaction(tx =>
-        advanceGroupSeen(deps, { conversationId: "g", mentionAt: T1 }, tx),
+        advanceConversationSeen(deps, { conversationId: "g", mentionAt: T1 }, tx),
       ),
     ).toBe(false);
     expect(await h.sync.read("group-seen", "g")).toEqual({ mention_at: T2, reaction_at: T1 });
@@ -414,11 +414,11 @@ describe("the group records", () => {
 
   it("the row's projection of a seen record only advances too: an older record laid later rewinds nothing", async () => {
     withMember();
-    const { layGroupSeen } = await import("@/infrastructure/records/recordProjections");
+    const { layConversationSeen } = await import("@/infrastructure/records/recordProjections");
     const T1 = "2026-11-01T10:00:00.000Z";
     const T2 = "2026-11-02T10:00:00.000Z";
     const lay = (mention_at: string | null, reaction_at: string | null) =>
-      f.db.runInTransaction(tx => layGroupSeen(tx, ME, "g", { mention_at, reaction_at }));
+      f.db.runInTransaction(tx => layConversationSeen(tx, ME, "g", { mention_at, reaction_at }));
     await lay(T2, T2);
     // An older record of the same group, as another device's later put or a replay brings it.
     await lay(T1, T1);
@@ -432,16 +432,16 @@ describe("the group records", () => {
     expect(seenOf()).toEqual({ m: T2, r: "2026-11-03T10:00:00.000Z" });
   });
 
-  it("a seen record laid before the member row exists is not lost: the applier lays it with layGroupSeen", async () => {
+  it("a seen record laid before the member row exists is not lost: the applier lays it with layConversationSeen", async () => {
     const h = makeRecords(f, { userId: ME });
     const T = "2026-11-02T10:00:00.000Z";
     await f.db.runInTransaction(tx =>
-      advanceGroupSeen({ records: h.sync }, { conversationId: "g", mentionAt: T }, tx),
+      advanceConversationSeen({ records: h.sync }, { conversationId: "g", mentionAt: T }, tx),
     );
     withMember();
-    const { layGroupSeen } = await import("@/infrastructure/records/recordProjections");
+    const { layConversationSeen } = await import("@/infrastructure/records/recordProjections");
     await f.db.runInTransaction(tx =>
-      layGroupSeen(tx, ME, "g", { mention_at: T, reaction_at: null }),
+      layConversationSeen(tx, ME, "g", { mention_at: T, reaction_at: null }),
     );
     expect(seenOf()).toEqual({ m: T, r: null });
   });

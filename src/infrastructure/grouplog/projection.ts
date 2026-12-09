@@ -19,7 +19,7 @@ import { ensureParticipantUser } from "@/data/repositories/userStub";
 import { armConversationWipe } from "@/data/repositories/conversationWipes";
 import { forgetEndedInvitationKeys } from "@/data/repositories/RequestsSeenRepository";
 import { logger } from "@/infrastructure/logger";
-import { layGroupSeen } from "@/infrastructure/records/recordProjections";
+import { layConversationSeen } from "@/infrastructure/records/recordProjections";
 import { generateUUID } from "@/shared/uuid";
 
 export interface ProjectionFacts {
@@ -177,7 +177,7 @@ export async function projectPrivateGroupHead(
       `SELECT body FROM account_records_local WHERE kind = 'group-seen' AND key = ? AND deleted = 0`,
       [conv],
     );
-    if (rec) await layGroupSeen(tx, self, conv, JSON.parse(rec.body) as GroupSeenBody);
+    if (rec) await layConversationSeen(tx, self, conv, JSON.parse(rec.body) as GroupSeenBody);
   }
 
   const roomIds = head.rooms.map(r => r.roomId);

@@ -1111,3 +1111,32 @@ describe("the projections the screens read", () => {
     await expect(h.sync.send(makeRow({ op: "message.create" }))).rejects.toThrow(/not a record op/);
   });
 });
+
+describe("the seen cursors of a private group", () => {
+  it("still go by the account's group-seen record, keyed by the group, and queue no server op", async () => {
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: recordServer() });
+    f.raw
+      .prepare(
+        `INSERT INTO conversations (conversation_id, conversation_type, status, created_by, created_at, updated_at, seq_domain, crypto_model)
+         VALUES ('pg', 'GROUP', 'ACTIVE', ?, 't', 't', 'author', 'sender-keys')`,
+      )
+      .run(USER);
+    const { routeSeenCursor } = await import("@/core/use-cases/conversations/seenCursor");
+    const at = "2026-12-02T10:00:00.000Z";
+    const route = await f.db.runInTransaction(tx =>
+      routeSeenCursor(
+        tx,
+        { outbox: h.outbox, records: h.sync },
+        { conversationId: "pg", userId: USER, field: "mention", at },
+      ),
+    );
+    // MUTATION: the record write dropped for groups — a group's cursor reaches no other device.
+    expect(route).toBe("account-record");
+    expect(await h.sync.read("group-seen", "pg")).toEqual({ mention_at: at, reaction_at: null });
+    expect(
+      (f.raw.prepare(`SELECT op FROM outbox`).all() as Array<{ op: string }>).map(r => r.op),
+    ).toEqual(["account-record.put"]);
+    await f.close();
+  });
+});

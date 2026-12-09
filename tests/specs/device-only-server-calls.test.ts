@@ -3,8 +3,8 @@
  * devices only (seq_domain 'author': a DM, a private group, a room of one), seen on phones.
  * Each rule: the device-only case never reaches the server, the public case still does.
  *
- *   1. the seen cursor: no `participant.seen-cursor` op; a private group's goes by the
- *      account's `group-seen` record, a DM's stays local (named follow-up);
+ *   1. the seen cursor: no `participant.seen-cursor` op; a private group's and a DM's go by
+ *      the account's `group-seen` record;
  *   2. the room's topic is not subscribed (`sync.subscription_refused`);
  *   3. the group safety indicator reads the log's head on this device, and asks nothing;
  *   4. the legacy sender-key reconcile skips the conversation by name.
@@ -67,13 +67,13 @@ describe("1. the seen cursor", () => {
     expect((await route("unknown")).route).toBe("server-op");
   });
 
-  it("a DM queues nothing and writes no record", async () => {
+  it("a DM queues no server op and goes by the account's group-seen record", async () => {
     conv("dm", "DIRECT", "author", "pairwise");
     const { route: r, h } = await route("dm", "reaction");
     // MUTATION: the author test removed — the DM's cursor is queued and refused "not a participant".
-    expect(r).toBe("device-only");
-    expect(outboxOps()).toEqual([]);
-    expect(await h.sync.read("group-seen", "dm")).toBeNull();
+    expect(r).toBe("account-record");
+    expect(outboxOps().includes("participant.seen-cursor")).toBe(false);
+    expect(await h.sync.read("group-seen", "dm")).toEqual({ mention_at: null, reaction_at: T });
   });
 
   it("a private group and its room go by the account's group-seen record, not the server", async () => {
@@ -81,7 +81,7 @@ describe("1. the seen cursor", () => {
     conv("room", "CHANNEL", "author", "sender-keys");
     const a = await route("pg", "mention");
     const b = await route("room", "reaction");
-    expect([a.route, b.route]).toEqual(["group-record", "group-record"]);
+    expect([a.route, b.route]).toEqual(["account-record", "account-record"]);
     // MUTATION: the record write dropped — the cursor reaches no other device at all.
     expect(await a.h.sync.read("group-seen", "pg")).toEqual({ mention_at: T, reaction_at: null });
     expect(await b.h.sync.read("group-seen", "room")).toEqual({ mention_at: null, reaction_at: T });
