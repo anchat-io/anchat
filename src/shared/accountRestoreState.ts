@@ -12,11 +12,11 @@
  *   - "Your friends" on a join, "Your chats and contacts" on a recovery: the snapshot finished,
  *     or failed by name;
  *   - a join only, "Your groups": the update has finished, by local facts — the snapshot
- *     finished (U1); the hand-over landed: root, keyring, as many groups as it said, own doors
- *     (U2, `ownHandoverState`); its history-key package's parts all arrived, or it said none, or
- *     its count came from an earlier build that carries no package (U3); every conversation the
- *     package named reconciled since (U4, `archive_open_owed` empty, whatever stays shut);
- *     nothing updating now, the header's own signal down (U5, `ctx.updating`, the one fact
+ *     finished; the hand-over landed: root, keyring, as many groups as it said, own doors
+ *     (`ownHandoverState`); its history-key package's parts all arrived, or it said none, or
+ *     its count came from an earlier build that carries no package; every conversation the
+ *     package named reconciled since (`archive_open_owed` empty, whatever stays shut);
+ *     nothing updating now, the header's own signal down (`ctx.updating`, the one fact
  *     that is not stored). Done at once when the account lists no other device. A part of it
  *     only another device can send, missing past `RESTORE_STEP_SILENT_MS` after the profile, is
  *     named (`needs-other`, "Waiting for <device>. Open AnChat on it."); the rest past it is
@@ -158,7 +158,7 @@ export const SNAPSHOT_LABEL: Record<AccountRestoreFacts["path"], string> = {
 export const HISTORY_LABEL = "Your groups";
 
 /**
- * A join's "Your groups" row (U1-U5 in the header). `silent` past `RESTORE_STEP_SILENT_MS`
+ * A join's "Your groups" row (its five facts in the header). `silent` past `RESTORE_STEP_SILENT_MS`
  * from when the profile was applied (or the restore began): a part only the other device can
  * send names it; anything else is "No answer yet".
  */

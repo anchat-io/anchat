@@ -414,7 +414,7 @@ describe("the group records", () => {
 
   it("the row's projection of a seen record only advances too: an older record laid later rewinds nothing", async () => {
     withMember();
-    const { layConversationSeen } = await import("@/infrastructure/records/recordProjections");
+    const { layConversationSeen } = await import("@/data/repositories/ParticipantRoomRepositories");
     const T1 = "2026-11-01T10:00:00.000Z";
     const T2 = "2026-11-02T10:00:00.000Z";
     const lay = (mention_at: string | null, reaction_at: string | null) =>
@@ -439,7 +439,7 @@ describe("the group records", () => {
       advanceConversationSeen({ records: h.sync }, { conversationId: "g", mentionAt: T }, tx),
     );
     withMember();
-    const { layConversationSeen } = await import("@/infrastructure/records/recordProjections");
+    const { layConversationSeen } = await import("@/data/repositories/ParticipantRoomRepositories");
     await f.db.runInTransaction(tx =>
       layConversationSeen(tx, ME, "g", { mention_at: T, reaction_at: null }),
     );

@@ -14,12 +14,14 @@ import type { Tx } from "@/infrastructure/db";
 import type { GroupSeenBody } from "@/data/crypto/v2/accountRecord";
 import type { GroupMemberV4, GroupStateLinkV4Fields } from "@/data/crypto/v2/groupStateV4";
 import { isUserPurged } from "@/data/repositories/purgedUsers";
-import { PARTICIPANT_ROWS_PROJECTED } from "@/data/repositories/ParticipantRoomRepositories";
+import {
+  PARTICIPANT_ROWS_PROJECTED,
+  layConversationSeen,
+} from "@/data/repositories/ParticipantRoomRepositories";
 import { ensureParticipantUser } from "@/data/repositories/userStub";
 import { armConversationWipe } from "@/data/repositories/conversationWipes";
 import { forgetEndedInvitationKeys } from "@/data/repositories/RequestsSeenRepository";
 import { logger } from "@/infrastructure/logger";
-import { layConversationSeen } from "@/infrastructure/records/recordProjections";
 import { generateUUID } from "@/shared/uuid";
 
 export interface ProjectionFacts {

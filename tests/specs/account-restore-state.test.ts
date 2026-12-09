@@ -1,10 +1,10 @@
 /**
  * A join's last arrival row, "Your groups": the screen waits for the in-app update to finish,
- * judged by local facts (`accountRestoreState.ts`, U1-U5), and never closes by itself.
+ * judged by local facts (`accountRestoreState.ts`), and never closes by itself.
  *
- *   U1 the snapshot finished; U2 the hand-over landed (root, keyring, groups, doors); U3 its
+ *   The snapshot finished; the hand-over landed (root, keyring, groups, doors); its
  *   history-key package's parts all arrived, or it said none, or an earlier build's count
- *   carries no package; U4 every conversation the package named reconciled since; U5 nothing
+ *   carries no package; every conversation the package named reconciled since; nothing
  *   updating now (the header's own signal).
  *
  * RULE FOR THIS FILE: every case traces to the header of `accountRestoreState.ts`.
@@ -101,16 +101,16 @@ function screen(facts: AccountRestoreFacts, c = ctx()): ArrivalView {
   return v;
 }
 
-describe("U1-U5 all hold: the restore is restored", () => {
+describe("every fact holds: the restore is restored", () => {
   it("every fact held: restored; each one missing alone: restoring, the last row waiting", () => {
     expect(accountRestoreView(joinFacts(), ctx())).toEqual({ kind: "restored" });
     const missing: Array<[string, AccountRestoreFacts, ReturnType<typeof ctx>]> = [
-      ["U1 the snapshot", joinFacts({}, { snapshotMs: null }), ctx()],
-      ["U2 the groups", joinFacts({ handover: landed({ groupsHeld: 0 }) }), ctx()],
-      ["U2 the keyring", joinFacts({ handover: landed({ keyring: "not-read" }) }), ctx()],
-      ["U3 a part", joinFacts({ handover: landed({ keyPackageComplete: false }) }), ctx()],
+      ["the snapshot", joinFacts({}, { snapshotMs: null }), ctx()],
+      ["the groups", joinFacts({ handover: landed({ groupsHeld: 0 }) }), ctx()],
+      ["the keyring", joinFacts({ handover: landed({ keyring: "not-read" }) }), ctx()],
+      ["a part", joinFacts({ handover: landed({ keyPackageComplete: false }) }), ctx()],
       [
-        "U3 not said",
+        "parts not said",
         joinFacts({
           handover: landed({
             keyPartsSaid: null,
@@ -120,9 +120,9 @@ describe("U1-U5 all hold: the restore is restored", () => {
         }),
         ctx(),
       ],
-      // MUTATION (U4 not required): the cover goes with public chats still locked.
-      ["U4 a chat not opened", joinFacts({ openOwed: 1 }), ctx()],
-      ["U5 updating", joinFacts(), ctx({ updating: true })],
+      // MUTATION (the opens not required): the cover goes with public chats still locked.
+      ["a chat not opened", joinFacts({ openOwed: 1 }), ctx()],
+      ["updating", joinFacts(), ctx({ updating: true })],
     ];
     for (const [name, f, c] of missing) {
       const v = accountRestoreView(f, c);
@@ -142,7 +142,7 @@ describe("U1-U5 all hold: the restore is restored", () => {
   });
 });
 
-describe("U5, the one fact not stored", () => {
+describe("updating, the one fact not stored", () => {
   it("updating at the read keeps the row waiting; down, it ends", () => {
     // MUTATION (`ctx.updating` ignored): the app opens on "Updating…" with rows moving.
     expect(historyOf(accountRestoreView(joinFacts(), ctx({ updating: true })))?.state).toBe(
@@ -197,7 +197,7 @@ describe("a fact that never comes", () => {
     expect(accountRestoreView(f, ctx()).kind).toBe("restored");
   });
 
-  it("an approver on an earlier build (its count without key parts) completes on U1, U2 and U5", () => {
+  it("an approver on an earlier build (its count without key parts) completes on the snapshot, the hand-over and nothing updating", () => {
     const f = joinFacts({
       handover: landed({ keyPartsSaid: 0, keyPartsExpected: null, keyPackageComplete: false }),
     });

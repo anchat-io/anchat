@@ -55,6 +55,7 @@ import type { ConversationFolderRepository } from "@/data/repositories/Conversat
 import type { ConversationBackgroundRepository } from "@/data/repositories/ConversationBackgroundRepository";
 import type { ConversationPrivacyExceptionRepository } from "@/data/repositories/ConversationPrivacyExceptionRepository";
 import { isConversationClosed } from "@/data/repositories/conversationWipes";
+import { layConversationSeen } from "@/data/repositories/ParticipantRoomRepositories";
 import { layDmFromRecord } from "@/core/use-cases/dm/dmRelation";
 import { OWN_HANDOVER_CHANGED } from "@/data/repositories/OwnHandoverRepository";
 import { releaseContactWaits, releaseHeldOf } from "@/data/repositories/DepositWaitingRepository";
@@ -630,51 +631,6 @@ async function projectCallBlock(
  * that person rings this device with).
  */
 export const CALL_BLOCK_LAID = "call_block_laid";
-
-/**
- * Advance the own participant row's seen cursors to a `group-seen` record's (any conversation
- * that exists on devices only: a private group, its rooms, a DM). Also the call the
- * conversation's own-row writer makes when it lays the own row (the group's membership
- * applier, `projectDm`), so a cursor recorded before the row existed is not lost.
- *
- * It tells what a sibling's advance must tell, and only when a row moved: the open chat reads
- * its cursors on `participants_changed:<id>` and its reactions on `reactions_changed_conv:<id>`,
- * and the chat list recomputes both badges on `reactions_changed_global` alone.
- */
-export async function layConversationSeen(
-  tx: Tx,
-  selfUserId: string,
-  conversationId: string,
-  body: GroupSeenBody,
-): Promise<void> {
-  let mentionMoved = false;
-  let reactionMoved = false;
-  if (body.mention_at) {
-    const { rowsAffected } = await tx.execute(
-      `UPDATE conversation_participants
-          SET last_seen_mention_at = ?
-        WHERE conversation_id = ? AND user_id = ?
-          AND (last_seen_mention_at IS NULL OR last_seen_mention_at < ?)`,
-      [body.mention_at, conversationId, selfUserId, body.mention_at],
-    );
-    mentionMoved = rowsAffected > 0;
-  }
-  if (body.reaction_at) {
-    const { rowsAffected } = await tx.execute(
-      `UPDATE conversation_participants
-          SET last_seen_reaction_at = ?
-        WHERE conversation_id = ? AND user_id = ?
-          AND (last_seen_reaction_at IS NULL OR last_seen_reaction_at < ?)`,
-      [body.reaction_at, conversationId, selfUserId, body.reaction_at],
-    );
-    reactionMoved = rowsAffected > 0;
-  }
-  if (!mentionMoved && !reactionMoved) return;
-  tx.emit(`participants_changed:${conversationId}`);
-  if (reactionMoved) tx.emit(`reactions_changed_conv:${conversationId}`);
-  // MUTATION: not emitted — the list's badge stays until the list reads again for another reason.
-  tx.emit("reactions_changed_global");
-}
 
 /** The account's `group-keys` record was laid (its own put, or a sibling's through the records). */
 export const GROUP_KEYS_RECORD_CHANGED = "group_keys_record_changed";

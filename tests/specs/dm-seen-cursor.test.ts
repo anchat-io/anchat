@@ -169,7 +169,8 @@ describe("a DM's seen cursors across the account's phones", () => {
     // nothing is told.
     got.length = 0;
     await fb.db.runInTransaction(async tx => {
-      const { layConversationSeen } = await import("@/infrastructure/records/recordProjections");
+      const { layConversationSeen } =
+        await import("@/data/repositories/ParticipantRoomRepositories");
       await layConversationSeen(tx, ME, DM, { mention_at: null, reaction_at: T1 });
     });
     expect(seenOf(fb)).toEqual({ m: null, r: T2 });

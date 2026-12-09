@@ -62,7 +62,6 @@ describe("who writes a private group's projection", () => {
     "data/repositories/conversationWipes.ts",
     "features/settings/services/vanishMessagesService.ts",
     "features/settings/services/vanishUserService.ts",
-    "infrastructure/records/recordProjections.ts",
     "infrastructure/sync/applyHandlers/account.ts",
     "infrastructure/sync/backfillSnapshot.ts",
   ];

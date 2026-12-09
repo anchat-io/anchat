@@ -37,7 +37,7 @@ import {
   type HandedDoor,
 } from "@/infrastructure/delivery/doorKeeper";
 import { generateUUID } from "@/shared/uuid";
-import { layConversationSeen } from "@/infrastructure/records/recordProjections";
+import { layConversationSeen } from "@/data/repositories/ParticipantRoomRepositories";
 import type { GroupSeenBody } from "@/data/crypto/v2/accountRecord";
 import { peerTrustTopic } from "@/data/crypto/v2/peerTrust";
 import { deviceTag, recordTag } from "@/shared/logTags";
