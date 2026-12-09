@@ -201,7 +201,12 @@ describe("a superseded rotation is moot, by name, and owes nothing", () => {
       },
     });
     flusher!.kick();
-    await until(() => calls > 0 && !rowOf(id));
+    // The row goes, then the close is logged: wait for both, never for the first alone.
+    const closedLogged = () =>
+      (logger.info as jest.Mock).mock.calls.some(
+        c => c[0] === "outbox.profile_rotation_superseded",
+      );
+    await until(() => calls > 0 && !rowOf(id) && closedLogged());
     // MUTATION: the flusher's branch removed — the row is retried and parked as a failure.
     expect(rowOf(id)).toBeUndefined();
     expect(db.emitted.filter(e => e.topic === "outbox_op_failed")).toEqual([]);
