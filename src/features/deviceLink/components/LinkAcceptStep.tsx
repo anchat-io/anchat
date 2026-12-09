@@ -92,6 +92,12 @@ export default function LinkAcceptStep({
     [onImport, lock],
   );
 
+  // Leaving tells the other phone at once (the link writes its cancel), then goes back as Back does.
+  const cancel = useCallback(() => {
+    leaveLinkAccept();
+    onBack();
+  }, [onBack]);
+
   const scanAgain = useCallback(() => {
     leaveLinkAccept();
     setScanning(true);
@@ -125,6 +131,9 @@ export default function LinkAcceptStep({
           {`${state.code.slice(0, 3)} ${state.code.slice(3)}`}
         </Text>
         <Text style={styles.body}>Type this code on your other phone.</Text>
+        <TouchableOpacity onPress={cancel} activeOpacity={0.7}>
+          <Text style={styles.back}>Cancel</Text>
+        </TouchableOpacity>
       </>
     );
   } else if (state.kind === "sign-in-retry") {

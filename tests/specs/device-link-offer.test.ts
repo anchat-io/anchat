@@ -437,7 +437,7 @@ describe("offerLink under React Native's AbortSignal (abort-signal-surface)", ()
     globalThis.AbortController = NodeAbortController;
   });
 
-  it("leaving at the code entry is still the owner leaving: slot 4 says link-peer-aborted", async () => {
+  it("leaving at the code entry is still the owner leaving: slot 4 says link-cancelled", async () => {
     const w = world();
     const { handle, phone, rv } = await toCodeEntry(w);
     handle.cancel();
@@ -450,7 +450,7 @@ describe("offerLink under React Native's AbortSignal (abort-signal-surface)", ()
     });
     expect(decodeLinkSlot4(phone.open(4, w.relay.slot(rv, 4)!)!)).toEqual({
       kind: "abort",
-      reason: "link-peer-aborted",
+      reason: "link-cancelled",
     });
   });
 

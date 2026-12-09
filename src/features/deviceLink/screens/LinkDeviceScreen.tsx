@@ -98,6 +98,15 @@ export default function LinkDeviceScreen() {
     submitLinkCode(code);
   }, [code]);
 
+  // Leaving an open link tells the new phone at once: the offer writes its cancel before the
+  // screen goes, whichever way it is left (Cancel, the header back). An ended link has nothing
+  // to tell; the unmount leaves it.
+  const open = state?.kind !== "linked" && state?.kind !== "failed";
+  const cancel = useCallback(() => {
+    if (open) leaveLinkOffer();
+    router.back();
+  }, [open, router]);
+
   const restart = useCallback(() => {
     setCode("");
     startLinkOffer(() => walletRef.current);
@@ -118,6 +127,9 @@ export default function LinkDeviceScreen() {
         </Text>
         <Text style={styles.timer}>Time left {countdown(state.expiresAtMs - now)}</Text>
         <Text style={styles.note}>Only link a phone you are holding.</Text>
+        <TouchableOpacity onPress={cancel} activeOpacity={0.7}>
+          <Text style={styles.back}>Cancel</Text>
+        </TouchableOpacity>
       </>
     );
   } else if (state.kind === "enter-code") {
@@ -145,6 +157,9 @@ export default function LinkDeviceScreen() {
           activeOpacity={0.8}
         >
           <Text style={styles.buttonText}>Continue</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={cancel} activeOpacity={0.7}>
+          <Text style={styles.back}>Cancel</Text>
         </TouchableOpacity>
       </>
     );
@@ -190,7 +205,7 @@ export default function LinkDeviceScreen() {
   return (
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: false }} />
-      <InnerGlassHeader title="Link a new device" onBackPress={() => router.back()} />
+      <InnerGlassHeader title="Link a new device" onBackPress={cancel} />
       {/* The code field's keyboard lifts the centred content, so the field
           and its Continue button stay above it. */}
       <KeyboardAvoidingView
@@ -284,6 +299,13 @@ const makeStyles = (theme: AppTheme) =>
     },
     buttonText: { fontSize: 16, fontWeight: "700", color: "#000" },
     disabled: { opacity: 0.5 },
+    // The secondary action, as the new phone's Back is drawn.
+    back: {
+      textAlign: "center",
+      color: theme.colors.textSecondary,
+      fontSize: 14,
+      paddingVertical: 12,
+    },
     error: { fontSize: 15, color: theme.colors.error, textAlign: "center", lineHeight: 22 },
     working: { alignItems: "center", gap: 12, paddingVertical: 40 },
   });

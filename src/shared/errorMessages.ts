@@ -1470,6 +1470,10 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
       "The existing phone could not ask the network whether a join could be stored: nothing was sent",
     where: "deviceLink (link-admission-unavailable)",
   },
+  "LNK-040": {
+    summary: "The other phone's owner cancelled the link (its abort or DONE says link-cancelled)",
+    where: "deviceLink (link-cancelled)",
+  },
 };
 
 /** The payment outcomes a person is told about, each with its support code. */
@@ -4212,6 +4216,10 @@ const DEVICE_LINK_MESSAGES: Record<string, { code: string; message: string }> = 
   "link-peer-aborted": {
     code: "LNK-018",
     message: "The other phone stopped the link. Start again with a new code.",
+  },
+  "link-cancelled": {
+    code: "LNK-040",
+    message: "The other phone cancelled. Start again.",
   },
   "link-grant-not-mine": {
     code: "LNK-019",
