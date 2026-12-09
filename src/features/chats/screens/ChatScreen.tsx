@@ -2423,25 +2423,28 @@ export default function ChatScreen() {
     }
 
     // A member in a read-only room gets the read-only bar in the composer's
-    // place; whatever else closes the composer keeps it, naming why.
-    if (
+    // place; whatever else closes the composer keeps it, naming why, and so
+    // does a role not known yet. The composer stays MOUNTED behind the bar, at
+    // the same place in the tree, hidden: it holds the draft (text, pending
+    // attachments, a recorded memo) for every room of the group, and a member
+    // who steps into a read-only room to read finds it again on the way back.
+    const readOnlyBar =
       composerSlot({
         mayPostHere,
+        roleKnown: currentUserRole !== undefined,
         otherwiseClosed:
           thisDeviceStopped !== null ||
           groupLeaving !== null ||
           suspendedHere ||
           isBlockedByOther ||
           isBlockedByMe,
-      }) === "readOnlyBar"
-    ) {
-      return <ReadOnlyRoomBar />;
-    }
+      }) === "readOnlyBar";
 
     return (
       <>
         <ChatInput
           ref={chatInputRef}
+          hidden={readOnlyBar}
           conversationId={effectiveConversationId}
           onSendMessage={handleSendMessage}
           onSendMultipleAttachments={handleSendMultipleAttachments}
@@ -2489,6 +2492,7 @@ export default function ChatScreen() {
           draftLinkPreviewLoading={draftLinkPreviewLoading}
           onDismissDraftLinkPreview={dismissDraftLinkPreview}
         />
+        {readOnlyBar ? <ReadOnlyRoomBar /> : null}
       </>
     );
   };

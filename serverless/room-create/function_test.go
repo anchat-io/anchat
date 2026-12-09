@@ -434,17 +434,30 @@ func TestRoomCreate_b9_aFieldPastItsBoundIsRefusedBeforeAnyRead(t *testing.T) {
 }
 
 // postingAdminsOnlyArg is the value the room's INSERT INTO group_rooms writes
-// for who may post in it.
+// for who may post in it: the arg at the column's own place in the insert's
+// column list (every column before server_seq takes one `?`, in order).
 func postingAdminsOnlyArg(t *testing.T) interface{} {
 	t.Helper()
 	ops := oh.CommitWith(t, "INSERT INTO group_rooms")
 	for _, op := range ops {
-		if strings.Contains(op.SQL, "INSERT INTO group_rooms") {
-			if !strings.Contains(op.SQL, "sort_order, posting_admins_only, created_by") {
-				t.Fatalf("the room's insert names who may post: %s", op.SQL)
-			}
-			return op.Args[7]
+		if !strings.Contains(op.SQL, "INSERT INTO group_rooms") {
+			continue
 		}
+		open := strings.Index(op.SQL, "(")
+		close := strings.Index(op.SQL, ")")
+		if open < 0 || close < open {
+			t.Fatalf("the room's insert names its columns: %s", op.SQL)
+		}
+		for i, col := range strings.Split(op.SQL[open+1:close], ",") {
+			if strings.TrimSpace(col) == "posting_admins_only" {
+				if i >= len(op.Args) {
+					t.Fatalf("no arg for the column at %d: %v", i, op.Args)
+				}
+				return op.Args[i]
+			}
+		}
+		// MUTATION: the column dropped from the insert — the room is born open.
+		t.Fatalf("the room's insert names who may post: %s", op.SQL)
 	}
 	t.Fatal("no room insert")
 	return nil

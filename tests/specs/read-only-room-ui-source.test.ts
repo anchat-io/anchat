@@ -24,29 +24,72 @@ describe("the composer's slot in a read-only room", () => {
     screen.indexOf("const renderInputArea"),
     screen.indexOf("const renderSearchInput"),
   );
+  const decision = inputArea.slice(
+    inputArea.indexOf("const readOnlyBar ="),
+    inputArea.indexOf("return (", inputArea.indexOf("const readOnlyBar =")),
+  );
+  const composer = read("src/ui/ChatInput/ChatInput.tsx");
+  const composerStyles = read("src/ui/ChatInput/ChatInput.styles.ts");
 
-  test("the bar takes the composer's place, before the composer is built", () => {
-    const slot = inputArea.indexOf("composerSlot(");
-    expect(slot).toBeGreaterThan(-1);
-    expect(inputArea.indexOf("<ReadOnlyRoomBar />")).toBeGreaterThan(slot);
-    // MUTATION: the bar rendered beside the composer — the field and buttons stay.
-    expect(inputArea.indexOf("<ReadOnlyRoomBar />")).toBeLessThan(inputArea.indexOf("<ChatInput"));
+  // The draft (text, pending attachments, a recorded memo) is the composer's
+  // own state, one instance for every room of a group. These hold that it is
+  // never unmounted for the bar: switching to a read-only room and back keeps
+  // the same instance, so the same draft. Not covered here (no renderer in this
+  // suite): the state surviving on a device, and the keyboard going down when
+  // the bar comes — both by hand on a phone.
+  test("the composer stays mounted, at the same place, hidden behind the bar", () => {
+    // MUTATION: an early return of the bar — the composer unmounts and the
+    // draft is lost on the way back.
+    expect(inputArea).not.toMatch(/return\s*<ReadOnlyRoomBar/);
+    const tree = inputArea.slice(inputArea.lastIndexOf("return (\n      <>"));
+    const input = tree.indexOf("<ChatInput");
+    const bar = tree.indexOf("{readOnlyBar ? <ReadOnlyRoomBar /> : null}");
+    // ChatInput first, unconditionally; the bar after it, so the composer's
+    // place among its siblings never changes.
+    expect(input).toBeGreaterThan(-1);
+    expect(bar).toBeGreaterThan(input);
+    expect(tree.slice(0, input)).not.toContain("readOnlyBar");
+    expect(tree.slice(input, bar)).toContain("hidden={readOnlyBar}");
   });
 
-  test("whatever else closes the composer keeps it", () => {
-    const call = inputArea.slice(
-      inputArea.indexOf("composerSlot("),
-      inputArea.indexOf("<ReadOnlyRoomBar />"),
+  test("hidden, the composer is laid out as nothing and out of reach, its draft untouched", () => {
+    expect(composer).toContain("style={[styles.wrapperContainer, hidden && styles.hidden]}");
+    expect(composer).toContain("accessibilityElementsHidden={hidden}");
+    expect(composer).toContain(
+      'importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}',
     );
+    expect(composer).toContain('pointerEvents={hidden ? "none" : "auto"}');
+    expect(composerStyles).toMatch(/hidden: \{\s*display: "none",\s*\}/);
+    // Hiding lets go of focus and closes the full-screen editor, and nothing else:
+    // MUTATION: the draft cleared when the composer is hidden.
+    const effect = composer.slice(
+      composer.indexOf("if (!hidden) return;"),
+      composer.indexOf("}, [hidden]);"),
+    );
+    expect(effect).toContain("textInputRef.current?.blur();");
+    expect(effect).toContain("setExpanded(false);");
+    for (const reset of [
+      "setText(",
+      "setPendingAttachments(",
+      "setRecordedMemo(",
+      "setPendingImage(",
+    ]) {
+      expect(effect).not.toContain(reset);
+    }
+  });
+
+  test("whatever else closes the composer keeps it, and so does a role not known yet", () => {
+    expect(decision).toContain("composerSlot(");
     for (const reason of [
       "mayPostHere",
+      "roleKnown: currentUserRole !== undefined",
       "thisDeviceStopped !== null",
       "groupLeaving !== null",
       "suspendedHere",
       "isBlockedByOther",
       "isBlockedByMe",
     ]) {
-      expect(call).toContain(reason);
+      expect(decision).toContain(reason);
     }
   });
 

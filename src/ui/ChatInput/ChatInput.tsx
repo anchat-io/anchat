@@ -143,6 +143,12 @@ interface ChatInputProps {
   ) => void | Promise<void>;
   disabled?: boolean;
   disabledMessage?: string;
+  /**
+   * Out of sight and out of reach while something else takes the composer's
+   * slot (a read-only room's bar): kept mounted, so the draft — text, pending
+   * attachments, a recorded memo — is there again when the composer comes back.
+   */
+  hidden?: boolean;
   /** Ghost_trail_exempt is per-conversation, so it rides here. */
   participants?: (User & { ghost_trail_exempt?: boolean })[];
   /** Which conversation this composer belongs to — the Voice Mask
@@ -277,6 +283,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     onSendMultipleAttachments,
     disabled = false,
     disabledMessage = "You have been blocked",
+    hidden = false,
     participants = [],
     conversationId,
     isGroup = false,
@@ -732,6 +739,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
   };
 
   useImperativeHandle(ref, () => ({ releaseForEditor: releaseField }));
+
+  // Hidden, the field lets go of focus and the keyboard, and the full-screen
+  // editor closes: nothing of the composer stays reachable behind the bar.
+  useEffect(() => {
+    if (!hidden) return;
+    textInputRef.current?.blur();
+    setExpanded(false);
+  }, [hidden]);
 
   const handleFieldTouch = () => {
     if (!suppressSoftInputRef.current) return;
@@ -2293,7 +2308,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     ) : null;
 
   return (
-    <View style={styles.wrapperContainer}>
+    <View
+      style={[styles.wrapperContainer, hidden && styles.hidden]}
+      accessibilityElementsHidden={hidden}
+      importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+      pointerEvents={hidden ? "none" : "auto"}
+    >
       {/*
         Always mounted so the modal can animate its own dismissal; it renders
         nothing at all while closed. See its header for why both halves matter.

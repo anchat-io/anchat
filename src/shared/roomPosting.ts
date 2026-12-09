@@ -27,13 +27,18 @@ export function mayPostInRoom(
  * room gets the read-only bar — no field, no attachment or send button, no
  * Reply — and only when nothing else closes the composer: a stopped device, a
  * group being left, a suspension or a block keep the disabled composer that
- * names them, as before.
+ * names them, as before. A role not known yet decides nothing: the disabled
+ * composer stays until it is known, so an owner or admin opening a read-only
+ * room never sees the members' bar flash.
  */
 export function composerSlot(input: {
   mayPostHere: boolean;
+  roleKnown: boolean;
   otherwiseClosed: boolean;
 }): "composer" | "readOnlyBar" {
-  return !input.mayPostHere && !input.otherwiseClosed ? "readOnlyBar" : "composer";
+  return !input.mayPostHere && input.roleKnown && !input.otherwiseClosed
+    ? "readOnlyBar"
+    : "composer";
 }
 
 /**

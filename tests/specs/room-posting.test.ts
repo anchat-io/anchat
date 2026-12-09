@@ -53,15 +53,20 @@ describe("mayPostInRoom", () => {
 
 describe("what sits in the composer's slot", () => {
   test.each([
-    ["a member in a read-only room", false, false, "readOnlyBar"],
-    ["an owner or admin (or any open room)", true, false, "composer"],
-    ["a member in a read-only room, also suspended or blocked", false, true, "composer"],
-    ["anyone else closed out", true, true, "composer"],
-  ] as const)("%s", (_name, mayPostHere, otherwiseClosed, slot) => {
+    ["a member in a read-only room", false, true, false, "readOnlyBar"],
+    ["an owner or admin (or any open room)", true, true, false, "composer"],
+    ["a member in a read-only room, also suspended or blocked", false, true, true, "composer"],
+    ["anyone else closed out", true, true, true, "composer"],
+    // The role is read after the screen opens: until then an owner or admin is
+    // not a member, and the bar would flash for them.
+    ["a read-only room, role not known yet", false, false, false, "composer"],
+    ["a read-only room, role not known yet, otherwise closed", false, false, true, "composer"],
+  ] as const)("%s", (_name, mayPostHere, roleKnown, otherwiseClosed, slot) => {
     // MUTATION: the bar shown over a suspension or a block — the reason the
     // composer names is lost.
     // MUTATION: the bar never shown — a member meets a disabled field and buttons.
-    expect(composerSlot({ mayPostHere, otherwiseClosed })).toBe(slot);
+    // MUTATION: an unknown role taken as a member's — the bar flashes for an admin.
+    expect(composerSlot({ mayPostHere, roleKnown, otherwiseClosed })).toBe(slot);
   });
 });
 

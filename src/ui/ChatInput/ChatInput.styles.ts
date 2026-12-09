@@ -7,6 +7,10 @@ export const styles = StyleSheet.create({
   wrapperContainer: {
     width: "100%",
   },
+  // Laid out as nothing at all while another bar holds the slot.
+  hidden: {
+    display: "none",
+  },
   // Replaces the mention overlay's `left: 8 / right: 8`.
   mentionRow: {
     marginHorizontal: 8,
