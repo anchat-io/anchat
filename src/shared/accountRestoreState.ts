@@ -137,18 +137,24 @@ function askAnswerableSince(facts: AccountRestoreFacts): number | null {
 }
 
 /**
- * The profile waits for another device of the account: the root is not held here, no device
- * said it took the ask up, and the ask has been answerable for `PROFILE_ASK_GRACE_MS` — a
- * join's sibling by name, a recovery's kept devices together. Null while the ask is not out,
- * this device does not serve yet, a device took the ask up, or within the grace.
+ * The profile waits for another device of the account: the root is not held here, and either
+ * no device said it took the ask up and the ask has been answerable for `PROFILE_ASK_GRACE_MS`,
+ * or a device said so `RESTORE_STEP_SILENT_MS` ago and its root has still not come (it was
+ * suspended, or closed, before it sent it) — a join's sibling by name, a recovery's kept devices
+ * together. Null while the ask is not out, this device does not serve yet, within the grace, or
+ * within the silent window after the word.
  */
 function profileNeedsOther(facts: AccountRestoreFacts, nowMs: number): string | null {
   if (facts.ownRootHeld) return null;
-  // MUTATION: the word ignored — a sibling that is working on it is named as absent.
-  if (facts.askTakenMs !== null) return null;
-  const since = askAnswerableSince(facts);
-  // MUTATION: no grace — a sibling online that answers in a second is named as absent first.
-  if (since === null || nowMs - since < PROFILE_ASK_GRACE_MS) return null;
+  if (facts.askTakenMs !== null) {
+    // MUTATION: the word ignored — a sibling that is working on it is named as absent.
+    // MUTATION: never named after the word — a sibling put away before its root waits for ever.
+    if (nowMs - facts.askTakenMs < RESTORE_STEP_SILENT_MS) return null;
+  } else {
+    const since = askAnswerableSince(facts);
+    // MUTATION: no grace — a sibling online that answers in a second is named as absent first.
+    if (since === null || nowMs - since < PROFILE_ASK_GRACE_MS) return null;
+  }
   if (facts.path === "join") {
     return facts.rootAsk ? OWN_HANDOVER_COPY.profileWaitsFor(facts.rootAsk.deviceName) : null;
   }

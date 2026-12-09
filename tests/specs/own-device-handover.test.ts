@@ -276,12 +276,20 @@ describe("the sender: the root mail alone, in the caller's transaction", () => {
     ]);
   });
 
-  it("answers false and queues nothing when this device holds no root (the claim rolls back)", async () => {
+  it("answers false when this device holds no root, and the claim's rollback leaves nothing queued", async () => {
+    // As the hand-over's claim does (`SiblingRootNotHeld`): no root, the transaction rolls back.
+    let answered: boolean | null = null;
+    await expect(
+      r.db.runInTransaction(async tx => {
+        answered = await queueHandover(r, NEW, 0, tx);
+        if (!answered) throw new Error("no root");
+      }),
+    ).rejects.toThrow("no root");
     // MUTATION (true whatever was queued): the device is marked handed with no root sent.
-    expect(await r.db.runInTransaction(tx => queueHandover(r, NEW, 0, tx))).toBe(false);
+    expect(answered).toBe(false);
     expect(keysRows(r.db)).toEqual([]);
     expect(groupsRows(r.db)).toEqual([]);
-    // MUTATION (the word left queued): the new phone waits on a device that hands it nothing.
+    // The word that a hand-over began goes with the rest.
     expect(handoverRows(r.db)).toEqual([]);
   });
 

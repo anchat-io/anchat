@@ -641,9 +641,12 @@ export class OwnHandoverPlaneError extends Error {
 
 /**
  * Queue an own device's word that it took a new device's ask up (`handover.taken`) to that
- * device, bound to it, in the transaction that claims its hand-over and AHEAD of the hand-over's
- * root mail: the seals to one device run in the order they were queued, so the word is the first
- * thing the new device reads of it. An empty control: what it says is that it was sent. An own
+ * device, bound to it, in the transaction that claims its hand-over and queued before the
+ * hand-over's root mail, so it normally reaches the new device first. Not always: the word has no
+ * order key and the root mail has one (`control:profile.keys:<self>`), so the two can pass each
+ * other in planning and sealing. A word that lands after the root is harmless: the root is
+ * already held, and the profile row no longer waits. An empty control: what it says is that it
+ * was sent. An own
  * device is reached through an own door: any other plane is a wiring fault, thrown by name.
  */
 export async function enqueueOwnHandoverTaken(

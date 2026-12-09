@@ -278,15 +278,18 @@ export class AccountRestoreRepository {
       [userId, askPrefix.length, askPrefix],
     );
     // A pool on the server with no time recorded (a build without the writer put it): it served
-    // from the restore's start at the latest.
+    // from the restore's start at the latest. Only this device's own pool: the device the install
+    // holds its identity for (`findIdentity`), listed on the account.
+    // MUTATION: any listed id — another device's pool reads as this one serving.
     const servingMs =
       r.serving_ms !== null
         ? Number(r.serving_ms)
         : (await one<{ n: number }>(
-              `SELECT 1 AS n FROM own_device_listed l
+              `SELECT 1 AS n FROM device_prekey_secrets i
+                 JOIN own_device_listed l ON l.user_id = ? AND l.device_id = i.device_id
                  JOIN account_records_local p
-                   ON p.kind = 'door-pool' AND p.key = l.device_id AND p.version > 0
-                WHERE l.user_id = ? LIMIT 1`,
+                   ON p.kind = 'door-pool' AND p.key = i.device_id AND p.version > 0
+                WHERE i.kind = 'identity' LIMIT 1`,
               [userId],
             )) !== null
           ? Number(r.started_ms)

@@ -2828,12 +2828,14 @@ export class ProfileDistribution {
     const self = this.deps.selfUserId();
     if (!self) throw new Error("profile.handover: no account signed in");
     const prefix = ownHandoverKeyPrefix(deviceId, toHex(randomBytes(16)));
-    // The word that this device took the new device's ask up, first: it is sealed and delivered
-    // ahead of everything else of the hand-over, so the new device waits for this one instead of
-    // naming it as a device to open. Taken back when there is no root to hand.
+    // The word that this device took the new device's ask up, queued first, so it normally reaches
+    // the new device ahead of the rest of the hand-over and the new device waits for this one
+    // instead of naming it as a device to open. It is unordered and the root mail is ordered, so
+    // the two can pass each other; a word that lands after the root is harmless (the root is held).
+    // With no root to hand, the caller rolls the whole transaction back, the word with it.
     // MUTATION: not queued — the new phone names this one as absent while it works.
     // MUTATION: queued after the root mail — the word waits behind the root's seal.
-    const taken = await enqueueOwnHandoverTaken(
+    await enqueueOwnHandoverTaken(
       tx,
       this.deps.mail,
       { selfUserId: self, deviceId },
@@ -2850,11 +2852,6 @@ export class ProfileDistribution {
       `${prefix}root`,
     );
     if (queued === null) {
-      // No hand-over goes: neither does the word that one began.
-      // MUTATION: left queued — the new phone waits on a device that hands it nothing.
-      await tx.execute(`DELETE FROM outbox WHERE outbox_id = ? AND status = 'PENDING'`, [
-        taken.outbox_id,
-      ]);
       logger.info("profile.handover_queued", { root: false });
       return null;
     }

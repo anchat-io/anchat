@@ -708,8 +708,10 @@ export function registerContactDelivery(reg: DmRegistrar, deps: ContactDeliveryD
       logger.info("tier_changed.applied", {});
     },
   });
-  // An own device took this device's ask up: the arrival's profile row waits for it, and never
-  // names it as a device to open (the sender rule `own-devices` admits only ours). An older build
+  // An own device took this device's ask up: the arrival's profile row waits for it, and names it
+  // as a device to open only if the root is still missing after the silent window. Only this
+  // account's own word counts: the handler refuses any other sender (`not-own`, checked against
+  // the certificate's proved sender in `receiveHandoverTaken`). An older build
   // does not know the label: its opener refuses it `DM_EVENT_UNKNOWN_LABEL`, the deposit is acked
   // and dropped with a warning (`mailbox.deposit_refused`). Nothing else.
   reg.registerDmEvent("handover.taken", {

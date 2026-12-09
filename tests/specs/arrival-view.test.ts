@@ -622,7 +622,7 @@ describe("4. the profile row names the device to open", () => {
     );
   });
 
-  it("an ask another device took up is a wait, never the other device; 'No answer yet' counts from the word", () => {
+  it("an ask another device took up is a wait; the device is named only if no root came in the silent window after its word", () => {
     const taken = NOW + 3_000;
     const f = facts({
       rootAsk: { deviceName: "Pixel 8", depositedMs: NOW },
@@ -637,15 +637,24 @@ describe("4. the profile row names the device to open", () => {
       state: "waiting",
       detail: null,
     });
+    // Acked, past the silent window, no root: the sibling said it began and then went quiet
+    // (put away before its root left).
+    // MUTATION (never named after the word): the new phone waits for ever on a suspended sibling.
     expect(profile(f, taken + RESTORE_STEP_SILENT_MS)).toMatchObject({
-      state: "silent",
-      detail: "No answer yet",
+      state: "needs-other",
+      detail: "Waiting for Pixel 8. Open AnChat on it.",
     });
-    // Never the other device, however long.
-    expect(profile(f, taken + 10 * RESTORE_STEP_SILENT_MS)?.state).toBe("silent");
+    // The root arrived: a spinner while the profile is applied, however long after the word.
+    expect(profile({ ...f, ownRootHeld: true }, taken + 10 * RESTORE_STEP_SILENT_MS)).toMatchObject(
+      { state: "waiting", detail: null },
+    );
     // A word on a recovery the same.
     const rec = facts({ path: "recovery", ownRootAskSentMs: NOW, askTakenMs: taken });
     expect(profile(rec, NOW + PROFILE_ASK_GRACE_MS)?.state).toBe("waiting");
+    expect(profile(rec, taken + RESTORE_STEP_SILENT_MS)).toMatchObject({
+      state: "needs-other",
+      detail: "Waiting for one of your other devices. Open AnChat on it.",
+    });
   });
 
   it("a recovery: the escrow's silence is the server's; an ask to a kept device names them", () => {
@@ -727,14 +736,25 @@ describe("4. the profile row names the device to open", () => {
     try {
       const repo = new AccountRestoreRepository(db);
       await db.runInTransaction(tx => beginAccountRestore(tx, "me", "join", NOW));
+      const listed = db.raw.prepare(
+        `INSERT INTO own_device_listed (user_id, device_id, listed_at) VALUES (?, ?, 't')`,
+      );
+      listed.run("me", "new");
+      // Another device of the account listed here too (an earlier install's row, a sibling).
+      listed.run("me", "sib");
+      // This install's own device: the one it holds its identity for.
       db.raw
-        .prepare(`INSERT INTO own_device_listed (user_id, device_id, listed_at) VALUES (?, ?, 't')`)
-        .run("me", "new");
+        .prepare(
+          `INSERT INTO device_prekey_secrets (device_id, kind, key_id, sealed_secret, created_at)
+           VALUES ('new', 'identity', 'k', 's', 't')`,
+        )
+        .run();
       const pool = db.raw.prepare(
         `INSERT INTO account_records_local (record_id, kind, key, epoch, version, set_at, body)
          VALUES (?, 'door-pool', ?, 1, ?, 1, '{}')`,
       );
-      // Another device's pool, and this one's not yet on the server, are not this fact.
+      // Another listed device's pool on the server, and this one's not yet, are not this fact.
+      // MUTATION (any listed id): the sibling's pool reads as this phone serving.
       pool.run("r1", "sib", 3);
       pool.run("r2", "new", 0);
       expect((await repo.facts("me", "fresh"))?.servingMs).toBeNull();
