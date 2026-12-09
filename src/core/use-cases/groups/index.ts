@@ -829,10 +829,20 @@ export async function createGroupRoom(
     name: string;
     emoji?: string | null;
     description?: string | null;
+    /**
+     * 1: the room is born read only — only the owner and admins post in it. A
+     * public group's room only. Sent in the create itself, never as an update
+     * after it: a member could post in between.
+     */
+    postingAdminsOnly?: 0 | 1;
   },
   deps: GroupOpDeps,
 ): Promise<{ roomId: string; conversationId: string }> {
+  const postingAdminsOnly = input.postingAdminsOnly ?? 0;
   if (await isPrivateGroup(deps.db, input.parentGroupId)) {
+    // A private group's rooms are its signed state, which holds no posting
+    // rule: refused by name, never dropped and the room created open.
+    if (postingAdminsOnly === 1) throw new DomainError("ROOM_READ_ONLY_PUBLIC_GROUPS_ONLY");
     return createPrivateRoom(groupFlowsOf(), {
       parentGroupId: input.parentGroupId,
       name: input.name,
@@ -895,7 +905,7 @@ export async function createGroupRoom(
         description: input.description ?? null,
         sort_order: 0,
         is_default: 0,
-        posting_admins_only: 0,
+        posting_admins_only: postingAdminsOnly,
         created_by: input.adminUserId,
         created_at: ts,
       },
@@ -938,6 +948,7 @@ export async function createGroupRoom(
         name: input.name,
         emoji: input.emoji ?? null,
         description: input.description ?? null,
+        posting_admins_only: postingAdminsOnly,
         created_by: input.adminUserId,
         created_at: ts,
       },

@@ -1291,8 +1291,8 @@ export default function GroupProfileScreen() {
     canSetReadOnly: isPrivateGroup === false,
     isLoading: roomsLoading,
     background: theme.colors.background,
-    onCreateRoom: async (name, emoji, description) => {
-      await createRoom(name, emoji, description);
+    onCreateRoom: async (name, emoji, description, postingAdminsOnly) => {
+      await createRoom(name, emoji, description, postingAdminsOnly);
     },
     onUpdateRoom: updateRoom,
     onDeleteRoom: deleteRoom,

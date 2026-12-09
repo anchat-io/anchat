@@ -49,7 +49,12 @@ interface UseGroupRoomsReturn {
   error: Error | null;
   selectedRoomId: string | null;
   selectRoom: (roomId: string | null) => void;
-  createRoom: (name: string, emoji?: string, description?: string) => Promise<GroupRoom | null>;
+  createRoom: (
+    name: string,
+    emoji?: string,
+    description?: string,
+    postingAdminsOnly?: 0 | 1,
+  ) => Promise<GroupRoom | null>;
   updateRoom: (
     roomId: string,
     updates: { name?: string; emoji?: string; description?: string; posting_admins_only?: 0 | 1 },
@@ -216,7 +221,12 @@ export function useGroupRooms({
   }, []);
 
   const createRoom = useCallback(
-    async (name: string, emoji?: string, description?: string): Promise<GroupRoom | null> => {
+    async (
+      name: string,
+      emoji?: string,
+      description?: string,
+      postingAdminsOnly?: 0 | 1,
+    ): Promise<GroupRoom | null> => {
       if (!currentUserId || !groupConversationId) {
         throw new Error("Not authenticated or no parent group");
       }
@@ -283,6 +293,7 @@ export function useGroupRooms({
             name,
             emoji,
             description,
+            postingAdminsOnly,
           },
           {
             db: infra.db,
@@ -302,6 +313,7 @@ export function useGroupRooms({
           name,
           emoji,
           description,
+          posting_admins_only: postingAdminsOnly ?? 0,
           created_by: currentUserId,
           created_at: now(),
         } as any;

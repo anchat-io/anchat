@@ -28,11 +28,18 @@ import * as Haptics from "expo-haptics";
 import { ListActionButton } from "@/ui/ListActionButton";
 import { createStyles } from "./RoomManagement.styles";
 import { roomSaveFailure } from "./roomSaveFailure";
+import { postingAdminsOnlyOnCreate } from "@/shared/roomPosting";
 import { EMOJI_CATEGORIES, ALL_EMOJIS, EMOJI_KEYWORDS } from "@/ui/emojiCatalog";
 
 interface RoomManagementProps {
   rooms: GroupRoomWithConversation[];
-  onCreateRoom: (name: string, emoji?: string, description?: string) => Promise<void>;
+  /** `postingAdminsOnly` 1: the room is born read only (`canSetReadOnly` alone). */
+  onCreateRoom: (
+    name: string,
+    emoji?: string,
+    description?: string,
+    postingAdminsOnly?: 0 | 1,
+  ) => Promise<void>;
   onUpdateRoom: (
     roomId: string,
     updates: { name?: string; emoji?: string; description?: string; posting_admins_only?: 0 | 1 },
@@ -42,7 +49,7 @@ interface RoomManagementProps {
   onRoomPress?: (room: GroupRoomWithConversation) => void;
   isAdmin?: boolean;
   /**
-   * Whether the edit sheet offers who may post (read only for members): a
+   * Whether the new-room and edit sheets offer who may post (read only for members): a
    * PUBLIC group's rooms only — a private group's signed state holds no such
    * rule. Shown to whoever may edit rooms (`isAdmin`) and no one else.
    */
@@ -174,7 +181,13 @@ export function useRoomManagement({
           ...(postingChanged ? { posting_admins_only: readOnly ? 1 : 0 } : {}),
         });
       } else {
-        await onCreateRoom(roomName.trim(), selectedEmoji, roomDescription.trim() || undefined);
+        // Born read only in the create itself, never switched after it.
+        await onCreateRoom(
+          roomName.trim(),
+          selectedEmoji,
+          roomDescription.trim() || undefined,
+          postingAdminsOnlyOnCreate(canSetReadOnly, readOnly),
+        );
       }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setSheetVisible(false);
@@ -372,7 +385,7 @@ export function useRoomManagement({
             />
           </View>
 
-          {editingRoom && canSetReadOnly ? (
+          {canSetReadOnly ? (
             <View style={styles.readOnlyRow}>
               <View style={styles.readOnlyText}>
                 <Text style={[styles.readOnlyLabel, { color: theme.colors.text }]}>Read only</Text>

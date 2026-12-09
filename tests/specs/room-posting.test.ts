@@ -8,17 +8,19 @@
  * posting rule — and never drops it to apply the rest.
  */
 const mockUpdatePrivateRoom = jest.fn(async () => undefined);
+const mockCreatePrivateRoom = jest.fn(async () => ({ roomId: "p-room", conversationId: "p-conv" }));
 jest.mock("@/infrastructure/logger", () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }));
 jest.mock("@/core/use-cases/groups/privateGroupFlows", () => ({
   ...jest.requireActual("@/core/use-cases/groups/privateGroupFlows"),
   updatePrivateRoom: (...args: unknown[]) => mockUpdatePrivateRoom(...(args as [])),
+  createPrivateRoom: (...args: unknown[]) => mockCreatePrivateRoom(...(args as [])),
 }));
 jest.mock("@/core/use-cases/groups/groupFlowsRuntime", () => ({ groupFlowsOf: () => ({}) }));
 
-import { mayPostInRoom } from "@/shared/roomPosting";
-import { updateGroupRoom } from "@/core/use-cases/groups";
+import { composerSlot, mayPostInRoom, postingAdminsOnlyOnCreate } from "@/shared/roomPosting";
+import { createGroupRoom, updateGroupRoom } from "@/core/use-cases/groups";
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 import {
   ConversationParticipantRepository,
@@ -49,11 +51,38 @@ describe("mayPostInRoom", () => {
   });
 });
 
+describe("what sits in the composer's slot", () => {
+  test.each([
+    ["a member in a read-only room", false, false, "readOnlyBar"],
+    ["an owner or admin (or any open room)", true, false, "composer"],
+    ["a member in a read-only room, also suspended or blocked", false, true, "composer"],
+    ["anyone else closed out", true, true, "composer"],
+  ] as const)("%s", (_name, mayPostHere, otherwiseClosed, slot) => {
+    // MUTATION: the bar shown over a suspension or a block — the reason the
+    // composer names is lost.
+    // MUTATION: the bar never shown — a member meets a disabled field and buttons.
+    expect(composerSlot({ mayPostHere, otherwiseClosed })).toBe(slot);
+  });
+});
+
+describe("a room is created read only only where the switch is offered", () => {
+  test.each([
+    [true, true, 1],
+    [true, false, 0],
+    // A switch left on from before, where it is not offered, sends nothing on.
+    [false, true, 0],
+    [false, false, 0],
+  ] as const)("offered %s, on %s → %s", (offered, on, flag) => {
+    expect(postingAdminsOnlyOnCreate(offered, on)).toBe(flag);
+  });
+});
+
 describe("the switch is a public group's", () => {
   let f: LocalDbFixture;
   beforeEach(async () => {
     f = await makeLocalDb();
     mockUpdatePrivateRoom.mockClear();
+    mockCreatePrivateRoom.mockClear();
   });
   afterEach(() => f.close());
 
@@ -117,5 +146,59 @@ describe("the switch is a public group's", () => {
       room_id: "room-1",
       changes: { posting_admins_only: 1 },
     });
+  });
+  const create = (postingAdminsOnly?: 0 | 1) =>
+    createGroupRoom(
+      { parentGroupId: "g-1", adminUserId: "me", name: "News", postingAdminsOnly },
+      deps() as never,
+    );
+  const createdRoom = (roomId: string) =>
+    f.raw.prepare(`SELECT posting_admins_only FROM group_rooms WHERE room_id = ?`).get(roomId) as {
+      posting_admins_only: number;
+    };
+  const createPayload = () => {
+    const row = f.raw.prepare(`SELECT payload FROM outbox WHERE op = 'room.create'`).get() as {
+      payload: string;
+    };
+    return JSON.parse(row.payload) as Record<string, unknown>;
+  };
+
+  test("a public group's room is born read only: its own row and the create agree at once", async () => {
+    seed("archive");
+
+    const { roomId } = await create(1);
+
+    // MUTATION: the flag left out of the local row — the creator's phone shows
+    // members a composer the server will refuse.
+    expect(createdRoom(roomId)).toEqual({ posting_admins_only: 1 });
+    // MUTATION: the flag left out of the payload (or sent as an update after
+    // it) — the room is born open on the server, and a member posts in between.
+    expect(createPayload()).toMatchObject({ room_id: roomId, posting_admins_only: 1 });
+    expect(
+      (f.raw.prepare(`SELECT op FROM outbox`).all() as { op: string }[]).map(r => r.op),
+    ).toEqual(["room.create"]);
+  });
+
+  test("a room is born open unless asked", async () => {
+    seed("archive");
+
+    const { roomId } = await create();
+
+    expect(createdRoom(roomId)).toEqual({ posting_admins_only: 0 });
+    expect(createPayload()).toMatchObject({ posting_admins_only: 0 });
+  });
+
+  test("a private group's room refuses it by name, and no room is made", async () => {
+    seed("sender-keys");
+
+    // MUTATION: the flag dropped and the room created open.
+    await expect(create(1)).rejects.toMatchObject({
+      name: "DomainError",
+      code: "ROOM_READ_ONLY_PUBLIC_GROUPS_ONLY",
+    });
+    expect(mockCreatePrivateRoom).not.toHaveBeenCalled();
+
+    await create();
+    expect(mockCreatePrivateRoom).toHaveBeenCalledTimes(1);
   });
 });

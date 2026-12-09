@@ -21,3 +21,25 @@ export function mayPostInRoom(
   if (!room || room.posting_admins_only !== 1) return true;
   return groupRole === "OWNER" || groupRole === "ADMIN";
 }
+
+/**
+ * What sits in the composer's slot. A member who may not post in a read-only
+ * room gets the read-only bar — no field, no attachment or send button, no
+ * Reply — and only when nothing else closes the composer: a stopped device, a
+ * group being left, a suspension or a block keep the disabled composer that
+ * names them, as before.
+ */
+export function composerSlot(input: {
+  mayPostHere: boolean;
+  otherwiseClosed: boolean;
+}): "composer" | "readOnlyBar" {
+  return !input.mayPostHere && !input.otherwiseClosed ? "readOnlyBar" : "composer";
+}
+
+/**
+ * Who may post in a room being created, as the create sends it: read only only
+ * where the switch is offered (a public group's room, to its owner and admins).
+ */
+export function postingAdminsOnlyOnCreate(canSetReadOnly: boolean, readOnly: boolean): 0 | 1 {
+  return canSetReadOnly && readOnly ? 1 : 0;
+}

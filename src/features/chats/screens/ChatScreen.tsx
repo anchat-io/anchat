@@ -72,9 +72,10 @@ import {
   type ConversationType,
   type ParticipantRole,
 } from "@/shared/messageHelpers";
-import { mayPostInRoom } from "@/shared/roomPosting";
+import { composerSlot, mayPostInRoom } from "@/shared/roomPosting";
 import { useKeyboardHeight } from "@/shared/hooks/useKeyboardHeight";
 import { ComposerLift } from "../components/ComposerLift";
+import { ReadOnlyRoomBar } from "../components/ReadOnlyRoomBar";
 import { Stack, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
 import { startOneToOneCall } from "@/features/calls/startOneToOneCall";
@@ -2419,6 +2420,22 @@ export default function ChatScreen() {
           onBlock={handleBlockRequest}
         />
       );
+    }
+
+    // A member in a read-only room gets the read-only bar in the composer's
+    // place; whatever else closes the composer keeps it, naming why.
+    if (
+      composerSlot({
+        mayPostHere,
+        otherwiseClosed:
+          thisDeviceStopped !== null ||
+          groupLeaving !== null ||
+          suspendedHere ||
+          isBlockedByOther ||
+          isBlockedByMe,
+      }) === "readOnlyBar"
+    ) {
+      return <ReadOnlyRoomBar />;
     }
 
     return (
