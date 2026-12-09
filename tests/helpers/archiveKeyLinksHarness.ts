@@ -292,6 +292,8 @@ export async function makeLinksDevice(opts: {
         sessions: {},
         prekeySecrets: { deleteOneTimePrekey: async () => undefined },
         senderTrust: { after: () => undefined, request: () => undefined },
+        // Every author pinned: the signers a reconcile asks for have their own spec.
+        signerPublicKey: async () => new Uint8Array(32),
         queuedHandOvers: async () => [],
         wakeHandOvers: async () => 0,
         messages: {

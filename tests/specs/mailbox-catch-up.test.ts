@@ -88,6 +88,23 @@ describe("the catch-up rises and falls on its facts, said once per change", () =
     expect(actives(said)).toEqual([true, false]);
   });
 
+  it("each change is logged once, with the clause that holds it", () => {
+    const info = jest.spyOn(logger, "info").mockImplementation(() => undefined);
+    const { catchUp } = recorded();
+    catchUp.pullBehind(true);
+    catchUp.pullBehind(true);
+    catchUp.heldWoken(true);
+    catchUp.pullBehind(false);
+    catchUp.heldWoken(false);
+    catchUp.heldWoken(false);
+    const lines = info.mock.calls.filter(c => c[0] === "mailbox.catching_up").map(c => c[1]);
+    // MUTATION (logged on every call): six lines for two changes.
+    expect(lines).toEqual([
+      { active: true, pull: true, held: false },
+      { active: false, pull: false, held: false },
+    ]);
+  });
+
   it("a commit is said only while catching up; the teardown says the end", () => {
     const { catchUp, said, emitter } = recorded();
     catchUp.committed();

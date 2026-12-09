@@ -117,7 +117,11 @@ describe("writeReopenedRow", () => {
     expect(h.replaced).toEqual([{ id: "m-1", content: "sealed:hello" }]);
     // Open now: the verdict that kept it shut must not outlive it.
     expect(h.cleared).toEqual(["m-1"]);
-    expect(h.emitted).toEqual([{ topic: "messages_changed:g-1", payload: { messageId: "m-1" } }]);
+    expect(h.emitted).toEqual([
+      { topic: "messages_changed:g-1", payload: { messageId: "m-1" } },
+      // MUTATION: the global emit removed — the chat list keeps the locked preview.
+      { topic: "messages_changed_global", payload: { conversationId: "g-1" } },
+    ]);
   });
 
   it("the write takes a sealed body and performs no crypto", async () => {

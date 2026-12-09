@@ -155,5 +155,9 @@ export async function writeReopenedRow(
       : undefined,
   );
   tx.emit(`messages_changed:${row.conversation_id}`, { messageId: row.message_id });
+  // The chat list draws the newest row's preview: it patches this one conversation, so a
+  // chat whose history opened shows its text without waiting for the next full read.
+  // MUTATION: not emitted — the list keeps the locked preview while the chat itself is open.
+  tx.emit("messages_changed_global", { conversationId: row.conversation_id });
   return true;
 }

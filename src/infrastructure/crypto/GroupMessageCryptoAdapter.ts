@@ -2234,6 +2234,12 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
       };
     };
     let { rows: waiting, missing } = await stillShut();
+    // THE SIGNERS ARE ASKED FOR WHILE THE KEY IS AWAITED. A row opens only once its key is held
+    // AND its author's account key is pinned; asked only when the key lands, each author's
+    // roster is one more round trip after it, one author at a time. Asked now, the rosters
+    // land while the key travels. Nothing waits on them and no follow-up is registered here:
+    // the reopen that holds the key asks again for any still not pinned.
+    await this.askUnpinnedSigners(waiting, config);
     // BEFORE ANYONE IS ASKED: the links the group left on the server. A holder of
     // a newer key walks back to the older ones with nobody's phone running, and
     // only what the walk could not reach is asked of the members' devices.
@@ -3625,6 +3631,23 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
       timing.links = Math.max(timing.links, links.length);
     }
     return verdict;
+  }
+
+  /**
+   * The authors of rows still shut whose account key this device has not pinned: their
+   * rosters requested, once each, never this account's own. A request only; nothing is
+   * awaited and no reconcile is registered.
+   */
+  private async askUnpinnedSigners(
+    rows: readonly UnopenedMessageRow[],
+    config: GroupMessageCryptoConfig,
+  ): Promise<void> {
+    const authors = [...new Set(rows.map(r => r.sender_id))].filter(id => id !== config.selfUserId);
+    for (const userId of authors) {
+      // The reader's own question (`signerPublicKey`), so "pinned" means what the open needs.
+      // MUTATION: not requested — each author's roster waits for the key, one after another.
+      if ((await config.signerPublicKey(userId)) === null) config.senderTrust.request(userId);
+    }
   }
 
   /**

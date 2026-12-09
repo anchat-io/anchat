@@ -20,6 +20,8 @@
  * commit of a page or a pass instead of once per row.
  */
 
+import { logger } from "@/infrastructure/logger";
+
 /**
  * The origin of every transaction the mailbox's pipeline runs (`TxOptions.origin`): its changes are
  * told with it (`ChangeHandler`'s second argument), so a screen that holds its re-reads during a
@@ -91,6 +93,13 @@ export class MailboxCatchUp {
     // MUTATION: said on every call — the header and the list re-render on every page.
     if (next === this.active) return;
     this.active = next;
+    // Each change once, with the clause that holds it: the list's order follows this fact, so a
+    // device log that shows the order moving must also show when and why the fact moved.
+    logger.info("mailbox.catching_up", {
+      active: next,
+      pull: this.pullNotAtTip,
+      held: this.heldWokenLeft,
+    });
     this.emitter.emitImmediate(MAILBOX_CATCHING_UP, { active: next });
   }
 }
