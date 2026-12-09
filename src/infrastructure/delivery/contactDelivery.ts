@@ -140,6 +140,7 @@ const CONTROL_TYPES: ReadonlySet<DmEventType> = new Set<DmEventType>([
   "privacy.exempt",
   "tier.changed",
   "wallets.want",
+  "handover.taken",
   "handover.groups",
   // A part of the account's history keys (its applier: `archiveKeysDelivery.ts`).
   "archive.keys",
@@ -224,7 +225,12 @@ export interface ContactDeliveryDeps extends IncomingRequestDeps {
   /** Where a profile grant, want, notice or key bundle lands. */
   profile: Pick<
     ProfileDistribution,
-    "receive" | "mailRefused" | "mailSent" | "handoverRefused" | "receiveHandoverGroups"
+    | "receive"
+    | "mailRefused"
+    | "mailSent"
+    | "handoverRefused"
+    | "receiveHandoverGroups"
+    | "receiveHandoverTaken"
   >;
   /** The contacts' rosters this device holds verified: an `account.vanishing` is judged under them. */
   rosters: HeldRosters;
@@ -700,6 +706,17 @@ export function registerContactDelivery(reg: DmRegistrar, deps: ContactDeliveryD
       const outcome = await applyTierChanged(withFields(e), tx, deps);
       if (outcome !== "forgotten") return notActive("tier.changed", outcome);
       logger.info("tier_changed.applied", {});
+    },
+  });
+  // An own device took this device's ask up: the arrival's profile row waits for it, and never
+  // names it as a device to open (the sender rule `own-devices` admits only ours). An older build
+  // does not know the label: its opener refuses it `DM_EVENT_UNKNOWN_LABEL`, the deposit is acked
+  // and dropped with a warning (`mailbox.deposit_refused`). Nothing else.
+  reg.registerDmEvent("handover.taken", {
+    apply: async (e, tx) => {
+      const outcome = await deps.profile.receiveHandoverTaken(e.sender, tx);
+      if (outcome === "not-own") logger.warn("dm_event.not_permitted", { type: "handover.taken" });
+      else logger.info("handover.taken_received", { outcome });
     },
   });
   // An own device's hand-over says how many groups it carried; the notice on this

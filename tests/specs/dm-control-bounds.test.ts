@@ -173,6 +173,7 @@ describe("every other label fits at its bounds, and one past a bound is refused 
     { type: "wallets.want", worst: {} },
     { type: "tier.changed", worst: {} },
     { type: "handover.groups", worst: { groups: MAX } },
+    { type: "handover.taken", worst: {} },
     {
       type: "attachment.caps-want",
       worst: { attachment_id: ID },

@@ -77,6 +77,8 @@ const DECIDED: Record<DmEventType, DepositTell> = {
   "call.ring-word": DEPOSIT_TELL.NOTHING,
   // An own device's hand-over count (decision N4): plumbing between own devices.
   "handover.groups": DEPOSIT_TELL.NOTHING,
+  // An own device took a new device's ask up: plumbing between own devices.
+  "handover.taken": DEPOSIT_TELL.NOTHING,
   "archive.keys": DEPOSIT_TELL.NOTHING,
 };
 

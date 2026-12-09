@@ -110,6 +110,7 @@ export const DM_EVENT_TYPES = [
   "account.vanishing",
   "wallets.want",
   "wallets",
+  "handover.taken",
   "handover.groups",
   "archive.keys",
   "attachment.caps-want",
@@ -180,6 +181,8 @@ export const DM_EVENT_SENDERS: Readonly<Record<DmEventType, DmSenderRule>> = {
   "account.vanishing": "contact",
   "wallets.want": "contact",
   wallets: "contact",
+  // An own device's word that it took a new device's ask up: this account only.
+  "handover.taken": "own-devices",
   // An own device's hand-over to a device added to the account: this account only.
   "handover.groups": "own-devices",
   // A part of the account's history keys for a device added to it: this account only.

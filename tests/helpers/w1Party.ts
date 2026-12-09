@@ -302,6 +302,7 @@ export function makeParty(
         mailSent: async () => undefined,
         handoverRefused: async () => undefined,
         receiveHandoverGroups: async () => "applied" as const,
+        receiveHandoverTaken: async () => "moot" as const,
       },
     },
   );

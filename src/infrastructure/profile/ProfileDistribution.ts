@@ -96,7 +96,10 @@ import {
   ownRootAskKey,
   type OwnHandoverRepository,
 } from "@/data/repositories/OwnHandoverRepository";
-import { GROUP_RESTORE_CHANGED } from "@/data/repositories/AccountRestoreRepository";
+import {
+  GROUP_RESTORE_CHANGED,
+  noteRestoreAskTaken,
+} from "@/data/repositories/AccountRestoreRepository";
 import { decodeSlotProfile, encodeSlotProfile } from "@/data/crypto/v2/glogMember";
 import { NoSharedConversationError } from "@/core/use-cases/peerTrust/noSharedConversation";
 import { PeerRosterUnverifiableError } from "@/infrastructure/crypto/directTargets";
@@ -127,6 +130,7 @@ import type { ProfileGrantOffer } from "@/core/use-cases/groups/distributeSender
 import {
   depositTypeOfKind,
   enqueueOwnHandoverGroups,
+  enqueueOwnHandoverTaken,
   enqueueProfileMail,
   grantMailKey,
   isOwnHandoverKey,
@@ -2824,6 +2828,17 @@ export class ProfileDistribution {
     const self = this.deps.selfUserId();
     if (!self) throw new Error("profile.handover: no account signed in");
     const prefix = ownHandoverKeyPrefix(deviceId, toHex(randomBytes(16)));
+    // The word that this device took the new device's ask up, first: it is sealed and delivered
+    // ahead of everything else of the hand-over, so the new device waits for this one instead of
+    // naming it as a device to open. Taken back when there is no root to hand.
+    // MUTATION: not queued — the new phone names this one as absent while it works.
+    // MUTATION: queued after the root mail — the word waits behind the root's seal.
+    const taken = await enqueueOwnHandoverTaken(
+      tx,
+      this.deps.mail,
+      { selfUserId: self, deviceId },
+      `${prefix}taken`,
+    );
     const queued = await enqueueProfileMail(
       tx,
       this.deps.mail,
@@ -2835,6 +2850,11 @@ export class ProfileDistribution {
       `${prefix}root`,
     );
     if (queued === null) {
+      // No hand-over goes: neither does the word that one began.
+      // MUTATION: left queued — the new phone waits on a device that hands it nothing.
+      await tx.execute(`DELETE FROM outbox WHERE outbox_id = ? AND status = 'PENDING'`, [
+        taken.outbox_id,
+      ]);
       logger.info("profile.handover_queued", { root: false });
       return null;
     }
@@ -2900,6 +2920,23 @@ export class ProfileDistribution {
     await this.deps.handover.groupsHanded(self, groups, tx);
     await this.deps.handover.keyPartsSaid(self, keyParts === undefined ? null : keyParts, tx);
     return "applied";
+  }
+
+  /**
+   * `handover.taken`: another device of this account took this device's ask up. Only from this
+   * account's own device (the certificate's proved sender, never the hint). Recorded on the
+   * restore open here, once: its profile row then waits for that device and never names it as
+   * one to open (`AccountRestoreRepository`). With no restore open it is moot.
+   */
+  async receiveHandoverTaken(
+    sender: { userId: string },
+    tx: Tx,
+  ): Promise<"applied" | "moot" | "not-own"> {
+    const self = this.deps.selfUserId();
+    if (!self) throw new Error("handover.taken arrived with no account");
+    // MUTATION: any sender — a contact silences the arrival's "open your other device".
+    if (sender.userId !== self) return "not-own";
+    return (await noteRestoreAskTaken(tx, self, this.now())) ? "applied" : "moot";
   }
 
   /**

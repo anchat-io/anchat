@@ -109,6 +109,11 @@ export type DmEventType =
   | "tier.changed"
   | "account.vanishing"
   | "wallets.want"
+  /**
+   * An own device took a new device's ask up: its hand-over is on its way. Sealed to that device
+   * ahead of the hand-over's root mail.
+   */
+  | "handover.taken"
   /** An own device's hand-over: how many groups it carried (decision N4). */
   | "handover.groups"
   /** An own device's hand-over: a part of the account's history keys (`archiveKeyPackage.ts`). */
@@ -838,6 +843,8 @@ const TELL_OF_EVENT: Record<DeliveryEventType, DepositTell> = {
   "tier.changed": DEPOSIT_TELL.NOTHING,
   "account.vanishing": DEPOSIT_TELL.NOTHING,
   "wallets.want": DEPOSIT_TELL.NOTHING,
+  // An own device took this one's ask up: device plumbing, nothing to show.
+  "handover.taken": DEPOSIT_TELL.NOTHING,
   "handover.groups": DEPOSIT_TELL.NOTHING,
   // An own device's history keys for this one: device plumbing, nothing to show.
   "archive.keys": DEPOSIT_TELL.NOTHING,

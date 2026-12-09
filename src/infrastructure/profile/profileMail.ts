@@ -640,6 +640,35 @@ export class OwnHandoverPlaneError extends Error {
 }
 
 /**
+ * Queue an own device's word that it took a new device's ask up (`handover.taken`) to that
+ * device, bound to it, in the transaction that claims its hand-over and AHEAD of the hand-over's
+ * root mail: the seals to one device run in the order they were queued, so the word is the first
+ * thing the new device reads of it. An empty control: what it says is that it was sent. An own
+ * device is reached through an own door: any other plane is a wiring fault, thrown by name.
+ */
+export async function enqueueOwnHandoverTaken(
+  tx: Tx,
+  queue: ProfileMailQueue,
+  to: { selfUserId: string; deviceId: string },
+  idempotencyKey: string,
+): Promise<{ outbox_id: string }> {
+  const relation = await relationOf(queue, to.selfUserId, tx);
+  if (relation !== "delivery") throw new OwnHandoverPlaneError(relation);
+  return queue.outbox.enqueue(tx, {
+    op: DM_CONTROL_OP,
+    idempotency_key: idempotencyKey,
+    payload: {
+      type: "handover.taken",
+      peer_user_id: to.selfUserId,
+      to_device_id: to.deviceId,
+      event_id: newEventId(),
+      own_copy: false,
+      body: {},
+    },
+  });
+}
+
+/**
  * Queue the count of groups a hand-over carried (`handover.groups`, decision N4) to one own
  * device, bound to it, beside the root mail, with how many parts its history-key package has
  * (`key_parts`, zero included: without it "no keys" and "not yet" are the same silence). A

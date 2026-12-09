@@ -204,6 +204,15 @@ function groupsRows(db: LanedTestDb) {
   ).map(r => ({ key: r.idempotency_key, p: JSON.parse(r.payload) as Record<string, unknown> }));
 }
 
+/** Every `dm.control` row of the hand-over, in the order queued (the order they are sealed). */
+function handoverRows(db: LanedTestDb) {
+  return (
+    db.raw
+      .prepare(`SELECT idempotency_key, payload FROM outbox WHERE op = 'dm.control' ORDER BY rowid`)
+      .all() as Array<{ idempotency_key: string; payload: string }>
+  ).map(r => ({ key: r.idempotency_key, p: JSON.parse(r.payload) as Record<string, unknown> }));
+}
+
 const giveRoot = (r: Rig, root = generateProfileRootKey(), epoch = 1) =>
   r.db.runInTransaction(tx =>
     r.keys.saveOwn({ userId: SELF, epoch, root, version: 3, dirty: false }, tx),
@@ -270,6 +279,91 @@ describe("the sender: the root mail alone, in the caller's transaction", () => {
     expect(await r.db.runInTransaction(tx => queueHandover(r, NEW, 0, tx))).toBe(false);
     expect(keysRows(r.db)).toEqual([]);
     expect(groupsRows(r.db)).toEqual([]);
+    // MUTATION (the word left queued): the new phone waits on a device that hands it nothing.
+    expect(handoverRows(r.db)).toEqual([]);
+  });
+
+  it("taking the ask up says so first: the word goes to that device ahead of the root mail", async () => {
+    await giveRoot(r);
+    expect(await r.db.runInTransaction(tx => queueHandover(r, NEW, 1, tx))).toBe(true);
+    const rows = handoverRows(r.db);
+    // MUTATION (not queued): the new phone names this one as absent while it works.
+    // MUTATION (queued after the root mail): the word waits behind the root's seal.
+    expect(rows.map(x => x.p.type)).toEqual(["handover.taken", "profile.keys", "handover.groups"]);
+    expect(rows[0]).toEqual({
+      key: rows[1].key.replace(/root$/, "taken"),
+      p: expect.objectContaining({
+        type: "handover.taken",
+        peer_user_id: SELF,
+        to_device_id: NEW,
+        own_copy: false,
+        // Nothing but that it was sent.
+        body: {},
+      }),
+    });
+    // It reads as itself, at its control size, on this build.
+    const read = readDmEvent(encodeDmControl("handover.taken", { event_id: "e".repeat(32) }), 1);
+    expect(read.type).toBe("handover.taken");
+  });
+
+  it("the new phone records the word on its open restore, once, and only from its own account", async () => {
+    const { beginAccountRestore, AccountRestoreRepository } =
+      await import("@/data/repositories/AccountRestoreRepository");
+    const restore = new AccountRestoreRepository(r.db as never);
+    const taken = (userId: string) =>
+      r.db.runInTransaction(tx => r.dist.receiveHandoverTaken({ userId }, tx));
+    // No restore open here: nothing to tell.
+    expect(await taken(SELF)).toBe("moot");
+    await r.db.runInTransaction(tx => beginAccountRestore(tx, SELF, "join", NOW));
+    // MUTATION (any sender): a contact silences the arrival's "open your other device".
+    expect(await taken(contact(1))).toBe("not-own");
+    expect((await restore.facts(SELF, "fresh"))?.askTakenMs).toBeNull();
+    r.clock.ms = NOW + 4_000;
+    expect(await taken(SELF)).toBe("applied");
+    r.clock.ms = NOW + 9_000;
+    // A second word (another hand-over, another device): the first stands.
+    expect(await taken(SELF)).toBe("moot");
+    expect((await restore.facts(SELF, "fresh"))?.askTakenMs).toBe(NOW + 4_000);
+  });
+
+  it("the word arrives through the delivery's applier and lands in the restore's facts", async () => {
+    const { beginAccountRestore, AccountRestoreRepository, GROUP_RESTORE_CHANGED } =
+      await import("@/data/repositories/AccountRestoreRepository");
+    const { registerContactDelivery } = await import("@/infrastructure/delivery/contactDelivery");
+    await r.db.runInTransaction(tx => beginAccountRestore(tx, SELF, "join", NOW));
+    const appliers = new Map<string, (e: unknown, tx: Tx) => Promise<void>>();
+    registerContactDelivery(
+      {
+        registerDmEvent: (type: string, h: { apply: (e: unknown, tx: Tx) => Promise<void> }) =>
+          appliers.set(type, h.apply),
+        registerDmOp: () => undefined,
+      } as never,
+      { selfUserId: SELF, profile: r.dist } as never,
+    );
+    const apply = appliers.get("handover.taken");
+    expect(apply).toBeDefined();
+    const emitted: string[] = [];
+    await r.db.runInTransaction(async tx => {
+      const emit = tx.emit.bind(tx);
+      tx.emit = ((topic: string, payload?: unknown) => {
+        emitted.push(topic);
+        return emit(topic, payload as never);
+      }) as typeof tx.emit;
+      await apply!(
+        {
+          type: "handover.taken",
+          eventId: "e".repeat(32),
+          sender: { userId: SELF, deviceId: OLD },
+          body: { kind: "control", fields: { event_id: "e".repeat(32) } },
+        },
+        tx,
+      );
+    });
+    // MUTATION (not told): the cover reads its facts again only on the next unrelated change.
+    expect(emitted).toContain(GROUP_RESTORE_CHANGED);
+    expect(
+      (await new AccountRestoreRepository(r.db as never).facts(SELF, "fresh"))?.askTakenMs,
+    ).toBe(NOW);
   });
 
   it("a refused hand-over row puts the debt back; a refused rotation root mail does not", async () => {

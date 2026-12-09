@@ -257,6 +257,7 @@ export const DM_CONTROL_UNORDERED: Readonly<Record<string, string>> = {
   "profile.want": "a request to be answered; asking twice is answered twice, harmlessly",
   "tier.changed": "a hint to read the contact's door.profile again: the read is the state",
   "wallets.want": "a request to be answered",
+  "handover.taken": "a word that a hand-over began: the first one recorded stands",
   "handover.groups": "one count per hand-over, the larger of two sources standing",
   "archive.keys": "a snapshot of keys; a store keyed on the key's hash absorbs any order",
   wallets: "the answer to the last want: the newest one read is the state",
