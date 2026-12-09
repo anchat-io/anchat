@@ -8,6 +8,11 @@
  *
  * When every fact has landed, the completion is recorded (`completeOwnHandover`, which reads the
  * facts again in its own transaction) and the notice never shows again.
+ *
+ * Only while a hand-over is open (`OwnHandoverRepository.owed`) is anything else listened to: a
+ * device that never joined by approval, or whose hand-over completed, read every fact on every
+ * chat change and mailbox page, for the life of the app — a write-connection turn each time for
+ * a notice it never shows. A hand-over opens only by `expect`, which says `OWN_HANDOVER_CHANGED`.
  */
 
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -29,15 +34,10 @@ function readUserId(): string | null {
 /**
  * The topics after which a fact may have moved, each emitted by the commit that moved it: the
  * hand-over's own writes (the root, the ask in the sibling's mailbox, the own doors, "no keyring
- * yet"), the keyring merged, a group becoming readable, a mailbox page landing (a waiting group
- * deposit applied).
+ * yet"; always listened to: one opens the hand-over), and, while a hand-over is open, the keyring
+ * merged, a group becoming readable, a mailbox page landing (a waiting group deposit applied).
  */
-const TOPICS = [
-  OWN_HANDOVER_CHANGED,
-  KEYRING_MERGED,
-  "conversations_changed",
-  MAILBOX_STATE_CHANGED,
-] as const;
+const WHILE_OPEN = [KEYRING_MERGED, "conversations_changed", MAILBOX_STATE_CHANGED] as const;
 
 const NONE: OwnHandoverState = { kind: "none" };
 
@@ -51,9 +51,22 @@ export function useOwnHandover(): OwnHandoverState {
       setState(NONE);
       return;
     }
+    const fail = (err: unknown) =>
+      logger.error("own_handover.read_failed", err instanceof Error ? err : new Error(String(err)));
     let alive = true;
     let reading = false;
     let again = false;
+    /** The topics heard only while a hand-over is open; empty while none is. */
+    let openOffs: Array<() => void> = [];
+    const listenWhileOpen = (open: boolean) => {
+      // MUTATION: always listened to — every chat change reads every fact on every device.
+      if (!open) {
+        for (const off of openOffs) off();
+        openOffs = [];
+      } else if (openOffs.length === 0) {
+        openOffs = WHILE_OPEN.map(topic => infra.emitter.on(topic, () => void read().catch(fail)));
+      }
+    };
     const read = async (): Promise<void> => {
       if (reading) {
         again = true;
@@ -63,6 +76,13 @@ export function useOwnHandover(): OwnHandoverState {
       try {
         do {
           again = false;
+          const open = await infra.ownHandoverRepo.owed(userId, "fresh");
+          if (!alive) return;
+          listenWhileOpen(open);
+          if (!open) {
+            setState(NONE);
+            continue;
+          }
           const next = ownHandoverState(await infra.ownHandoverRepo.facts(userId, "fresh"));
           if (!alive) return;
           if (next.kind === "complete") {
@@ -79,16 +99,15 @@ export function useOwnHandover(): OwnHandoverState {
         reading = false;
       }
     };
-    const fail = (err: unknown) =>
-      logger.error("own_handover.read_failed", err instanceof Error ? err : new Error(String(err)));
     read().catch(fail);
-    const offs = TOPICS.map(topic => infra.emitter.on(topic, () => void read().catch(fail)));
+    const off = infra.emitter.on(OWN_HANDOVER_CHANGED, () => void read().catch(fail));
     const foreground = AppState.addEventListener("change", next => {
       if (next === "active") read().catch(fail);
     });
     return () => {
       alive = false;
-      for (const off of offs) off();
+      off();
+      listenWhileOpen(false);
       foreground.remove();
     };
   }, [infra, userId]);

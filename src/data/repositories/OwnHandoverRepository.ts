@@ -81,6 +81,27 @@ interface ExpectedRow {
 
 const num = (v: number | null): number | null => (v === null ? null : Number(v));
 
+/**
+ * Some package has all its parts applied here: one ordered walk of the parts' key (package, part),
+ * grouped as it goes, ending at the first package found complete (held by
+ * `own-device-handover.test.ts`'s plan).
+ */
+export const KEY_PACKAGE_COMPLETE_SQL = `SELECT 1 AS c FROM own_handover_key_parts
+  GROUP BY package_id HAVING COUNT(*) >= MAX(part_count) LIMIT 1`;
+
+/** The facts of a device owed no hand-over. */
+const NO_HANDOVER: OwnHandoverFacts = {
+  expected: null,
+  rootHeld: false,
+  keyring: "not-read",
+  groupsExpected: null,
+  groupsHeld: 0,
+  ownDoorsHeld: false,
+  keyPartsExpected: null,
+  keyPartsSaid: null,
+  keyPackageComplete: false,
+};
+
 export class OwnHandoverRepository {
   constructor(private readonly db: DbHandle) {}
 
@@ -186,6 +207,20 @@ export class OwnHandoverRepository {
     return rowsAffected > 0;
   }
 
+  /**
+   * Whether a hand-over to this device is open: it joined by approval and the hand-over has not
+   * completed. One lookup by key: what the notice asks before it reads anything else.
+   */
+  async owed(userId: string, via: ReadVia): Promise<boolean> {
+    return (
+      (await this.one<{ n: number }>(
+        `SELECT 1 AS n FROM own_handover_in WHERE user_id = ? AND completed_at_ms IS NULL`,
+        [userId],
+        via,
+      )) !== null
+    );
+  }
+
   async facts(userId: string, via: ReadVia): Promise<OwnHandoverFacts> {
     const row = await this.one<ExpectedRow>(
       `SELECT from_device_id, from_device_name, listed_at_ms, ask_deposited_at_ms,
@@ -204,6 +239,9 @@ export class OwnHandoverRepository {
           completedAtMs: num(row.completed_at_ms),
         }
       : null;
+    // No hand-over to this device: nothing else is read for it (every reader of these facts
+    // asks the rest only of a hand-over that is expected).
+    if (!expected) return NO_HANDOVER;
     const root = await this.one<{ epoch: number }>(
       `SELECT epoch FROM profile_own WHERE user_id = ?`,
       [userId],
@@ -235,12 +273,7 @@ export class OwnHandoverRepository {
       [],
       via,
     );
-    const complete = await this.one<{ c: number }>(
-      `SELECT 1 AS c FROM own_handover_key_parts
-        GROUP BY package_id HAVING COUNT(*) >= MAX(part_count) LIMIT 1`,
-      [],
-      via,
-    );
+    const complete = await this.one<{ c: number }>(KEY_PACKAGE_COMPLETE_SQL, [], via);
     const said = num(row?.key_parts_said ?? null);
     return {
       expected,

@@ -15,6 +15,8 @@
  *   - THE NOTICE: its states from the facts the device holds, each written (and emitted) where it
  *     happens — never a timer, never an outbox row's SYNCED.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Tx } from "@/infrastructure/db";
 import {
   MAIL_KIND_PROFILE_KEYS,
@@ -924,5 +926,85 @@ describe("the sender: the history keys, in one package, in the hand-over's trans
       ),
     ).rejects.toThrow("history locked");
     expect(archiveRows()).toEqual([]);
+  });
+});
+
+describe("the notice reads only while a hand-over is open", () => {
+  it("open: joined by approval and not completed; nothing else is read for a device owed none", async () => {
+    const r = await rig();
+    try {
+      expect(await r.handover.owed(SELF, "fresh")).toBe(false);
+      // Owed none: the facts are the empty ones, the rest unread.
+      const reads: string[] = [];
+      const spy = r.handover as unknown as { one: (sql: string) => unknown };
+      const one = spy.one.bind(r.handover);
+      spy.one = ((sql: string, ...rest: unknown[]) => {
+        reads.push(sql.trim().split(/\s+/).slice(0, 4).join(" "));
+        return (one as (...a: unknown[]) => unknown)(sql, ...rest);
+      }) as never;
+      const none = await r.handover.facts(SELF, "fresh");
+      expect(ownHandoverState(none)).toEqual({ kind: "none" });
+      // MUTATION (read whole): the groups, doors and key parts read for a notice never shown.
+      expect(reads).toHaveLength(1);
+      await r.db.runInTransaction(tx =>
+        r.handover.expect(SELF, { deviceId: OLD, deviceName: "S" }, NOW, tx),
+      );
+      expect(await r.handover.owed(SELF, "fresh")).toBe(true);
+      await r.db.runInTransaction(tx => r.handover.markComplete(SELF, NOW, tx));
+      // MUTATION (a completed hand-over read as open): the notice reads on every chat change.
+      expect(await r.handover.owed(SELF, "fresh")).toBe(false);
+    } finally {
+      r.db.close();
+    }
+  });
+
+  it("the key parts' read walks their key and groups as it goes; the hand-over's row is one lookup", async () => {
+    const { makeTestDb } = await import("../helpers/sqlite");
+    const { KEY_PACKAGE_COMPLETE_SQL } = await import("@/data/repositories/OwnHandoverRepository");
+    const db = makeTestDb();
+    const plan = (sql: string, ...args: string[]) =>
+      (db.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as Array<{ detail: string }>)
+        .map(x => x.detail)
+        .join("\n");
+    try {
+      const parts = plan(KEY_PACKAGE_COMPLETE_SQL);
+      // MUTATION (grouped off the key): a temporary b-tree sorts every part at each read.
+      expect(parts).toMatch(
+        /SCAN own_handover_key_parts USING INDEX sqlite_autoindex_own_handover_key_parts_1/,
+      );
+      expect(parts).not.toMatch(/TEMP B-TREE/);
+      expect(
+        plan(
+          `SELECT 1 AS n FROM own_handover_in WHERE user_id = ? AND completed_at_ms IS NULL`,
+          "u",
+        ),
+      ).toMatch(/SEARCH own_handover_in USING INDEX \S+ \(user_id=\?\)/);
+      // The same answer as before: a package is complete with all its parts, either of two.
+      const put = db.raw.prepare(
+        `INSERT INTO own_handover_key_parts (package_id, part_index, part_count) VALUES (?, ?, ?)`,
+      );
+      put.run("a", 0, 2);
+      put.run("b", 0, 3);
+      put.run("b", 1, 3);
+      expect(db.raw.prepare(KEY_PACKAGE_COMPLETE_SQL).get()).toBeUndefined();
+      put.run("a", 1, 2);
+      expect(db.raw.prepare(KEY_PACKAGE_COMPLETE_SQL).get()).toEqual({ c: 1 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("the notice listens to chat changes and mailbox pages only while a hand-over is open", () => {
+    const hook = readFileSync(
+      join(__dirname, "../../src/presentation/hooks/useOwnHandover.ts"),
+      "utf8",
+    );
+    // MUTATION (always listened to): every chat change reads every fact on every device.
+    expect(hook).toMatch(
+      /const WHILE_OPEN = \[KEYRING_MERGED, "conversations_changed", MAILBOX_STATE_CHANGED\]/,
+    );
+    expect(hook).toMatch(/const open = await infra\.ownHandoverRepo\.owed\(userId, "fresh"\);/);
+    expect(hook).toMatch(/infra\.emitter\.on\(OWN_HANDOVER_CHANGED,/);
+    expect(hook.match(/infra\.emitter\.on\(/g)).toHaveLength(2);
   });
 });
