@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 17 migration(s) applied, through 0363_own_handover_key_parts.sql.
+-- 18 migration(s) applied, through 0364_account_restore_serving_and_ask_taken.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -57,7 +57,7 @@ CREATE TABLE account_restore (
     snapshot_error  TEXT,
     ended_ms        INTEGER,
     ended_how       TEXT    CHECK (ended_how IN ('restored', 'continued'))
-);
+, serving_ms INTEGER, ask_taken_ms INTEGER);
 
 CREATE TABLE account_suspension (
     user_id  TEXT PRIMARY KEY,

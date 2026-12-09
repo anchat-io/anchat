@@ -159,6 +159,11 @@ export interface AccountRecordSyncDeps {
   /** A job of the stack: ended and awaited by its shutdown (`lifetime.run`). */
   run: (label: string, work: () => Promise<void>, onFailure: (err: unknown) => void) => void;
   isRunning: () => boolean;
+  /**
+   * This device's own `door-pool` record reached the server (a put's ack), in the transaction
+   * that records its version: from now on another device of the account can deliver here.
+   */
+  ownPoolLanded?: (tx: Tx) => Promise<void>;
   now?: () => number;
 }
 
@@ -372,9 +377,16 @@ export class AccountRecordSync implements AccountRecords {
           );
         }
         const version = held.version + 1;
-        await this.deps.db.runInTransaction(tx =>
-          this.deps.repo.raiseVersion(recordId, version, tx),
-        );
+        const ownPool =
+          held.kind === "door-pool" &&
+          this.deps.ownPoolLanded !== undefined &&
+          held.key === (await this.deps.ownDeviceId());
+        await this.deps.db.runInTransaction(async tx => {
+          await this.deps.repo.raiseVersion(recordId, version, tx);
+          // MUTATION: not told — a restoring device counts its wait from before it could be
+          //   answered, and names its sibling while that one is working.
+          if (ownPool) await this.deps.ownPoolLanded?.(tx);
+        });
         return { kind: "put", version };
       } catch (err) {
         if (!isRecordVersionConflict(err)) throw err;

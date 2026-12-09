@@ -157,6 +157,8 @@ describe("the restoring cover's content (`restoreCoverView`)", () => {
     ownPublishUnsettled: false,
     rootAsk: null,
     ownRootAskSentMs: null,
+    servingMs: null,
+    askTakenMs: null,
     snapshotMs: null,
     snapshotError: null,
     index: null,

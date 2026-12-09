@@ -387,6 +387,7 @@ import { AccountEndedGate } from "@/infrastructure/sync/AccountEndedGate";
 import { logStepFailure, rerunOnceIfInterrupted } from "@/infrastructure/sync/failureLog";
 import {
   GROUP_RESTORE_CHANGED,
+  noteRestoreServing,
   openRestorePath,
 } from "@/data/repositories/AccountRestoreRepository";
 import type { SqlArg } from "@/infrastructure/db/types";
@@ -3603,6 +3604,12 @@ export async function createLocalFirstInfra(
     root: keptRecordsRoot(() => (opts.currentUserId ? signedInRootIdOf(opts.currentUserId) : null)),
     run: (label, work, onFailure) => lifetime.run(label, work, onFailure),
     isRunning: () => !shutdownPromise && !lifetime.closing,
+    // This device's own door pool on the server: a restore's wait for another device of the
+    // account is counted from here (nothing can be delivered here before it).
+    ownPoolLanded: async tx => {
+      const userId = opts.currentUserId;
+      if (userId) await noteRestoreServing(tx, userId, Date.now());
+    },
   });
   const recoverFromSyncGap = (topic: string): void => {
     const selfUserId = opts.currentUserId ?? null;

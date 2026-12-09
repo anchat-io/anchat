@@ -76,9 +76,10 @@ const PROFILE_LOST: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A device's ask for the root has been in its sibling's mailbox this long with no answer: the
- * profile row names the device to open. Short, so the person learns it while
- * looking; long enough that a sibling online answers first.
+ * A device's ask for the root has gone this long with no answer and no word that another device
+ * took it up, counted from when that device could first answer it: the profile row names the
+ * device to open. Short, so the person learns it while looking; long enough that a sibling
+ * online answers first.
  */
 export const PROFILE_ASK_GRACE_MS = 10_000;
 
@@ -121,31 +122,53 @@ function pending(
 }
 
 /**
- * The profile waits for another device of the account: the root is not held here,
- * and this device's ask has been in that device's mailbox for `PROFILE_ASK_GRACE_MS` — a join's
- * sibling by name, a recovery's kept devices together. Null while the ask is not out, or
- * still within its grace.
+ * When this device's ask for the root could first be answered: the later of the ask reaching
+ * another device's mailbox (a join's sibling, a recovery's kept device) and this device serving
+ * (`servingMs`, its door pool on the server: nothing is delivered here before it). Null while
+ * either is not yet so. Counting from the ask alone blamed the other device for this device's
+ * own start: a sibling open and working cannot hand anything over before it.
  */
-function profileNeedsOther(facts: AccountRestoreFacts, nowMs: number): string | null {
-  if (facts.ownRootHeld) return null;
-  // MUTATION: no grace — a sibling online that answers in a second is named as absent first.
-  const since = (ms: number | null) => ms !== null && nowMs - ms >= PROFILE_ASK_GRACE_MS;
-  if (facts.path === "join") {
-    return facts.rootAsk && since(facts.rootAsk.depositedMs)
-      ? OWN_HANDOVER_COPY.profileWaitsFor(facts.rootAsk.deviceName)
-      : null;
-  }
-  return since(facts.ownRootAskSentMs) ? OWN_HANDOVER_COPY.profileWaitsForAny : null;
+function askAnswerableSince(facts: AccountRestoreFacts): number | null {
+  const asked =
+    facts.path === "join" ? (facts.rootAsk?.depositedMs ?? null) : facts.ownRootAskSentMs;
+  // MUTATION: the ask alone — the sibling is named while this phone cannot take its answer yet.
+  if (asked === null || facts.servingMs === null) return null;
+  return Math.max(asked, facts.servingMs);
 }
 
 /**
- * When the profile row began waiting: when this device's ask reached another device of the
- * account, else the restore's start. "No answer yet" is counted from there, never from the
- * start of the arrival alone: an arrival that took a minute before it could ask was named
- * silent seconds after the ask left.
+ * The profile waits for another device of the account: the root is not held here, no device
+ * said it took the ask up, and the ask has been answerable for `PROFILE_ASK_GRACE_MS` — a
+ * join's sibling by name, a recovery's kept devices together. Null while the ask is not out,
+ * this device does not serve yet, a device took the ask up, or within the grace.
+ */
+function profileNeedsOther(facts: AccountRestoreFacts, nowMs: number): string | null {
+  if (facts.ownRootHeld) return null;
+  // MUTATION: the word ignored — a sibling that is working on it is named as absent.
+  if (facts.askTakenMs !== null) return null;
+  const since = askAnswerableSince(facts);
+  // MUTATION: no grace — a sibling online that answers in a second is named as absent first.
+  if (since === null || nowMs - since < PROFILE_ASK_GRACE_MS) return null;
+  if (facts.path === "join") {
+    return facts.rootAsk ? OWN_HANDOVER_COPY.profileWaitsFor(facts.rootAsk.deviceName) : null;
+  }
+  return OWN_HANDOVER_COPY.profileWaitsForAny;
+}
+
+/**
+ * When the profile row began waiting: when another device took the ask up; else when the ask
+ * could first be answered; else when it reached another device; else the restore's start. "No
+ * answer yet" is counted from there, never from the start of the arrival alone: an arrival that
+ * took a minute before it could ask was named silent seconds after the ask left.
  */
 function profileWaitingSince(facts: AccountRestoreFacts): number {
-  return facts.rootAsk?.depositedMs ?? facts.ownRootAskSentMs ?? facts.startedMs;
+  return (
+    facts.askTakenMs ??
+    askAnswerableSince(facts) ??
+    facts.rootAsk?.depositedMs ??
+    facts.ownRootAskSentMs ??
+    facts.startedMs
+  );
 }
 
 /** The snapshot's row, by the way in: a join's history arrives on its own row ("Your groups"). */

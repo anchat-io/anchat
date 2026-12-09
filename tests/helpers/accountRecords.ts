@@ -23,6 +23,7 @@ import { OutboxRepository } from "@/data/repositories/OutboxRepository";
 import { AccountRecordSync } from "@/infrastructure/records/AccountRecordSync";
 import { seedRecordsRoot } from "@/infrastructure/records/recordsRoot";
 import type { RpcClient } from "@/infrastructure/sync/types";
+import type { Tx } from "@/infrastructure/db";
 
 export function ensureRecordTables(f: LocalDbFixture): void {
   f.raw.exec(`
@@ -68,6 +69,7 @@ export function makeRecords(
     rpc?: Pick<RpcClient, "invoke">;
     now?: () => number;
     isPrimary?: boolean;
+    ownPoolLanded?: (tx: Tx) => Promise<void>;
   },
 ): RecordsHarness {
   ensureRecordTables(f);
@@ -127,6 +129,7 @@ export function makeRecords(
       jobs.push(work().catch(onFailure));
     },
     isRunning: () => true,
+    ...(opts.ownPoolLanded ? { ownPoolLanded: opts.ownPoolLanded } : {}),
     now: opts.now,
   });
   return {

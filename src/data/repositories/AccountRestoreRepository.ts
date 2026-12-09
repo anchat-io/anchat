@@ -10,7 +10,10 @@
  *     refusal of the own blob is a failure by its state's name;
  *   - the profile's wait for another device of the account, named: a join's ask for
  *     the root in its sibling's mailbox (`own_handover_in.ask_deposited_at_ms`), a recovery's ask
- *     to a kept device settled (`profile.want:<user>:own:%`, SYNCED);
+ *     to a kept device settled (`profile.want:<user>:own:%`, SYNCED); when this device could
+ *     first be answered (`serving_ms`, its own door pool on the server: `noteRestoreServing`);
+ *     and when another device took the ask up (`ask_taken_ms`, `handover.taken`:
+ *     `noteRestoreAskTaken`);
  *   - the snapshot finished (`snapshot_ms`, `finishSnapshotRun`) or failed (`snapshot_error`);
  *   - a join only, the hand-over's history: the hand-over landed (`OwnHandoverRepository.facts`:
  *     root, keyring, groups, doors), its key package's parts all arrived or it said none
@@ -75,6 +78,17 @@ export interface AccountRestoreFacts {
    * waits for one of them once the escrow gave no root.
    */
   ownRootAskSentMs: number | null;
+  /**
+   * When this device could first be answered: its own door pool reached the server, which is
+   * what another device of the account waits for before it delivers anything here. Null until
+   * then. The wait for another device is counted from it, never from before.
+   */
+  servingMs: number | null;
+  /**
+   * When another device of the account said it took this device's ask up (`handover.taken`), or
+   * null: from then on the profile row waits for it, and never names a device to open.
+   */
+  askTakenMs: number | null;
   snapshotMs: number | null;
   snapshotError: string | null;
   /** A recovery's index read; null until it answered (always null for a join). */
@@ -132,6 +146,33 @@ export async function noteRestoreProfile(tx: Tx, userId: string, nowMs: number):
   tx.emit(GROUP_RESTORE_CHANGED);
 }
 
+/**
+ * This device's own door pool reached the server (the put's ack): from now on another device of
+ * the account can deliver here. Recorded once, on an open restore.
+ */
+export async function noteRestoreServing(tx: Tx, userId: string, nowMs: number): Promise<void> {
+  const { rowsAffected } = await tx.execute(
+    `UPDATE account_restore SET serving_ms = ?
+      WHERE user_id = ? AND started_ms IS NOT NULL AND ended_ms IS NULL AND serving_ms IS NULL`,
+    [nowMs, userId],
+  );
+  if (rowsAffected > 0) tx.emit(GROUP_RESTORE_CHANGED);
+}
+
+/**
+ * Another device of the account took this device's ask up (`handover.taken`). Recorded once, on
+ * an open restore: the first word stands.
+ */
+export async function noteRestoreAskTaken(tx: Tx, userId: string, nowMs: number): Promise<boolean> {
+  const { rowsAffected } = await tx.execute(
+    `UPDATE account_restore SET ask_taken_ms = ?
+      WHERE user_id = ? AND started_ms IS NOT NULL AND ended_ms IS NULL AND ask_taken_ms IS NULL`,
+    [nowMs, userId],
+  );
+  if (rowsAffected > 0) tx.emit(GROUP_RESTORE_CHANGED);
+  return rowsAffected > 0;
+}
+
 /** The snapshot run ended: finished (`error` null) or failed by name. */
 export async function noteRestoreSnapshot(
   tx: Tx,
@@ -182,6 +223,8 @@ interface RestoreRow {
   snapshot_ms: number | null;
   snapshot_error: string | null;
   ended_ms: number | null;
+  serving_ms: number | null;
+  ask_taken_ms: number | null;
 }
 
 export class AccountRestoreRepository {
@@ -197,7 +240,8 @@ export class AccountRestoreRepository {
     const all = <T>(sql: string, args: readonly SqlArg[]) =>
       via === "fresh" ? this.db.getAllFresh<T>(sql, args) : via.getAll<T>(sql, args);
     const r = await one<RestoreRow>(
-      `SELECT path, started_ms, profile_ms, snapshot_ms, snapshot_error, ended_ms
+      `SELECT path, started_ms, profile_ms, snapshot_ms, snapshot_error, ended_ms,
+              serving_ms, ask_taken_ms
          FROM account_restore WHERE user_id = ?`,
       [userId],
     );
@@ -233,6 +277,20 @@ export class AccountRestoreRepository {
           AND substr(idempotency_key, 1, ?) = ?`,
       [userId, askPrefix.length, askPrefix],
     );
+    // A pool on the server with no time recorded (a build without the writer put it): it served
+    // from the restore's start at the latest.
+    const servingMs =
+      r.serving_ms !== null
+        ? Number(r.serving_ms)
+        : (await one<{ n: number }>(
+              `SELECT 1 AS n FROM own_device_listed l
+                 JOIN account_records_local p
+                   ON p.kind = 'door-pool' AND p.key = l.device_id AND p.version > 0
+                WHERE l.user_id = ? LIMIT 1`,
+              [userId],
+            )) !== null
+          ? Number(r.started_ms)
+          : null;
     const read =
       r.path === "recovery"
         ? await one<{ answer: WayBackAnswer; entries: number; error: string | null }>(
@@ -291,6 +349,8 @@ export class AccountRestoreRepository {
           }
         : null,
       ownRootAskSentMs: askSent?.at ? Date.parse(askSent.at) : null,
+      servingMs,
+      askTakenMs: r.ask_taken_ms === null ? null : Number(r.ask_taken_ms),
       snapshotMs: r.snapshot_ms === null ? null : Number(r.snapshot_ms),
       snapshotError: r.snapshot_error,
       index: read

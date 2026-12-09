@@ -60,6 +60,8 @@ function joinFacts(
     ownPublishUnsettled: false,
     rootAsk: { deviceName: "Pixel", depositedMs: NOW + 1_000 },
     ownRootAskSentMs: null,
+    servingMs: null,
+    askTakenMs: null,
     snapshotMs: NOW + 6_000,
     snapshotError: null,
     index: null,

@@ -610,6 +610,33 @@ describe("the flush: seal, compare-and-set, merge what it lost to", () => {
     await f.close();
   });
 
+  it("this device's own door pool on the server is told, in the put's commit; any other record is not", async () => {
+    const f = await makeLocalDb();
+    const landed: string[] = [];
+    const h = makeRecords(f, {
+      userId: USER,
+      rpc: recordServer(),
+      deviceId: "dev-a",
+      ownPoolLanded: async tx => {
+        // In the transaction that records the version.
+        const row = await tx.get<{ version: number }>(
+          `SELECT version FROM account_records_local WHERE kind = 'door-pool' AND key = 'dev-a'`,
+        );
+        landed.push(`v${row?.version}`);
+      },
+    });
+    await f.db.runInTransaction(tx => h.sync.put("folder", "fa", { name: "Work", order: 0 }, tx));
+    await f.db.runInTransaction(tx => h.sync.put("door-pool", "dev-b", { doors: [] }, tx));
+    await flush(f, h);
+    // MUTATION (told for any record): a sibling's pool, or a folder, counts as this one serving.
+    expect(landed).toEqual([]);
+    await f.db.runInTransaction(tx => h.sync.put("door-pool", "dev-a", { doors: [] }, tx));
+    await flush(f, h);
+    // MUTATION (not told): a restore counts its wait from before this device could be answered.
+    expect(landed).toEqual(["v1"]);
+    await f.close();
+  });
+
   it("merges another device's newer write it lost to, and puts the merge over it", async () => {
     const server = recordServer();
     const fa = await makeLocalDb();

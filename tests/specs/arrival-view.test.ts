@@ -97,6 +97,9 @@ function facts(over: Partial<AccountRestoreFacts> = {}): AccountRestoreFacts {
     ownPublishUnsettled: false,
     rootAsk: null,
     ownRootAskSentMs: null,
+    // Serving from the start: the grace is counted from the ask alone.
+    servingMs: NOW,
+    askTakenMs: null,
     snapshotMs: null,
     snapshotError: null,
     index: null,
@@ -587,6 +590,64 @@ describe("4. the profile row names the device to open", () => {
     });
   });
 
+  it("an ask out before this phone serves is not counted until it serves", () => {
+    // The ask reached the sibling at once; this phone's door pool reached the server 30 s later:
+    // the sibling could hand nothing over before it.
+    const serving = NOW + 30_000;
+    const f = facts({ rootAsk: { deviceName: "Pixel 8", depositedMs: NOW }, servingMs: null });
+    // MUTATION (the ask alone): the sibling is named while this phone cannot take its answer.
+    expect(profile(f, NOW + 60_000)).toMatchObject({ state: "waiting", detail: null });
+    const served = { ...f, servingMs: serving };
+    expect(profile(served, serving + PROFILE_ASK_GRACE_MS - 1)).toMatchObject({
+      state: "waiting",
+      detail: null,
+    });
+    // No word from the sibling past the grace after serving: it is named.
+    expect(profile(served, serving + PROFILE_ASK_GRACE_MS)).toMatchObject({
+      state: "needs-other",
+      detail: "Waiting for Pixel 8. Open AnChat on it.",
+    });
+    // An ask that left after this phone served is counted from the ask.
+    const later = facts({
+      rootAsk: { deviceName: "Pixel 8", depositedMs: serving + 5_000 },
+      servingMs: serving,
+    });
+    expect(profile(later, serving + PROFILE_ASK_GRACE_MS)?.state).toBe("waiting");
+    expect(profile(later, serving + 5_000 + PROFILE_ASK_GRACE_MS)?.state).toBe("needs-other");
+    // A recovery's ask to a kept device the same.
+    const rec = facts({ path: "recovery", ownRootAskSentMs: NOW, servingMs: null });
+    expect(profile(rec, NOW + 60_000)?.state).toBe("waiting");
+    expect(profile({ ...rec, servingMs: serving }, serving + PROFILE_ASK_GRACE_MS)?.state).toBe(
+      "needs-other",
+    );
+  });
+
+  it("an ask another device took up is a wait, never the other device; 'No answer yet' counts from the word", () => {
+    const taken = NOW + 3_000;
+    const f = facts({
+      rootAsk: { deviceName: "Pixel 8", depositedMs: NOW },
+      askTakenMs: taken,
+    });
+    // MUTATION (the word ignored): a sibling that is working on it is named as absent.
+    expect(profile(f, NOW + PROFILE_ASK_GRACE_MS)).toMatchObject({
+      state: "waiting",
+      detail: null,
+    });
+    expect(profile(f, taken + RESTORE_STEP_SILENT_MS - 1)).toMatchObject({
+      state: "waiting",
+      detail: null,
+    });
+    expect(profile(f, taken + RESTORE_STEP_SILENT_MS)).toMatchObject({
+      state: "silent",
+      detail: "No answer yet",
+    });
+    // Never the other device, however long.
+    expect(profile(f, taken + 10 * RESTORE_STEP_SILENT_MS)?.state).toBe("silent");
+    // A word on a recovery the same.
+    const rec = facts({ path: "recovery", ownRootAskSentMs: NOW, askTakenMs: taken });
+    expect(profile(rec, NOW + PROFILE_ASK_GRACE_MS)?.state).toBe("waiting");
+  });
+
   it("a recovery: the escrow's silence is the server's; an ask to a kept device names them", () => {
     const rec = facts({ path: "recovery" });
     expect(profile(rec, NOW + RESTORE_STEP_SILENT_MS)).toMatchObject({
@@ -606,8 +667,12 @@ describe("4. the profile row names the device to open", () => {
 
   it("the facts are read from what the device holds: the hand-over's ask, a kept device's ask", async () => {
     const { makeTestDb } = await import("../helpers/sqlite");
-    const { AccountRestoreRepository, beginAccountRestore } =
-      await import("@/data/repositories/AccountRestoreRepository");
+    const {
+      AccountRestoreRepository,
+      beginAccountRestore,
+      noteRestoreAskTaken,
+      noteRestoreServing,
+    } = await import("@/data/repositories/AccountRestoreRepository");
     const db = makeTestDb();
     try {
       const repo = new AccountRestoreRepository(db);
@@ -637,6 +702,48 @@ describe("4. the profile row names the device to open", () => {
       });
       insert.run("o4", "profile.want:me:own:sib", "SYNCED", "me", syncedAt);
       expect((await repo.facts("me", "fresh"))?.ownRootAskSentMs).toBe(NOW + 7);
+      // Serving and the word: none yet, then each recorded once.
+      expect(await repo.facts("me", "fresh")).toMatchObject({ servingMs: null, askTakenMs: null });
+      await db.runInTransaction(async tx => {
+        await noteRestoreServing(tx, "me", NOW + 20);
+        await noteRestoreServing(tx, "me", NOW + 99);
+        expect(await noteRestoreAskTaken(tx, "me", NOW + 30)).toBe(true);
+        expect(await noteRestoreAskTaken(tx, "me", NOW + 98)).toBe(false);
+      });
+      expect(await repo.facts("me", "fresh")).toMatchObject({
+        servingMs: NOW + 20,
+        askTakenMs: NOW + 30,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("a pool on the server with no time recorded served from the restore's start; nothing is written on an ended restore", async () => {
+    const { makeTestDb } = await import("../helpers/sqlite");
+    const { AccountRestoreRepository, beginAccountRestore, noteRestoreAskTaken } =
+      await import("@/data/repositories/AccountRestoreRepository");
+    const db = makeTestDb();
+    try {
+      const repo = new AccountRestoreRepository(db);
+      await db.runInTransaction(tx => beginAccountRestore(tx, "me", "join", NOW));
+      db.raw
+        .prepare(`INSERT INTO own_device_listed (user_id, device_id, listed_at) VALUES (?, ?, 't')`)
+        .run("me", "new");
+      const pool = db.raw.prepare(
+        `INSERT INTO account_records_local (record_id, kind, key, epoch, version, set_at, body)
+         VALUES (?, 'door-pool', ?, 1, ?, 1, '{}')`,
+      );
+      // Another device's pool, and this one's not yet on the server, are not this fact.
+      pool.run("r1", "sib", 3);
+      pool.run("r2", "new", 0);
+      expect((await repo.facts("me", "fresh"))?.servingMs).toBeNull();
+      db.raw.prepare(`UPDATE account_records_local SET version = 1 WHERE record_id = 'r2'`).run();
+      expect((await repo.facts("me", "fresh"))?.servingMs).toBe(NOW);
+      await repo.end("me", "restored", NOW + 1);
+      await db.runInTransaction(async tx => {
+        expect(await noteRestoreAskTaken(tx, "me", NOW + 2)).toBe(false);
+      });
     } finally {
       db.close();
     }
