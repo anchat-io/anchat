@@ -11,7 +11,8 @@
  *      a claim while the chain is not verified;
  *   3. the reconcile settles the owed open after its reopen step, rows still shut or not, and
  *      keeps it when it threw before;
- *   4. the owed opens are queued in the order the chat list shows them, at every boot too.
+ *   4. the owed opens are listed in the order the chat list shows them (their re-queue:
+ *      `owed-archive-opens.test.ts`).
  */
 jest.mock("@/core/use-cases/archive/receiveArchiveMessage", () => ({
   receiveArchiveMessage: jest.fn(),
@@ -26,7 +27,6 @@ import { OwnHandoverRepository } from "@/data/repositories/OwnHandoverRepository
 import {
   ARCHIVE_PACKAGE_APPLIED,
   applyArchiveKeysPart,
-  queueOwedArchiveOpens,
 } from "@/infrastructure/delivery/archiveKeysDelivery";
 import { GroupMessageCryptoAdapter } from "@/infrastructure/crypto/GroupMessageCryptoAdapter";
 import { toBase64 } from "@/data/crypto/utils/encoding";
@@ -388,22 +388,5 @@ describe("4. the owed opens, in the order the chat list shows them", () => {
       "room-2",
       "quiet",
     ]);
-  });
-
-  it("queued in that order at boot, and told their key arrived when a part lands", async () => {
-    const requested: string[] = [];
-    const arrived: string[] = [];
-    const deps = {
-      listOwed: async () => ["pinned", "new", "old"],
-      requestReconcile: (id: string) => void requested.push(id),
-      keyArrived: (id: string) => void arrived.push(id),
-    };
-    // MUTATION (not re-queued at boot): a kill between the package and the reconciles leaves
-    //   the arrival waiting for ever.
-    expect(await queueOwedArchiveOpens("boot", deps)).toBe(3);
-    expect(requested).toEqual(["pinned", "new", "old"]);
-    expect(arrived).toEqual([]);
-    await queueOwedArchiveOpens("package", deps);
-    expect(arrived).toEqual(["pinned", "new", "old"]);
   });
 });

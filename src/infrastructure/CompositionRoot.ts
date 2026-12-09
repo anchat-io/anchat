@@ -113,9 +113,9 @@ import {
 import { registerAttachmentCapsDelivery } from "@/infrastructure/delivery/attachmentCapsDelivery";
 import { registerCallsSeenDelivery } from "@/infrastructure/delivery/callsSeenDelivery";
 import {
-  ARCHIVE_PACKAGE_APPLIED,
-  queueOwedArchiveOpens,
   registerArchiveKeysDelivery,
+  settleOwedOpenRefused,
+  wireOwedArchiveOpens,
 } from "@/infrastructure/delivery/archiveKeysDelivery";
 import { MISSED_CALLS_SEEN_ELSEWHERE } from "@/calling/missedCallsSeen";
 import { registerOwnRingWordDelivery } from "@/infrastructure/delivery/ownRingWordDelivery";
@@ -2467,6 +2467,10 @@ export async function createLocalFirstInfra(
         // nothing more.
         // MUTATION: not released — one failed reconcile leaves its rows shut until a reopen.
         if (outcome !== "closed_meanwhile") keyAsker.failed(conversationId);
+        // Refused for good: what a key package left owed here is settled, not asked at every start.
+        await settleOwedOpenRefused(conversationId, outcome, id =>
+          db.runInTransaction(tx => archiveKeyRepo.openSettled(id, tx)),
+        );
         if (outcome === "closed_meanwhile") {
           logger.info("senderKeyReconcile.closed_meanwhile", { conversationId, error });
         } else if (outcome === "not_a_participant") {
@@ -2929,38 +2933,35 @@ export async function createLocalFirstInfra(
   );
   // WHAT AN OWN DEVICE'S KEY PACKAGE LEFT OWED (`archive_open_owed`): each conversation's
   // reconcile, queued in the order the chat list shows them, so the chats on the screen open
-  // first. When a part lands, and at every boot once this device acts: a kill between the
-  // package and the reconciles loses nothing.
-  const owedArchiveOpens = (trigger: "package" | "boot") =>
-    queueOwedArchiveOpens(trigger, {
-      // On the write connection: the part's commit may be the one just made.
-      listOwed: () => {
-        const selfUserId = opts.currentUserId;
-        if (!selfUserId) throw new Error("[CompositionRoot] the owed opens need an account");
-        return db.runInTransaction(tx => archiveKeyRepo.listOpenOwed(selfUserId, tx));
-      },
-      requestReconcile: conversationId =>
-        void requestKeyReconcile(conversationId, { immediate: true }),
-      // A key of the conversation arrived: what waited on it is due (cards, links, hand-overs).
-      keyArrived: conversationId =>
-        emitter.emitImmediate(ARCHIVE_KEYS_COLLECTED, { conversationId }),
-    });
-  onceActing(() =>
-    lifetime.run(
-      "archiveCrypto.owed_opens",
-      () => owedArchiveOpens("boot"),
-      err => logStepFailure("archiveCrypto.owed_opens_failed", err),
-    ),
-  );
-  const unwireOwedArchiveOpens = emitter.on(ARCHIVE_PACKAGE_APPLIED, () =>
-    onceActing(() =>
-      lifetime.run(
-        "archiveCrypto.owed_opens",
-        () => owedArchiveOpens("package"),
-        err => logStepFailure("archiveCrypto.owed_opens_failed", err),
-      ),
-    ),
-  );
+  // first; asked again on every fact that may unblock one (`wireOwedArchiveOpens`), and at every
+  // boot once this device acts: a kill between the package and the reconciles loses nothing.
+  const owedArchiveOpens = wireOwedArchiveOpens({
+    emitter,
+    onConnected: fn =>
+      rpc.onStateChange((state: string) => {
+        if (state === "connected") fn();
+      }),
+    onForeground: fn => {
+      const sub = AppState.addEventListener("change", (state: AppStateStatus) => {
+        if (state === "active") fn();
+      });
+      return () => sub.remove();
+    },
+    // On the write connection: the part's commit may be the one just made.
+    listOwed: () => {
+      const selfUserId = opts.currentUserId;
+      if (!selfUserId) throw new Error("[CompositionRoot] the owed opens need an account");
+      return db.runInTransaction(tx => archiveKeyRepo.listOpenOwed(selfUserId, tx));
+    },
+    requestReconcile: (conversationId, immediate) =>
+      void requestKeyReconcile(conversationId, { immediate }),
+    // A key of the conversation arrived: what waited on it is due (cards, links, hand-overs).
+    keyArrived: conversationId => emitter.emitImmediate(ARCHIVE_KEYS_COLLECTED, { conversationId }),
+    run: (label, work) =>
+      lifetime.run(label, work, err => logStepFailure("archiveCrypto.owed_opens_failed", err)),
+  });
+  onceActing(() => owedArchiveOpens.requeue("boot"));
+  const unwireOwedArchiveOpens = () => owedArchiveOpens.dispose();
   const unwireAwaitingKeyReconnect = rpc.onStateChange((state: string) => {
     // `acting`: not beside a push wake's pull; the release runs the boot pass.
     if (state !== "connected" || !membership.acting()) return;
@@ -8566,6 +8567,8 @@ export async function createLocalFirstInfra(
             lifetime,
           )
         : () => {};
+      // The account is live: what a key package left owed is asked again.
+      owedArchiveOpens.requeue("live");
       logger.info("infra.live");
     })().catch(err => {
       // Nothing half-wired is left behind, and the next attempt starts afresh

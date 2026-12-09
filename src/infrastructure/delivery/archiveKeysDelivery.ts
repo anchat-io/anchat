@@ -24,6 +24,7 @@ import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
 import type { ArchiveKeyRepository } from "@/data/repositories/ArchiveKeyRepository";
 import type { OwnHandoverRepository } from "@/data/repositories/OwnHandoverRepository";
+import { RESTORE_SNAPSHOT_FINISHED } from "@/data/repositories/AccountRestoreRepository";
 import {
   ArchiveKeyPackageError,
   decodeArchiveKeyPart,
@@ -148,25 +149,138 @@ export function registerArchiveKeysDelivery(reg: DmRegistrar, deps: ArchiveKeysD
 }
 
 /**
- * Queue the reconcile of every conversation an own device's key package left owed, in the
- * order the chat list shows them (`listOpenOwed`): when a part lands (`package`, and each is
- * told its key arrived) and at every boot once the device acts (`boot`), so a kill between the
- * package and the reconciles loses nothing. Returns how many were queued.
+ * What re-queues the conversations an own device's key package left owed
+ * (`archive_open_owed`). A reconcile settles its owed row only once it reaches its reopen step;
+ * one that returns or fails before (this device's registration pending, the conversation not
+ * stored yet, the participant row not confirmed by the server yet, a fetch that failed) is
+ * asked again when the fact that blocked it changes, never on a timer:
+ *
+ *   - `package`  a part landed: each owed conversation at once, and told its key arrived;
+ *   - `boot`, `live`  the stack started, the account went live: at once;
+ *   - `registered`  this device's registration landed;
+ *   - `snapshot`  the snapshot finished (conversation and participant rows stored);
+ *   - `connected`, `foreground`  the socket came back, the app came to the front (what a
+ *     failed fetch waits for);
+ *   - `stored`, `participant`  an owed conversation's row, or its participants, changed here
+ *     (watched per owed conversation, dropped once it is settled).
+ *
+ * The facts after `live` go through the reconcile's floor (`immediate: false`): they can repeat.
  */
-export async function queueOwedArchiveOpens(
-  trigger: "package" | "boot",
-  deps: {
-    listOwed: () => Promise<string[]>;
-    requestReconcile: (conversationId: string) => void;
-    keyArrived: (conversationId: string) => void;
-  },
-): Promise<number> {
-  const owed = await deps.listOwed();
-  if (owed.length === 0) return 0;
-  logger.info("archiveCrypto.owed_opens_queued", { trigger, conversations: owed.length });
-  for (const conversationId of owed) {
-    deps.requestReconcile(conversationId);
-    if (trigger === "package") deps.keyArrived(conversationId);
-  }
-  return owed.length;
+export type OwedOpenTrigger =
+  | "package"
+  | "boot"
+  | "live"
+  | "registered"
+  | "snapshot"
+  | "connected"
+  | "foreground"
+  | "stored"
+  | "participant";
+
+const IMMEDIATE: ReadonlySet<OwedOpenTrigger> = new Set(["package", "boot", "live"]);
+
+/** This device's registration landed (`CompositionRoot`'s own topic). */
+export const OWN_DEVICE_REGISTERED = "own_device_registered";
+
+export interface OwedOpensDeps {
+  emitter: { on(topic: string, fn: () => void): () => void };
+  onConnected(fn: () => void): () => void;
+  onForeground(fn: () => void): () => void;
+  /** The owed conversations, in list order (`listOpenOwed`). */
+  listOwed(): Promise<string[]>;
+  requestReconcile(conversationId: string, immediate: boolean): void;
+  keyArrived(conversationId: string): void;
+  run(label: string, work: () => Promise<unknown>): void;
+}
+
+export function wireOwedArchiveOpens(deps: OwedOpensDeps): {
+  requeue(trigger: OwedOpenTrigger): void;
+  dispose(): void;
+} {
+  /** Per owed conversation, its row's and its participants' topics. */
+  const watched = new Map<string, () => void>();
+  let disposed = false;
+
+  const watch = (owed: readonly string[]) => {
+    const now = new Set(owed);
+    for (const [id, off] of watched) {
+      if (!now.has(id)) {
+        off();
+        watched.delete(id);
+      }
+    }
+    for (const id of owed) {
+      if (watched.has(id)) continue;
+      const offs = [
+        // MUTATION: not watched — an owed open blocked on a conversation not stored yet
+        //   waits for the next start.
+        deps.emitter.on(`conversation_meta_changed:${id}`, () => one(id, "stored")),
+        // MUTATION: not watched — one blocked on a participant row not confirmed yet waits.
+        deps.emitter.on(`participants_changed:${id}`, () => one(id, "participant")),
+      ];
+      watched.set(id, () => offs.forEach(off => off()));
+    }
+  };
+
+  const all = (trigger: OwedOpenTrigger) =>
+    deps.run("archiveCrypto.owed_opens", async () => {
+      if (disposed) return;
+      const owed = await deps.listOwed();
+      watch(owed);
+      if (owed.length === 0) return;
+      logger.info("archiveCrypto.owed_opens_queued", { trigger, conversations: owed.length });
+      for (const conversationId of owed) {
+        deps.requestReconcile(conversationId, IMMEDIATE.has(trigger));
+        if (trigger === "package") deps.keyArrived(conversationId);
+      }
+    });
+
+  /** One watched conversation's fact: asked again while it is still owed. */
+  const one = (conversationId: string, trigger: OwedOpenTrigger) =>
+    deps.run("archiveCrypto.owed_opens", async () => {
+      if (disposed) return;
+      const owed = await deps.listOwed();
+      watch(owed);
+      if (!owed.includes(conversationId)) return;
+      logger.info("archiveCrypto.owed_opens_queued", { trigger, conversations: 1 });
+      deps.requestReconcile(conversationId, false);
+    });
+
+  const offs = [
+    deps.emitter.on(ARCHIVE_PACKAGE_APPLIED, () => all("package")),
+    // MUTATION: not listened to — a reconcile refused before the registration waits for ever.
+    deps.emitter.on(OWN_DEVICE_REGISTERED, () => all("registered")),
+    // MUTATION: not listened to — one blocked on rows the snapshot stores waits for the next start.
+    deps.emitter.on(RESTORE_SNAPSHOT_FINISHED, () => all("snapshot")),
+    // MUTATION: not listened to — a fetch that failed is not asked again until the next start.
+    deps.onConnected(() => all("connected")),
+    deps.onForeground(() => all("foreground")),
+  ];
+  return {
+    requeue: all,
+    dispose: () => {
+      disposed = true;
+      for (const off of offs) off();
+      for (const off of watched.values()) off();
+      watched.clear();
+    },
+  };
+}
+
+/**
+ * A reconcile the server refused for good (the conversation erased here meanwhile, or the
+ * server holding this account no participant of it): what a key package left owed there is
+ * settled, removed, never re-queued at every start. Any other failure keeps it: a fact asks
+ * again (`wireOwedArchiveOpens`). Returns whether a row was settled.
+ */
+export async function settleOwedOpenRefused(
+  conversationId: string,
+  outcome: "closed_meanwhile" | "not_a_participant" | "failed",
+  settle: (conversationId: string) => Promise<boolean>,
+): Promise<boolean> {
+  // MUTATION: settled on any failure — a fetch that failed once leaves the chat locked for good.
+  if (outcome === "failed") return false;
+  const settled = await settle(conversationId);
+  if (settled) logger.info("archiveCrypto.owed_open_refused", { conversationId, outcome });
+  return settled;
 }

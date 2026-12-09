@@ -35,6 +35,9 @@ import {
 /** Emitted (after commit) by every writer of a restore fact: the cover reads them again. */
 export const GROUP_RESTORE_CHANGED = "account_restore_changed";
 
+/** The snapshot run finished on this device (after its commit): what it stored can be read. */
+export const RESTORE_SNAPSHOT_FINISHED = "restore_snapshot_finished";
+
 /** What the way back's index read answered (`group_log_way_back_read.answer`). */
 export type WayBackAnswer = "entries" | "empty" | "unknown" | "none" | "failed";
 
@@ -145,6 +148,7 @@ export async function noteRestoreSnapshot(
     outcome.error === null ? [userId, outcome.atMs] : [userId, outcome.error],
   );
   tx.emit(GROUP_RESTORE_CHANGED);
+  if (outcome.error === null) tx.emit(RESTORE_SNAPSHOT_FINISHED);
 }
 
 /**
