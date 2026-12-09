@@ -165,6 +165,11 @@ export function registerArchiveKeysDelivery(reg: DmRegistrar, deps: ArchiveKeysD
  *     (watched per owed conversation, dropped once it is settled).
  *
  * The facts after `live` go through the reconcile's floor (`immediate: false`): they can repeat.
+ *
+ * Nothing is owed but by a package (`oweOpen`, in the part's apply, which says
+ * `ARCHIVE_PACKAGE_APPLIED`): once a read found nothing owed, only a part landing reads again.
+ * The other facts happen all the time on every device (the socket, the front, a chat's row), and
+ * each read was a turn of the write connection for a table that is empty but on a new phone.
  */
 export type OwedOpenTrigger =
   | "package"
@@ -188,6 +193,8 @@ export interface OwedOpensDeps {
   onForeground(fn: () => void): () => void;
   /** The owed conversations, in list order (`listOpenOwed`). */
   listOwed(): Promise<string[]>;
+  /** Whether one conversation is still owed (`isOpenOwed`): a lookup by its key. */
+  isOwed(conversationId: string): Promise<boolean>;
   requestReconcile(conversationId: string, immediate: boolean): void;
   keyArrived(conversationId: string): void;
   run(label: string, work: () => Promise<unknown>): void;
@@ -200,6 +207,10 @@ export function wireOwedArchiveOpens(deps: OwedOpensDeps): {
   /** Per owed conversation, its row's and its participants' topics. */
   const watched = new Map<string, () => void>();
   let disposed = false;
+  /** The last read found nothing owed, and no part has landed since. */
+  let noneOwed = false;
+  /** Parts landed so far: a read that began before one landed says nothing of it. */
+  let partsLanded = 0;
 
   const watch = (owed: readonly string[]) => {
     const now = new Set(owed);
@@ -222,26 +233,42 @@ export function wireOwedArchiveOpens(deps: OwedOpensDeps): {
     }
   };
 
-  const all = (trigger: OwedOpenTrigger) =>
+  const all = (trigger: OwedOpenTrigger) => {
+    if (trigger === "package") {
+      partsLanded++;
+      noneOwed = false;
+    }
     deps.run("archiveCrypto.owed_opens", async () => {
       if (disposed) return;
+      // MUTATION: read on every fact — a write-connection turn per reconnect, foreground and
+      //   registration on every device, for a table nothing has written to.
+      if (noneOwed) return;
+      const landedBefore = partsLanded;
       const owed = await deps.listOwed();
       watch(owed);
-      if (owed.length === 0) return;
+      if (owed.length === 0) {
+        // MUTATION: set whatever landed meanwhile — a part's owed chats are skipped on reconnect.
+        if (landedBefore === partsLanded) noneOwed = true;
+        return;
+      }
       logger.info("archiveCrypto.owed_opens_queued", { trigger, conversations: owed.length });
       for (const conversationId of owed) {
         deps.requestReconcile(conversationId, IMMEDIATE.has(trigger));
         if (trigger === "package") deps.keyArrived(conversationId);
       }
     });
+  };
 
   /** One watched conversation's fact: asked again while it is still owed. */
   const one = (conversationId: string, trigger: OwedOpenTrigger) =>
     deps.run("archiveCrypto.owed_opens", async () => {
       if (disposed) return;
-      const owed = await deps.listOwed();
-      watch(owed);
-      if (!owed.includes(conversationId)) return;
+      // MUTATION: the whole list, sorted, read again — one per row change of every owed chat.
+      if (!(await deps.isOwed(conversationId))) {
+        watched.get(conversationId)?.();
+        watched.delete(conversationId);
+        return;
+      }
       logger.info("archiveCrypto.owed_opens_queued", { trigger, conversations: 1 });
       deps.requestReconcile(conversationId, false);
     });

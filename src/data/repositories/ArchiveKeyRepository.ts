@@ -61,6 +61,22 @@ interface DbHandle {
   getAll: <T>(sql: string, args?: readonly unknown[]) => Promise<T[]>;
 }
 
+/**
+ * The conversations still owed their reconcile, in the chat list's order: each owed row joined by
+ * key to its room, its conversation and its pin (held by `owed-archive-opens.test.ts`'s plan).
+ */
+export const OPEN_OWED_SQL = `SELECT o.conversation_id
+   FROM archive_open_owed o
+   LEFT JOIN group_rooms r ON r.conversation_id = o.conversation_id
+   LEFT JOIN conversations c
+     ON c.conversation_id = COALESCE(r.parent_group_id, o.conversation_id)
+   LEFT JOIN conversation_pins p
+     ON p.conversation_id = c.conversation_id AND p.user_id = ?
+  ORDER BY (p.conversation_id IS NULL), p.pinned_at DESC,
+     c.last_message_at IS NULL, c.last_message_at DESC,
+     COALESCE(r.parent_group_id, o.conversation_id),
+     (r.conversation_id IS NOT NULL), r.sort_order, o.conversation_id`;
+
 export class ArchiveKeyRepository {
   constructor(private readonly db: DbHandle) {}
 
@@ -201,27 +217,25 @@ export class ArchiveKeyRepository {
     return r.rowsAffected > 0;
   }
 
+  /** Whether `conversationId` is still owed its reconcile: one lookup by its key. */
+  async isOpenOwed(conversationId: string, via?: Pick<Tx, "get">): Promise<boolean> {
+    const runner = via ?? this.db;
+    return (
+      (await runner.get<{ n: number }>(
+        `SELECT 1 AS n FROM archive_open_owed WHERE conversation_id = ?`,
+        [conversationId],
+      )) !== null
+    );
+  }
+
   /**
    * The conversations still owed their reconcile, in the order the chat list shows them:
    * pinned first, then the newest activity, a room right after its group (by the room's own
    * order). So the chats on the screen open first.
    */
-  async listOpenOwed(selfUserId: string, tx?: Tx): Promise<string[]> {
-    const runner = tx ?? this.db;
-    const rows = await runner.getAll<{ conversation_id: string }>(
-      `SELECT o.conversation_id
-         FROM archive_open_owed o
-         LEFT JOIN group_rooms r ON r.conversation_id = o.conversation_id
-         LEFT JOIN conversations c
-           ON c.conversation_id = COALESCE(r.parent_group_id, o.conversation_id)
-         LEFT JOIN conversation_pins p
-           ON p.conversation_id = c.conversation_id AND p.user_id = ?
-        ORDER BY (p.conversation_id IS NULL), p.pinned_at DESC,
-                 c.last_message_at IS NULL, c.last_message_at DESC,
-                 COALESCE(r.parent_group_id, o.conversation_id),
-                 (r.conversation_id IS NOT NULL), r.sort_order, o.conversation_id`,
-      [selfUserId],
-    );
+  async listOpenOwed(selfUserId: string, via?: Pick<Tx, "getAll">): Promise<string[]> {
+    const runner = via ?? this.db;
+    const rows = await runner.getAll<{ conversation_id: string }>(OPEN_OWED_SQL, [selfUserId]);
     return rows.map(r => r.conversation_id);
   }
 

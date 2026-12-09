@@ -2948,12 +2948,19 @@ export async function createLocalFirstInfra(
       });
       return () => sub.remove();
     },
-    // On the write connection: the part's commit may be the one just made.
+    // On the write connection, one statement each (no transaction): the part's commit may be
+    // the one just made.
     listOwed: () => {
       const selfUserId = opts.currentUserId;
       if (!selfUserId) throw new Error("[CompositionRoot] the owed opens need an account");
-      return db.runInTransaction(tx => archiveKeyRepo.listOpenOwed(selfUserId, tx));
+      return archiveKeyRepo.listOpenOwed(selfUserId, {
+        getAll: (sql, args) => db.getAllFresh(sql, args as SqlArg[]),
+      });
     },
+    isOwed: conversationId =>
+      archiveKeyRepo.isOpenOwed(conversationId, {
+        get: (sql, args) => db.getFresh(sql, args as SqlArg[]),
+      }),
     requestReconcile: (conversationId, immediate) =>
       void requestKeyReconcile(conversationId, { immediate }),
     // A key of the conversation arrived: what waited on it is due (cards, links, hand-overs).
