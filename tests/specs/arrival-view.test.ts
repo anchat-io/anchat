@@ -575,8 +575,9 @@ describe("4. the profile row names the device to open", () => {
 
   it("the facts are read from what the device holds: the hand-over's ask, a kept device's ask", async () => {
     const { makeTestDb } = await import("../helpers/sqlite");
-    const { AccountRestoreRepository, beginAccountRestore } =
-      await import("@/data/repositories/AccountRestoreRepository");
+    const { AccountRestoreRepository, beginAccountRestore } = await import(
+      "@/data/repositories/AccountRestoreRepository"
+    );
     const db = makeTestDb();
     try {
       const repo = new AccountRestoreRepository(db);
@@ -748,8 +749,9 @@ describe("the typed 12 words, and the recovery words, from their loading step on
 
   it("the phrase's arrival ends with a failed import, and with its account signed out", async () => {
     const { authStore } = await import("@/state/stores/authStore");
-    const { linkArrivalStore, wordsArrivalEnded, wordsArrivalStarted } =
-      await import("@/features/deviceLink/linkArrival");
+    const { linkArrivalStore, wordsArrivalEnded, wordsArrivalStarted } = await import(
+      "@/features/deviceLink/linkArrival"
+    );
     const { wordsArrivalLookedUp } = await import("@/features/deviceLink/linkArrival");
     const before = authStore.getState();
     wordsArrivalStarted();
