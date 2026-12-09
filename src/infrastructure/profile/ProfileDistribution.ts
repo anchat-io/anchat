@@ -2817,7 +2817,7 @@ export class ProfileDistribution {
   async queueHandoverRoot(
     deviceId: string,
     tx: Tx,
-  ): Promise<{ groupsHanded(groups: number): Promise<void> } | null> {
+  ): Promise<{ prefix: string; groupsHanded(groups: number): Promise<void> } | null> {
     const self = this.deps.selfUserId();
     if (!self) throw new Error("profile.handover: no account signed in");
     const prefix = ownHandoverKeyPrefix(deviceId, toHex(randomBytes(16)));
@@ -2836,6 +2836,7 @@ export class ProfileDistribution {
       return null;
     }
     return {
+      prefix,
       groupsHanded: async groups => {
         logger.info("profile.handover_queued", { root: true, groups });
         // MUTATION: the count not sent — the new device's notice can never complete.
@@ -2851,12 +2852,17 @@ export class ProfileDistribution {
   }
 
   /**
-   * A hand-over's `handover.groups` to an own device was refused for good (`no-device`): the
-   * debt is put back, as for its root mail (`mailRefused`), in the settling transaction.
+   * A hand-over's `handover.groups` or `archive.keys` to an own device was refused for good
+   * (`no-device`): the debt is put back, as for its root mail (`mailRefused`), in the settling
+   * transaction.
    */
-  async handoverRefused(deviceId: string, tx: Tx): Promise<void> {
+  async handoverRefused(
+    deviceId: string,
+    tx: Tx,
+    part: "groups" | "keys" = "groups",
+  ): Promise<void> {
     const now = await this.deps.siblingHandoverRefused(deviceId, tx);
-    logger.warn("profile.handover_refused", { now, part: "groups" });
+    logger.warn("profile.handover_refused", { now, part });
   }
 
   /**

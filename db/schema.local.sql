@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 15 migration(s) applied, through 0361_room_posting_admins_only.sql.
+-- 16 migration(s) applied, through 0362_archive_key_package_received.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -85,6 +85,15 @@ CREATE TABLE archive_key_binding (
     updated_at       TEXT NOT NULL
 );
 
+CREATE TABLE archive_key_era_claims (
+  conversation_id    TEXT NOT NULL,
+  key_id             TEXT NOT NULL,
+  group_state_hash   TEXT NOT NULL,
+  claimed_by_user_id TEXT NOT NULL,
+  created_at         TEXT NOT NULL,
+  PRIMARY KEY (conversation_id, key_id)
+);
+
 CREATE TABLE archive_key_links_out (
     conversation_id TEXT NOT NULL,
     key_id          TEXT NOT NULL,
@@ -101,6 +110,11 @@ CREATE TABLE archive_keys (
     -- When this device obtained it — for diagnostics only. Not a lifetime.
     created_at      TEXT NOT NULL, group_state_hash TEXT,
     PRIMARY KEY (conversation_id, key_id)
+);
+
+CREATE TABLE archive_open_owed (
+  conversation_id TEXT PRIMARY KEY,
+  created_at      TEXT NOT NULL
 );
 
 CREATE TABLE avatar_erase_owed (

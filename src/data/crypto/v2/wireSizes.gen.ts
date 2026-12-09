@@ -62,6 +62,16 @@ export const DEPOSIT_CLASS_BYTES = 8192;
 export const DEPOSIT_MAX_BYTES = 65536;
 export const DEPOSIT_MAX_BASE64 = 87384;
 
+/** The deposit's hint at its longest (a client fact: no function reads it). */
+export const WIRE_DEPOSIT_HINT_BYTES = 118;
+
+/**
+ * The largest sealed layer (content-padded, a Padmé fixed point) one part of an archive key
+ * package may be: its deposit, with a handshake under the largest header of any suite, spans
+ * at most DEPOSIT_MAX_CLASSES classes.
+ */
+export const ARCHIVE_KEY_PART_MAX_LAYER_BYTES = 55296;
+
 /**
  * The most plaintext bytes a thumbnail (an image's, a video's first frame) and an
  * avatar may be: re-encoded under at encode (`encodeUnderCap`), and a stored

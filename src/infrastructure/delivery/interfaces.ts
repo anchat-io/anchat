@@ -111,6 +111,8 @@ export type DmEventType =
   | "wallets.want"
   /** An own device's hand-over: how many groups it carried (decision N4). */
   | "handover.groups"
+  /** An own device's hand-over: a part of the account's history keys (`archiveKeyPackage.ts`). */
+  | "archive.keys"
   | "wallets"
   | "attachment.caps-want"
   | "attachment.caps"
@@ -837,6 +839,8 @@ const TELL_OF_EVENT: Record<DeliveryEventType, DepositTell> = {
   "account.vanishing": DEPOSIT_TELL.NOTHING,
   "wallets.want": DEPOSIT_TELL.NOTHING,
   "handover.groups": DEPOSIT_TELL.NOTHING,
+  // An own device's history keys for this one: device plumbing, nothing to show.
+  "archive.keys": DEPOSIT_TELL.NOTHING,
   wallets: DEPOSIT_TELL.NOTHING,
   // A file's fetch caps asked for and answered — device plumbing, nothing to show.
   "attachment.caps-want": DEPOSIT_TELL.NOTHING,

@@ -2233,6 +2233,24 @@ export class OutboxRepository implements IOutboxRepository {
     return res.rowsAffected === 1;
   }
 
+  /**
+   * Whether a device-bound control of `type` to `toDeviceId` is still to be sent (waiting or in
+   * flight), read on the write connection: what the archive reconcile asks before it answers a
+   * want an own device's key package is about to carry.
+   */
+  async hasUnsentDmControlTo(type: string, toDeviceId: string): Promise<boolean> {
+    const row = await this.db.getFresh<{ n: number }>(
+      `SELECT 1 AS n FROM outbox
+        WHERE op = 'dm.control' AND user_id IS ?
+          AND status IN ('PENDING', 'INFLIGHT')
+          AND json_extract(payload, '$.type') = ?
+          AND json_extract(payload, '$.to_device_id') = ?
+        LIMIT 1`,
+      [this.currentUserId, type, toDeviceId],
+    );
+    return row !== null;
+  }
+
   async waitingDmControlTo(type: string, toDeviceId: string, tx: Tx): Promise<string | null> {
     const row = await tx.get<{ outbox_id: string }>(
       `SELECT outbox_id FROM outbox

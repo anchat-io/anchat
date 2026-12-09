@@ -42,8 +42,6 @@
 import type { Tx } from "@/infrastructure/db";
 import type { RpcClient } from "@/infrastructure/sync/types";
 import type { OutboxRepository } from "@/data/repositories/OutboxRepository";
-import type { ArchiveKeyRepository } from "@/data/repositories/ArchiveKeyRepository";
-import { queueDeviceAdmissionHandOver } from "@/core/use-cases/archive/handOverArchiveKey";
 import type { OwnRosterRepository } from "@/data/repositories/OwnRosterRepository";
 import type { GroupRekeyOwedRepository } from "@/data/repositories/GroupRekeyOwedRepository";
 import type { AccountIdentityKeyPair } from "@/data/crypto/v2/accountIdentity";
@@ -136,8 +134,6 @@ export interface RosterIntentDeps {
    * when this device cannot open it — the removal waits.
    */
   profileCommitment: () => Promise<ProfileAtRemoval>;
-  /** The archive keys this device holds: a rebuilt approval owes the new device each. */
-  archiveKeys: Pick<ArchiveKeyRepository, "listHeld">;
 }
 
 export type RosterIntentOutcome =
@@ -287,29 +283,10 @@ export async function runRosterIntent(
       );
       await deps.db.runInTransaction(async tx => {
         await owePrunedRekeys(tx, deps.rekeyOwed, ctx.groupsToRekey, roster, link, ctx.nowIso);
-        const linkOutboxId = await enqueueRosterOp(
-          tx,
-          deps.outbox,
-          "device.approve",
-          link,
-          intent,
-          {
-            device_id: intent.deviceId,
-          },
-        );
-        // The rebuilt link is a new row; the lost one's hand-over closed with it
-        // (PARENT_FAILED). The approval's hand-over is owed again, behind this one
-        // (`approveJoinRequest`).
-        await queueDeviceAdmissionHandOver(
-          tx,
-          {
-            userId: ctx.userId,
-            deviceId: intent.deviceId,
-            rosterVersion: link.rosterVersion,
-            parentOutboxId: linkOutboxId,
-          },
-          { outbox: deps.outbox, heldArchiveKeys: t => deps.archiveKeys.listHeld(t) },
-        );
+        // The new device's history keys go with the account's hand-over to it, not here.
+        await enqueueRosterOp(tx, deps.outbox, "device.approve", link, intent, {
+          device_id: intent.deviceId,
+        });
       });
       return { kind: "enqueued", rosterVersion: link.rosterVersion };
     }

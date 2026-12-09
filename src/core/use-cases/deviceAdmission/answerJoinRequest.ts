@@ -25,8 +25,6 @@ import type { Tx } from "@/infrastructure/db";
 import type { RpcClient } from "@/infrastructure/sync/types";
 import { RpcError } from "@/infrastructure/sync/types";
 import type { OutboxRepository } from "@/data/repositories/OutboxRepository";
-import type { ArchiveKeyRepository } from "@/data/repositories/ArchiveKeyRepository";
-import { queueDeviceAdmissionHandOver } from "@/core/use-cases/archive/handOverArchiveKey";
 import type { OwnRosterRepository } from "@/data/repositories/OwnRosterRepository";
 import type { GroupRekeyOwedRepository } from "@/data/repositories/GroupRekeyOwedRepository";
 import type {
@@ -593,8 +591,6 @@ export async function approveJoinRequest(
     ownRoster: Pick<OwnRosterRepository, "acknowledgeDevice" | "contestDevice">;
     joinRequests: Pick<AccountJoinRequestRepository, "setStatus">;
     rekeyOwed: Pick<GroupRekeyOwedRepository, "owe">;
-    /** The archive keys this device holds: the new device is owed each. */
-    archiveKeys: Pick<ArchiveKeyRepository, "listHeld">;
   },
 ): Promise<void> {
   // Decided against the head by KEY (`approvalStanding`), the same decision a
@@ -638,27 +634,16 @@ export async function approveJoinRequest(
       );
       // No acknowledgement here: the review does not ask about a device whose
       // adding link carries this device's own co-signature (`reviewOwnRoster`).
-      const linkOutboxId = await enqueueRosterOp(
+      // The new device's history keys are not queued here: they go in one package with the
+      // account's hand-over to it (`queueArchiveKeyPackage`), once its roster lists it and it
+      // serves.
+      await enqueueRosterOp(
         tx,
         deps.outbox,
         "device.approve",
         link,
         { kind: "approve", deviceId: input.deviceId, ...intentEntry(input.entry) },
         { device_id: input.deviceId },
-      );
-      // THE APPROVAL IS AN ADMISSION INTO THE ACCOUNT'S PUBLIC GROUPS:
-      // this device, online by definition now, owes the new one every archive key
-      // it holds, as writes behind the link — never left to the new device's wants,
-      // which only a holder's app in front answered.
-      await queueDeviceAdmissionHandOver(
-        tx,
-        {
-          userId: input.userId,
-          deviceId: input.deviceId,
-          rosterVersion: link.rosterVersion,
-          parentOutboxId: linkOutboxId,
-        },
-        { outbox: deps.outbox, heldArchiveKeys: t => deps.archiveKeys.listHeld(t) },
       );
     } else {
       // Another of our devices already added exactly the key the owner just

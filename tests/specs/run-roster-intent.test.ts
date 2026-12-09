@@ -126,10 +126,6 @@ function harness(served: SignedRoster[] = []) {
       },
       // The profile this device verified: none published.
       profileCommitment: async () => ({ state: "none" as const }),
-      // One public group's key held here: a rebuilt approval owes it to the new device.
-      archiveKeys: {
-        listHeld: async () => [{ conversation_id: "group-1", key_id: "key-1" }],
-      },
       accountIdentity: alice.identity,
       rekeyOwed: {
         owe: async (groups: readonly string[], _reason: string, after: number) => {
@@ -587,24 +583,10 @@ describe("approve and genesis", () => {
     expect(added?.credHash).toEqual(credentialHash(newPhone.credential));
   });
 
-  it("owes the device every archive key again, behind the rebuilt link", async () => {
-    // A rebuilt link is a NEW row: the lost one's hand-over closed with it
-    // (PARENT_FAILED). MUTATION: the rebuild queues the link alone — a device
-    // approved after a race waits for its keys on a holder's app being in front.
+  it("queues the rebuilt link alone: the device's keys go with the account's hand-over to it", async () => {
     const head = headOf(alice, [g, withTablet]);
     const { h } = await run(intent, ctx(head));
-    expect(h.enqueued.map(r => r.op)).toEqual(["device.approve", "archivekey.distribute"]);
-    const handOver = h.enqueued[1] as Enqueued & { parent_outbox_id?: string };
-    expect(handOver.parent_outbox_id).toBe("row-1");
-    expect(handOver.payload).toEqual({
-      conversation_id: "group-1",
-      archive_handover: {
-        user_ids: [alice.userId],
-        key_id: "key-1",
-        device_ids: [newPhone.deviceId],
-        devices_listed_at: theLink(h, head).rosterVersion,
-      },
-    });
+    expect(h.enqueued.map(r => r.op)).toEqual(["device.approve"]);
   });
 
   it("is already true for a device the head lists under the confirmed key, and answers for it", async () => {

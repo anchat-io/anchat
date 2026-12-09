@@ -45,6 +45,9 @@ import { contactRowPlanner } from "@/infrastructure/delivery/contactDelivery";
 import { completeOwnHandover } from "@/core/use-cases/deviceIdentity/completeOwnHandover";
 import { OWN_HANDOVER_COPY } from "@/shared/ownHandoverCopy";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
+import { queueArchiveKeyPackage } from "@/core/use-cases/archive/handOverArchiveKey";
+import { decodeArchiveKeyPart } from "@/data/crypto/v2/archiveKeyPackage";
+import { archiveKeyId } from "@/data/crypto/v2/archiveKey";
 import { makeLanedTestDb, type LanedTestDb } from "../helpers/localDb";
 import { fakeSealer } from "../helpers/profileFixture";
 
@@ -567,6 +570,28 @@ describe("the notice: named states from facts the device holds, never a timer", 
     expect(r.refused).toEqual([NEW]);
   });
 
+  it("a refused part of the history keys puts the debt back, as its count does", async () => {
+    const planner = contactRowPlanner({ selfUserId: SELF, profile: r.dist } as never);
+    const row = {
+      outbox_id: "o3",
+      op: "dm.control",
+      idempotency_key: `profile.keys:${NEW}:handover:${"a".repeat(32)}:archive:0`,
+      conversation_id: null,
+      payload: JSON.stringify({
+        type: "archive.keys",
+        peer_user_id: SELF,
+        to_device_id: NEW,
+        event_id: "e".repeat(32),
+        own_copy: false,
+        body: { self_sealed: "own:AAAA" },
+      }),
+    } as never;
+    // MUTATION (not handled): a refused package is lost, and the new device asks for every key
+    //   one want at a time.
+    await r.db.runInTransaction(tx => planner.onPeerJobsSettled!(row, "refused", tx));
+    expect(r.refused).toEqual([NEW]);
+  });
+
   it("every write goes through the caller's transaction", async () => {
     const facts = await r.db.runInTransaction(async tx => {
       await r.handover.expect(SELF, { deviceId: OLD, deviceName: "S" }, NOW, tx);
@@ -580,5 +605,122 @@ describe("the notice: named states from facts the device holds, never a timer", 
     expect(facts.expected?.askDepositedAtMs).toBe(NOW);
     // The larger count of two sources stands.
     expect(facts.groupsExpected).toBe(3);
+  });
+});
+
+describe("the sender: the history keys, in one package, in the hand-over's transaction", () => {
+  let r: Rig;
+  beforeEach(async () => {
+    r = await rig();
+  });
+  afterEach(() => r.db.close());
+
+  const PREFIX = `profile.keys:${NEW}:handover:${"b".repeat(32)}:`;
+  const held = Array.from({ length: 3 }, (_, i) => {
+    const key = new Uint8Array(32).fill(i + 1);
+    return {
+      conversation_id: i < 2 ? "g-1" : "g-2",
+      key_id: toBase64(archiveKeyId(key)),
+      sealed_key: toBase64(key),
+      group_state_hash: i === 1 ? null : toBase64(new Uint8Array(32).fill(50 + i)),
+    };
+  });
+  const queue = (tx: Tx, keys = held) =>
+    queueArchiveKeyPackage(
+      tx,
+      { selfUserId: SELF, deviceId: NEW, prefix: PREFIX },
+      {
+        outbox: new OutboxRepository(r.db as never, SELF),
+        heldKeys: async () => keys,
+        openKeyBytes: async sealed => new Uint8Array(Buffer.from(sealed, "base64")),
+        ownSeal: {
+          seal: async (b: Uint8Array) =>
+            `own:${Buffer.from(b.map(x => x ^ 0x5a)).toString("base64")}`,
+        },
+        randomBytes: n => new Uint8Array(n).fill(3),
+        newEventId: () => "f".repeat(32),
+      },
+    );
+  const archiveRows = () =>
+    (
+      r.db.raw
+        .prepare(
+          `SELECT idempotency_key, payload FROM outbox
+            WHERE op = 'dm.control' AND payload LIKE '%archive.keys%' ORDER BY rowid`,
+        )
+        .all() as Array<{ idempotency_key: string; payload: string }>
+    ).map(row => ({
+      key: row.idempotency_key,
+      p: JSON.parse(row.payload) as Record<string, unknown>,
+    }));
+
+  it("every key held, bound to the new device, under the hand-over's prefix and this device's seal", async () => {
+    expect(await r.db.runInTransaction(tx => queue(tx))).toBe(1);
+    const rows = archiveRows();
+    expect(rows.map(x => x.key)).toEqual([`${PREFIX}archive:0`]);
+    expect(rows[0].p).toMatchObject({
+      type: "archive.keys",
+      peer_user_id: SELF,
+      to_device_id: NEW,
+      own_copy: false,
+    });
+    const part = decodeArchiveKeyPart(
+      unseal((rows[0].p.body as { self_sealed: string }).self_sealed),
+    );
+    expect(part).toMatchObject({ partIndex: 1, partCount: 1 });
+    expect(
+      part.conversations.map(c => [c.conversationId, c.keys.map(k => [k.keyId, k.groupStateHash])]),
+    ).toEqual([
+      [
+        "g-1",
+        [
+          [held[0].key_id, held[0].group_state_hash],
+          [held[1].key_id, null],
+        ],
+      ],
+      ["g-2", [[held[2].key_id, held[2].group_state_hash]]],
+    ]);
+  });
+
+  it("nothing held: nothing queued, and it says so (0 parts)", async () => {
+    expect(await r.db.runInTransaction(tx => queue(tx, []))).toBe(0);
+    expect(archiveRows()).toEqual([]);
+  });
+
+  it("queued in the caller's transaction: a hand-over that rolls back leaves no part behind", async () => {
+    await expect(
+      r.db.runInTransaction(async tx => {
+        await queue(tx);
+        throw new Error("the hand-over failed after its keys");
+      }),
+    ).rejects.toThrow("the hand-over failed after its keys");
+    // MUTATION (queued outside the claim's transaction): the keys go with no hand-over, and a
+    //   second hand-over sends them again.
+    expect(archiveRows()).toEqual([]);
+  });
+
+  it("history locked: the seal throws and nothing is queued", async () => {
+    class HistoryLockedError extends Error {}
+    await expect(
+      r.db.runInTransaction(tx =>
+        queueArchiveKeyPackage(
+          tx,
+          { selfUserId: SELF, deviceId: NEW, prefix: PREFIX },
+          {
+            outbox: new OutboxRepository(r.db as never, SELF),
+            heldKeys: async () => held,
+            openKeyBytes: async sealed => new Uint8Array(Buffer.from(sealed, "base64")),
+            ownSeal: {
+              seal: async () => {
+                throw new HistoryLockedError("history locked");
+              },
+            },
+            randomBytes: n => new Uint8Array(n),
+            newEventId: () => "f".repeat(32),
+          },
+        ),
+      ),
+    ).rejects.toThrow("history locked");
+    expect(archiveRows()).toEqual([]);
   });
 });

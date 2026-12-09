@@ -285,7 +285,8 @@ describe("GroupLogDuties: the rhythm", () => {
       selfDeviceId: "dev-primary",
       ownDeviceServes: async () => false,
       selfUserId: "own",
-      handOverProfile: async () => ({ groupsHanded: async () => {} }),
+      handOverProfile: async () => ({ prefix: "p:", groupsHanded: async () => {} }),
+      handOverArchiveKeys: async () => 0,
       nowMs: () => 1_000_000,
       random: () => 0,
       setTimer: (fn, ms) => {

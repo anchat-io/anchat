@@ -160,9 +160,9 @@ describe("the archive adapter", () => {
   const adapter = read("infrastructure/crypto/GroupMessageCryptoAdapter.ts");
 
   it("offers the card on an admission's row of the group and on no other row", () => {
-    // Not a minted key's row, not a device admission's, not a room's.
+    // Not a minted key's row, not a room's.
     expect(adapter).toMatch(
-      /const card =\s*!request\.minted_key_id && !request\.key_id && chainOwner === conversationId\s*\?\s*\(\(await config\.cardForAdmission\?\.\(\)\) \?\? null\)\s*:\s*null;/,
+      /const card =\s*!request\.minted_key_id && chainOwner === conversationId\s*\?\s*\(\(await config\.cardForAdmission\?\.\(\)\) \?\? null\)\s*:\s*null;/,
     );
     expect(adapter.match(/config\.cardForAdmission/g)).toHaveLength(1);
   });

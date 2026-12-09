@@ -127,6 +127,9 @@ function adapter(opts: { shares?: unknown[]; fetchFails?: Error; saveFails?: Err
           missingKeyIds: async () => [],
           listForConversation: async () => [],
           find: async () => null,
+          // An own device's key package left nothing here: its own specs.
+          eraClaimsFor: async () => [],
+          openSettled: async () => false,
         },
         messages: { listAwaitingGroupKey: async () => [] },
         queuedHandOvers: async () => [],

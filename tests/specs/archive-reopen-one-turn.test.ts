@@ -266,6 +266,9 @@ function harness(
           },
           missingKeyIds: async () => [],
           listForConversation: async () => [],
+          // An own device's key package left nothing here: its own specs.
+          eraClaimsFor: async () => [],
+          openSettled: async () => false,
           find: async (_c: string, keyId: string) => {
             keyReads.n += 1;
             return saved.has(keyId)

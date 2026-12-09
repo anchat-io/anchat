@@ -111,6 +111,7 @@ export const DM_EVENT_TYPES = [
   "wallets.want",
   "wallets",
   "handover.groups",
+  "archive.keys",
   "attachment.caps-want",
   "attachment.caps",
   "calls.seen",
@@ -181,6 +182,8 @@ export const DM_EVENT_SENDERS: Readonly<Record<DmEventType, DmSenderRule>> = {
   wallets: "contact",
   // An own device's hand-over to a device added to the account: this account only.
   "handover.groups": "own-devices",
+  // A part of the account's history keys for a device added to it: this account only.
+  "archive.keys": "own-devices",
   // Who holds the file asks its author (a contact, a co-member, or an own
   // device that came later); the author's device answers. The applier checks the
   // message's own author and conversation besides.
@@ -214,6 +217,8 @@ const BYTE_PAYLOAD_TYPES: ReadonlySet<DmEventType> = new Set<DmEventType>([
   "profile.changed",
   "profile.keys",
   "retry.request",
+  // A part of the history keys, its own format (`archiveKeyPackage.ts`).
+  "archive.keys",
 ]);
 
 /** The events whose label is the message body's (the purpose inside tells them apart). */

@@ -191,7 +191,6 @@ export async function changeOwnRoster(
       clock: infra.serverClock,
       deliveryKeys: keychainDeliveryKeyStore(rootId, wrapKey),
       profileCommitment: () => infra.profileRemovalCommitment(),
-      archiveKeys: infra.archiveKeyRepo,
     },
   );
   if (

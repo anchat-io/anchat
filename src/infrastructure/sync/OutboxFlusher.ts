@@ -84,6 +84,8 @@ import {
   type ArchiveHandOverRequest,
   type ArchiveHandOverStore,
   readArchiveHandOver,
+  ArchiveHandOverUnreadableError,
+  HANDOVER_UNREADABLE,
   remainderOfArchiveHandOver,
 } from "@/core/use-cases/archive/handOverArchiveKey";
 import {
@@ -2954,9 +2956,15 @@ export class OutboxFlusher {
    */
   private async takeBackMintedKeyOfClosedHandOver(row: OutboxRow): Promise<void> {
     if (row.op !== ARCHIVE_HANDOVER_OP) return;
-    const { conversationId, request } = readArchiveHandOver(
-      JSON.parse(row.payload) as Record<string, unknown>,
-    );
+    let read: ReturnType<typeof readArchiveHandOver>;
+    try {
+      read = readArchiveHandOver(JSON.parse(row.payload) as Record<string, unknown>);
+    } catch (err) {
+      // A row of a retired shape names no minted key: nothing to take back.
+      if (err instanceof ArchiveHandOverUnreadableError) return;
+      throw err;
+    }
+    const { conversationId, request } = read;
     if (!request.minted_key_id) return;
     await this.deps.discardUnsentArchiveKey({ conversationId, keyId: request.minted_key_id });
     logger.info("outbox.minted_key_taken_back", {
@@ -3054,7 +3062,19 @@ export class OutboxFlusher {
   private async completeHandOver(
     row: OutboxRow,
   ): Promise<{ wire: Record<string, unknown>; stored: Record<string, unknown> | null } | null> {
-    const handOver = readArchiveHandOver(JSON.parse(row.payload) as Record<string, unknown>);
+    let handOver: ReturnType<typeof readArchiveHandOver>;
+    try {
+      handOver = readArchiveHandOver(JSON.parse(row.payload) as Record<string, unknown>);
+    } catch (err) {
+      if (!(err instanceof ArchiveHandOverUnreadableError)) throw err;
+      // Closed for good by name, as the reconcile's read closes it (a row of a retired shape,
+      // or one a bug wrote): never sent, never retried.
+      // MUTATION: thrown as a plain failure — the row is retried until it runs out of attempts.
+      this.forgetWaits(row.outbox_id);
+      await this.deps.outbox.markFailed(row.outbox_id, `${HANDOVER_UNREADABLE}: ${err.message}`);
+      logger.error("outbox.handover_unreadable", err, { outbox_id: row.outbox_id });
+      return null;
+    }
     if (handOver.sealed) return { wire: { ...handOver.sealed }, stored: null };
     // When this flush reached it, against two clocks — its creation, and the
     // retry it was scheduled for. What tells "the hand-over was slow" from "the

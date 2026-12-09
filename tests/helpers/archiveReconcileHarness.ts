@@ -138,6 +138,9 @@ export function archiveReconcileHarness(db: TestDb, pinned: Set<string>) {
           save: async (row: { key_id: string }) => void keys.add(row.key_id),
           missingKeyIds: async () => [],
           listForConversation: async () => [],
+          // An own device's key package left nothing here: its own specs.
+          eraClaimsFor: async () => [],
+          openSettled: async () => false,
           find: async (_c: string, keyId: string) =>
             keys.has(keyId)
               ? { key_id: keyId, sealed_key: "sealed", group_state_hash: null }

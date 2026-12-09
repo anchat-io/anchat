@@ -987,6 +987,8 @@ describe("a reconcile does not seal a key a queued row is about to send", () => 
     queuedRows: QueuedHandOver[];
     /** How many of the rows asked to be made due the outbox moved. */
     woken?: number;
+    /** Whether this account's hand-over to its own device still carries that device's keys. */
+    ownPending?: (deviceId: string) => boolean;
     wants: {
       conversation_id: string;
       key_id: string;
@@ -1001,9 +1003,10 @@ describe("a reconcile does not seal a key a queued row is about to send", () => 
     const { crypto, sealCalls, config } = adapter(
       {
         members: [ME, NEWCOMER],
-        devices: { [NEWCOMER]: ["n-ios", "n-pixel"] },
+        devices: { [NEWCOMER]: ["n-ios", "n-pixel"], [ME]: ["me-tablet"] },
       },
       {
+        ownHandOverPending: async (deviceId: string) => options.ownPending?.(deviceId) ?? false,
         rpc: {
           invoke: async (op: string, payload: Record<string, unknown>) => {
             invoked.push(op);
@@ -1091,6 +1094,29 @@ describe("a reconcile does not seal a key a queued row is about to send", () => 
       covered_by_queued: 1,
       answered: 1,
     });
+  });
+
+  it("a want of a new own device is left to its hand-over's package while it is pending, and sealed after", async () => {
+    const own = (device: string) => ({ ...asked(device), requester_user_id: ME });
+    const pending = await reconcile({
+      queuedRows: [],
+      wants: [own("me-tablet")],
+      ownPending: deviceId => deviceId === "me-tablet",
+    });
+    // MUTATION (cover not asked): the package's key is sealed again, one want at a time.
+    expect(pending.sealCalls).toEqual([]);
+    expect(pending.invoked).not.toContain("archivekey.distribute");
+    expect(
+      pending.info.mock.calls.find(c => c[0] === "archiveCrypto.reconciled")![1],
+    ).toMatchObject({ covered_by_queued: 1, answered: 0 });
+    jest.restoreAllMocks();
+    // The package sent (no debt, no unsent row): answered as anyone's want.
+    const after = await reconcile({
+      queuedRows: [],
+      wants: [own("me-tablet")],
+      ownPending: () => false,
+    });
+    expect(after.sealCalls).toEqual([["me-tablet"]]);
   });
 
   it("answers as ever when no row is queued", async () => {

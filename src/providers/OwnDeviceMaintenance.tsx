@@ -252,7 +252,6 @@ async function runMaintenance(userId: string, rootId: string): Promise<void> {
       conversations: infra.conversationRepo,
       deliveryKeys: keychainDeliveryKeyStore(rootId, wrapKey),
       profileCommitment: () => infra.profileRemovalCommitment(),
-      archiveKeys: infra.archiveKeyRepo,
     },
   );
   if (result.kind === "not-current") {

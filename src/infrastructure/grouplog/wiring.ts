@@ -637,6 +637,12 @@ export interface GroupLogDutiesDeps {
    * the device stays owed.
    */
   handOverProfile: (deviceId: string, tx: Tx) => Promise<OwnHandoverGroups | null>;
+  /**
+   * The account's history keys for that device, in the same transaction, after the root mail
+   * and before the groups' secrets (`queueArchiveKeyPackage`): one row per part, keyed under
+   * the hand-over's prefix. Returns how many parts were queued (0 included).
+   */
+  handOverArchiveKeys: (deviceId: string, prefix: string, tx: Tx) => Promise<number>;
   nowMs: () => number;
   random: () => number;
   /** Timers (tests pass a fake). */
@@ -650,6 +656,8 @@ export interface GroupLogDutiesDeps {
  * handed, in the same transaction (`ProfileDistribution.queueHandoverRoot`).
  */
 export interface OwnHandoverGroups {
+  /** The outbox key prefix of this one hand-over's rows (`ownHandoverKeyPrefix`). */
+  prefix: string;
   groupsHanded(groups: number): Promise<void>;
 }
 
@@ -920,7 +928,7 @@ export class GroupLogDuties {
     const { owed } = await this.owedToPay();
     for (const deviceId of owed) {
       if (this.stopped) return handed;
-      let groups: { n: number; unheld: number } | "not-serving" | "not-owed";
+      let groups: { n: number; unheld: number; keyParts: number } | "not-serving" | "not-owed";
       try {
         groups = await this.deps.db.runInTransaction(async tx => {
           // MUTATION: no serving check — the deposit is planned to a device with no mailbox and
@@ -938,6 +946,10 @@ export class GroupLogDuties {
           // MUTATION: queued after the groups — the root waits for every group's seal.
           const profile = await this.deps.handOverProfile(deviceId, tx);
           if (!profile) throw new SiblingRootNotHeld();
+          // Then the public groups' history keys, in one package: their history is on the new
+          // phone's screen locked until they land, where a private group holds no history there.
+          // MUTATION: queued after the groups — every public chat waits for each group's seal.
+          const keyParts = await this.deps.handOverArchiveKeys(deviceId, profile.prefix, tx);
           let n = 0;
           let unheld = 0;
           for (const conv of await this.deps.store.liveConversations(tx)) {
@@ -946,7 +958,7 @@ export class GroupLogDuties {
           }
           // And the count of groups handed, in the same commit.
           await profile.groupsHanded(n);
-          return { n, unheld };
+          return { n, unheld, keyParts };
         });
       } catch (err) {
         if (!(err instanceof SiblingRootNotHeld)) throw err;
@@ -964,6 +976,7 @@ export class GroupLogDuties {
         groups: groups.n,
         // Groups this device holds no current secret of (an invitation, an unadopted draw).
         not_held: groups.unheld,
+        key_parts: groups.keyParts,
       });
     }
     // A device left owed (not serving yet) is polled for.

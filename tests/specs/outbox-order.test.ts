@@ -633,9 +633,12 @@ describe("the delivery plane's ops", () => {
       "account.vanishing",
       "wallets.want",
       "wallets",
+      "archive.keys",
     ]) {
       expect(DM_CONTROL_TYPES).toContain(type);
     }
+    // A part of the history keys: a snapshot, absorbed in any order.
+    expect(orderKeyOf("dm.control", { type: "archive.keys", peer_user_id: "me" })).toBeNull();
   });
 
   it("a newer edit of a DM message is not selected while the older one waits in backoff", async () => {

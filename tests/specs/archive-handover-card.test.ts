@@ -563,21 +563,6 @@ describe("the rows whose sealed shares carry the card", () => {
     expect(a.grants).toEqual([]);
   });
 
-  it("a device admission's row is this account's own: no card", async () => {
-    const keyId = await hold(GROUP, 1);
-    const a = adapter();
-    const prepared = await a.prepare(GROUP, {
-      user_ids: [ME],
-      key_id: keyId,
-      device_ids: [MY_TABLET],
-      devices_listed_at: 2,
-    });
-    expect(prepared).toMatchObject({ kind: "send" });
-    expect(a.cardAsked).toEqual([]);
-    expect(a.shares[0].share.card).toBeNull();
-    expect(a.grants).toEqual([]);
-  });
-
   it("the admission's row of a room follows the group's and hands the same card no second time", async () => {
     await hold(GROUP, 1);
     const roomKey = await hold(ROOM, 2);

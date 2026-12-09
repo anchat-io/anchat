@@ -37,7 +37,7 @@ import {
   ARCHIVE_HANDOVER_OP,
   HANDOVER_KEY,
   queueArchiveHandOverRows,
-  queueDeviceAdmissionHandOver,
+  HANDOVER_UNREADABLE,
   readArchiveHandOver,
   sealedArchiveHandOver,
   type ArchiveHandOverPrepared,
@@ -588,9 +588,28 @@ describe("a message refused for good hands over nothing", () => {
     expect(await heldKeys()).toEqual([held]);
   });
 
-  it("a device admission's hand-over closed with its refused link takes no key back", async () => {
-    // Its row NAMES the key (`key_id`) — every key the approver holds, owed to the new
-    // device — but the key is the group's, never minted for it.
+  /** A row of the retired device-admission shape, as an earlier build queued it. */
+  const retiredRow = (keyId: string, parentOutboxId?: string) =>
+    f.db.runInTransaction(tx =>
+      outbox.enqueue(tx, {
+        op: ARCHIVE_HANDOVER_OP,
+        idempotency_key: `handover:${GROUP}:${keyId}:${parentOutboxId ?? "none"}`,
+        conversation_id: GROUP,
+        ...(parentOutboxId ? { parent_outbox_id: parentOutboxId } : {}),
+        payload: {
+          conversation_id: GROUP,
+          [HANDOVER_KEY]: {
+            user_ids: [ME],
+            key_id: keyId,
+            device_ids: ["new-phone"],
+            devices_listed_at: 2,
+          },
+        },
+      }),
+    );
+
+  it("a retired device admission's row closed with its refused link takes no key back", async () => {
+    // Its row NAMES the key (`key_id`) — the group's, never minted for it.
     const held = (await heldKeys())[0];
     const link = await f.db.runInTransaction(
       async tx =>
@@ -602,13 +621,7 @@ describe("a message refused for good hands over nothing", () => {
           })
         ).outbox_id,
     );
-    await f.db.runInTransaction(tx =>
-      queueDeviceAdmissionHandOver(
-        tx,
-        { userId: BOB, deviceId: "new-phone", rosterVersion: 2, parentOutboxId: link },
-        { outbox, heldArchiveKeys: async () => [{ conversation_id: GROUP, key_id: held }] },
-      ),
-    );
+    await retiredRow(held, link);
     await outbox.markFailed(link, "rejected:DEVICE_LIMIT");
     const run = startFlusher(world());
     await run.started;
@@ -616,6 +629,20 @@ describe("a message refused for good hands over nothing", () => {
     expect(handOvers()[0].failed_reason).toMatch(/^PARENT_FAILED/);
     // MUTATION: the flusher discards the key a row names (`key_id` read as `minted_key_id`) —
     // a refused approval deletes the group's key from the approver.
+    expect(run.discarded).toHaveLength(0);
+    expect(await heldKeys()).toEqual([held]);
+  });
+
+  it("a retired device admission's row still queued is closed by name: nothing sealed or sent", async () => {
+    const held = (await heldKeys())[0];
+    await retiredRow(held);
+    const run = startFlusher(world());
+    await run.started;
+    await settle(allHandOversClosed);
+    // MUTATION: thrown as a plain failure — the row is retried until it runs out of attempts.
+    expect(handOvers()[0]).toMatchObject({ status: "FAILED" });
+    expect(handOvers()[0].failed_reason).toMatch(new RegExp(`^${HANDOVER_UNREADABLE}`));
+    expect(run.prepared).toEqual([]);
     expect(run.discarded).toHaveLength(0);
     expect(await heldKeys()).toEqual([held]);
   });

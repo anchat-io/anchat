@@ -24,7 +24,6 @@ import type { ProfileAtRemoval } from "@/data/crypto/v2/canonical";
 import type { Tx } from "@/infrastructure/db";
 import type { RpcClient } from "@/infrastructure/sync/types";
 import type { OutboxRepository } from "@/data/repositories/OutboxRepository";
-import type { ArchiveKeyRepository } from "@/data/repositories/ArchiveKeyRepository";
 import type { OwnRosterRepository } from "@/data/repositories/OwnRosterRepository";
 import type { OwnDeviceCredentialRepository } from "@/data/repositories/OwnDeviceCredentialRepository";
 import type { DevicePrekeySecretRepository } from "@/data/repositories/DevicePrekeySecretRepository";
@@ -71,8 +70,6 @@ export interface MaintainOwnDeviceDeps {
   deliveryKeys: DeliveryKeyStore;
   /** The profile as this device verifies it: what a link's removals commit to. */
   profileCommitment: () => Promise<ProfileAtRemoval>;
-  /** The archive keys this device holds: what a runner of an approval owes the new device. */
-  archiveKeys: Pick<ArchiveKeyRepository, "listHeld">;
 }
 
 export type MaintainOwnDeviceResult =

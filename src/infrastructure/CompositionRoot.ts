@@ -80,6 +80,7 @@ import {
   blockedByRecord,
   DoorKeeper,
   listContacts,
+  newEventId,
   peerRingKey,
   queueRingFlags,
   readContact,
@@ -111,6 +112,11 @@ import {
 } from "@/infrastructure/delivery/contactDelivery";
 import { registerAttachmentCapsDelivery } from "@/infrastructure/delivery/attachmentCapsDelivery";
 import { registerCallsSeenDelivery } from "@/infrastructure/delivery/callsSeenDelivery";
+import {
+  ARCHIVE_PACKAGE_APPLIED,
+  queueOwedArchiveOpens,
+  registerArchiveKeysDelivery,
+} from "@/infrastructure/delivery/archiveKeysDelivery";
 import { MISSED_CALLS_SEEN_ELSEWHERE } from "@/calling/missedCallsSeen";
 import { registerOwnRingWordDelivery } from "@/infrastructure/delivery/ownRingWordDelivery";
 import { OWN_RING_WORD, ownRingWordOf } from "@/calling/ownRingWord";
@@ -343,8 +349,9 @@ import {
 import {
   ARCHIVE_HANDOVER_OP,
   HANDOVER_RELEASED_BY,
-  releaseHandOversOnOwnRoster,
   readQueuedHandOvers,
+  queueArchiveKeyPackage,
+  ARCHIVE_KEYS_EVENT,
 } from "@/core/use-cases/archive/handOverArchiveKey";
 import {
   archiveKeyLinkConversationOf,
@@ -2335,6 +2342,11 @@ export async function createLocalFirstInfra(
         if (updated > 0) outboxFlusher.kick();
         return updated;
       },
+      // An own device still owed its hand-over, or with a key package row still to go: its
+      // wants are the package's to answer.
+      ownHandOverPending: async deviceId =>
+        (await db.runInTransaction(tx => groupLogStore.owedSiblings(tx))).includes(deviceId) ||
+        (await outboxRepo.hasUnsentDmControlTo(ARCHIVE_KEYS_EVENT, deviceId)),
       // Our own key for our own messages; the PINNED anchor for everyone
       // else's. Never the server's copy: an account key taken from the wire at
       // read time is an account key the server chose, which is the whole
@@ -2805,7 +2817,6 @@ export async function createLocalFirstInfra(
         activeGroupIds: () => conversationRepo.listActiveGroupIdsForUser(userId),
         deliveryKeys: keychainDeliveryKeyStore(rootId, wrapKey),
         profileCommitment: () => profileRemovalCommitment(),
-        archiveKeys: archiveKeyRepo,
       },
     );
     logger.info("roster.rebuilt_after_conflict", { op: op, outcome: outcome.kind });
@@ -2909,6 +2920,40 @@ export async function createLocalFirstInfra(
         await awaitingKeyPass("boot");
       },
       err => logStepFailure("messages.update_sweep_failed", err),
+    ),
+  );
+  // WHAT AN OWN DEVICE'S KEY PACKAGE LEFT OWED (`archive_open_owed`): each conversation's
+  // reconcile, queued in the order the chat list shows them, so the chats on the screen open
+  // first. When a part lands, and at every boot once this device acts: a kill between the
+  // package and the reconciles loses nothing.
+  const owedArchiveOpens = (trigger: "package" | "boot") =>
+    queueOwedArchiveOpens(trigger, {
+      // On the write connection: the part's commit may be the one just made.
+      listOwed: () => {
+        const selfUserId = opts.currentUserId;
+        if (!selfUserId) throw new Error("[CompositionRoot] the owed opens need an account");
+        return db.runInTransaction(tx => archiveKeyRepo.listOpenOwed(selfUserId, tx));
+      },
+      requestReconcile: conversationId =>
+        void requestKeyReconcile(conversationId, { immediate: true }),
+      // A key of the conversation arrived: what waited on it is due (cards, links, hand-overs).
+      keyArrived: conversationId =>
+        emitter.emitImmediate(ARCHIVE_KEYS_COLLECTED, { conversationId }),
+    });
+  onceActing(() =>
+    lifetime.run(
+      "archiveCrypto.owed_opens",
+      () => owedArchiveOpens("boot"),
+      err => logStepFailure("archiveCrypto.owed_opens_failed", err),
+    ),
+  );
+  const unwireOwedArchiveOpens = emitter.on(ARCHIVE_PACKAGE_APPLIED, () =>
+    onceActing(() =>
+      lifetime.run(
+        "archiveCrypto.owed_opens",
+        () => owedArchiveOpens("package"),
+        err => logStepFailure("archiveCrypto.owed_opens_failed", err),
+      ),
     ),
   );
   const unwireAwaitingKeyReconnect = rpc.onStateChange((state: string) => {
@@ -4358,11 +4403,6 @@ export async function createLocalFirstInfra(
         op: ARCHIVE_HANDOVER_OP,
       });
     }),
-    // The account's own roster recorded a new head: a device admission's hand-over that found
-    // the new device not listed yet goes on.
-    releaseHandOversOnOwnRoster(emitter, {
-      releaseOnNextPass: match => outboxFlusher.releaseOnNextPass(match),
-    }),
     // This account's own roster was written (a device approved): its siblings' mail and its own
     // profile's signer look again.
     emitter.on("own_roster_written", () => {
@@ -5707,6 +5747,14 @@ export async function createLocalFirstInfra(
         selfUserId: deliveryUserId,
         attachmentRepo,
       });
+      // A part of the history keys an own device handed this one (`archiveKeysDelivery.ts`).
+      registerArchiveKeysDelivery(deliveryRegistrar, {
+        selfUserId: deliveryUserId,
+        archiveKeys: archiveKeyRepo,
+        // The signed-in seed's wrap key: the one `groupCrypto` seals archive keys under.
+        sealKey: async key => sealArchiveKeyBytes(key, await wrapKeyForProfiles()),
+        now: () => new Date(),
+      });
       // The account's missed calls seen on another of its devices (`missedCallsSeen.ts`).
       registerCallsSeenDelivery(deliveryRegistrar, {
         selfUserId: deliveryUserId,
@@ -6342,6 +6390,25 @@ export async function createLocalFirstInfra(
           // The root mail and the count of groups ride the groups' hand-over, in its transaction:
           // the root's arrival reads the own-device keyring.
           handOverProfile: (id, tx) => profileDistribution.queueHandoverRoot(id, tx),
+          // The account's history keys, in one package after the root (`queueArchiveKeyPackage`).
+          handOverArchiveKeys: (id, prefix, tx) =>
+            queueArchiveKeyPackage(
+              tx,
+              { selfUserId: deliveryUserId, deviceId: id, prefix },
+              {
+                outbox: outboxRepo,
+                heldKeys: t => archiveKeyRepo.listHeldForPackage(t),
+                // The signed-in seed's wrap key, as `groupCrypto` opens them with.
+                openKeyBytes: async sealed =>
+                  openArchiveKeyBytes(sealed, await wrapKeyForProfiles()),
+                ownSeal: ownSealOf(directCrypto),
+                randomBytes: n => {
+                  requireHealthyRng();
+                  return randomBytes(n);
+                },
+                newEventId,
+              },
+            ),
           nowMs: () => serverClock.nowMs(),
           random: secureUnitRandom,
           setTimer: (fn, ms) => setTimeout(fn, ms),
@@ -8658,6 +8725,7 @@ export async function createLocalFirstInfra(
         opkPushed: unwireOpkPushed,
         depositWake: unwireDepositWake,
         registeredReconcile: unwireRegisteredReconcile,
+        owedArchiveOpens: unwireOwedArchiveOpens,
         registeredRetries: unwireRegisteredRetries,
         deviceRevoked: unwireDeviceRevoked,
         accountMissing: unwireAccountMissing,

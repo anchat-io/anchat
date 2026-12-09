@@ -240,7 +240,6 @@ describe("the typed-seed join", () => {
         accountIdentity: alice.identity,
         ownRoster: { acknowledgeDevice: async () => {}, contestDevice: async () => {} },
         rekeyOwed: { owe: async () => {} },
-        archiveKeys: { listHeld: async () => [] },
       },
     );
     expect(enqueued).toEqual(["device.approve"]);

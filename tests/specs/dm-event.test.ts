@@ -32,7 +32,12 @@ import {
   type DmSenderContext,
 } from "@/data/crypto/v2/dmEvent";
 import { CURRENT_SUITE } from "@/data/crypto/v2/cipherSuite";
-import { encodeBoundBody, sealLabelled, type BoundFields } from "@/data/crypto/v2/boundPlaintext";
+import {
+  encodeBoundBody,
+  isContentProfileLabel,
+  sealLabelled,
+  type BoundFields,
+} from "@/data/crypto/v2/boundPlaintext";
 import { encodeProfileWant } from "@/data/crypto/v2/profileGrant";
 import { toHex } from "@/data/crypto/utils/encoding";
 import { FETCH_CAP_MAX_CHARS } from "@/data/crypto/v2/fetchCaps";
@@ -373,6 +378,19 @@ describe("who may send it", () => {
   it("own devices only, for the profile root", () => {
     expect(isDmEventPermitted("profile.keys", ctx())).toBe(false);
     expect(isDmEventPermitted("profile.keys", ctx({ senderUserId: A }))).toBe(true);
+  });
+
+  it("own devices only, for a part of the history keys, framed as bytes under its content label", () => {
+    // MUTATION (sender rule `contact-or-own`): a contact plants keys on this device.
+    expect(isDmEventPermitted("archive.keys", ctx())).toBe(false);
+    expect(isDmEventPermitted("archive.keys", ctx({ senderUserId: A }))).toBe(true);
+    const inner = new Uint8Array([1, 2, 3]);
+    const read = readDmEvent(
+      encodeDmControlBytes("archive.keys", { eventId: EVENT_ID, conversationId: null, inner }),
+      1,
+    );
+    expect(read).toMatchObject({ type: "archive.keys", conversationId: null, inner });
+    expect(isContentProfileLabel("anchat-dm-archive.keys-v1")).toBe(true);
   });
 
   it("names no account.keys and no session.reset-done (nothing sends or reads them)", () => {

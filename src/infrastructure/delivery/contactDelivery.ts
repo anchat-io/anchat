@@ -141,6 +141,8 @@ const CONTROL_TYPES: ReadonlySet<DmEventType> = new Set<DmEventType>([
   "tier.changed",
   "wallets.want",
   "handover.groups",
+  // A part of the account's history keys (its applier: `archiveKeysDelivery.ts`).
+  "archive.keys",
   "wallets",
   "account.vanishing",
   "profile.grant",
@@ -300,6 +302,12 @@ async function eventBytes(
     const inner = await deps.ownSeal.open(selfSealedOf(row, r.body));
     return deps.codec.encodeBytes(r.type, { eventId: r.eventId, conversationId: null, inner });
   }
+  // A part of the history keys: encoded and sealed under this device's key in the hand-over's
+  // transaction (`queueArchiveKeyPackage`), opened here, framed as bytes under its DM label.
+  if (r.type === "archive.keys") {
+    const inner = await deps.ownSeal.open(selfSealedOf(row, r.body));
+    return deps.codec.encodeBytes(r.type, { eventId: r.eventId, conversationId: null, inner });
+  }
   return deps.codec.encode(r.type, { ...(r.body as Record<string, unknown>), event_id: r.eventId });
 }
 
@@ -413,9 +421,16 @@ function planner(deps: ContactDeliveryDeps): DmRowPlanner {
         await deps.doors.handoverRefused(tx, r.peer, handover, refusal);
         return;
       }
-      // A hand-over's count no device of ours could take yet: the debt is put back.
-      if (r.type === "handover.groups" && r.toDeviceId) {
-        await deps.profile.handoverRefused(r.toDeviceId, tx);
+      // A hand-over's count or history keys no device of ours could take yet: the debt is put
+      // back, and the next hand-over is a new package, complete on its own.
+      // MUTATION: the keys left out — a refused package is lost, and the new device asks for
+      //   every key one want at a time.
+      if ((r.type === "handover.groups" || r.type === "archive.keys") && r.toDeviceId) {
+        await deps.profile.handoverRefused(
+          r.toDeviceId,
+          tx,
+          r.type === "archive.keys" ? "keys" : "groups",
+        );
         return;
       }
       // Profile mail no device of theirs will take: its record goes with the row, in this

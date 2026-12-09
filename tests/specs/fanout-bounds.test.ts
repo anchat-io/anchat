@@ -83,6 +83,11 @@ describe("the functions refuse at the numbers the client splits at", () => {
     return Number(found![1]);
   };
 
+  it("the archive key part's bound is the client's alone: no function reads it", () => {
+    // MUTATION (emitted for the functions too): a server file changes for a client-only bound.
+    expect(generated).not.toMatch(/ArchiveKeyPart|DepositHint/);
+  });
+
   it("the generated Go constants are the generated TS ones", () => {
     expect(goConst("ArchiveDistributeMaxEntries")).toBe(ARCHIVE_DISTRIBUTE_MAX_ENTRIES);
     expect(goConst("MaxControlEnvelopeBase64")).toBe(MAX_CONTROL_ENVELOPE_BASE64);

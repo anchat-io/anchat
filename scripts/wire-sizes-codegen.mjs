@@ -94,6 +94,22 @@
  *   deposit max base64 = base64(deposit max)
  *                        what `mailbox-deposit` accepts as `blob`.
  *
+ *   THE ARCHIVE KEY PACKAGE: a part of the history keys an own device
+ *   hands a device added to the account (`archive.keys`, archiveKeyPackage.ts)
+ *   is one deposit of at most `depositMaxClasses` classes. Its sealed layer
+ *   (content-padded, so a Padmé fixed point) is bounded by the worst carrier:
+ *
+ *   part layer bound   = the largest Padmé fixed point P >= 1024 with
+ *                        deposit header + AEAD overhead + 4 + deposit hint
+ *                        + framing + sealed handshake[s] + framing
+ *                        + sealed header[s] + P + AEAD overhead <= deposit max,
+ *                        for every suite s (suite 1's header is the largest)
+ *                        `depositHintBytes` is the deposit's hint at its
+ *                        longest: the kind, the framed sender user id (36) and
+ *                        device id (64), the body's frame and the framed tell
+ *                        (`archive-key-package.test.ts` pins it against a real
+ *                        deposit). A client fact only: no function reads it.
+ *
  *   THE MEDIA CAPS: the most bytes of plaintext an
  *   image thumbnail or a video's first frame (`thumbnailMaxBytes`) and an avatar
  *   (`avatarMaxBytes`) may be. The client re-encodes under them at encode
@@ -185,6 +201,12 @@ const DEPOSIT_FACTS = ["depositHeaderBytes", "depositMaxClasses", "depositSuite"
 const MEDIA_FACTS = ["thumbnailMaxBytes", "avatarMaxBytes"];
 
 /**
+ * Facts the client alone derives from (`WIRE_DEPOSIT_HINT_BYTES` in TS): never emitted
+ * for the functions, which refuse nothing by them.
+ */
+const CLIENT_FACTS = ["depositHintBytes"];
+
+/**
  * The facts of a cipher suite: each maps every suite a
  * supported build seals to its size, and all three name the same suites.
  * Emitted per suite (`WIRE_SEALED_HEADER_BYTES[2]` in TS,
@@ -250,7 +272,7 @@ function derive(facts) {
       process.exit(1);
     }
   }
-  for (const name of [...DEPOSIT_FACTS, ...MEDIA_FACTS]) {
+  for (const name of [...DEPOSIT_FACTS, ...MEDIA_FACTS, ...CLIENT_FACTS]) {
     if (!whole(facts[name])) {
       console.error(`[wire-sizes] "${name}" must be a whole positive number.`);
       process.exit(1);
@@ -287,7 +309,8 @@ function derive(facts) {
       k !== "depositClassBytes" &&
       !FACTS.includes(k) &&
       !DEPOSIT_FACTS.includes(k) &&
-      !MEDIA_FACTS.includes(k),
+      !MEDIA_FACTS.includes(k) &&
+      !CLIENT_FACTS.includes(k),
   );
   if (unknown.length) {
     console.error(`[wire-sizes] unknown fact(s) ${unknown.join(", ")}.`);
@@ -335,7 +358,33 @@ function derive(facts) {
       (base64Length(worstMessageEnvelope) + facts.payloadEntryOverheadBytes) +
     facts.requestOverheadBytes;
   const depositMaxBytes = depositClassBytes * facts.depositMaxClasses;
+  // The archive key package's part: the largest content-padded layer whose deposit, carrying
+  // a handshake under the largest header of any suite, fits the most classes a deposit spans.
+  const partCarrier = Math.max(
+    ...suiteIds.map(
+      id =>
+        facts.envelopeFramingBytes +
+        facts.sealedHandshakeBytes[id] +
+        facts.envelopeFramingBytes +
+        facts.sealedHeaderBytes[id] +
+        facts.aeadOverheadBytes,
+    ),
+  );
+  const partRoom =
+    depositMaxBytes -
+    (facts.depositHeaderBytes + facts.aeadOverheadBytes + 4 + facts.depositHintBytes) -
+    partCarrier;
+  let archiveKeyPartMaxLayerBytes = partRoom;
+  while (archiveKeyPartMaxLayerBytes >= CONTENT_MIN_BYTES) {
+    if (padme(archiveKeyPartMaxLayerBytes) === archiveKeyPartMaxLayerBytes) break;
+    archiveKeyPartMaxLayerBytes -= 1;
+  }
+  if (archiveKeyPartMaxLayerBytes < CONTENT_MIN_BYTES) {
+    console.error("[wire-sizes] no archive key part fits a deposit: the facts are wrong.");
+    process.exit(1);
+  }
   return {
+    archiveKeyPartMaxLayerBytes,
     depositClassBytes,
     depositMaxBytes,
     depositMaxBase64: base64Length(depositMaxBytes),
@@ -512,6 +561,16 @@ ${DEPOSIT_FACTS.map(n => `export const ${camel(n)} = ${facts[n]};`).join("\n")}
  * server refuses any other length, and reads at most DEPOSIT_MAX_BASE64 of text.
  */
 ${lines(derived, ["depositClassBytes", "depositMaxBytes", "depositMaxBase64"])}
+
+/** The deposit's hint at its longest (a client fact: no function reads it). */
+${lines(facts, CLIENT_FACTS, "WIRE_")}
+
+/**
+ * The largest sealed layer (content-padded, a Padmé fixed point) one part of an archive key
+ * package may be: its deposit, with a handshake under the largest header of any suite, spans
+ * at most DEPOSIT_MAX_CLASSES classes.
+ */
+${lines(derived, ["archiveKeyPartMaxLayerBytes"])}
 
 /**
  * The most plaintext bytes a thumbnail (an image's, a video's first frame) and an

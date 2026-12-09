@@ -84,14 +84,140 @@ export class ArchiveKeyRepository {
   }
 
   /**
-   * Every key this device holds, in every conversation: what a device approved
-   * into the account is owed, one hand-over row per key (`queueDeviceAdmissionHandOver`). Read in the approval's transaction. A
-   * conversation erased here holds none (`wipeConversation` deletes its keys).
+   * Every key this device holds, in every conversation, by conversation then age: what a
+   * device added to the account is owed, in one package (`queueArchiveKeyPackage`). Read in
+   * the hand-over's transaction. A conversation erased here holds none (`wipeConversation`
+   * deletes its keys).
    */
-  async listHeld(tx: Tx): Promise<{ conversation_id: string; key_id: string }[]> {
-    return tx.getAll<{ conversation_id: string; key_id: string }>(
-      `SELECT conversation_id, key_id FROM archive_keys ORDER BY conversation_id, created_at`,
+  async listHeldForPackage(tx: Tx): Promise<
+    Array<{
+      conversation_id: string;
+      key_id: string;
+      sealed_key: string;
+      group_state_hash: string | null;
+    }>
+  > {
+    return tx.getAll<{
+      conversation_id: string;
+      key_id: string;
+      sealed_key: string;
+      group_state_hash: string | null;
+    }>(
+      `SELECT conversation_id, key_id, sealed_key, group_state_hash
+         FROM archive_keys ORDER BY conversation_id, created_at, key_id`,
     );
+  }
+
+  /**
+   * The era an own device claimed for a key it handed in a package (migration 0362), kept
+   * until this device's chain vouches for it or refuses it (`reconcileArchive`). The key is
+   * stored readable meanwhile, its era unknown. Nothing is kept for an erased conversation.
+   */
+  async saveEraClaim(
+    row: {
+      conversation_id: string;
+      key_id: string;
+      group_state_hash: string;
+      claimed_by_user_id: string;
+      created_at: string;
+    },
+    tx: Tx,
+  ): Promise<void> {
+    if (await isConversationClosed(tx, row.conversation_id)) return;
+    await tx.execute(
+      `INSERT OR IGNORE INTO archive_key_era_claims
+         (conversation_id, key_id, group_state_hash, claimed_by_user_id, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [
+        row.conversation_id,
+        row.key_id,
+        row.group_state_hash,
+        row.claimed_by_user_id,
+        row.created_at,
+      ],
+    );
+  }
+
+  /** The claims of a conversation waiting for its chain, oldest first. */
+  async eraClaimsFor(
+    conversationId: string,
+    tx?: Tx,
+  ): Promise<Array<{ key_id: string; group_state_hash: string; claimed_by_user_id: string }>> {
+    const runner = tx ?? this.db;
+    return runner.getAll<{ key_id: string; group_state_hash: string; claimed_by_user_id: string }>(
+      `SELECT key_id, group_state_hash, claimed_by_user_id FROM archive_key_era_claims
+        WHERE conversation_id = ? ORDER BY created_at, key_id`,
+      [conversationId],
+    );
+  }
+
+  /**
+   * A key's era, learnt: written only where the era is unknown, as `save`'s conflict rule
+   * does. A KNOWN era is never replaced.
+   */
+  async learnEra(
+    conversationId: string,
+    keyId: string,
+    groupStateHash: string,
+    tx: Tx,
+  ): Promise<void> {
+    await tx.execute(
+      `UPDATE archive_keys SET group_state_hash = COALESCE(group_state_hash, ?)
+        WHERE conversation_id = ? AND key_id = ?`,
+      [groupStateHash, conversationId, keyId],
+    );
+  }
+
+  /** A claim judged: vouched (its era written onto the key) or not. */
+  async deleteEraClaim(conversationId: string, keyId: string, tx: Tx): Promise<void> {
+    await tx.execute(
+      `DELETE FROM archive_key_era_claims WHERE conversation_id = ? AND key_id = ?`,
+      [conversationId, keyId],
+    );
+  }
+
+  /**
+   * A conversation a package carried keys for, owed one reconcile since (migration 0362).
+   * Nothing is owed for an erased conversation.
+   */
+  async oweOpen(conversationId: string, nowIso: string, tx: Tx): Promise<void> {
+    if (await isConversationClosed(tx, conversationId)) return;
+    await tx.execute(
+      `INSERT OR IGNORE INTO archive_open_owed (conversation_id, created_at) VALUES (?, ?)`,
+      [conversationId, nowIso],
+    );
+  }
+
+  /** The conversation's reconcile ran its reopen step: nothing owed now. */
+  async openSettled(conversationId: string, tx: Tx): Promise<boolean> {
+    const r = await tx.execute(`DELETE FROM archive_open_owed WHERE conversation_id = ?`, [
+      conversationId,
+    ]);
+    return r.rowsAffected > 0;
+  }
+
+  /**
+   * The conversations still owed their reconcile, in the order the chat list shows them:
+   * pinned first, then the newest activity, a room right after its group (by the room's own
+   * order). So the chats on the screen open first.
+   */
+  async listOpenOwed(selfUserId: string, tx?: Tx): Promise<string[]> {
+    const runner = tx ?? this.db;
+    const rows = await runner.getAll<{ conversation_id: string }>(
+      `SELECT o.conversation_id
+         FROM archive_open_owed o
+         LEFT JOIN group_rooms r ON r.conversation_id = o.conversation_id
+         LEFT JOIN conversations c
+           ON c.conversation_id = COALESCE(r.parent_group_id, o.conversation_id)
+         LEFT JOIN conversation_pins p
+           ON p.conversation_id = c.conversation_id AND p.user_id = ?
+        ORDER BY (p.conversation_id IS NULL), p.pinned_at DESC,
+                 c.last_message_at IS NULL, c.last_message_at DESC,
+                 COALESCE(r.parent_group_id, o.conversation_id),
+                 (r.conversation_id IS NOT NULL), r.sort_order, o.conversation_id`,
+      [selfUserId],
+    );
+    return rows.map(r => r.conversation_id);
   }
 
   /**

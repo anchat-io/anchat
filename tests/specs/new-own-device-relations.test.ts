@@ -464,8 +464,9 @@ class World {
       selfUserId: account,
       handOverProfile: async (id: string) => {
         this.profileHandovers.push({ from: deviceId, toDevice: id });
-        return { groupsHanded: async () => {} };
+        return { prefix: `p:${id}:`, groupsHanded: async () => {} };
       },
+      handOverArchiveKeys: async () => 0,
       nowMs,
       random: () => 0.5,
       setTimer: () => null,

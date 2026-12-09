@@ -374,6 +374,40 @@ it("re-invited before the erase ran: the keys are kept, and so is what is known 
   ).toBe(1);
 });
 
+const fromPackage = (conversationId: string) => {
+  f.raw
+    .prepare(
+      `INSERT INTO archive_key_era_claims (conversation_id, key_id, group_state_hash, claimed_by_user_id, created_at)
+       VALUES (?, 'k', 'h', ?, 't')`,
+    )
+    .run(conversationId, ME);
+  f.raw
+    .prepare(`INSERT INTO archive_open_owed (conversation_id, created_at) VALUES (?, 't')`)
+    .run(conversationId);
+};
+
+it("removed from a group: what an own device's key package left there goes with it", async () => {
+  seedConversation("g1", "GROUP", [ME, "bob"]);
+  seedConversation("other", "GROUP", [ME, "bob"]);
+  fromPackage("g1");
+  fromPackage("other");
+  await removal("g1", ME, 5);
+  await drainConversationWipes(deps());
+  // MUTATION: the claims not in ROW_ERASE — a group joined again judges an era of a key the
+  //   device no longer holds.
+  expect(
+    count(`SELECT COUNT(*) AS n FROM archive_key_era_claims WHERE conversation_id = 'g1'`),
+  ).toBe(0);
+  // MUTATION: the owed open not in ROW_ERASE — the arrival waits on a chat that no longer exists.
+  expect(count(`SELECT COUNT(*) AS n FROM archive_open_owed WHERE conversation_id = 'g1'`)).toBe(0);
+  expect(
+    count(`SELECT COUNT(*) AS n FROM archive_key_era_claims WHERE conversation_id = 'other'`),
+  ).toBe(1);
+  expect(count(`SELECT COUNT(*) AS n FROM archive_open_owed WHERE conversation_id = 'other'`)).toBe(
+    1,
+  );
+});
+
 it("removed from a group: who muted whom in its Spaces goes with it, the camera decisions too", async () => {
   seedConversation("g1", "GROUP", [ME, "bob"]);
   seedConversation("other", "GROUP", [ME, "bob"]);
@@ -891,9 +925,8 @@ describe("the backfill writers", () => {
     await removal("g1", ME, 5);
     await drainConversationWipes(deps());
     const { infra, opened, subscribed } = backfillInfra();
-    const { applyBackfillPage, newHeldRows, finishSnapshotRun } = await import(
-      "@/infrastructure/sync/backfillSnapshot"
-    );
+    const { applyBackfillPage, newHeldRows, finishSnapshotRun } =
+      await import("@/infrastructure/sync/backfillSnapshot");
     const held = newHeldRows();
     const pageInfra = {
       ...(infra as object),
@@ -930,9 +963,8 @@ describe("the backfill writers", () => {
     await removal("g1", ME, 5);
     await drainConversationWipes(deps());
     const { infra, opened, subscribed } = backfillInfra();
-    const { applyBackfillPage, newHeldRows, finishSnapshotRun } = await import(
-      "@/infrastructure/sync/backfillSnapshot"
-    );
+    const { applyBackfillPage, newHeldRows, finishSnapshotRun } =
+      await import("@/infrastructure/sync/backfillSnapshot");
     const held = newHeldRows();
     const pageInfra = {
       ...(infra as object),
@@ -990,9 +1022,8 @@ describe("the backfill writers", () => {
 
   const snapshotWith = async (own: Record<string, unknown>, askedAt: string) => {
     const { infra, opened } = backfillInfra();
-    const { applyBackfillPage, newHeldRows } = await import(
-      "@/infrastructure/sync/backfillSnapshot"
-    );
+    const { applyBackfillPage, newHeldRows } =
+      await import("@/infrastructure/sync/backfillSnapshot");
     await applyBackfillPage(
       {
         conversations: [{ conversation_id: "g1", conversation_type: "GROUP", name: "back" }],
@@ -1130,9 +1161,8 @@ describe("the backfill writers", () => {
   /** A snapshot page of a conversation this device has no erase for, with these participant rows. */
   const snapshotOfParticipants = async (rows: Record<string, unknown>[]) => {
     const { infra } = backfillInfra();
-    const { applyBackfillPage, newHeldRows } = await import(
-      "@/infrastructure/sync/backfillSnapshot"
-    );
+    const { applyBackfillPage, newHeldRows } =
+      await import("@/infrastructure/sync/backfillSnapshot");
     await applyBackfillPage(
       {
         conversations: [{ conversation_id: "g2", conversation_type: "GROUP", name: "fresh" }],
@@ -1465,9 +1495,8 @@ describe("what is erased does not stay in the file", () => {
 
 describe("a snapshot's calls and rooms of an erased conversation", () => {
   const run = async () => {
-    const { applyBackfillPage, newHeldRows } = await import(
-      "@/infrastructure/sync/backfillSnapshot"
-    );
+    const { applyBackfillPage, newHeldRows } =
+      await import("@/infrastructure/sync/backfillSnapshot");
     const held = newHeldRows();
     const infra = {
       db: f.db,

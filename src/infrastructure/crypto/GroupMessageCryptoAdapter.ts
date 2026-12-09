@@ -122,7 +122,6 @@ import {
   type ArchiveHandOverStore,
   type ArchiveHandOverWire,
   type QueuedHandOver,
-  archiveHandOverDeviceLimit,
   handOverStanding,
   listedStanding,
   handOverCovering,
@@ -426,6 +425,12 @@ interface GroupMessageCryptoConfig {
    * backoff or a park while its asker waits. Resolves with the rows it moved.
    */
   wakeHandOvers: (outboxIds: readonly string[]) => Promise<number>;
+  /**
+   * Whether this account's hand-over to its own device `deviceId` is still to carry its keys:
+   * the device is owed its hand-over, or an `archive.keys` row to it is unsent. A want of that
+   * device is left to the package then, never sealed one key at a time.
+   */
+  ownHandOverPending: (deviceId: string) => Promise<boolean>;
 }
 
 export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
@@ -781,21 +786,14 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
     // The key a send MINTED is the one it owes, named by its row; an admission
     // owes the newest it holds. A named key that is not held is `no-key-held`,
     // never swapped for another: the message written under it would stay shut.
-    // A device admission's row names its key too, and a named key that
-    // is gone (its conversation erased here) will never be held again: moot.
-    if (request.key_id && !(await config.archiveKeys.find(conversationId, request.key_id))) {
-      return { kind: "moot", reason: "key-gone" };
-    }
-    const keyId = request.key_id
-      ? request.key_id
-      : request.minted_key_id
-        ? (await config.archiveKeys.find(conversationId, request.minted_key_id))
-          ? request.minted_key_id
-          : null
-        : newestHeldArchiveKey(
-            await config.archiveKeys.listForConversation(conversationId),
-            chain.hashes.map(toBase64),
-          );
+    const keyId = request.minted_key_id
+      ? (await config.archiveKeys.find(conversationId, request.minted_key_id))
+        ? request.minted_key_id
+        : null
+      : newestHeldArchiveKey(
+          await config.archiveKeys.listForConversation(conversationId),
+          chain.hashes.map(toBase64),
+        );
     if (!keyId) {
       if (request.minted_key_id) return { kind: "wait", reason: "no-key-held" };
       // Nothing was ever written there that this device has seen: no key exists
@@ -879,22 +877,7 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
         continue;
       }
       const trust = outcome.kind === "trust" ? outcome.trust : null;
-      const limitedTo = archiveHandOverDeviceLimit(request, trust?.roster ?? null);
-      if (limitedTo.kind === "removed") {
-        owedNothing.push({ userId, reason: "devices-removed" });
-        continue;
-      }
-      if (limitedTo.kind === "not-listed-yet") {
-        // The link adding the device landed (this row is its child), but the
-        // roster this device reads has not caught up with it yet.
-        later.push({ userId, reason: "roster-behind" });
-        continue;
-      }
-      const listed = (trust?.roster.devices ?? []).filter(
-        d =>
-          d.deviceId !== config.selfDeviceId &&
-          (limitedTo.kind === "all" || limitedTo.deviceIds.has(d.deviceId)),
-      );
+      const listed = (trust?.roster.devices ?? []).filter(d => d.deviceId !== config.selfDeviceId);
       if (listed.length === 0) {
         owedNothing.push({ userId, reason: "no-devices" });
         continue;
@@ -947,11 +930,11 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
         // until that member's phone ran again. Only an admission's row, and only the
         // group's (a room's row follows it and would hand the same card again); a
         // minted key goes to every member, who are not owed this device's card by
-        // that send, and a device admission is this account's own.
+        // that send.
         // MUTATION: offered on every row — a send that mints a key mails this
         //   account's card to the whole group unasked.
         const card =
-          !request.minted_key_id && !request.key_id && chainOwner === conversationId
+          !request.minted_key_id && chainOwner === conversationId
             ? ((await config.cardForAdmission?.()) ?? null)
             : null;
         const sealChosen = () =>
@@ -1119,11 +1102,7 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
           // Whose row this is: an admission's (the newest key held) or a key a send
           // minted (that key). Without it, a log of four such rows could not say
           // which was which.
-          for: request.minted_key_id
-            ? "minted-key"
-            : request.key_id
-              ? "device-admission"
-              : "admission",
+          for: request.minted_key_id ? "minted-key" : "admission",
           // Members this one sealing covers; the rest are named below, never folded
           // into a count that reads as everybody.
           users: covered.length,
@@ -2069,6 +2048,23 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
       },
     );
     this.retryAfterSenderRefresh(conversationId, waitingOnSenders, config);
+    // THE ERAS AN OWN DEVICE'S PACKAGE CLAIMED, judged against this device's own chain as a
+    // share's are (the claimer is this account). Vouched: the era is written onto the key and
+    // the claim goes. Not vouched by a verified chain after its one refresh: the claim goes, the
+    // key stays readable and never writable. A chain not verified yet (or not read) keeps it.
+    // MUTATION: the era written without vouching — a key from before a removal becomes
+    //   writable on the new device.
+    const claims = await this.judgeEraClaims(conversationId, config, eraVouched, () => vouchChain);
+    const settleClaims = async (tx: Tx) => {
+      for (const keyId of claims.vouched.keys()) {
+        await config.archiveKeys.learnEra(conversationId, keyId, claims.vouched.get(keyId)!, tx);
+        await config.archiveKeys.deleteEraClaim(conversationId, keyId, tx);
+      }
+      for (const keyId of claims.refused) {
+        await config.archiveKeys.deleteEraClaim(conversationId, keyId, tx);
+      }
+    };
+    const claimsToSettle = claims.vouched.size + claims.refused.length > 0;
     stepDone("pull_ms");
     if (forget.length > 0) {
       // In its own transaction and BEFORE the commit below: forgetting a dead
@@ -2104,6 +2100,7 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
       const cardsStored: Array<{ after: () => void }> = [];
       const raise = await config.db.runInTransaction(async tx => {
         await pulled.commit(tx);
+        await settleClaims(tx);
         // With the key it rode, or not at all. Judged by the session that carried
         // it; its reader refuses by name and never throws a key away with it.
         if (config.onCardHandover) {
@@ -2134,10 +2131,13 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
       if (pulled.accepted.length > 0) {
         config.emitter.emitImmediate(ARCHIVE_KEYS_COLLECTED, { conversationId });
       }
-    } else if (settled) {
+    } else if (settled || claimsToSettle) {
       // Nothing to store — an empty mailbox, or only shares refused for good:
       // the pull settled everything it was served.
-      await config.db.runInTransaction(tx => config.noteKeysPulledIn(conversationId, nowIso, tx));
+      await config.db.runInTransaction(async tx => {
+        await settleClaims(tx);
+        if (settled) await config.noteKeysPulledIn(conversationId, nowIso, tx);
+      });
     }
     stepDone("commit_ms");
 
@@ -2201,6 +2201,13 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
       reopenFailure = { error };
     }
     stepDone("reopen_ms");
+    // The reopen step ran: what an own device's package left owed here is settled, whether or
+    // not rows stay shut (a key nobody holds is not the arrival's to wait for). A reopen that
+    // threw keeps it: the reconcile is asked again.
+    // MUTATION: settled only when nothing stays shut — the arrival waits on a key nobody holds.
+    if (reopenFailure === null) {
+      await config.db.runInTransaction(tx => config.archiveKeys.openSettled(conversationId, tx));
+    }
     await acked;
     // The ack overlapped the reopen and is counted on its own (`ack_ms`).
     stepMark = Date.now();
@@ -2408,8 +2415,23 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
     const relied = new Set<string>();
     if (chain.kind === "verified") {
       const queuedOf = new Map<string, { rows: QueuedHandOver[]; admissionKeyId: string | null }>();
+      const ownPending = new Map<string, boolean>();
       for (const want of wants) {
         if (want.requesterDeviceId === config.selfDeviceId) continue; // counted as own, not answered
+        // A device of this account whose hand-over is still to carry its keys: the package
+        // answers it (every key held, in one sealing), not one sealing per want.
+        // MUTATION: not asked — every want of a new own device is sealed on its own.
+        if (want.requesterUserId === config.selfUserId) {
+          let pending = ownPending.get(want.requesterDeviceId);
+          if (pending === undefined) {
+            pending = await config.ownHandOverPending(want.requesterDeviceId);
+            ownPending.set(want.requesterDeviceId, pending);
+          }
+          if (pending) {
+            coveredByQueued.add(want);
+            continue;
+          }
+        }
         let queued = queuedOf.get(want.conversationId);
         if (!queued) {
           queued = {
@@ -2428,7 +2450,7 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
         }
       }
       if (coveredByQueued.size > 0) {
-        const woken = await config.wakeHandOvers([...relied]);
+        const woken = relied.size > 0 ? await config.wakeHandOvers([...relied]) : 0;
         logger.info("archiveCrypto.covered_by_queued", {
           conversationId,
           wants: coveredByQueued.size,
@@ -3631,6 +3653,49 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
       timing.links = Math.max(timing.links, links.length);
     }
     return verdict;
+  }
+
+  /**
+   * The era claims an own device's key package left for this conversation, each judged:
+   * `vouched` (key id to era), `refused` (a verified chain does not vouch it after its one
+   * refresh), and the rest kept (no verified chain, or none could be read: logged, never
+   * thrown, so the reopen still runs).
+   */
+  private async judgeEraClaims(
+    conversationId: string,
+    config: GroupMessageCryptoConfig,
+    eraVouched: (groupStateHash: string, senderUserId: string) => Promise<boolean>,
+    chainNow: () => ChainVerdict | null,
+  ): Promise<{ vouched: Map<string, string>; refused: string[] }> {
+    const out = { vouched: new Map<string, string>(), refused: [] as string[] };
+    const claims = await config.archiveKeys.eraClaimsFor(conversationId);
+    if (claims.length === 0) return out;
+    let kept = 0;
+    try {
+      for (const claim of claims) {
+        // Claimed by this account's own device, so vouched as this account's word.
+        if (await eraVouched(claim.group_state_hash, config.selfUserId)) {
+          out.vouched.set(claim.key_id, claim.group_state_hash);
+        } else if (chainNow()?.kind === "verified") {
+          out.refused.push(claim.key_id);
+        } else {
+          kept++;
+        }
+      }
+    } catch (error) {
+      kept = claims.length - out.vouched.size - out.refused.length;
+      logger.warn("archiveCrypto.era_claims_unjudged", {
+        conversationId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    logger.info("archiveCrypto.era_claims_judged", {
+      conversationId,
+      vouched: out.vouched.size,
+      refused: out.refused.length,
+      kept,
+    });
+    return out;
   }
 
   /**

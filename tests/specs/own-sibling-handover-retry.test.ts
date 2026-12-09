@@ -40,8 +40,10 @@ interface Rig {
   serving: Set<string>;
   primary: { value: boolean };
   jobs: Array<Promise<unknown>>;
-  /** What the handing transaction queued, in order: the root, each group's secret, the count. */
+  /** What the handing transaction queued, in order: the root, the key parts, each group's secret, the count. */
   queued: string[];
+  /** How many key parts this device's package has (0: it holds no key). */
+  keyParts: { value: number; fail: Error | null };
   settle: () => Promise<void>;
 }
 
@@ -57,6 +59,7 @@ async function rig(devices = ["d1", "d2"]): Promise<Rig> {
   const admitter: { value: string | null } = { value: "d1" };
   const jobs: Array<Promise<unknown>> = [];
   const queued: string[] = [];
+  const keyParts: Rig["keyParts"] = { value: 1, fail: null };
   db.raw
     .prepare(
       `INSERT INTO own_roster_seen (user_id, roster_version, device_ids, seen_at) VALUES (?, 2, ?, 't')`,
@@ -90,7 +93,15 @@ async function rig(devices = ["d1", "d2"]): Promise<Rig> {
       if (!rootHeld.value) return null;
       handed.push({ deviceId });
       queued.push("root");
-      return { groupsHanded: async (n: number) => void queued.push(`count:${n}`) };
+      return {
+        prefix: `profile.keys:${deviceId}:handover:h:`,
+        groupsHanded: async (n: number) => void queued.push(`count:${n}`),
+      };
+    },
+    handOverArchiveKeys: async (deviceId: string, prefix: string) => {
+      if (keyParts.fail) throw keyParts.fail;
+      for (let i = 0; i < keyParts.value; i++) queued.push(`keys:${prefix}archive:${i}`);
+      return keyParts.value;
     },
     nowMs: () => clock.ms,
     random: () => 0.5,
@@ -118,6 +129,7 @@ async function rig(devices = ["d1", "d2"]): Promise<Rig> {
     primary,
     jobs,
     queued,
+    keyParts,
     settle,
   };
 }
@@ -303,14 +315,41 @@ describe("the debt is claimed in the handing transaction", () => {
     expect(r.handed).toHaveLength(1);
   });
 
-  it("queues the root mail before any group's secret, and the count of groups last", async () => {
+  it("queues the root mail, then the history keys' parts, then the groups' secrets, the count last", async () => {
     r = await rig();
     r.serving.add("d2");
     r.store.liveConversations = async () => ["g1", "g2"];
+    r.keyParts.value = 2;
     expect(await r.duties.handOverToNewSiblings("roster")).toBe(1);
     // MUTATION: the root queued after the groups — seals to one device go in queue order, and
     // the root the person is watching waits for every group's.
-    expect(r.queued).toEqual(["root", "group:g1", "group:g2", "count:2"]);
+    // MUTATION: the keys queued after the groups — every public chat waits for each group's seal.
+    expect(r.queued).toEqual([
+      "root",
+      "keys:profile.keys:d2:handover:h:archive:0",
+      "keys:profile.keys:d2:handover:h:archive:1",
+      "group:g1",
+      "group:g2",
+      "count:2",
+    ]);
+    // Once: a second run finds nothing owed and queues nothing.
+    r.queued.length = 0;
+    expect(await r.duties.handOverToNewSiblings("roster")).toBe(0);
+    expect(r.queued).toEqual([]);
+  });
+
+  it("history locked: the whole hand-over rolls back and the device stays owed", async () => {
+    r = await rig();
+    r.serving.add("d2");
+    r.store.liveConversations = async () => ["g1"];
+    class HistoryLockedError extends Error {}
+    r.keyParts.fail = new HistoryLockedError("history locked");
+    // MUTATION: the error swallowed — the claim commits with no keys, and the device is never
+    //   handed them.
+    await expect(r.duties.handOverToNewSiblings("roster")).rejects.toThrow("history locked");
+    expect(await r.db.runInTransaction(tx => r.store.owedSiblings(tx))).toEqual(["d2"]);
+    r.keyParts.fail = null;
+    expect(await r.duties.handOverToNewSiblings("roster")).toBe(1);
   });
 
   it("no root held here: nothing of the hand-over goes and the device stays owed", async () => {

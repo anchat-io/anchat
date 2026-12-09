@@ -148,6 +148,10 @@ const CONTENT_PROFILE_LABELS: ReadonlySet<string> = new Set([
   // keys (~10 KB). Content-sized; the deposit's classes still hide the event's kind.
   "anchat-group.key-want-v1",
   "anchat-group.message-keys-v1",
+  // A part of the history keys an own device hands a device added to the account: up to
+  // about 490 keys, a part bounded to the most classes one deposit spans
+  // (`ARCHIVE_KEY_PART_MAX_LAYER_BYTES`). Content-sized, as the message keys above.
+  "anchat-dm-archive.keys-v1",
 ]);
 
 /**

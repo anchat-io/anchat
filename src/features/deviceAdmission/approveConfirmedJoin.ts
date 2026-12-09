@@ -96,7 +96,6 @@ export async function approveConfirmedJoin(deviceId: string, entry: RosterEntry)
       ownRoster: infra.ownRosterRepo,
       joinRequests: infra.accountJoinRequestRepo,
       rekeyOwed: infra.groupRekeyOwedRepo,
-      archiveKeys: infra.archiveKeyRepo,
     },
   );
 }

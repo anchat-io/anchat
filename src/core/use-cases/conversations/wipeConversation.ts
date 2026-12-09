@@ -148,6 +148,11 @@ const ROW_ERASE: readonly string[] = [
   `DELETE FROM group_key_want_answers WHERE conversation_id = ?`,
   `DELETE FROM archive_keys WHERE conversation_id = ?`,
   `DELETE FROM archive_key_binding WHERE conversation_id = ?`,
+  // What an own device's key package left to be judged and opened (migration 0362): the
+  // claimed eras of its keys, and the reconcile it owes. Owed for an erased chat, the
+  // arrival would wait on a conversation that no longer exists.
+  `DELETE FROM archive_key_era_claims WHERE conversation_id = ?`,
+  `DELETE FROM archive_open_owed WHERE conversation_id = ?`,
   // The links between those keys this device knew stood on the server. Not in
   // PAST_ERASE: a membership that ended and began again keeps its keys, and a link
   // is the group's row, which the server keeps when its writer leaves.

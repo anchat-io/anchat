@@ -50,6 +50,15 @@
  * on the server and a private group's sender key travels with the message
  * through the outbox; this is the same rule for the archive's key.
  *
+ * A DEVICE ADDED TO THE ACCOUNT IS NOT HANDED KEYS HERE. It is owed every key the
+ * account holds, every era, and they go in ONE sealed package (`queueArchiveKeyPackage`,
+ * `archive.keys`) as part of the account's hand-over to it, in the transaction that claims
+ * that hand-over's debt: one row per part (about 490 keys a part), sealed pairwise to the new
+ * device on the delivery plane, which shows the server no conversation, key or device of it.
+ * It used to be one `archivekey.distribute` row per key: a chain read, a trust read, a sealing
+ * and a call for each, and every one named in the clear to the server. A row of that retired
+ * shape (`key_id`, `device_ids`) is refused by name and closed (`HANDOVER_UNREADABLE`).
+ *
  * THE ROWS OF A MINTED KEY ARE CHILDREN OF THE MESSAGE THAT MINTED IT
  * (`parent_outbox_id`), and have its fate: they wait while it is on
  * its way or parked, go when it lands, and are closed PARENT_FAILED /
@@ -62,9 +71,13 @@
  * with their parent and take nothing back.
  */
 import type { Tx } from "@/infrastructure/db";
-import { OWN_ROSTER_RECORDED } from "@/data/crypto/v2/ownRosterDiff";
 import { logger } from "@/infrastructure/logger";
 import { GROWING_WAIT_STEPS_MS, OutboxWait, type OutboxOpInput } from "@/infrastructure/sync/types";
+import {
+  ARCHIVE_KEY_PACKAGE_ID_BYTES,
+  cutArchiveKeyPackage,
+  type PackagedConversation,
+} from "@/data/crypto/v2/archiveKeyPackage";
 
 /** The server call the row becomes. */
 export const ARCHIVE_HANDOVER_OP = "archivekey.distribute";
@@ -97,30 +110,6 @@ export interface ArchiveHandOverRequest {
    * everyone. A key that is not held is `no-key-held`, never swapped.
    */
   minted_key_id?: string;
-  /**
-   * The key a DEVICE ADMISSION owes, named: a device approved into
-   * this account (by code or by a QR link) is owed every key the approving
-   * device holds, each by its own row, because the account's history spans
-   * every era and the new device will meet them all. Never a minted key: a row
-   * that names this is not a send's, so its parent's refusal takes no key back
-   * (`minted_key_id` alone does that). A key no longer held when the row is
-   * sent (its conversation erased here) is `key-gone`: moot, never swapped.
-   */
-  key_id?: string;
-  /**
-   * The only devices the row is sealed to: a device admission owes
-   * the NEW device, not the account's other devices, which hold the key
-   * already. Absent: every live device of each member. Always with
-   * `devices_listed_at`.
-   */
-  device_ids?: string[];
-  /**
-   * The roster version of the link that lists `device_ids`. A roster
-   * this device reads that is older and does not list them yet is behind: the row
-   * waits (`roster-behind`). One at or past it that lists none of them says they
-   * were removed since (`devices-removed`): owed nothing.
-   */
-  devices_listed_at?: number;
   /**
    * An admission's clock, so a test on a phone can read approve → open:
    * when the action began, how long until its rows were committed, and how many
@@ -204,10 +193,6 @@ export type ArchiveHandOverPrepared =
         | "no-devices"
         | "devices-lapsed"
         | "nothing-written"
-        /** A named key (`key_id`) this device no longer holds: its conversation was erased. */
-        | "key-gone"
-        /** Every device a row is limited to (`device_ids`) was removed from the account. */
-        | "devices-removed"
         /** The member's vanish was verified on this device (`keyNotOwedTo`): owed no key. */
         | "vanished";
     };
@@ -260,24 +245,6 @@ export const HANDOVER_RELEASED_BY = {
   rosterAdvanced: [HANDOVER_WAIT.ROSTER_BEHIND, HANDOVER_WAIT.ROSTER_UNFETCHED],
 } as const;
 
-/**
- * THE ACCOUNT'S OWN ROSTER RECORDED A NEW HEAD: what a device admission's rows wait for. They are freed when the link's row is SYNCED, and the own roster is re-read only
- * after that, so their first try usually finds the new device not listed yet (`roster-behind`).
- * A peer's roster moving releases those rows (`PEER_ROSTER_ADVANCED`); the account's own does
- * too, here, or they would sit out the wait's floor with nothing to free them.
- */
-export function releaseHandOversOnOwnRoster(
-  emitter: { on: (topic: string, fn: () => void) => () => void },
-  flusher: { releaseOnNextPass: (match: { reason: readonly string[]; op: string }) => void },
-): () => void {
-  return emitter.on(OWN_ROSTER_RECORDED, () =>
-    flusher.releaseOnNextPass({
-      reason: HANDOVER_RELEASED_BY.rosterAdvanced,
-      op: ARCHIVE_HANDOVER_OP,
-    }),
-  );
-}
-
 /** The floor of a hand-over's wait when no fact arrives to release it. */
 export const HANDOVER_WAIT_RECHECK_MS = GROWING_WAIT_STEPS_MS[0];
 
@@ -323,9 +290,9 @@ interface ArchiveHandOverPayload {
 }
 
 /**
- * A hand-over row that cannot be read as one: written by a bug, or of
- * the retired per-member shape. Never sent, and never a reason to stop reading
- * the rows beside it.
+ * A hand-over row that cannot be read as one: written by a bug, or of a retired
+ * shape (per member, or a device admission's per key). Never sent, and never a reason to stop
+ * reading the rows beside it.
  */
 export class ArchiveHandOverUnreadableError extends Error {
   constructor(problem: string) {
@@ -343,7 +310,11 @@ export const HANDOVER_UNREADABLE = "handover_unreadable";
  * bug in whoever wrote it, not something to send. A row of the retired
  * per-member shape (`user_id`) is refused BY NAME, not read as
  * a one-member row: the devnet is reset with the batch that changed it, so no
- * such row is supposed to exist and one that does is not to be quietly sent.
+ * such row is supposed to exist and one that does is not to be quietly sent. A row of the
+ * retired device-admission shape (`key_id`, `device_ids`, `devices_listed_at`: one key to
+ * one new own device) is refused by name the same way: a device added to the account is
+ * handed its keys in one package now, and a row of that shape still queued when this build
+ * arrived is closed, the new device asking for its keys instead.
  * Every refusal is an `ArchiveHandOverUnreadableError`, so a reader that must go
  * on past one row (`readQueuedHandOvers`) can tell it from any other failure.
  */
@@ -353,7 +324,14 @@ export function readArchiveHandOver(payload: Record<string, unknown>): {
   sealed: ArchiveHandOverWire | null;
 } {
   const request = payload[HANDOVER_KEY] as
-    (Partial<ArchiveHandOverRequest> & { sealed?: true; user_id?: unknown }) | undefined;
+    | (Partial<ArchiveHandOverRequest> & {
+        sealed?: true;
+        user_id?: unknown;
+        key_id?: unknown;
+        device_ids?: unknown;
+        devices_listed_at?: unknown;
+      })
+    | undefined;
   const conversationId = payload.conversation_id;
   if (typeof conversationId !== "string" || !request) {
     throw new ArchiveHandOverUnreadableError("names no conversation or members");
@@ -370,36 +348,17 @@ export function readArchiveHandOver(payload: Record<string, unknown>): {
   ) {
     throw new ArchiveHandOverUnreadableError("names no members");
   }
-  if (
-    request.device_ids !== undefined &&
-    (!Array.isArray(request.device_ids) ||
-      request.device_ids.length === 0 ||
-      request.device_ids.some(id => typeof id !== "string" || id === ""))
-  ) {
-    throw new ArchiveHandOverUnreadableError("limits itself to no devices");
-  }
-  if ((request.device_ids === undefined) !== (request.devices_listed_at === undefined)) {
-    throw new ArchiveHandOverUnreadableError("limits its devices without the version listing them");
-  }
-  if (
-    request.devices_listed_at !== undefined &&
-    (typeof request.devices_listed_at !== "number" ||
-      !Number.isInteger(request.devices_listed_at) ||
-      request.devices_listed_at < 1)
-  ) {
-    throw new ArchiveHandOverUnreadableError("names no roster version for its devices");
-  }
-  if (typeof request.key_id === "string" && typeof request.minted_key_id === "string") {
-    throw new ArchiveHandOverUnreadableError("names a minted key and an admission's key at once");
+  // MUTATION: read as a normal row — a retired device-admission row is sealed to every device
+  //   of the account, its new device included, one key at a time.
+  if ("key_id" in request || "device_ids" in request || "devices_listed_at" in request) {
+    throw new ArchiveHandOverUnreadableError(
+      "is of the retired device-admission shape (key_id, device_ids): refused, not read",
+    );
   }
   const owed: ArchiveHandOverRequest = {
     user_ids: request.user_ids,
     ...(typeof request.group_id === "string" ? { group_id: request.group_id } : {}),
     ...(typeof request.minted_key_id === "string" ? { minted_key_id: request.minted_key_id } : {}),
-    ...(typeof request.key_id === "string" ? { key_id: request.key_id } : {}),
-    ...(request.device_ids && request.devices_listed_at !== undefined
-      ? { device_ids: request.device_ids, devices_listed_at: request.devices_listed_at }
-      : {}),
     ...(request.admission ? { admission: request.admission } : {}),
   };
   if (!request.sealed) return { conversationId, request: owed, sealed: null };
@@ -491,40 +450,6 @@ export function sealedArchiveHandOver(
   wire: ArchiveHandOverWire,
 ): ArchiveHandOverPayload {
   return { ...wire, [HANDOVER_KEY]: { ...request, sealed: true } };
-}
-
-/**
- * Which of a member's devices a row may be sealed to, judged against
- * the member's roster as this device reads it:
- *  - `all`: the row names no devices — every live device of the member;
- *  - `only`: the devices the row names that the roster lists;
- *  - `not-listed-yet`: none listed, and the roster is older than the link that
- *    lists them — it is behind, the row waits;
- *  - `removed`: none listed by a roster at or past that link — removed since,
- *    owed nothing. Never a wait for ever on a device that is gone.
- */
-export function archiveHandOverDeviceLimit(
-  request: Pick<ArchiveHandOverRequest, "device_ids" | "devices_listed_at">,
-  roster: { rosterVersion: number; devices: ReadonlyArray<{ deviceId: string }> } | null,
-):
-  | { kind: "all" }
-  | { kind: "only"; deviceIds: ReadonlySet<string> }
-  | { kind: "not-listed-yet" }
-  | { kind: "removed" } {
-  if (!request.device_ids) return { kind: "all" };
-  const named = new Set(request.device_ids);
-  const listed = new Set(
-    (roster?.devices ?? []).map(d => d.deviceId).filter(deviceId => named.has(deviceId)),
-  );
-  if (listed.size > 0) return { kind: "only", deviceIds: listed };
-  if (
-    roster &&
-    request.devices_listed_at !== undefined &&
-    roster.rosterVersion >= request.devices_listed_at
-  ) {
-    return { kind: "removed" };
-  }
-  return { kind: "not-listed-yet" };
 }
 
 interface EnqueueArchiveHandOverDeps {
@@ -645,77 +570,6 @@ export async function queueMintedKeyHandOver(
 }
 
 /**
- * Queue the hand-over a DEVICE ADMISSION owes, in the transaction of
- * the roster link that adds the device, as children of that link's row: one row
- * per archive key this device holds, sealed to the new device alone.
- *
- * WHY. A device approved into the account (by code, or by a QR link, which ends
- * in the same approval) is admitted into every public group the account is in;
- * the rule for a member's admission ("an admission asks for every room's key")
- * holds for a device's too. Without it the new device's only way to a key was its
- * own want, answered only when a holder's app happened to be in front.
- *
- * EVERY KEY, NOT THE NEWEST. A member admitted to a group reads from its join
- * floor, under the newest era; a device of an existing member reads the account's
- * whole history there, under every era it spans. Each key held is one row: the
- * server takes one key per `archivekey.distribute`, and a key is sealed once to
- * one device, so the cost is one sealing per key — what the device's wants would
- * have cost, paid once by the device that was certainly online (it approved).
- *
- * THE PARENT IS THE LINK. The device is sealed to only once a roster lists it,
- * which is after its link landed: the rows wait for it (`parent_outbox_id`), and a
- * link refused for good closes them with it. A link that lost a race is rebuilt as
- * a NEW row (`runRosterIntent`), which queues its own hand-over the same way.
- */
-export async function queueDeviceAdmissionHandOver(
-  tx: Tx,
-  input: {
-    /** This account: the member the keys are owed to. */
-    userId: string;
-    /** The device the link adds. */
-    deviceId: string;
-    /** The version of the roster link that adds it. */
-    rosterVersion: number;
-    /** The roster link's row. */
-    parentOutboxId: string;
-  },
-  deps: {
-    outbox: EnqueueArchiveHandOverDeps["outbox"];
-    /** Every archive key this device holds, read in the caller's transaction. */
-    heldArchiveKeys: (tx: Tx) => Promise<{ conversation_id: string; key_id: string }[]>;
-  },
-): Promise<number> {
-  const held = await deps.heldArchiveKeys(tx);
-  for (const key of held) {
-    const payload: ArchiveHandOverPayload = {
-      conversation_id: key.conversation_id,
-      [HANDOVER_KEY]: {
-        user_ids: [input.userId],
-        key_id: key.key_id,
-        device_ids: [input.deviceId],
-        devices_listed_at: input.rosterVersion,
-      },
-    };
-    await deps.outbox.enqueue(tx, {
-      op: ARCHIVE_HANDOVER_OP,
-      // One per link, conversation and key: a later link adding the same device
-      // again is a new admission and owes again.
-      idempotency_key: `handover:${key.conversation_id}:${key.key_id}:${input.parentOutboxId}`,
-      conversation_id: key.conversation_id,
-      parent_outbox_id: input.parentOutboxId,
-      payload: payload as unknown as Record<string, unknown>,
-    });
-  }
-  if (held.length > 0) {
-    logger.info("archiveCrypto.device_admission_queued", {
-      rows: held.length,
-      conversations: new Set(held.map(k => k.conversation_id)).size,
-    });
-  }
-  return held.length;
-}
-
-/**
  * The rows themselves: one per conversation, naming every member it is owed to.
  *
  * Called for a key a SEND minted (`queueMintedKeyHandOver`), which is one
@@ -820,6 +674,9 @@ export interface QueuedHandOver {
  *    (`admissionKeyId`, decided by the caller the way `prepareArchiveHandOver`
  *    decides it). Which devices is decided when it is sent; a want from a
  *    device that is not yet listed is answered once the row is gone.
+ *
+ * A want of a device of THIS account that its hand-over's package covers is judged apart
+ * (`ownHandOverPending`, in the reconcile): the package is no row of this kind.
  */
 export function queuedHandOverCovers(
   queued: readonly QueuedHandOver[],
@@ -859,12 +716,8 @@ export function handOverCovering(
         row.sealed.entries.some(e => e.recipient_device_id === want.requesterDeviceId)
       );
     }
-    const keyId = row.request.minted_key_id ?? row.request.key_id ?? admissionKeyId;
-    return (
-      keyId === want.keyId &&
-      row.request.user_ids.includes(want.requesterUserId) &&
-      (!row.request.device_ids || row.request.device_ids.includes(want.requesterDeviceId))
-    );
+    const keyId = row.request.minted_key_id ?? admissionKeyId;
+    return keyId === want.keyId && row.request.user_ids.includes(want.requesterUserId);
   });
   return row ?? null;
 }
@@ -872,7 +725,7 @@ export function handOverCovering(
 /**
  * The outbox's queued hand-over rows of a conversation, as the reconcile reads
  * them. ONE ROW THAT CANNOT BE READ DOES NOT STOP THE OTHERS: a row
- * of the retired per-member shape, or one a bug wrote, threw out of this read,
+ * of a retired shape (per member, a device admission's per key), or one a bug wrote, threw out of this read,
  * and with it every want of the conversation went unanswered on every pass —
  * the rows that could be read included. Such a row is closed for good
  * (`HANDOVER_UNREADABLE`, terminal: it is never sent either) and said by name;
@@ -903,4 +756,89 @@ export async function readQueuedHandOvers(
     out.push({ outboxId: row.outbox_id, ...read });
   }
   return out;
+}
+
+/** The `dm.control` type a part of the history keys travels as. */
+export const ARCHIVE_KEYS_EVENT = "archive.keys";
+
+/**
+ * Queue the account's history keys for a device added to it, in the transaction that claims
+ * that device's hand-over (`GroupLogDuties.handOverToNewSiblings`), after the root mail and
+ * before the private groups' secrets: the seals to one device run in the order they were
+ * queued, the root is what the person on the new phone watches first, and public groups'
+ * history is on its screen locked until these land, where a private group holds no history on
+ * a new phone.
+ *
+ * Every key held is read in this transaction, opened, cut into parts at the derived bound
+ * (`cutArchiveKeyPackage`) and queued as one device-bound `dm.control` row per part, its bytes
+ * under this device's own seal, as profile mail is. Keyed under the hand-over's own prefix
+ * (`ownHandoverKeyPrefix`): the claim's compare-and-set makes the whole hand-over once, and a
+ * hand-over put back on a refusal is a new package with a new id. Nothing held: nothing is
+ * queued. History locked: the seal throws (`HistoryLockedError`), the transaction rolls back
+ * and the hand-over waits for the unlock, as its root mail does.
+ *
+ * Returns how many parts were queued (0 included): the hand-over's count says it, so the new
+ * device can tell "no keys" from "not yet".
+ */
+export async function queueArchiveKeyPackage(
+  tx: Tx,
+  input: { selfUserId: string; deviceId: string; prefix: string },
+  deps: {
+    outbox: EnqueueArchiveHandOverDeps["outbox"];
+    /** Every archive key this device holds, by conversation then age, in the caller's tx. */
+    heldKeys: (tx: Tx) => Promise<
+      Array<{
+        conversation_id: string;
+        key_id: string;
+        sealed_key: string;
+        group_state_hash: string | null;
+      }>
+    >;
+    /** A stored key's bytes (the wrap key's open). */
+    openKeyBytes: (sealed: string) => Promise<Uint8Array>;
+    /** This device's own seal: what the row holds until it is planned. */
+    ownSeal: { seal: (bytes: Uint8Array) => Promise<string> };
+    randomBytes: (n: number) => Uint8Array;
+    newEventId: () => string;
+  },
+): Promise<number> {
+  const held = await deps.heldKeys(tx);
+  if (held.length === 0) {
+    logger.info("archiveCrypto.package_queued", { parts: 0, keys: 0, conversations: 0 });
+    return 0;
+  }
+  const conversations: PackagedConversation[] = [];
+  for (const row of held) {
+    let conv = conversations[conversations.length - 1];
+    if (!conv || conv.conversationId !== row.conversation_id) {
+      conv = { conversationId: row.conversation_id, keys: [] };
+      conversations.push(conv);
+    }
+    conv.keys.push({
+      keyId: row.key_id,
+      key: await deps.openKeyBytes(row.sealed_key),
+      groupStateHash: row.group_state_hash,
+    });
+  }
+  const parts = cutArchiveKeyPackage(conversations, deps.randomBytes(ARCHIVE_KEY_PACKAGE_ID_BYTES));
+  for (const [i, part] of parts.entries()) {
+    await deps.outbox.enqueue(tx, {
+      op: "dm.control",
+      idempotency_key: `${input.prefix}archive:${i}`,
+      payload: {
+        type: ARCHIVE_KEYS_EVENT,
+        peer_user_id: input.selfUserId,
+        to_device_id: input.deviceId,
+        event_id: deps.newEventId(),
+        own_copy: false,
+        body: { self_sealed: await deps.ownSeal.seal(part) },
+      },
+    });
+  }
+  logger.info("archiveCrypto.package_queued", {
+    parts: parts.length,
+    keys: held.length,
+    conversations: conversations.length,
+  });
+  return parts.length;
 }

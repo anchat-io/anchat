@@ -307,7 +307,6 @@ const approve = async (): Promise<string> => {
       ownRoster: { acknowledgeDevice: async () => {}, contestDevice: async () => {} },
       joinRequests,
       rekeyOwed: { owe: async () => {} },
-      archiveKeys: { listHeld: async () => [] },
     },
   );
   const rows = await db.getAll<{ outbox_id: string }>(`SELECT outbox_id FROM outbox WHERE op = ?`, [
