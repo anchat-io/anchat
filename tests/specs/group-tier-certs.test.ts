@@ -31,6 +31,7 @@ import tierKeysFile from "@deployment/tierKeys";
 import { toBase64 } from "@/data/crypto/utils/encoding";
 import { TierCertRepository } from "@/data/repositories/TierCertRepository";
 import {
+  TIER_CERT_CLOCK_SKEW_MS,
   TIER_CERT_ISSUE_OP,
   TierCertError,
   TierCertService,
@@ -203,6 +204,47 @@ describe("the account's own certificate", () => {
       return { cert: encodeTierCertB64(c), valid_until: c.validUntil };
     }) as never);
     await expect(far.svc.ensureOwnCert()).rejects.toThrow(/not-yet-valid/);
+  });
+});
+
+describe("another account's certificate on arrival", () => {
+  it("keeps one that starts within the skew of a slow phone, as the own fetch does", async () => {
+    const { svc } = rig();
+    // MUTATION: judging at `now` refuses a friend's freshly minted certificate on a phone 2 s behind.
+    expect(await svc.remember(cert("a", "PREMIUM", { fromMs: T0 + 2000 }))).toBe(true);
+    expect((await repo.get("a"))!.tier).toBe("PREMIUM");
+    expect(await svc.remember(cert("b", "VIP", { fromMs: T0 + TIER_CERT_CLOCK_SKEW_MS }))).toBe(
+      true,
+    );
+  });
+
+  it("still refuses one beyond the skew, an expired one and a bad signature", async () => {
+    const { svc } = rig();
+    // MUTATION: a wider allowance on arrival lets a wrong clock vouch for a plan not yet held.
+    expect(await svc.remember(cert("a", "VIP", { fromMs: T0 + TIER_CERT_CLOCK_SKEW_MS + 1 }))).toBe(
+      false,
+    );
+    expect(await svc.remember(cert("b", "VIP", { fromMs: T0 - TIER_CERT_LIFETIME_MS }))).toBe(
+      false,
+    );
+    expect(await svc.remember(cert("c", "VIP", { fromMs: T0 + 2000, key: OTHER_TIER_KEY }))).toBe(
+      false,
+    );
+    expect(await repo.get("a")).toBeNull();
+    expect(await repo.get("b")).toBeNull();
+    expect(await repo.get("c")).toBeNull();
+  });
+
+  it("the allowance is for arrival only: a link's time still judges the start strictly", async () => {
+    const { svc } = rig();
+    const ahead = cert("a", "PREMIUM", { fromMs: T0 + 2000 });
+    expect(await svc.remember(ahead)).toBe(true);
+    expect((await svc.certsFor(["a"], T0)).absent).toEqual(["a"]);
+    expect((await svc.certsFor(["a"], T0 + 2000)).certs).toHaveLength(1);
+    expect(verifyTierCert(ahead, TIER_KEY.publicKey, T0)).toEqual({
+      ok: false,
+      reason: "not-yet-valid",
+    });
   });
 });
 

@@ -65,6 +65,24 @@ export const TIER_CERT_RENEW_BELOW_MS = 2 * 24 * 3600 * 1000;
  */
 export const TIER_CERT_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
+/**
+ * The time a certificate that just reached this phone is judged at: its own start
+ * when that is ahead of `nowMs` by no more than `TIER_CERT_CLOCK_SKEW_MS` (a phone
+ * slightly behind the server), else `nowMs`. The one rule for a certificate on
+ * arrival, our own (`fetchOwn`) and another account's (`remember`) alike. Never
+ * for a link's time: `certsFor` and the chain judge at the link's `createdAt`.
+ * An unparsable `valid_from` falls back to `nowMs`, where the verifier refuses it.
+ */
+function receivedAt(cert: TierCert, nowMs: number): number {
+  let from: number;
+  try {
+    from = parseStrictTime(cert.validFrom, "valid_from");
+  } catch {
+    return nowMs;
+  }
+  return from > nowMs && from - nowMs <= TIER_CERT_CLOCK_SKEW_MS ? from : nowMs;
+}
+
 type TierCertRefusal =
   /** The answer is not `{ cert, valid_until }` of one certificate. */
   | "TIER_CERT_ANSWER_MALFORMED"
@@ -218,11 +236,7 @@ export class TierCertService {
       );
     }
     if (cert.userId !== self) throw new TierCertError("TIER_CERT_NOT_OURS");
-    const now = this.deps.now();
-    const from = parseStrictTime(cert.validFrom, "valid_from");
-    // A phone slightly behind the server: judge at the certificate's own start.
-    const at = from > now && from - now <= TIER_CERT_CLOCK_SKEW_MS ? from : now;
-    const verdict = verifyTierCert(cert, key, at);
+    const verdict = verifyTierCert(cert, key, receivedAt(cert, this.deps.now()));
     if (!verdict.ok) throw new TierCertError("TIER_CERT_REFUSED", verdict.reason);
     await this.deps.repo.put(rowOf(cert));
     logger.info("tier_cert.fetched", { tier: cert.tier });
@@ -238,8 +252,7 @@ export class TierCertService {
    */
   async remember(cert: TierCert): Promise<boolean> {
     const key = this.deps.tierKey();
-    const now = this.deps.now();
-    const verdict = verifyTierCert(cert, key, now);
+    const verdict = verifyTierCert(cert, key, receivedAt(cert, this.deps.now()));
     if (!verdict.ok) {
       logger.warn("tier_cert.remember_refused", { reason: verdict.reason });
       return false;
