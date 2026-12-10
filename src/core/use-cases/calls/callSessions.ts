@@ -58,6 +58,12 @@ interface Held {
   version: number;
 }
 
+/** The handshakes a call answered: `spkId|sessionId` and the handshake ids. */
+export interface AnsweredMarks {
+  answered: string[];
+  ids: string[];
+}
+
 /**
  * The sessions one call holds, one per peer device. Implements exactly the
  * reads the DM pipeline makes, so the pipeline runs over it unchanged.
@@ -213,6 +219,17 @@ export class CallSessionStore implements SessionReader {
     for (const a of other.answered) if (this.answered.has(a)) return true;
     for (const a of other.answeredIds) if (this.answeredIds.has(a)) return true;
     return false;
+  }
+
+  /** The handshakes this call answered, to be kept past this store (`answeredMarks.ts`). */
+  answeredMarks(): AnsweredMarks {
+    return { answered: [...this.answered], ids: [...this.answeredIds] };
+  }
+
+  /** Handshakes an earlier stay in this call answered: refused here as answered before. */
+  rememberAnswered(marks: AnsweredMarks): void {
+    for (const a of marks.answered) this.answered.add(a);
+    for (const a of marks.ids) this.answeredIds.add(a);
   }
 
   /** Drop one device's session — the defined answer to a failed confirmation. */

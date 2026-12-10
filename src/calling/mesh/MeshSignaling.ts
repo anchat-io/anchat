@@ -56,6 +56,7 @@ import {
   type CallEvent,
 } from "@/data/crypto/v2/callEvent";
 import { judgeJoinEpoch } from "./meshTopology";
+import { answeredMarksOf, depositAnsweredMarks } from "./answeredMarks";
 
 /** A party this phone may hold a pair with: the device that joined and its join. */
 export interface MeshParty {
@@ -267,7 +268,12 @@ export class MeshSignaling {
     private readonly crypto: () => CallCrypto,
     private readonly deliver: MeshDeliver,
     private readonly onUnannounced: MeshUnannounced = () => undefined,
-  ) {}
+  ) {
+    // What an earlier stay of this phone in the same call answered stays answered.
+    // MUTATION: not seeded — a first-stay handshake delivered again opens as new.
+    const earlier = answeredMarksOf(callId, Date.now());
+    if (earlier) store.rememberAnswered(earlier);
+  }
 
   /**
    * The party as this phone now holds it (the roster and the server's seats): rung
@@ -726,8 +732,9 @@ export class MeshSignaling {
     logger.warn("call.mesh.frame_not_opened", { reason });
   }
 
-  /** The call is over here: its sessions go with it. */
+  /** The call is over here: its sessions go with it; what it answered is kept for a next stay. */
   clear(): void {
+    depositAnsweredMarks(this.callId, this.store.answeredMarks(), Date.now());
     this.store.clear();
     this.parties.clear();
     this.unannounced.clear();

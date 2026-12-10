@@ -87,6 +87,7 @@ import {
   type RosterEntry,
 } from "@/calling/mesh/meshReconcile";
 import type { MeshParty, MeshSignaling } from "@/calling/mesh/MeshSignaling";
+import { endAnsweredMarks } from "@/calling/mesh/answeredMarks";
 import type { LocalCallView } from "@/data/repositories/GroupCallRepository";
 import { MESH_MAX_PEER_CONNECTIONS } from "@/calling/media/meshVideoBudget";
 import { MeshCallHandler, type DirectRelease, type MeshHost } from "./handlers/MeshCallHandler";
@@ -915,6 +916,9 @@ export class MeshCalls {
       const ended = this.joinRefusalEnd(err);
       if (!ended) throw err;
       logger.info("call.mesh.join_refused", { reason: ended });
+      if (ended === CallEndReason.REMOTE_HANGUP) {
+        endAnsweredMarks(call.callId, this.host.groupCalls().now());
+      }
       this.rings.delete(call.callId);
       this.forgetRing(call.callId);
       const history = this.host.groupCalls().history;
@@ -1378,6 +1382,8 @@ export class MeshCalls {
     for (const action of actions) {
       if (action.kind === "end") {
         const own = seatOf(state, session.seat.seatId);
+        // The server says the call is over: nothing of it is kept for a next stay.
+        if (state.ended) endAnsweredMarks(call.callId, this.host.groupCalls().now());
         logger.info("call.mesh.ended_by_state", {
           own_state: own?.state ?? null,
           own_reason: own?.leftReason ?? null,
