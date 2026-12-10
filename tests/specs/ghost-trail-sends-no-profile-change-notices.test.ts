@@ -279,7 +279,10 @@ describe("a change notice the server refuses while incognito is discarded quietl
     //   `outbox_op_failed` raised for mail nothing depends on.
     const id = await enqueue(NOTICE);
     await startFlusher(refusal("presence_not_shared"));
-    await until(() => rowOf(id) === undefined);
+    // The row goes, then the close is logged: wait for both, never for the first alone.
+    await until(
+      () => rowOf(id) === undefined && calls(logger.info, "outbox.profile_mail_moot").length > 0,
+    );
     expect(rowOf(id)).toBeUndefined();
     const moot = calls(logger.info, "outbox.profile_mail_moot");
     expect(moot).toHaveLength(1);

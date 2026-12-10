@@ -290,7 +290,12 @@ describe("a profile mail refused for want of a shared conversation", () => {
     const id = await enqueue(grantTo("rita"), old);
     await startFlusher();
     // MUTATION: parked (FAILED, revived at every start) — the row is still there.
-    await until(() => rowOf(id) === undefined);
+    // The row goes, then the close is logged: wait for both, never for the first alone.
+    await until(
+      () =>
+        rowOf(id) === undefined &&
+        (logger.info as jest.Mock).mock.calls.some(c => c[0] === "outbox.profile_mail_moot"),
+    );
     expect(rowOf(id)).toBeUndefined();
     expect(forgotten).toEqual(["rita"]);
     const moot = (logger.info as jest.Mock).mock.calls.filter(
@@ -339,7 +344,12 @@ describe("a sealed mail ended unanswered after a try whose answer was lost", () 
     const id = await enqueue(grantTo("rita"), old);
     f.raw.prepare(`UPDATE outbox SET attempts = 1 WHERE outbox_id = ?`).run(id);
     await startFlusher();
-    await until(() => rowOf(id) === undefined);
+    // The row goes, then the close is logged: wait for both, never for the first alone.
+    await until(
+      () =>
+        rowOf(id) === undefined &&
+        (logger.info as jest.Mock).mock.calls.some(c => c[0] === "outbox.profile_mail_moot"),
+    );
     // MUTATION: forgotten — a holder that got the key is never rotated out.
     expect(forgotten).toEqual([]);
     const moot = (logger.info as jest.Mock).mock.calls.filter(
