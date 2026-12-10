@@ -48,6 +48,11 @@ const (
 	// GroupCallKeepEndedSeconds: an ended call is deleted this long after its
 	// end (its parties read the end from a heartbeat's answer meanwhile).
 	GroupCallKeepEndedSeconds = 600
+	// GroupCallBeatRingGraceSeconds: a beat applies the ring rule only to a seat
+	// rung this much past the ring window. The ringing phone's own window is the
+	// ring window, and a beat landing just past it must not cut a ring short that
+	// the reaper (every 30 s) would have let finish: the reaper keeps its own rule.
+	GroupCallBeatRingGraceSeconds = 15
 	// GroupCallRebindSeconds: a joined seat whose last beat is older may be
 	// bound again by the holder of its secret (an app restart on a new
 	// socket, a cap that ran out).
@@ -200,9 +205,10 @@ type SeatCommit struct {
 	// Where the verdict, the call, its seats and (create) the escalation's
 	// winner are read.
 	verdict, call, seats, winner int
-	// ownSeat: the seat a heartbeat, a leave or a decline is about. Answered as
-	// it stands ('OK:') while that seat is not joined, the answer names that
-	// seat alone: a former party reads nothing more of the call.
+	// ownSeat: the seat the op is about (the caller's, or the one it presents).
+	// While that seat is not joined after the commit, every answer — a success, an
+	// answer as it stands, a refusal's state — names that seat alone: a former
+	// party reads nothing more of the call.
 	ownSeat string
 }
 
@@ -348,6 +354,7 @@ func GroupCallCreateOps(req GroupCallCreateRequest, mineHash, capID string, nowS
 	  ELSE '' END`,
 		[]interface{}{req.CallID, req.OriginTag, req.Mine.SeatID, mineHash, capID,
 			req.OriginTag, req.CallID, capID})
+	c.ownSeat = req.Mine.SeatID
 	a := seatApplied(req.CallID)
 	c.Ops = append(c.Ops,
 		Exec(`INSERT INTO group_calls (call_id, origin_tag, media, started_s, version, host_seat_id)
@@ -394,6 +401,7 @@ func GroupCallAddOps(callID, seatID string, seats []GroupCallNewSeat, capID stri
 	    ELSE '' END
 	  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat')`,
 		[]interface{}{capID, len(seats), GroupCallMaxSeats, string(idsJSON), callID, seatID})
+	c.ownSeat = seatID
 	a := seatApplied(callID)
 	c.bump()
 	for _, s := range seats {
@@ -547,7 +555,8 @@ func GroupCallHeartbeatOps(callID, seatID, capID string, nowS int64) *SeatCommit
 		append([]interface{}{nowS, callID, seatID}, a.Args...)...))
 	// MUTATION: the call filter dropped — one beat reaps every call; the bump
 	// unconditional — every beat moves the version and every party reconciles.
-	c.Ops = append(c.Ops, dueSeatOps(nowS, `call_id = ? AND `+a.SQL, append([]interface{}{callID}, a.Args...))...)
+	c.Ops = append(c.Ops, dueSeatOps(nowS, GroupCallRingSeconds+GroupCallBeatRingGraceSeconds,
+		`call_id = ? AND `+a.SQL, append([]interface{}{callID}, a.Args...))...)
 	c.endRule()
 	c.close()
 	c.unmark()
@@ -560,8 +569,8 @@ func GroupCallHeartbeatOps(callID, seatID, capID string, nowS int64) *SeatCommit
 // version of a call with a seat due moves once, then a ringing seat past the
 // ring window goes MISSED and a joined seat silent past the silence window goes
 // SILENT.
-func dueSeatOps(nowS int64, where string, args []interface{}) []DBOp {
-	ringCut := nowS - GroupCallRingSeconds
+func dueSeatOps(nowS, ringSeconds int64, where string, args []interface{}) []DBOp {
+	ringCut := nowS - ringSeconds
 	silentCut := nowS - GroupCallSilentSeconds
 	with := func(head ...interface{}) []interface{} { return append(head, args...) }
 	return []DBOp{
@@ -678,7 +687,10 @@ func RunSeatCommit(fn string, c *SeatCommit) {
 			AckError("STORAGE_ERROR", "the call could not be read; try again", true)
 			return
 		}
-		if strings.HasPrefix(verdict, "OK:") && c.ownSeat != "" {
+		// Every answer is read by the seat's state after the commit: a leave or a
+		// decline that applied, like one answered as it stands, reads that seat alone.
+		// MUTATION: trimmed on an 'OK:' verdict only — a leave reads the whole call once more.
+		if c.ownSeat != "" {
 			state = state.onlyOwnUnlessJoined(c.ownSeat)
 		}
 		AckOk(state)

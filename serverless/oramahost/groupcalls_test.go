@@ -180,7 +180,7 @@ func runSeat(t *testing.T, c *SeatCommit, result string) map[string]interface{} 
 const (
 	tCallRow  = `{"call_id":"` + "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" + `","version":3,"ended_s":null,"end_reason":null}`
 	tEndedRow = `{"call_id":"` + "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" + `","version":5,"ended_s":1800000009,"end_reason":"EMPTY"}`
-	tSeatRows = `[{"seat_id":"b1","state":"joined","left_reason":null,"join_seq":1},{"seat_id":"b2","state":"gone","left_reason":"SILENT","join_seq":2}]`
+	tSeatRows = `[{"seat_id":"b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1","state":"joined","left_reason":null,"join_seq":1},{"seat_id":"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2","state":"gone","left_reason":"SILENT","join_seq":2}]`
 )
 
 func TestRunSeatCommit_answersTheStateOnSuccessAndOnAnOKVerdict(t *testing.T) {
@@ -235,10 +235,44 @@ func TestRunSeatCommit_aSeatNotJoinedReadsOnlyItself(t *testing.T) {
 		if got := seatsOf(runSeat(t, c, SeatTxResult(c, "OK:unchanged", tCallRow, rows("joined", "null"), ""))); len(got) != 3 {
 			t.Fatalf("%s: a joined seat reads the call: %v", name, got)
 		}
-		if got := seatsOf(runSeat(t, c, SeatTxResult(c, "", tCallRow, rows("gone", `"LEFT"`), ""))); len(got) != 3 {
-			t.Fatalf("%s: the op's own change reads the call: %v", name, got)
+		// MUTATION: trimmed on an 'OK:' verdict only — a leave that applied reads the call once more.
+		if got := seatsOf(runSeat(t, c, SeatTxResult(c, "", tCallRow, rows("gone", `"LEFT"`), ""))); len(got) != 1 || got[0] != tSeatB {
+			t.Fatalf("%s: a seat gone by the op's own change reads only itself: %v", name, got)
+		}
+		if got := seatsOf(runSeat(t, c, SeatTxResult(c, "", tCallRow, rows("joined", "null"), ""))); len(got) != 3 {
+			t.Fatalf("%s: a joined seat's success reads the call: %v", name, got)
 		}
 	}
+}
+
+// An add refused because the call ended answers the former party its own seat alone.
+func TestRunSeatCommit_anAddOnAnEndedCallReadsOnlyItsOwnSeat(t *testing.T) {
+	c := GroupCallAddOps(tCall1, tSeatB, []GroupCallNewSeat{{tSeatD, tHash(t, tSecD)}}, tCapB, testSeatNow)
+	rows := `[{"seat_id":"` + tSeatA + `","state":"gone","left_reason":"ENDED","join_seq":1},` +
+		`{"seat_id":"` + tSeatB + `","state":"gone","left_reason":"ENDED","join_seq":2}]`
+	_, d := seatRefusal(t, runSeat(t, c, SeatTxResult(c, "CONFLICT:call_not_live", tEndedRow, rows, "")))
+	st, _ := d["state"].(map[string]interface{})
+	seats, _ := st["seats"].([]interface{})
+	// MUTATION: no own seat on the add — the final state of the whole call to a former party.
+	if len(seats) != 1 || seats[0].(map[string]interface{})["seat_id"] != tSeatB {
+		t.Fatalf("its own seat alone: %v", d)
+	}
+}
+
+// The beat's ring rule waits the ring window and a grace; the reaper's does not.
+func TestGroupCallHeartbeatOps_theRingRuleHasAGrace(t *testing.T) {
+	c := GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, testSeatNow)
+	want := testSeatNow - GroupCallRingSeconds - GroupCallBeatRingGraceSeconds
+	for _, op := range c.Ops {
+		if strings.Contains(op.SQL, "left_reason = 'MISSED'") {
+			// MUTATION: the reaper's cut — a beat just past 30 s cuts a ring short.
+			if op.Args[0] != want {
+				t.Fatalf("the beat's ring cut %v, want %d", op.Args[0], want)
+			}
+			return
+		}
+	}
+	t.Fatal("no ring rule in the beat")
 }
 
 func seatRefusal(t *testing.T, ack map[string]interface{}) (string, map[string]interface{}) {
@@ -403,6 +437,7 @@ func TestGroupCallSeats_Vectors(t *testing.T) {
 		vec("decline: B on capB", GroupCallDeclineOps(tCall1, tSeatB, h(tSecB), tCapB, now+6)),
 		vec("heartbeat: B on capB", GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, now+7)),
 		vec("heartbeat: B on capC", GroupCallHeartbeatOps(tCall1, tSeatB, tCapC, now+7)),
+		vec("heartbeat: B on capB after 40 s", GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, now+40)),
 		vec("heartbeat: B on capB after 100 s", GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, now+100)),
 		vec("remove: A removes C on capA", GroupCallRemoveOps(tCall1, tSeatA, tSeatC, tCapA, now+8)),
 		vec("remove: A removes B on capA", GroupCallRemoveOps(tCall1, tSeatA, tSeatB, tCapA, now+8)),

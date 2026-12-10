@@ -295,6 +295,20 @@ describe("decline, heartbeat, leave and the end rule", () => {
     expect(call()).toMatchObject({ ended_s: NOW + 100, end_reason: "EMPTY" });
   });
 
+  it("a beat leaves a ring its window and a grace; the reaper's rule is its own", () => {
+    // D was rung at +4: at +40 its ring is 36 s old, past the 30 s window, within the grace.
+    db.prepare(`UPDATE group_call_seats SET last_beat_s = ? WHERE seat_id IN (?, ?)`).run(
+      NOW + 35,
+      SEAT.A,
+      SEAT.C,
+    );
+    expect(run(V("heartbeat: B on capB after 40 s")).verdict).toBe("");
+    // MUTATION: the reaper's cut in the beat — a ring cut short as the phone still rings.
+    expect(seat(SEAT.D)!.state).toBe("ringing");
+    run(V("reap at +40 s"));
+    expect(seat(SEAT.D)).toMatchObject({ state: "gone", left_reason: "MISSED" });
+  });
+
   it("a beat answered as it stands (its seat not joined) changes nothing", () => {
     run(V("decline: D on capD"));
     run(V("leave: B on capB"));
