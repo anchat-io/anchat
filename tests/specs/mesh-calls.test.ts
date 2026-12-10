@@ -2352,35 +2352,15 @@ describe("the way to media waits on no check but the seat's own", () => {
     expect(t.calls.handler.heldParties().get("c")).toMatchObject({ joinSeq: 3 });
   });
 
-  it("the escalation judges its 1:1 peer beside the veto round; refused, nothing is created", async () => {
+  it("a refused 1:1 peer is sent no veto ask, and learns no invitee's name", async () => {
     const t = setup();
-    let release: (blocked: boolean) => void = () => undefined;
-    t.judge.blockedEitherWay.mockImplementation((u: string) =>
-      u === "b"
-        ? new Promise<boolean>(r => {
-            release = r;
-          })
-        : Promise.resolve(false),
-    );
-    const asked: string[] = [];
-    t.setOnOrigin((type, body) => {
-      asked.push(type);
-      if (type === "group.veto-ask") {
-        void t.calls.onGroupEvent({
-          callId: "c1",
-          from: "b",
-          type: "group.veto-answer",
-          body: { ask_id: body.ask_id, ok: true },
-        });
-      }
-    });
-    const adding = t.calls.add(t.current()!, ["c"]);
-    adding.catch(() => undefined);
-    await flush();
-    // MUTATION: the peer judged before the ask — the veto round waits on the read.
-    expect(asked).toEqual(["group.veto-ask"]);
-    release(true);
-    await expect(adding).rejects.toBeInstanceOf(CallAddRefusedError);
+    t.judge.blockedEitherWay.mockImplementation(async (u: string) => u === "b");
+    const asked: Array<{ type: string; body: Record<string, unknown> }> = [];
+    t.setOnOrigin((type, body) => asked.push({ type, body }));
+    // MUTATION: the ask sent before the check — b is told that c is being added.
+    await expect(t.calls.add(t.current()!, ["c"])).rejects.toBeInstanceOf(CallAddRefusedError);
+    expect(asked).toEqual([]);
+    expect(t.sealed).toEqual([]);
     expect(t.ops.filter(o => o.op === "create")).toEqual([]);
   });
 

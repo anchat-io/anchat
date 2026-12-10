@@ -381,10 +381,10 @@ export class MeshCalls {
     if (!peer || invitees.includes(peer)) throw new CallAddRefusedError();
     // A 1:1 peer this phone would refuse as a party (a block made mid-call, no contact any
     // more) is no group call's first pair: nothing is created.
-    // Judged beside the veto round, not before it; nothing is created until it is in.
-    // MUTATION: awaited after the create — a refused peer becomes the call's first pair.
-    const peerJudged = this.seatAcceptable(peer, origin.callId);
-    peerJudged.catch(() => undefined);
+    // Judged before the veto ask: the ask names the invitees, and a peer this phone would
+    // refuse learns none of them. A local read, kept once per call (`verdicts`).
+    // MUTATION: judged beside the ask — a refused peer is told whom this phone adds.
+    if ((await this.seatAcceptable(peer, origin.callId)) !== null) throw new CallAddRefusedError();
     const peerDevice = signaling.boundDeviceOf(origin.callId);
     if (!peerDevice) throw new Error("[MeshCalls] the 1:1 call is bound to no device of the peer");
     // 1. The peer's veto, over the 1:1 call.
@@ -397,7 +397,6 @@ export class MeshCalls {
     await this.veto.ask(ask, [peer], (_p, a) =>
       signaling.sendOriginGroupEvent(origin.callId, "group.veto-ask", wireAsk(a)),
     );
-    if ((await peerJudged) !== null) throw new CallAddRefusedError();
     if (!this.host.isLive(origin)) throw new Error("[MeshCalls] the call ended during the add");
     // 2. The call, this device's seat joined and the peer's ringing. The invitees' seats are
     // added only when they are rung (step 5): a seat's 30 s ring window starts at
