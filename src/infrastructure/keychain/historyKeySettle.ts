@@ -8,8 +8,12 @@
  * pending refusal is reported here with its root, whoever read: a registered vault, a new
  * database's layout, the login picker's avatar, the session's wallet password.
  *
- * Each ask probes the roots still pending (`historyKeyProbe`: no key bytes leave the module).
- * A root the probe answers is the signal, whatever the answer:
+ * Each ask probes ONE root still pending (`historyKeyProbe`: no key bytes leave the module), a
+ * registered vault's first. What it asks is the device's state, not the root's: the Keystore
+ * hands every key that needs the device unlocked over from the same moment, so one answer is
+ * every root's. (Each root asked at every ask was as many Keystore operations at once — seven
+ * on a phone with seven accounts in its picker, each one of StrongBox's slow single sessions —
+ * for one answer.) An answer is every pending root's signal, whatever it is:
  *  - with a registered vault, the vault wiring is told (`onHistoryKeyReadable`), which opens the
  *    vault, and the vault's opening is the signal everything else hears (`HISTORY_UNLOCKED`,
  *    `onHistoryVaultUnlocked`); a key the probe found gone or refused is read by the vault, whose
@@ -30,7 +34,10 @@
  * refusing while the OS says unlocked is not the lag any more (a weak biometric or a trust agent
  * that never unlocks the Keystore): said once as an ERROR, and asked again every
  * `UNLOCK_SETTLE_SLOW_MS` while the app stays in the foreground, so a person who stays in the app
- * is not left with a closed history. Once nothing is pending the count starts again. A lock, a
+ * is not left with a closed history. NEVER LEFT WITHOUT AN ASK: an app behind is not asked on the
+ * slow repeat, and its return to the front asks again from the shortest wait (a reload, which
+ * makes no foreground edge, is asked by the waits themselves). Once nothing is pending the count
+ * starts again. A lock, a
  * new trigger (`restartHistoryKeySettle`) and a stack going (`forgetHistoryKeySettleRoot`) end or
  * restart it. One timer for all roots, one ask at a time.
  */
@@ -60,6 +67,8 @@ let asks = 0;
 let gaveUp = false;
 let asking = false;
 let foregroundSub: NativeEventSubscription | null = null;
+/** The return to the front, while a root is pending and the slow repeat waits for it. */
+let pendingForegroundSub: NativeEventSubscription | null = null;
 let unlockEventsOff: (() => void) | null = null;
 
 /** A read of `rootId` was refused HISTORY_UNLOCK_PENDING: it is asked again shortly. */
@@ -159,7 +168,22 @@ function foreground(): boolean {
   return AppState.currentState === "active";
 }
 
+/** A root is pending and the app is behind: its return asks again, from the shortest wait. */
+function askAtForeground(): void {
+  pendingForegroundSub ??= AppState.addEventListener("change", state => {
+    if (state !== "active") return;
+    releasePendingForeground();
+    if (pendingRoots.size > 0) restartHistoryKeySettle();
+  });
+}
+
+function releasePendingForeground(): void {
+  pendingForegroundSub?.remove();
+  pendingForegroundSub = null;
+}
+
 function scheduleAsk(): void {
+  if (pendingRoots.size === 0) releasePendingForeground();
   if (asking || timer !== null || pendingRoots.size === 0) return;
   if (!gaveUp && asks >= UNLOCK_SETTLE_WAITS_MS.length) {
     gaveUp = true;
@@ -167,8 +191,12 @@ function scheduleAsk(): void {
   }
   let waitMs: number;
   if (gaveUp) {
-    // Bounded by the foreground: a background app is asked again by its next trigger.
-    if (!foreground()) return;
+    // Bounded by the foreground: a background app is asked again at its return.
+    // MUTATION: nothing armed behind — a vault pending when the app left stays closed after it.
+    if (!foreground()) {
+      askAtForeground();
+      return;
+    }
     waitMs = UNLOCK_SETTLE_SLOW_MS;
   } else {
     waitMs = UNLOCK_SETTLE_WAITS_MS[asks];
@@ -176,7 +204,10 @@ function scheduleAsk(): void {
   }
   timer = setTimeout(() => {
     timer = null;
-    if (gaveUp && !foreground()) return;
+    if (gaveUp && !foreground()) {
+      askAtForeground();
+      return;
+    }
     void askAgain();
   }, waitMs);
 }
@@ -208,17 +239,19 @@ async function askAgain(): Promise<void> {
   const answered: string[] = [];
   try {
     const roots = [...pendingRoots];
-    await Promise.all(
-      roots.map(async rootId => {
-        const answer = await probe(rootId);
-        if (answer === "pending") return;
+    // One Keystore operation per ask, a registered vault's root first: its answer is the device's.
+    // MUTATION: every root probed at once — as many StrongBox operations for one answer.
+    const asked = roots.find(rootId => findHistoryVault(rootId) !== null) ?? roots[0];
+    const answer = asked === undefined ? "pending" : await probe(asked);
+    if (answer !== "pending") {
+      for (const rootId of roots) {
         pendingRoots.delete(rootId);
         if (answer === "answered") {
           answered.push(rootId);
           awaitingUnlock.delete(rootId);
         }
-      }),
-    );
+      }
+    }
   } finally {
     asking = false;
   }

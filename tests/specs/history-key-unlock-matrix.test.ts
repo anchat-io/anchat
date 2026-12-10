@@ -319,6 +319,61 @@ describe("1. state transitions", () => {
   });
 });
 
+describe("1b. the asks never end in a closed history, and cost one Keystore operation", () => {
+  it("1.6 several roots pending: one probe per ask, and its answer opens them all", async () => {
+    const a = await wiredVault("root-a");
+    await storeKey("root-p");
+    await storeKey("root-q");
+    const s = hearSignals();
+    lockPhone();
+    await unlockPhone(true);
+    // Two more readers meet the same lag (the picker's avatars).
+    await expect(nativeHistoryKeySource.read("root-p")).rejects.toBeInstanceOf(HistoryLockedError);
+    await expect(nativeHistoryKeySource.read("root-q")).rejects.toBeInstanceOf(HistoryLockedError);
+    const probes = stub.__historyCalls().probes;
+    await tick(UNLOCK_SETTLE_WAITS_MS[0]);
+    // MUTATION (every root probed at once): three StrongBox operations for one answer.
+    expect(stub.__historyCalls().probes).toBe(probes + 1);
+    keystoreCatchesUp();
+    await tick(UNLOCK_SETTLE_WAITS_MS[1]);
+    expect(stub.__historyCalls().probes).toBe(probes + 2);
+    expect(a.vault.isOpen()).toBe(true);
+    expect([...s.roots].sort()).toEqual(["root-a", "root-p", "root-q"]);
+    expect(asksPending()).toBe(0);
+    s.off();
+  });
+
+  it("1.7 a root with no vault, past the waits and behind: the return to the front asks again", async () => {
+    await storeKey("root-p");
+    const s = hearSignals();
+    lockPhone();
+    await unlockPhone(true);
+    await expect(nativeHistoryKeySource.read("root-p")).rejects.toBeInstanceOf(HistoryLockedError);
+    await throughShortWaits();
+    appState.currentState = "background";
+    await tick(UNLOCK_SETTLE_SLOW_MS * 2);
+    const probes = stub.__historyCalls().probes;
+    // Back in front: no vault wiring hears it, the settle itself does.
+    // MUTATION: nothing armed behind — the root is never asked again.
+    appState.currentState = "active";
+    for (const h of [...appStateHandlers]) h("active");
+    await flush();
+    keystoreCatchesUp();
+    await tick(UNLOCK_SETTLE_WAITS_MS[0]);
+    expect(stub.__historyCalls().probes).toBe(probes + 1);
+    expect(s.roots).toEqual(["root-p"]);
+    s.off();
+  });
+
+  it("1.8 the app's lock letting go asks again (the gate's own trigger)", () => {
+    const gate = readFileSync(join(__dirname, "../../src/providers/BiometricAuthGate.tsx"), "utf8");
+    // MUTATION: the app-lock unlock asks nothing — a reload's pending vault waits for a lock.
+    expect(gate).toMatch(
+      /if \(isUnlocked && !before\) unlockRegisteredVaults\("app_lock_unlocked"\)/,
+    );
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 describe("2. every native outcome in every phase", () => {
   const failures: Array<[Code, string]> = [

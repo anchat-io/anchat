@@ -17,6 +17,7 @@ import { gateSurfaces } from "@/features/auth/appLock/gateSurfaces";
 import { KeyguardCover } from "@/features/auth/appLock/KeyguardCover";
 import { isShieldSupported, shieldStateFor } from "@/features/auth/appLock/privacyShield";
 import { logger } from "@/infrastructure/logger";
+import { unlockRegisteredVaults } from "@/infrastructure/db/historyDrain";
 import { useTheme } from "@/ui/theme";
 
 /** Resolved once: the platform cannot change while the app is running. */
@@ -103,6 +104,15 @@ export function BiometricAuthGate({ children }: BiometricAuthGateProps) {
   // the old `method !== "off"` everywhere except the ungateable state, where
   // there is no prompt to protect the tail of.
   const lockEngaged = canGate && !isUnlocked;
+  // The app's lock let go: the person is in front and the device is unlocked, so the history is
+  // asked for again, whatever the earlier asks answered (a Keystore that still said "pending",
+  // a JS reload that made no foreground edge). The read is the fact; this is a trigger.
+  const wasUnlocked = useRef(isUnlocked);
+  useEffect(() => {
+    const before = wasUnlocked.current;
+    wasUnlocked.current = isUnlocked;
+    if (isUnlocked && !before) unlockRegisteredVaults("app_lock_unlocked");
+  }, [isUnlocked]);
   const lockEngagedRef = useRef(lockEngaged);
   useEffect(() => {
     lockEngagedRef.current = lockEngaged;
