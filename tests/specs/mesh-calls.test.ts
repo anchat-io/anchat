@@ -1020,6 +1020,28 @@ describe("in the call", () => {
     expect(t.ended).toEqual([]);
   });
 
+  it("a fresh-cap re-bind answered SEAT_TAKEN keeps the call; a refused beat then ends it", async () => {
+    const t = await inCall();
+    t.answers.heartbeat = [
+      new DoorSocketError("unopened", "the socket failed"),
+      new RpcError({ code: "SEAT_REFUSED" as never, message: "the seat is not this cap's" }),
+    ];
+    t.answers.joinOnFreshCap = [
+      new RpcError({ code: "SEAT_TAKEN" as never, message: "the seat's binding still beats" }),
+      new RpcError({ code: "SEAT_TAKEN" as never, message: "the seat's binding still beats" }),
+    ];
+    t.advance(21_000);
+    t.ticks[0]!.onTick();
+    await flush();
+    expect(t.kit.seats.joinOnFreshCap).toHaveBeenCalledTimes(1);
+    // MUTATION: ended at once — a live call ends as answered on another device.
+    expect(t.ended).toEqual([]);
+    // The bound cap's own beat is refused: the seat is someone else's now.
+    t.ticks[0]!.onTick();
+    await flush();
+    expect(t.ended).toEqual([{ reason: CallEndReason.ANSWERED_ELSEWHERE, fromServer: true }]);
+  });
+
   it("the leave goes on the call's cap for an end made here, never for the server's", async () => {
     const t = await inCall();
     t.answers.leave = [wire(3, [])];

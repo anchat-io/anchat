@@ -1479,6 +1479,27 @@ export class MeshCalls {
       await this.applyState(call, state);
     } catch (err) {
       const ended = this.joinRefusalEnd(err);
+      if (ended) {
+        logger.warn("call.mesh.rebind_refused", {
+          reason: err instanceof RpcError ? err.code : "unknown",
+          fresh_cap: freshCap,
+          quiet_ms: hb ? this.host.groupCalls().now() - hb.lastOkAt : null,
+        });
+      }
+      // A fresh-cap re-bind for beats that did not get through, answered SEAT_TAKEN: the
+      // server says the seat's own binding still beats (its last beat is under the re-bind
+      // window, by the server's clock). This phone still holds that bound cap: the next beat
+      // decides, and only a beat on it refused SEAT_REFUSED ends the call here.
+      // MUTATION: ended at once — a beat that fell between 20 and 22 s ends a live call as
+      // "answered on another device".
+      if (
+        ended === CallEndReason.ANSWERED_ELSEWHERE &&
+        freshCap &&
+        why === "unreached" &&
+        this.host.isLive(call)
+      ) {
+        return;
+      }
       if (ended && this.host.isLive(call)) {
         await this.host.endCallInternal(ended, { fromServer: true });
         return;
