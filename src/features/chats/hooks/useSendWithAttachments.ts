@@ -253,6 +253,9 @@ export function useSendWithAttachments({
       if (items.length === 0 || !conversationId || !userId) {
         throw new Error("Missing required parameters");
       }
+      // The tap, so a slow start is measurable up to the write (`attachment.send_prepared`).
+      const tappedAt = Date.now();
+      logger.info("attachment.send_tapped", { count: items.length });
       // The sealed uploads of its memos, claimed at the tap before anything waits: a lock that
       // lands while the send prepares leaves them to it (`presealedMemos.ts`).
       const claimed = claimPresealedUploads(
@@ -263,31 +266,37 @@ export function useSendWithAttachments({
       const heldKeys: string[] = [];
       let written = false;
       try {
-        // Tier gates — from what this device holds, no network (storageQuota):
-        // the quota here, each file's cap at its seal. The server's
-        // TIER_GATE is the enforcement of both.
-        const infra = getLocalFirstInfra();
-        const tier = (await subscriptionService.resolveTier(userId)).tier;
-        await assertWithinStorageQuota(userId, quotaBytes, {
-          db: infra.db,
-          tierOf: async () => tier,
-        });
         if (preparingRef.current) {
           logger.warn("attachment.send_already_preparing");
           return;
         }
+        // Drawn as sending from the tap: the composer's overlay does not wait for the tier and
+        // quota reads or the compression below, which can take seconds on a busy phone.
         preparingRef.current = true;
         setIsUploading(true);
         setUploadProgress(0);
         setError(null);
         const abort = new AbortController();
         abortControllerRef.current = abort;
-        // Keep the screen awake while a video is compressed and sealed.
-        await activateKeepAwakeAsync("attachment-upload");
+        let keptAwake = false;
 
         const manager = getAttachmentManager();
         const descriptors: SendDescriptor[] = [];
         try {
+          // Tier gates — from what this device holds, no network (storageQuota):
+          // the quota here, before anything is sealed; each file's cap at its seal. The
+          // server's TIER_GATE is the enforcement of both.
+          const infra = getLocalFirstInfra();
+          const tier = (await subscriptionService.resolveTier(userId)).tier;
+          await assertWithinStorageQuota(userId, quotaBytes, {
+            db: infra.db,
+            tierOf: async () => tier,
+          });
+          // Cancelled while the gates were read: nothing was prepared.
+          if (abort.signal.aborted) return;
+          // Keep the screen awake while a video is compressed and sealed.
+          await activateKeepAwakeAsync("attachment-upload");
+          keptAwake = true;
           for (let i = 0; i < items.length; i++) {
             const item = items[i];
             // This item's share of the whole, drawn as it goes: the compressor's own progress,
@@ -338,6 +347,8 @@ export function useSendWithAttachments({
             setUploadProgress(Math.round(((i + 1) / items.length) * 100));
           }
 
+          // From the tap to the write: the reads, the compression and the seal.
+          logger.info("attachment.send_prepared", { ms: Date.now() - tappedAt });
           // Synchronously before the send, whose first act is the paint: one render.
           handedOver?.();
           const sent = await sendMessage(content ?? placeholderText(items), items[0].type, {
@@ -362,7 +373,7 @@ export function useSendWithAttachments({
           throw err;
         } finally {
           abortControllerRef.current = null;
-          releaseUploadKeepAwake();
+          if (keptAwake) releaseUploadKeepAwake();
           setIsUploading(false);
           preparingRef.current = false;
         }
