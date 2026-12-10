@@ -13,7 +13,7 @@
  */
 
 import React, { useMemo, useRef } from "react";
-import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import type { MediaStream } from "react-native-webrtc";
 import type { RTCView } from "react-native-webrtc";
 import { VideoGrid, type VideoParticipant } from "./VideoGrid";
@@ -108,8 +108,13 @@ interface MeshCallViewProps {
   gridFrame: { top: number; height: number } | null;
   /** The call screen's remote view ref: it stops iOS picture-in-picture at unmount. */
   remoteRtcRef: React.Ref<React.ComponentRef<typeof RTCView>>;
-  /** A tap on another person's tile (the host's "Remove from call"), with the name it shows. */
-  onTilePress?: (userId: string, name: string) => void;
+  /** A tap on a tile, own or another's (the host's "Remove from call" is offered from it). */
+  onTilePress?: (tile: VideoParticipant) => void;
+  /**
+   * A tap anywhere else on the people's area: the screen's own tap. The call screen's
+   * layer above lets touches through over this view, so the tiles get their taps.
+   */
+  onScreenTap?: () => void;
   /** iOS picture-in-picture may run (not while Screenshot Block protects the call). */
   pipAllowed: boolean;
 }
@@ -123,6 +128,7 @@ export function MeshCallView({
   gridFrame,
   remoteRtcRef,
   onTilePress,
+  onScreenTap,
   pipAllowed,
 }: MeshCallViewProps) {
   const { width } = useWindowDimensions();
@@ -174,35 +180,39 @@ export function MeshCallView({
   if (meshLayout(tiles.length) === "one-to-one") {
     if (!only) return null;
     return (
-      <RemoteFullScreen
-        {...meshOneToOneRemote(only, streams.get(only.userId) as MediaStream | undefined)}
-        pipAllowed={pipAllowed}
-        rtcRef={remoteRtcRef}
-      />
+      <Pressable style={StyleSheet.absoluteFill} onPress={onScreenTap} testID="mesh-screen-tap">
+        <RemoteFullScreen
+          {...meshOneToOneRemote(only, streams.get(only.userId) as MediaStream | undefined)}
+          pipAllowed={pipAllowed}
+          rtcRef={remoteRtcRef}
+        />
+      </Pressable>
     );
   }
-  if (!gridFrame) return null;
+  const screenTap = (
+    <Pressable style={StyleSheet.absoluteFill} onPress={onScreenTap} testID="mesh-screen-tap" />
+  );
+  if (!gridFrame) return screenTap;
   // The tiles are sized from the frame itself, not from the window: the grid
   // ends where the frame ends, above the controls or the gesture bar.
+  // The gaps between tiles let the tap through to the screen's tap beneath.
   return (
-    <View
-      style={[styles.grid, { top: gridFrame.top, height: gridFrame.height }]}
-      testID="mesh-grid"
-    >
-      <VideoGrid
-        participants={participants}
-        localParticipant={self}
-        onParticipantPress={
-          onTilePress
-            ? p => {
-                if (!p.isLocal && !p.unnamed) onTilePress(p.userId, p.displayName);
-              }
-            : undefined
-        }
-        containerHeight={gridFrame.height}
-        containerWidth={width - 2 * GRID_SIDE}
-      />
-    </View>
+    <>
+      {screenTap}
+      <View
+        style={[styles.grid, { top: gridFrame.top, height: gridFrame.height }]}
+        pointerEvents="box-none"
+        testID="mesh-grid"
+      >
+        <VideoGrid
+          participants={participants}
+          localParticipant={self}
+          onParticipantPress={onTilePress}
+          containerHeight={gridFrame.height}
+          containerWidth={width - 2 * GRID_SIDE}
+        />
+      </View>
+    </>
   );
 }
 

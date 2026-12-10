@@ -15,6 +15,8 @@ import {
   Dimensions,
   Platform,
   useWindowDimensions,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import { showAlert } from "@/shared/alert";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -40,7 +42,7 @@ import { RemoteFullScreen } from "./RemoteFullScreen";
 import { meshGridFrame, meshLayout } from "../mesh/meshLayout";
 import { meshCallTitle } from "../mesh/meshParticipants";
 import { AddToCallSheet } from "./AddToCallSheet";
-import { offerRemoveFromCall } from "../mesh/removeFromCall";
+import { offerRemoveFromCall, pressMeshTile, type PressedTile } from "../mesh/removeFromCall";
 import { removeDialogs } from "./removeDialogs";
 import { useCallScreenshotState } from "@/features/screenshotBlock/hooks/useCallScreenshotState";
 import {
@@ -352,23 +354,29 @@ export function CallScreen({
   // The host's "Remove from call" on another person's tile: offered only where this phone
   // may remove them (`MeshCalls.removable`), confirmed, then sent.
   const onMeshTilePress = useCallback(
-    (tileUserId: string, name: string) => {
-      if (!manager) return;
-      offerRemoveFromCall({
-        userId: tileUserId,
-        name,
-        canRemove: id => manager.canRemoveFromCall(id),
-        remove: id => {
-          manager
-            .removeFromCall(id)
-            .catch((err: unknown) =>
-              logger.warn("call.mesh.remove_failed", { error: String(err) }),
-            );
+    (tile: PressedTile) => {
+      pressMeshTile(tile, {
+        canRemove: id => !!manager && manager.canRemoveFromCall(id),
+        screenTap: handleScreenTap,
+        offer: (tileUserId, name) => {
+          if (!manager) return;
+          offerRemoveFromCall({
+            userId: tileUserId,
+            name,
+            canRemove: id => manager.canRemoveFromCall(id),
+            remove: id => {
+              manager
+                .removeFromCall(id)
+                .catch((err: unknown) =>
+                  logger.warn("call.mesh.remove_failed", { error: String(err) }),
+                );
+            },
+            dialogs: removeDialogs,
+          });
         },
-        dialogs: removeDialogs,
       });
     },
-    [manager],
+    [manager, handleScreenTap],
   );
   const [addOpen, setAddOpen] = useState(false);
   const addSlots = slotsLeft(meshTiles, isMesh);
@@ -718,6 +726,7 @@ export function CallScreen({
           remoteRtcRef={remoteRtcRef}
           userId={userId}
           onTilePress={onMeshTilePress}
+          onScreenTap={handleScreenTap}
           pipAllowed={pipOk}
           localStream={localStream}
           isAudioMuted={isAudioMuted}
@@ -777,9 +786,14 @@ export function CallScreen({
         <View style={styles.backgroundGradient} />
       )}
 
-      {/* Touch handler for showing/hiding controls */}
-      <TouchableOpacity style={styles.touchHandler} onPress={handleScreenTap} activeOpacity={1}>
-        <View style={[styles.safeArea, { paddingTop: insets.top }]}>
+      {/* Touch handler for showing/hiding controls. Over a mesh call the layer lets touches
+          through to the people beneath (their tiles' taps, and the screen's tap around them,
+          MeshCallView); only its own controls take touches. */}
+      <ScreenTapLayer isMesh={isMesh} onPress={handleScreenTap} style={styles.touchHandler}>
+        <View
+          style={[styles.safeArea, { paddingTop: insets.top }]}
+          pointerEvents={isMesh ? "box-none" : "auto"}
+        >
           {/* Top bar */}
           <View style={styles.topBar}>
             {/* The phone's own round button, as the back button is drawn elsewhere:
@@ -819,7 +833,7 @@ export function CallScreen({
 
           {/* Center content - show avatar for audio calls or when not showing video */}
           {!isGroupCall && (
-            <View style={styles.centerContent}>
+            <View style={styles.centerContent} pointerEvents={isMesh ? "none" : "auto"}>
               {!isMesh && (!isVideoCall || !hasRemoteStreams) && renderAvatar()}
             </View>
           )}
@@ -942,8 +956,38 @@ export function CallScreen({
             />
           )}
         </View>
-      </TouchableOpacity>
+      </ScreenTapLayer>
     </View>
+  );
+}
+
+/**
+ * The layer the call screen's header and controls sit on. A tap on it shows or hides the
+ * controls; over a mesh call it takes no touch of its own (`box-none`), as the people are
+ * drawn beneath it and their tiles must get their taps.
+ */
+function ScreenTapLayer({
+  isMesh,
+  onPress,
+  style,
+  children,
+}: {
+  isMesh: boolean;
+  onPress: () => void;
+  style: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+}) {
+  if (isMesh) {
+    return (
+      <View style={style} pointerEvents="box-none" testID="call-screen-tap-layer">
+        {children}
+      </View>
+    );
+  }
+  return (
+    <TouchableOpacity style={style} onPress={onPress} activeOpacity={1}>
+      {children}
+    </TouchableOpacity>
   );
 }
 

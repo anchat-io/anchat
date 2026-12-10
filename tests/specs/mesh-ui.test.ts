@@ -313,6 +313,29 @@ describe("the history entry", () => {
 });
 
 describe("the wiring", () => {
+  it("over a mesh call the screen's tap layer lets touches through to the tiles", () => {
+    const screen = src("calling/components/CallScreen.tsx");
+    // The layer the header and controls sit on is drawn above the grid: over a mesh call it
+    // takes no touch itself, nor do its full-screen children, so a tile's tap reaches it.
+    expect(screen).toMatch(
+      /if \(isMesh\) \{\s*return \(\s*<View style=\{style\} pointerEvents="box-none"/,
+    );
+    expect(screen).toMatch(
+      /styles\.safeArea[^>]*\}\]\}\s*pointerEvents=\{isMesh \? "box-none" : "auto"\}/,
+    );
+    expect(screen).toMatch(/styles\.centerContent\} pointerEvents=\{isMesh \? "none" : "auto"\}/);
+    expect(screen).toMatch(/<ScreenTapLayer isMesh=\{isMesh\}/);
+    // The tile's tap is routed: Remove where this phone may remove, else the screen's tap.
+    expect(screen).toMatch(/onTilePress=\{onMeshTilePress\}\s*onScreenTap=\{handleScreenTap\}/);
+    expect(screen).toMatch(
+      /pressMeshTile\(tile, \{\s*canRemove: id => !!manager && manager\.canRemoveFromCall\(id\)/,
+    );
+    const view = src("calling/components/MeshCallView.tsx");
+    expect(view).toContain("onParticipantPress={onTilePress}");
+    // The gaps between tiles let the tap through to the screen's tap beneath.
+    expect(view).toMatch(/styles\.grid[\s\S]{0,80}pointerEvents="box-none"/);
+  });
+
   it("draws a mesh call on its grid, with Add on any live 1:1 or mesh call but a Space", () => {
     const screen = src("calling/components/CallScreen.tsx");
     expect(screen).toMatch(/isMesh \? \(\s*<MeshCallView/);
@@ -454,7 +477,7 @@ describe("a mesh call of two is a 1:1 call on screen (owner)", () => {
     const view = src("calling/components/MeshCallView.tsx");
     const oneToOne = view.slice(
       view.indexOf('if (meshLayout(tiles.length) === "one-to-one") {'),
-      view.indexOf("if (!gridFrame) return null;"),
+      view.indexOf("if (!gridFrame) return screenTap;"),
     );
     // MUTATION: a VideoGrid of one — a smaller, rounded tile where the 1:1
     // call fills the screen (back to two after a ring).

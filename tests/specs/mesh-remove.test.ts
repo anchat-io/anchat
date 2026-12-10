@@ -11,6 +11,7 @@ import { reconcileMesh } from "@/calling/mesh/meshReconcile";
 import {
   REMOVE_FROM_CALL_ACTION,
   offerRemoveFromCall,
+  pressMeshTile,
   removeConfirmTitle,
 } from "@/calling/mesh/removeFromCall";
 import { callEndedText } from "@/calling/callEndedText";
@@ -171,5 +172,29 @@ describe("the tile's action", () => {
     may = false;
     t.confirm();
     expect(removed).toEqual([]);
+  });
+});
+
+describe("a tap on a tile", () => {
+  // The host's phone may remove c; another party's phone may remove nobody.
+  function tap(tile: Parameters<typeof pressMeshTile>[0], host: boolean) {
+    const seen: string[] = [];
+    pressMeshTile(tile, {
+      canRemove: id => host && id === "c",
+      offer: (id, name) => seen.push(`remove:${id}:${name}`),
+      screenTap: () => seen.push("screen"),
+    });
+    return seen;
+  }
+
+  it("reaches Remove on the host's phone, and only the screen's tap on anyone else's", () => {
+    const cleo = { userId: "c", displayName: "Cleo" };
+    expect(tap(cleo, true)).toEqual(["remove:c:Cleo"]);
+    expect(tap(cleo, false)).toEqual(["screen"]);
+  });
+
+  it("an own tile or an unnamed tile is the screen's tap, even on the host's phone", () => {
+    expect(tap({ userId: "c", displayName: "You", isLocal: true }, true)).toEqual(["screen"]);
+    expect(tap({ userId: "c", displayName: "", unnamed: true }, true)).toEqual(["screen"]);
   });
 });
