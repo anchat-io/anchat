@@ -30,6 +30,8 @@
 // eslint-disable-next-line no-restricted-imports
 import { Alert as NativeAlert, Platform } from "react-native";
 
+import { logger } from "@/infrastructure/logger";
+
 export interface AlertButton {
   text: string;
   onPress?: () => void;
@@ -120,6 +122,10 @@ export function showAlert(
   buttons?: AlertButton[],
   options?: AlertOptions,
 ): void {
+  // Every alert leaves a line, so an error seen on a screen is one search in the log. The
+  // title only: a message can carry what the user typed or a peer's words.
+  // MUTATION: the message logged too — a peer's text in the device log.
+  logger.info("alert.shown", { title });
   if (Platform.OS === "ios") {
     showNative(title, message, buttons, options);
     return;
