@@ -22,6 +22,15 @@
  *    background rule says;
  *  - the screen going off, a screensaver and a device lock close the vault at once whatever is
  *    held.
+ *
+ * THE APP'S STANDING. Such an excursion is not the user leaving: the app is still where the user
+ * is working, and what a leave and a return do (the presence going offline, a reconnect and a
+ * full sync, the push topics, the wallet's reads, the mailbox) must not run for a photo picked.
+ * So the work of "the user left / the user is back" follows the standing (`onAppStanding`), not
+ * the raw `AppState`: `front`, or `away` once the app is behind with no held excursion. An
+ * excursion held in OS-granted time is still `front`; when it ends behind (its bound, the time
+ * refused or over, the screen off, a lock) the `leave` it withheld happens then, once. The App
+ * Lock, the calls, the keyboard, the vault and the outbox's background time keep the raw edges.
  */
 
 import { AppState } from "react-native";
@@ -77,6 +86,54 @@ let current: Excursion | null = null;
 /** Whether an excursion the app started is under way. */
 export function inAppExcursion(): boolean {
   return current !== null;
+}
+
+/** Where the user is: with the app (`front`), or gone from it (`away`). */
+export type AppStanding = "front" | "away";
+/** The standing's edges: `leave` (front to away) and `return` (away to front). */
+export type AppStandingEdge = "leave" | "return";
+
+const standingListeners = new Set<(edge: AppStandingEdge) => void>();
+let lastStanding: AppStanding | null = null;
+let offStandingAppState: (() => void) | null = null;
+
+/**
+ * The standing now: away only behind with no excursion held. `inactive` (an iPhone's sheet, the
+ * control centre, the Face ID prompt) leaves the app in front.
+ * MUTATION: derived from the raw `AppState` alone — a photo picked is a leave and a return.
+ */
+export function appStanding(): AppStanding {
+  return AppState.currentState === "background" && current === null ? "away" : "front";
+}
+
+/** The standing may have moved: its listeners hear the edge, once. */
+function standingMoved(): void {
+  if (lastStanding === null) return;
+  const now = appStanding();
+  if (now === lastStanding) return;
+  lastStanding = now;
+  const edge: AppStandingEdge = now === "away" ? "leave" : "return";
+  logger.info("app.standing", { edge });
+  for (const listener of [...standingListeners]) listener(edge);
+}
+
+/**
+ * Hear the user leave the app and come back (`AppStandingEdge`), for the work that belongs to
+ * those moments. Returns the unsubscribe. The raw `AppState` is heard only while someone listens.
+ */
+export function onAppStanding(listener: (edge: AppStandingEdge) => void): () => void {
+  standingListeners.add(listener);
+  if (offStandingAppState === null) {
+    lastStanding = appStanding();
+    const sub = AppState.addEventListener("change", () => standingMoved());
+    offStandingAppState = () => sub.remove();
+  }
+  return () => {
+    if (!standingListeners.delete(listener) || standingListeners.size > 0) return;
+    offStandingAppState?.();
+    offStandingAppState = null;
+    lastStanding = null;
+  };
 }
 
 /**
@@ -135,6 +192,10 @@ export function endAppExcursion(reason: string): void {
     reason,
     ms: Date.now() - excursion.startedAt,
   });
+  // Ended behind (its bound, the time refused or over, the screen off, a lock): the leave it
+  // withheld happens now. Ended in front: the user never left.
+  // MUTATION: no leave at the end — a picker left open behind never says the user went.
+  standingMoved();
 }
 
 function after(excursion: Excursion, ms: number, run: () => void): void {
