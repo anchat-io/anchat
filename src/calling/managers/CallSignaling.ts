@@ -1201,23 +1201,17 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       // The server's code and reason, as the 1:1 ring says them (a limit reads as one).
       logger.warn("call.mesh.ring_device_failed", ringFailureFields(err));
     }
-    if (refusal) {
-      // The devices that rang beside the refusal are ended: none rings on for a ring refused.
-      // MUTATION: left ringing — the person's other device rings for 30 s into nothing.
-      if (rung.length > 0) {
-        this.meshRung.set(input.invitee, { fields, devices: rung });
-        await this.cancelMeshRings(input.callId, [input.invitee]);
-      }
-      throw refusal;
-    }
-    if (flight.cancelled || this.mesh !== mesh) {
-      // The call ended (or this ring was cancelled) while the ring was being placed: the end
-      // found no ring to end, so the devices rung since are ended here.
-      // MUTATION: left out — a device rung after the end rings on for its 30 s.
+    if (refusal || flight.cancelled || this.mesh !== mesh) {
+      // A refusal by name, or the call's end (or this ring's cancel) while it was being placed:
+      // the devices this ring reached are ended here, on the group call this ring captured —
+      // never one looked up by its id, which the end has already taken away.
+      // MUTATION: ended through `cancelMeshRings(callId)` — with the call ended meanwhile, the
+      // lookup finds no call and the device that rang rings on for its 30 s.
       if (rung.length > 0) {
         this.meshRung.set(input.invitee, { fields, devices: rung });
         await this.sendMeshRingEnds(mesh, [input.invitee]);
       }
+      if (refusal) throw refusal;
       logger.info("call.mesh.ring_stopped_by_end", { rung: rung.length });
       return rung.length;
     }

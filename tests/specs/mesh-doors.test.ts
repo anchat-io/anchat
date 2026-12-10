@@ -369,6 +369,33 @@ describe("a group call over doors", () => {
     expect(ends.sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
   });
 
+  it("a refusal on one device and the call's end in the same ring still end the device that rang", async () => {
+    const t = await setup();
+    t.doors.refuseRing.set(
+      phone.deviceId,
+      new RpcError({
+        code: "CALL_DECLINED_BY_RECIPIENT" as never,
+        message: "calls off",
+        retryable: false,
+      }),
+    );
+    let release: () => void = () => {};
+    t.doors.holdStart.set(tablet.deviceId, new Promise<void>(r => (release = r)));
+    const ringing = ringBob(t.adder);
+    await new Promise(r => setTimeout(r, 50));
+    // The call ends while the tablet's deposit is on its way.
+    await t.adder.cancelMeshRings(CALL, [BOB]);
+    t.adder.clearPeer(CALL);
+    release();
+    await expect(ringing).rejects.toMatchObject({ code: "CALL_DECLINED_BY_RECIPIENT" });
+    const starts = t.doors.carried.filter(c => c.ring?.phase === "start").map(c => c.to);
+    const ends = t.doors.carried.filter(c => c.ring?.phase === "end").map(c => c.to);
+    expect(starts).toEqual([tablet.deviceId]);
+    // MUTATION: the refusal's ends through `cancelMeshRings(callId)` — the call is gone, and the
+    // tablet rings on.
+    expect(ends).toEqual([tablet.deviceId]);
+  });
+
   it("a device whose ring is refused logs the server's code and reason", async () => {
     const t = await setup();
     const { logger } = await import("@/infrastructure/logger");
