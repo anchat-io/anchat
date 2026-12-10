@@ -269,7 +269,7 @@ async function askAgain(): Promise<void> {
       for (const cb of [...readableListeners]) cb();
     } else if (historyMayOpenNow()) {
       // A vault registered with no wiring on it: asked to open here, its refusal said by name.
-      // Never behind with no background time held: the app's return opens it.
+      // Never behind: the app's return opens it.
       for (const rootId of vaultRoots) {
         findHistoryVault(rootId)
           ?.unlock()

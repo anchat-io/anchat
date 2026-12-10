@@ -68,8 +68,6 @@ import {
 import {
   historyMayOpenNow,
   historyOpenHeld,
-  noteHistoryOpening,
-  onHistoryHeld,
   onHistoryHoldsReleased,
 } from "./historyBackgroundHold";
 import { endAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
@@ -333,10 +331,10 @@ let stopLockEvents: (() => void) | null = null;
 /**
  * The device's lock and unlock, for every registered vault: a lock zeroes their
  * keys, an unlock reads them again (the read is the fact; the event is the trigger).
- * The app leaving the foreground closes them too (`closeForBackground`), unless work holds them
- * open in background time the OS granted (`historyBackgroundHold.ts`): the first hold taken behind
- * reads them again, the last let go closes them. The return to the front reads them again
- * (`wireHistoryVault`). One native subscription however many stacks are up.
+ * The app leaving the foreground closes them too, at once (`closeForBackground`), unless an
+ * excursion the app started keeps them (`historyBackgroundHold.ts`); its end behind closes them.
+ * The return to the front reads them again (`wireHistoryVault`). One native subscription however
+ * many stacks are up.
  */
 function startDeviceLockEvents(): () => void {
   lockEventUsers += 1;
@@ -354,9 +352,6 @@ function startDeviceLockEvents(): () => void {
     const appState = AppState.addEventListener("change", state => {
       if (state === "background") closeForBackground();
     });
-    const offHeld = onHistoryHeld(() => {
-      if (AppState.currentState === "background") unlockRegisteredVaults(BACKGROUND_HOLD_TRIGGER);
-    });
     const offReleased = onHistoryHoldsReleased(() => {
       if (AppState.currentState === "background") closeNowForBackground();
     });
@@ -364,7 +359,6 @@ function startDeviceLockEvents(): () => void {
       stopEvents();
       offReadable();
       appState.remove();
-      offHeld();
       offReleased();
     };
   }
@@ -380,8 +374,6 @@ function startDeviceLockEvents(): () => void {
   };
 }
 
-const BACKGROUND_HOLD_TRIGGER = "background_hold";
-
 /** The device locked: every vault closes, its keys zeroed and its text dropped. */
 function lockDeviceNow(): void {
   stopHistoryKeySettle();
@@ -393,21 +385,19 @@ function lockDeviceNow(): void {
 }
 
 /**
- * The app left the foreground: every vault closes, its keys zeroed, so none is in the memory of a
- * process the OS then suspends or freezes (it may lock the phone with no event this process
- * hears). After the other listeners of the same change (the outbox's drain at leaving takes its
- * hold in one), at once unless work holds the vault open; then the last hold let go closes it.
- * Coming back reads the key again (the read is the fact).
+ * The app left the foreground: every vault closes at once, its keys zeroed, so none is in the
+ * memory of a process the OS then suspends or freezes (it may lock the phone with no event this
+ * process hears). Nothing behind keeps it open: the sends the drains carry on in the background
+ * time hold what they need themselves (`sendCapsules.ts`). Only an excursion the app started
+ * keeps it, until it ends. Coming back reads the key again (the read is the fact).
+ * MUTATION: closed after the background time — the key in the memory of a process behind.
  */
 function closeForBackground(): void {
-  void Promise.resolve().then(() => {
-    if (AppState.currentState !== "background") return;
-    if (historyOpenHeld()) {
-      logger.info("atrest.background_close_held", {});
-      return;
-    }
-    closeNowForBackground();
-  });
+  if (historyOpenHeld()) {
+    logger.info("atrest.background_close_held", {});
+    return;
+  }
+  closeNowForBackground();
 }
 
 function closeNowForBackground(): void {
@@ -443,9 +433,8 @@ const retryTimers = new WeakMap<HistoryVault, ReturnType<typeof setTimeout>>();
  * (`UNAVAILABLE_RETRY_MS`).
  */
 export function unlockRegisteredVaults(trigger: string): void {
-  // Behind, nothing is opened unless work holds the vault open in granted time: the app's return
-  // reads the key (`app_active`). A device unlocked while the app is not in front, or a settle
-  // answer that lands then, leaves the vaults closed.
+  // Behind, nothing is opened: the app's return reads the key (`app_active`). A device unlocked
+  // while the app is not in front, or a settle answer that lands then, leaves the vaults closed.
   // Every trigger believes the device unlocked: a closed vault is only reopening until its read
   // answers, so the return never shows "locked" for the moment of the read.
   for (const vault of registeredHistoryVaults()) vault.markReopening();
@@ -455,9 +444,7 @@ export function unlockRegisteredVaults(trigger: string): void {
   }
   // A new trigger asks now: the waits start again from the shortest.
   if (trigger !== UNLOCK_SETTLE_TRIGGER) restartHistoryKeySettle();
-  noteHistoryOpening(
-    Promise.all(registeredHistoryVaults().map(vault => unlockVault(vault, trigger))),
-  );
+  for (const vault of registeredHistoryVaults()) void unlockVault(vault, trigger);
 }
 
 function unlockVault(vault: HistoryVault, trigger: string): Promise<unknown> {

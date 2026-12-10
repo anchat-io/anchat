@@ -4,10 +4,11 @@
  * the phone lock, so its keys must be gone before that: the screen-off is not enough when it never
  * reaches the app.
  *
- * Background, never inactive (an iPhone's Control Centre, Face ID, system sheets). Work set going
- * before the app left finishes: the outbox's drain at leaving holds the vault in the background
- * time the OS granted, and a seal or an open of media waits for the return instead of failing. A
- * render keeps what it showed while the vault opens again; a vault that turns out locked says so.
+ * Background, never inactive (an iPhone's Control Centre, Face ID, system sheets). The vault
+ * closes at once, whatever runs: the outbox's drain at leaving sends on in the background time
+ * the OS granted from what the sends carry (`sendCapsules.ts`), nothing reads the key behind, and
+ * a seal or an open of media waits for the return instead of failing. A render keeps what it
+ * showed while the vault opens again; a vault that turns out locked says so.
  *
  * The REAL vault, wiring, native mapping, settle loop, media gate (on the node file system) and
  * outbox guard; the native module is the stub (`tests/stubs/anchat-device-key.js`), AppState a
@@ -105,6 +106,12 @@ import { clearReopenWork } from "@/infrastructure/db/historyReopenWork";
 import { historyClosed } from "@/infrastructure/db/historyClosed";
 import { openAtRestLayout } from "@/infrastructure/db/atRestLayout";
 import { historyOpenHeld, holdHistoryOpen } from "@/infrastructure/db/historyBackgroundHold";
+import {
+  forgetAllSendCapsules,
+  keepSendCapsule,
+  sendCapsuleOf,
+  sendCapsulesHeld,
+} from "@/shared/sendCapsules";
 import {
   forgetHistoryKeySettleRoot,
   stopHistoryKeySettle,
@@ -325,8 +332,9 @@ describe("background closes, active reopens", () => {
 });
 
 describe("work set going before the app left", () => {
-  it("the outbox's drain holds the vault in its background time, and the close follows it", async () => {
+  it("the outbox's drain does not hold the vault: it closes at the leaving, the round runs on", async () => {
     const { vault } = await wiredOpenVault();
+    const bytes = heldBytes(vault);
     const rounds: ((r: { drained: boolean; due: number; waiting: number }) => void)[] = [];
     const flusher = {
       onQueued: () => () => undefined,
@@ -338,15 +346,17 @@ describe("work set going before the app left", () => {
     guard.start();
     try {
       await appGoes("background");
+      // MUTATION: the close held for the drain's background time — the key in memory behind.
+      expect(vault.isOpen()).toBe(false);
+      expect(allZero(bytes)).toBe(true);
+      expect(said("atrest.background_close_held")).toBe(0);
       await settle();
-      // A message sent just before Home opens its planned event from the history: still open.
-      expect(vault.isOpen()).toBe(true);
-      expect(said("atrest.background_close_held")).toBe(1);
+      // The round sends on in its background time, from what the sends carry.
       expect(rounds).toHaveLength(1);
+      expect(mockBackground.held.size).toBe(1);
       rounds[0]({ drained: true, due: 0, waiting: 0 });
       await settle();
       await flush();
-      expect(vault.isOpen()).toBe(false);
       expect(mockBackground.held.size).toBe(0);
     } finally {
       guard.stop();
@@ -432,26 +442,29 @@ describe("work set going before the app left", () => {
   });
 });
 
-describe("sending and receiving go on for the whole background time the OS grants", () => {
+describe("behind, the sends go on from what they carry, and nothing reads the key", () => {
   type Result = { drained: boolean; due: number; waiting: number };
   const DRAINED: Result = { drained: true, due: 0, waiting: 0 };
 
   /**
-   * A flusher whose every round tries to send the planned events queued (each opens from the
-   * history, as `DepositScheduler.eventOf` does): sent when it opens, kept waiting when the vault
-   * is closed (`HISTORY_LOCKED`, nothing lost). `hang`: the round waits on the network until
-   * `finish` is called.
+   * A flusher whose every round tries to send the planned events queued (each opens as the
+   * scheduler opens it: the send's capsule first, then the history): sent when it opens, kept
+   * waiting when it does not (`HISTORY_LOCKED`, nothing lost). `hang`: the round waits on the
+   * network until `finish` is called. Its window is what the guard gave it.
    */
   function fakeOutbox(vault: HistoryVault) {
     const queuedListeners = new Set<() => void>();
     const outbox: string[] = [];
     const sent: string[] = [];
-    const rounds: { finish: (r: Result) => void }[] = [];
+    const rounds: { finish: (r: Result) => void; windowMs: number }[] = [];
     let hang = false;
     const trySend = () => {
       for (const planned of [...outbox]) {
         try {
-          sent.push(vault.openText(planned, "kept delivery"));
+          const kept = sendCapsuleOf(planned);
+          sent.push(
+            kept ? new TextDecoder().decode(kept) : vault.openText(planned, "kept delivery"),
+          );
           outbox.splice(outbox.indexOf(planned), 1);
         } catch (err) {
           if (!(err instanceof HistoryLockedError)) throw err;
@@ -465,10 +478,10 @@ describe("sending and receiving go on for the whole background time the OS grant
       },
       kick: jest.fn(),
       checkConnection: jest.fn(),
-      drainDue: () =>
+      drainDue: (windowMs: number) =>
         new Promise<Result>(finish => {
           trySend();
-          if (hang) rounds.push({ finish });
+          if (hang) rounds.push({ finish, windowMs });
           else finish(outbox.length === 0 ? DRAINED : { drained: false, due: 0, waiting: 1 });
         }),
     };
@@ -481,9 +494,12 @@ describe("sending and receiving go on for the whole background time the OS grant
       hangRounds: (on: boolean) => {
         hang = on;
       },
-      /** A row queued (`outbox_changed`), its planned event sealed now. */
+      /** A send's row queued (`outbox_changed`), its planned event sealed and kept for it. */
       queue: (text: string) => {
-        outbox.push(vault.sealText(text));
+        const bytes = new TextEncoder().encode(text);
+        const sealed = vault.seal(bytes);
+        keepSendCapsule(sealed, bytes);
+        outbox.push(sealed);
         for (const fn of [...queuedListeners]) fn();
       },
     };
@@ -508,181 +524,78 @@ describe("sending and receiving go on for the whole background time the OS grant
   afterEach(() => {
     guard?.stop();
     guard = null;
+    forgetAllSendCapsules();
   });
 
-  it("a message queued 20 s after leaving, inside the granted time, is sent", async () => {
+  it("a send queued behind goes from its capsule, the vault closed the whole time", async () => {
     const { vault } = await wiredOpenVault();
     const out = fakeOutbox(vault);
     startGuard(out.flusher);
     await appGoes("background");
     await settleAll();
-    // Nothing to send at leaving: the round gave its time back, and the vault closed.
     expect(vault.isOpen()).toBe(false);
-
-    // 20 s later a row is queued behind (a join request's grants, a reply): its round gets time
-    // of its own, holds the vault open again, and sends.
-    out.queue("queued twenty seconds after leaving");
+    const reads = stub.__historyCalls().reads;
+    // A row queued behind (a reply from a notification): its round gets time of its own and
+    // sends from what the send carries, without opening the vault.
+    out.queue("queued behind");
     await settleAll();
-    expect(out.sent).toEqual(["queued twenty seconds after leaving"]);
-    expect(out.outbox).toHaveLength(0);
-    // Its time over, the vault closes again.
+    expect(out.sent).toEqual(["queued behind"]);
     expect(vault.isOpen()).toBe(false);
+    // MUTATION: a hold taken behind opens the vault — a read of the key with the app behind.
+    expect(stub.__historyCalls().reads).toBe(reads);
   });
 
-  it("mail pulled inside the window is opened and processed as in front", async () => {
+  it("no read of the key behind, whatever asks: an unlock, a round, a settle answer", async () => {
     const { vault } = await wiredOpenVault();
     const out = fakeOutbox(vault);
     out.hangRounds(true);
-    let processed = 0;
-    vault.onUnlocked(() => {
-      processed += 1;
-    });
     startGuard(out.flusher);
     await appGoes("background");
     await settleAll();
-    expect(out.rounds).toHaveLength(1);
-    // A push pulls a message while the round holds the time: it opens at once (acks, receipts,
-    // group keys go on as in front), never parked sealed.
-    const arrived = vault.sealText("pulled inside the window");
-    expect(arrived.startsWith(INBOX_PREFIX)).toBe(false);
-    expect(vault.openText(arrived, "kept delivery")).toBe("pulled inside the window");
-    expect(processed).toBe(0);
-    out.rounds[0].finish(DRAINED);
+    const reads = stub.__historyCalls().reads;
+    stub.__userPresent();
+    out.queue("behind");
     await settleAll();
+    expect(stub.__historyCalls().reads).toBe(reads);
     expect(vault.isOpen()).toBe(false);
-    // After it: the held-sealed path.
-    const later = vault.sealText("pulled after the window");
-    expect(later.startsWith(INBOX_PREFIX)).toBe(true);
-  });
-
-  it("chained rounds keep the vault open between them, and close it when the chain ends", async () => {
-    const { vault, closes } = await wiredOpenVault();
-    const out = fakeOutbox(vault);
-    out.hangRounds(true);
-    startGuard(out.flusher);
-    await appGoes("background");
+    for (const r of out.rounds) r.finish(DRAINED);
     await settleAll();
-    out.queue("second");
-    out.rounds[0].finish(DRAINED);
-    await settleAll();
-    // The chained round runs: the vault never closed between the two.
-    expect(out.rounds).toHaveLength(2);
-    expect(closes).toEqual([]);
-    expect(out.sent).toEqual(["second"]);
-    out.rounds[1].finish(DRAINED);
-    await settleAll();
-    expect(closes).toEqual(["background"]);
-  });
-
-  it("a later round the OS refuses lets the vault go", async () => {
-    const { vault } = await wiredOpenVault();
-    const out = fakeOutbox(vault);
-    out.hangRounds(true);
-    mockBackground.refuseAfter = 1;
-    startGuard(out.flusher);
-    await appGoes("background");
-    await settleAll();
-    expect(vault.isOpen()).toBe(true);
-    out.queue("refused");
-    out.rounds[0].finish({ drained: false, due: 0, waiting: 1 });
-    await settleAll();
-    expect(vault.isOpen()).toBe(false);
-    // Nothing lost: it waits for the return.
-    expect(out.outbox).toHaveLength(1);
     await appGoes("active");
-    out.trySend();
-    expect(out.sent).toContain("refused");
+    expect(stub.__historyCalls().reads).toBe(reads + 1);
+    expect(vault.isOpen()).toBe(true);
   });
 
-  it("a round with no OS module (`null` time) holds nothing", async () => {
+  it("mail pulled behind is kept in the inbox form, opened at the return", async () => {
     const { vault } = await wiredOpenVault();
     const out = fakeOutbox(vault);
     out.hangRounds(true);
-    mockBackground.nullId = true;
     startGuard(out.flusher);
     await appGoes("background");
     await settleAll();
-    expect(vault.isOpen()).toBe(false);
+    const arrived = vault.sealText("pulled behind");
+    expect(arrived.startsWith(INBOX_PREFIX)).toBe(true);
+    out.rounds[0].finish(DRAINED);
+    await settleAll();
+    await appGoes("active");
+    expect(vault.openText(arrived, "kept delivery")).toBe("pulled behind");
   });
 
-  it("a hold released while inactive closes nothing; the background then closes at once", async () => {
-    const { vault } = await wiredOpenVault();
-    const out = fakeOutbox(vault);
-    startGuard(out.flusher);
-    await appGoes("inactive");
-    await settleAll();
-    expect(vault.isOpen()).toBe(true);
-    await appGoes("background");
-    await settleAll();
-    expect(vault.isOpen()).toBe(false);
-    expect(said("atrest.background_close_held")).toBe(0);
-  });
-
-  it("the OS's expiry ends the hold mid-round: the vault closes, the send waits, nothing lost", async () => {
+  it("the OS's expiry mid-round: what the sends kept goes, the row waits, nothing lost", async () => {
     const { vault } = await wiredOpenVault();
     const out = fakeOutbox(vault);
     out.hangRounds(true);
-    // Sealed while the vault is open (the history form): opens only with the vault.
-    const sealedWhileOpen = vault.sealText("sealed before the expiry");
     startGuard(out.flusher);
     await appGoes("background");
     await settleAll();
-    expect(vault.isOpen()).toBe(true);
+    keepSendCapsule("anc3:mid-round", new TextEncoder().encode("x"));
     mockBackground.expire("bg-1");
     await settleAll();
-    expect(vault.isOpen()).toBe(false);
-    // A row the round still tries meets the closed vault and waits.
-    out.outbox.push(sealedWhileOpen);
-    out.trySend();
-    expect(out.outbox).toEqual([sealedWhileOpen]);
-    await appGoes("active");
-    out.trySend();
-    expect(out.sent).toEqual(["sealed before the expiry"]);
+    expect(sendCapsulesHeld()).toBe(0);
     out.rounds[0].finish(DRAINED);
     await settleAll();
   });
 
-  it("the screen going off in the window closes the vault at once, whatever is held", async () => {
-    const { vault } = await wiredOpenVault();
-    const out = fakeOutbox(vault);
-    out.hangRounds(true);
-    startGuard(out.flusher);
-    await appGoes("background");
-    await settleAll();
-    expect(vault.isOpen()).toBe(true);
-    stub.__screen(false);
-    expect(vault.isOpen()).toBe(false);
-    out.rounds[0].finish(DRAINED);
-    await settleAll();
-    stub.__screen(true);
-    await flush();
-  });
-
-  it("leaving again after the hold ended, the chain still running: a new hold, the vault stays open", async () => {
-    const { vault } = await wiredOpenVault();
-    const out = fakeOutbox(vault);
-    out.hangRounds(true);
-    startGuard(out.flusher);
-    await appGoes("background");
-    await settleAll();
-    mockBackground.expire("bg-1");
-    await settleAll();
-    expect(vault.isOpen()).toBe(false);
-    await appGoes("active");
-    expect(vault.isOpen()).toBe(true);
-    // Left again while the first round still waits on the network.
-    await appGoes("background");
-    await settleAll();
-    expect(vault.isOpen()).toBe(true);
-    out.rounds[0].finish(DRAINED);
-    await settleAll();
-    expect(out.rounds.length).toBeGreaterThanOrEqual(2);
-    for (const r of out.rounds.slice(1)) r.finish(DRAINED);
-    await settleAll();
-    expect(vault.isOpen()).toBe(false);
-  });
-
-  it("leaving with no background time: nothing holds the vault, and the waiting row sends on return", async () => {
+  it("leaving with no background time: the waiting row sends on return", async () => {
     const { vault } = await wiredOpenVault();
     const out = fakeOutbox(vault);
     // The row was queued while in front; the OS gives no time at leaving.
@@ -691,29 +604,38 @@ describe("sending and receiving go on for the whole background time the OS grant
     startGuard(out.flusher);
     await appGoes("background");
     await settleAll();
-    // The grace drain runs with the vault closed: the row waits, nothing lost.
     expect(vault.isOpen()).toBe(false);
     expect(historyOpenHeld()).toBe(false);
     expect(out.sent).toEqual([]);
-    expect(out.outbox).toHaveLength(1);
     await appGoes("active");
     out.trySend();
     expect(out.sent).toEqual(["sent on return"]);
   });
 
-  it("chained rounds: the next round asks for its time before the previous one gives it back", async () => {
+  it("iOS: a round ends a margin before the deadline it is given", async () => {
     const { vault } = await wiredOpenVault();
     const out = fakeOutbox(vault);
     out.hangRounds(true);
+    mockBackground.seconds = 10;
     startGuard(out.flusher);
     await appGoes("background");
     await settleAll();
-    out.queue("second");
+    // MUTATION: the margin dropped — what the sends kept outlives iOS's suspension.
+    expect(out.rounds[0].windowMs).toBeLessThanOrEqual(10_000 - BACKGROUND_EXPIRY_MARGIN_MS);
     out.rounds[0].finish(DRAINED);
     await settleAll();
-    out.rounds[1].finish(DRAINED);
+  });
+
+  it("all the chain's rounds together stay within its budget", async () => {
+    const { vault } = await wiredOpenVault();
+    const out = fakeOutbox(vault);
+    out.hangRounds(true);
+    startGuard(out.flusher, { backgroundTimeoutMs: 25_000, backgroundBudgetMs: 8_000 });
+    await appGoes("background");
     await settleAll();
-    expect(mockBackground.calls).toEqual(["begin:bg-1", "begin:bg-2", "end:bg-1", "end:bg-2"]);
+    expect(out.rounds[0].windowMs).toBeLessThanOrEqual(8_000);
+    out.rounds[0].finish(DRAINED);
+    await settleAll();
   });
 
   describe("on a clock", () => {
@@ -723,58 +645,6 @@ describe("sending and receiving go on for the whole background time the OS grant
     afterEach(() => {
       jest.clearAllTimers();
       jest.useRealTimers();
-    });
-
-    it("the hold ends a margin before iOS's deadline, even with the round still waiting", async () => {
-      const { vault } = await wiredOpenVault();
-      const out = fakeOutbox(vault);
-      out.hangRounds(true);
-      mockBackground.seconds = 10;
-      startGuard(out.flusher);
-      await appGoes("background");
-      await settleAll();
-      const capMs = 10_000 - BACKGROUND_EXPIRY_MARGIN_MS;
-      jest.advanceTimersByTime(capMs - 1);
-      await settleAll();
-      expect(vault.isOpen()).toBe(true);
-      jest.advanceTimersByTime(1);
-      await settleAll();
-      expect(vault.isOpen()).toBe(false);
-      out.rounds[0].finish(DRAINED);
-      await settleAll();
-    });
-
-    it("all the chain's holds together stay within its budget", async () => {
-      const { vault } = await wiredOpenVault();
-      const out = fakeOutbox(vault);
-      out.hangRounds(true);
-      startGuard(out.flusher, { backgroundTimeoutMs: 25_000, backgroundBudgetMs: 8_000 });
-      await appGoes("background");
-      await settleAll();
-      jest.advanceTimersByTime(8_000);
-      await settleAll();
-      expect(vault.isOpen()).toBe(false);
-      out.rounds[0].finish(DRAINED);
-      await settleAll();
-    });
-
-    it("iOS asked at inactive gives no figure: asked again behind, the hold ends before that deadline", async () => {
-      const { vault } = await wiredOpenVault();
-      const out = fakeOutbox(vault);
-      out.hangRounds(true);
-      mockBackground.seconds = "foreground";
-      startGuard(out.flusher);
-      await appGoes("inactive");
-      await settleAll();
-      mockBackground.seconds = 10;
-      await appGoes("background");
-      await settleAll();
-      expect(vault.isOpen()).toBe(true);
-      jest.advanceTimersByTime(10_000 - BACKGROUND_EXPIRY_MARGIN_MS);
-      await settleAll();
-      expect(vault.isOpen()).toBe(false);
-      out.rounds[0].finish(DRAINED);
-      await settleAll();
     });
 
     it("stuck closed in front after the retries: asked again every 30 s, and opens when it can", async () => {

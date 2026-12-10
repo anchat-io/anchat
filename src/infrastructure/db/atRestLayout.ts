@@ -98,9 +98,8 @@ export async function openAtRestLayout(
     source,
   );
   try {
-    // Built behind (a push woke the process, the app not in front) with no background time held
-    // for it: the vault stays closed and the app's return opens it, as it would have closed at
-    // the app leaving (`historyDrain.ts`).
+    // Built behind (a push woke the process, the app not in front): the vault stays closed and
+    // the app's return opens it, as it closes at the app leaving (`historyDrain.ts`).
     const outcome = historyMayOpenNow() ? await vault.unlock() : "background";
     logger.info("atrest.vault_opened", { state: outcome });
   } catch (err) {

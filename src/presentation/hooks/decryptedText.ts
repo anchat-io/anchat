@@ -20,8 +20,8 @@ import type { PinnedMessageView } from "./usePinnedMessages";
 
 /**
  * Whether a close of the history vault drops the decrypted text held in memory: at a device lock
- * (the screen off, a screensaver, the keyguard, a read that answered locked) and when the app is
- * behind with no background time left, or about to be read again (`background`).
+ * (the screen off, a screensaver, the keyguard, a read that answered locked) and when the app
+ * leaves the foreground (`background`).
  */
 export function closeDropsDecryptedText(reason: HistoryLockReason): boolean {
   switch (reason) {
