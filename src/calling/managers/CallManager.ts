@@ -584,6 +584,9 @@ export class CallManager extends EventEmitter {
       // acquired — that second tap found this acquire in flight and left the
       // intent here): it stays on, and the peer is told if the intent moved.
       if (!call.isLocalVideoEnabled) {
+        // The track joined the stream all the same: the store learns it, so the
+        // own tile finds it when the camera is turned on again.
+        this.emit("call:local_stream", localStream);
         this.applyLocalVideoActive(false);
         return;
       }

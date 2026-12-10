@@ -124,7 +124,7 @@ export function CallScreen({
   const call = useCall({ userId, conversationId });
   const { duration, isRunning } = useCallTimer();
   const { color: qualityColor, level: qualityLevel } = useCallQuality();
-  const { localStream, remoteStreams, hasRemoteStreams } = useCallStreams();
+  const { localStream, localVideoTrackId, remoteStreams, hasRemoteStreams } = useCallStreams();
   const { isAudioMuted, isVideoEnabled, isSpeakerOn, isFrontCamera } = useCallControls();
 
   // Minimize state from zustand store
@@ -469,11 +469,10 @@ export function CallScreen({
     // the native RTCView resolves a stream's video track ONCE at streamURL-set
     // time, so a track added later (audio→video upgrade) never renders without
     // a re-mount. stream.toURL() is stable across track changes; the track id
-    // is the correct re-bind signal.
-    const localVideoTrackId =
-      (localStream as { getVideoTracks?: () => Array<{ id?: string }> })?.getVideoTracks?.()?.[0]
-        ?.id ?? "none";
-    const rtcViewKey = `local-video-${hasRemoteStreams ? "connected" : "waiting"}-${localVideoTrackId}`;
+    // is the correct re-bind signal. It is the store's (subscribed above), not
+    // read off the stream at render: a camera added to the same stream redraws
+    // this view only through the store.
+    const rtcViewKey = `local-video-${hasRemoteStreams ? "connected" : "waiting"}-${localVideoTrackId ?? "none"}`;
 
     return (
       <View style={[styles.localVideoContainer, { top: insets.top + 72 }]}>

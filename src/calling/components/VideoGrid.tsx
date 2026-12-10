@@ -18,6 +18,8 @@ import { IconSymbol } from "@/ui/IconSymbol";
 import { UserAvatar } from "@/ui";
 import { useTheme } from "@/ui/theme";
 import type { MediaStream } from "react-native-webrtc";
+import { logger } from "@/infrastructure/logger";
+import { tileShowsVideo } from "@/calling/media/tileVideo";
 
 // =============================================================================
 // Types
@@ -156,8 +158,11 @@ function ParticipantTile({
 }: ParticipantTileProps) {
   const { theme } = useTheme();
 
-  // Track muted state - listen for real-time mute/unmute events
-  const [isTrackMuted, setIsTrackMuted] = useState(false);
+  // The track's own facts, as its events say them: muted (no frames come) and
+  // live (not ended). Its `enabled` flag is not read here: the app flips it with
+  // no event, and a tile that first read it disabled kept the avatar for good.
+  const [trackMuted, setTrackMuted] = useState(false);
+  const [trackLive, setTrackLive] = useState(true);
 
   // The picture is the stream's video TRACK, read on every draw. A track can
   // join a stream after the tile first drew it — a remote camera that arrives
@@ -168,17 +173,13 @@ function ParticipantTile({
   const track = videoTrackOf(participant.stream);
 
   useEffect(() => {
-    if (!track) {
-      setIsTrackMuted(true);
-      return;
-    }
+    if (!track) return;
+    setTrackMuted(Boolean(track.muted));
+    setTrackLive(track.readyState === "live");
 
-    // Set initial muted state
-    setIsTrackMuted(track.muted || !track.enabled || track.readyState !== "live");
-
-    const handleMute = () => setIsTrackMuted(true);
-    const handleUnmute = () => setIsTrackMuted(false);
-    const handleEnded = () => setIsTrackMuted(true);
+    const handleMute = () => setTrackMuted(true);
+    const handleUnmute = () => setTrackMuted(false);
+    const handleEnded = () => setTrackLive(false);
 
     track.addEventListener?.("mute", handleMute);
     track.addEventListener?.("unmute", handleUnmute);
@@ -191,10 +192,30 @@ function ParticipantTile({
     };
   }, [track]);
 
-  // Show video only if the stream has a video track, video is enabled, and the
-  // track is not muted
-  const hasVideo =
-    track !== null && participant.stream !== null && participant.isVideoEnabled && !isTrackMuted;
+  // The camera's intent is the tile's `isVideoEnabled`; the track decides only
+  // whether there is a picture to draw.
+  const hasVideo = tileShowsVideo({
+    hasTrack: track !== null && participant.stream !== null,
+    trackMuted,
+    trackLive,
+    cameraOn: participant.isVideoEnabled,
+  });
+
+  // This phone's own tile says, on each change, what it draws and why: a camera
+  // on with a live, enabled track and no picture is the tile's fault; no track
+  // with the camera on is the track never reaching the store.
+  const isLocal = participant.isLocal === true;
+  const trackEnabled = track ? Boolean(track.enabled) : null;
+  useEffect(() => {
+    if (!isLocal) return;
+    logger.info("call.tile.own_video", {
+      has_track: track !== null,
+      camera_on: participant.isVideoEnabled,
+      track_enabled: trackEnabled,
+      track_muted: trackMuted,
+      shown: hasVideo,
+    });
+  }, [isLocal, track, participant.isVideoEnabled, trackEnabled, trackMuted, hasVideo]);
 
   // Speaking indicator animation - now applied to avatar wrapper. The worklet takes the
   // boolean alone: the whole participant carries its MediaStream, which the UI runtime

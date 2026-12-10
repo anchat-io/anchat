@@ -404,6 +404,9 @@ export function useCallQuality() {
  */
 export function useCallStreams() {
   const localStream = useCallStore((state: CallStore) => state.localStream);
+  // The local camera's track as the store last saw it: a camera added to the
+  // same stream later (deferred, or turned on) changes this, not the stream.
+  const localVideoTrackId = useCallStore((state: CallStore) => state.localVideoTrackId);
   const remoteStreams = useCallStore((state: CallStore) => state.remoteStreams);
 
   const remoteStreamArray = useMemo(() => {
@@ -415,6 +418,7 @@ export function useCallStreams() {
 
   return {
     localStream,
+    localVideoTrackId,
     remoteStreams: remoteStreamArray,
     hasLocalStream: !!localStream,
     hasRemoteStreams: remoteStreams.size > 0,

@@ -349,3 +349,23 @@ it("follows the user's latest intent when off then on land during the acquire", 
   expect(t.fake().toggleVideo).not.toHaveBeenLastCalledWith(false);
   expect(t.sendMediaState).toHaveBeenCalledWith(expect.objectContaining({ isVideoEnabled: true }));
 });
+
+it("tells the store of a deferred camera that lands while the user has it off", async () => {
+  const t = await deferredAndActive();
+  const streams: unknown[] = [];
+  const emit = jest.spyOn(t.manager, "emit");
+  emit.mockImplementation((event: string | symbol, ...args: unknown[]) => {
+    if (event === "call:local_stream") streams.push(args[0]);
+    return true;
+  });
+  const release = holdAcquire(t);
+  const resume = t.manager.resumeDeferredVideo();
+  await flush();
+  t.manager.toggleVideo(); // off while the camera is being acquired
+  release();
+  await resume;
+  expect(t.call.isLocalVideoEnabled).toBe(false);
+  // MUTATION: no emit on the off branch — the track never reaches the store, and
+  // the own tile finds no camera when it is turned on again.
+  expect(streams).toEqual([{ id: "s" }]);
+});
