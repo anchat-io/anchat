@@ -519,6 +519,7 @@ import { dropMediaKey, holdDerivedMediaKey, PlainMediaError } from "@/shared/pla
 import { openAtRestLayout } from "@/infrastructure/db/atRestLayout";
 import { DbKeyError } from "@/infrastructure/db/dbKey";
 import { drainHistory, wireHistoryVault } from "@/infrastructure/db/historyDrain";
+import { afterHistoryReopen } from "@/infrastructure/db/historyReopenWork";
 import {
   nativeHistoryKeySource,
   reportHistoryKeyPosture,
@@ -1487,8 +1488,8 @@ export async function createLocalFirstInfra(
     );
     // The sender's own copies a send could not write while the vault was closed: paid at every
     // opening, and now if it is open (`owedOwnCopies.ts`).
-    const payOwedOwnCopies = () => {
-      void import("@/data/attachments/AttachmentManager")
+    const payOwedOwnCopies = () =>
+      import("@/data/attachments/AttachmentManager")
         .then(m =>
           m
             .getAttachmentManager()
@@ -1502,7 +1503,6 @@ export async function createLocalFirstInfra(
             ),
         )
         .catch(err => logStepFailure("attachment.own_copies_pay_failed", err));
-    };
     // The account's history keeps an owed copy's file key (`owedOwnCopies.ts`), and a payment
     // can be asked for when a message is written.
     const unregisterOwed = registerOwedOwnCopies(mediaAccount, {
@@ -1520,12 +1520,15 @@ export async function createLocalFirstInfra(
         .then(m => m.sweepSendScratch(mediaAccount))
         .catch(err => logStepFailure("attachment.send_scratch_sweep_failed", err));
     }
-    const offOwedOnUnlock = vault.onUnlocked(payOwedOwnCopies);
+    // At an opening, after the screen's own reads (`historyReopenWork.ts`).
+    const offOwedOnUnlock = vault.onUnlocked(() =>
+      afterHistoryReopen("owed_own_copies", () => vault.isOpen(), payOwedOwnCopies),
+    );
     const unwireOwedOwnCopies = () => {
       offOwedOnUnlock();
       unregisterOwed();
     };
-    if (vault.isOpen()) payOwedOwnCopies();
+    if (vault.isOpen()) void payOwedOwnCopies();
     // And its lock (`HISTORY_LOCKED`): a render that listed history reads again and says "locked".
     // Only for a device lock (or a read that answered locked): when the background time ends, or
     // a closed vault is about to be read again, the screens drop their text and draw as waiting
@@ -5108,10 +5111,20 @@ export async function createLocalFirstInfra(
   // are due on both of the pipeline's lanes. Unwired with the delivery plane's stop.
   // The outbox's rows that waited to open a value of the account's history (an own copy,
   // a kept delivery) go on its next pass, on the same unlock.
-  const offDeliveryUnlock = historyVaultOf(signedInRootIdOf(deliveryUserId)).onUnlocked(() => {
+  // After the screen's own reads at the opening (`historyReopenWork.ts`), ahead of the upkeep.
+  const deliveryVault = historyVaultOf(signedInRootIdOf(deliveryUserId));
+  const releaseHistoryWaits = () => {
     delivery.pipeline.historyUnlocked();
     outboxFlusher.releaseOnNextPass({ reason: HISTORY_LOCKED_REASON });
-  });
+  };
+  const offDeliveryUnlock = deliveryVault.onUnlocked(() =>
+    afterHistoryReopen(
+      "history_waits_released",
+      () => deliveryVault.isOpen(),
+      releaseHistoryWaits,
+      "first",
+    ),
+  );
   unwireDeliveryUnlock = () => void offDeliveryUnlock();
   let mailboxServed = false;
   const mailboxServedWaiters = new Set<() => void>();
@@ -5930,16 +5943,25 @@ export async function createLocalFirstInfra(
       // TypeError, and every id after the first in the batch lost).
       // MUTATION: not declared — a batched readable thumbnail is never prefetched.
       emitter.declareCommand(ATTACHMENT_THUMBNAIL_READABLE);
+      const thumbnailVault = historyVaultOf(signedInRootIdOf(deliveryUserId));
+      const readThumbnailsAwaitingUnlock = () => {
+        const waiting = [...thumbnailsAwaitingUnlock];
+        thumbnailsAwaitingUnlock.clear();
+        for (const attachmentId of waiting) prefetchThumbnailOf(attachmentId);
+      };
       profileRelationOffs.push(
         emitter.on(ATTACHMENT_THUMBNAIL_READABLE, payload =>
           prefetchThumbnailOf((payload as { attachmentId: string }).attachmentId),
         ),
-        // The thumbnails a locked phone could not read (their key and their file are history) are read at the unlock, while their caps are good.
-        historyVaultOf(signedInRootIdOf(deliveryUserId)).onUnlocked(() => {
-          const waiting = [...thumbnailsAwaitingUnlock];
-          thumbnailsAwaitingUnlock.clear();
-          for (const attachmentId of waiting) prefetchThumbnailOf(attachmentId);
-        }),
+        // The thumbnails a locked phone could not read (their key and their file are history) are
+        // read at the unlock, while their caps are good: after the screen's own reads.
+        thumbnailVault.onUnlocked(() =>
+          afterHistoryReopen(
+            "thumbnails_awaiting_unlock",
+            () => thumbnailVault.isOpen(),
+            readThumbnailsAwaitingUnlock,
+          ),
+        ),
       );
 
       // THE PRIVATE GROUPS: the flows over the group log, the sender-key carrier and
@@ -6365,15 +6387,19 @@ export async function createLocalFirstInfra(
         // A sibling's kept group secret is history, and a rejoin request is the account's
         // signature: what the locked phone could not open or sign runs as
         // soon as the device is unlocked.
+        // After the screen's own reads at the opening (`historyReopenWork.ts`).
+        const glogVault = historyVaultOf(signedInRootIdOf(deliveryUserId));
+        const followAfterUnlock = () =>
+          lifetime.job(
+            "glog.sibling_follows_unlocked",
+            async () => {
+              await stack.runtime.afterUnlock();
+            },
+            err => logStepFailure("glog.sibling_follows_unlocked_failed", err),
+          );
         profileRelationOffs.push(
-          historyVaultOf(signedInRootIdOf(deliveryUserId)).onUnlocked(() =>
-            lifetime.run(
-              "glog.sibling_follows_unlocked",
-              async () => {
-                await stack.runtime.afterUnlock();
-              },
-              err => logStepFailure("glog.sibling_follows_unlocked_failed", err),
-            ),
+          glogVault.onUnlocked(() =>
+            afterHistoryReopen("glog_after_unlock", () => glogVault.isOpen(), followAfterUnlock),
           ),
         );
         // A log never opened owed its judgement and its one ask by an earlier process
@@ -7769,19 +7795,28 @@ export async function createLocalFirstInfra(
   // secret opens only unlocked, so every signer that met the lock left its work owed —
   // the re-key and departure debts in their tables, the lost roster changes in theirs,
   // the sessions the server still owes an end. The unlock runs them again.
-  const unwireSignersOnUnlock = emitter.on(HISTORY_UNLOCKED, () => {
-    lifetime.run(
+  // After the screen's own reads at the opening (`historyReopenWork.ts`), one after another,
+  // while the vault the signature opens with is still open.
+  const rekeysOwedAtUnlock = () =>
+    lifetime.job(
       "groupState.rekey_drain_unlocked",
       () => drainGroupRekeysNow(),
       err => logStepFailure("groupState.rekey_drain_failed", err),
     );
-    lifetime.run(
+  const departuresOwedAtUnlock = () =>
+    lifetime.job(
       "groupState.departure_drain_unlocked",
       () => drainGroupDeparturesNow(),
       err => logStepFailure("groupState.departure_drain_failed", err),
     );
-    runOwedRosterRebuilds("history_unlocked");
-    endRevokedSessions("history_unlocked");
+  const rosterRebuildsAtUnlock = () => runOwedRosterRebuilds("history_unlocked");
+  const sessionEndsAtUnlock = () => endRevokedSessions("history_unlocked");
+  const unwireSignersOnUnlock = emitter.on(HISTORY_UNLOCKED, () => {
+    const open = () => historyOpen();
+    afterHistoryReopen("group_rekeys_owed", open, rekeysOwedAtUnlock);
+    afterHistoryReopen("group_departures_owed", open, departuresOwedAtUnlock);
+    afterHistoryReopen("roster_rebuilds_owed", open, rosterRebuildsAtUnlock);
+    afterHistoryReopen("session_ends_owed", open, sessionEndsAtUnlock);
   });
   // Asked once the review RECORDED a new head, never on the ack of a link of
   // ours nor on the tap that queued it: the ender proves each session against

@@ -231,6 +231,7 @@ import {
   registerHistoryVault,
 } from "@/data/crypto/v2/historyVault";
 import { wireHistoryVault } from "@/infrastructure/db/historyDrain";
+import { clearReopenWork } from "@/infrastructure/db/historyReopenWork";
 import {
   historyHeldThroughLock,
   holdHistoryOpen,
@@ -693,6 +694,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  clearReopenWork();
   gate = null;
   guard.stop();
   await flusher.stop();

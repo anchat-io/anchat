@@ -242,6 +242,40 @@ describe("the unlock drain", () => {
     for (let i = 0; i < 5; i++) expect(vault.openText(contentOf(`m-${i}`))).toBe(`body ${i}`);
   });
 
+  it("with nothing to move it takes no turn on the write lane: one read, no transaction", async () => {
+    insertMessage("m-history", vault.sealText("already history"));
+    const turns = jest.spyOn(f.db, "runInTransaction");
+    const reads = jest.spyOn(f.db, "get");
+    // MUTATION (every column asked in a transaction of its own): three turns for nothing.
+    expect(await drainHistory(f.db, vault)).toEqual({
+      outcome: "drained",
+      values: 0,
+      batches: 0,
+      refused: 0,
+    });
+    expect(turns).not.toHaveBeenCalled();
+    expect(reads).toHaveBeenCalledTimes(1);
+    turns.mockRestore();
+    reads.mockRestore();
+  });
+
+  it("takes turns only for the columns that hold an inbox value", async () => {
+    insertMessage("m-0", vault.sealText("history body"));
+    lockDevice();
+    f.raw
+      .prepare(
+        `INSERT INTO message_attachments (attachment_id, message_id, attachment_type, encryption_key)
+         VALUES ('a-1', 'm-0', 'IMAGE', ?)`,
+      )
+      .run(vault.sealText("cd".repeat(32)));
+    await unlockDevice();
+    const turns = jest.spyOn(f.db, "runInTransaction");
+    expect(await drainHistory(f.db, vault)).toMatchObject({ values: 1, batches: 1 });
+    // The attachment's key column only: one batch that moved it, and none for the messages.
+    expect(turns).toHaveBeenCalledTimes(1);
+    turns.mockRestore();
+  });
+
   it("an UPDATE is guarded by the value it read: a writer that changed the row wins", async () => {
     lockDevice();
     insertMessage("m-1", vault.sealText("old"));

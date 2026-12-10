@@ -68,6 +68,7 @@ import {
 } from "@/data/crypto/v2/historyVault";
 import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
 import { wireHistoryVault } from "@/infrastructure/db/historyDrain";
+import { clearReopenWork, reopenTimersHeld } from "@/infrastructure/db/historyReopenWork";
 import {
   UNLOCK_SETTLE_SLOW_MS,
   UNLOCK_SETTLE_WAITS_MS,
@@ -82,6 +83,8 @@ const stub = deviceKey as unknown as {
   __resetHistory: () => void;
 };
 
+/** The timers of the asks: every timer but the opening's own work (`historyReopenWork.ts`). */
+const asksPending = () => jest.getTimerCount() - reopenTimersHeld();
 const flush = async () => {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 };
@@ -148,6 +151,7 @@ afterEach(() => {
   stopHistoryKeySettle();
   (AppState as { currentState: string }).currentState = "active";
   for (const root of ["root-a", "root-b", "root-c", "root-s"]) forgetHistoryVault(root);
+  clearReopenWork();
   jest.clearAllTimers();
 });
 
@@ -223,16 +227,16 @@ describe("a vault refused before the Keystore counts the unlock is asked again, 
       .mock.calls.filter(([event]) => event === "atrest.vault_unlock_still_pending");
     expect(said).toHaveLength(1);
     // MUTATION: nothing after the give-up — a person who stays in the app waits for a trigger.
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     jest.advanceTimersByTime(UNLOCK_SETTLE_SLOW_MS);
     await flush();
     expect(vault.isOpen()).toBe(false);
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     stub.__setUnlockPending(false);
     jest.advanceTimersByTime(UNLOCK_SETTLE_SLOW_MS);
     await flush();
     expect(vault.isOpen()).toBe(true);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     // Said once, however many slow asks.
     expect(
       jest
@@ -248,23 +252,23 @@ describe("a vault refused before the Keystore counts the unlock is asked again, 
       jest.advanceTimersByTime(waitMs);
       await flush();
     }
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     (AppState as { currentState: string }).currentState = "background";
     jest.advanceTimersByTime(UNLOCK_SETTLE_SLOW_MS);
     await flush();
     // MUTATION: the foreground not asked — a background app reads its Keystore every 30 s.
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     expect(vault.isOpen()).toBe(false);
   });
 
   it("the device locking again stops the asks", async () => {
     const vault = await wiredVault("root-c");
     await unlockWithKeystoreLagging();
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     stub.__setUnlockPending(false);
     stub.__setLocked(true);
     // MUTATION: the lock leaves the timer — a locked phone reads its Keystore on a schedule.
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     expect(vault.isOpen()).toBe(false);
   });
 
@@ -275,9 +279,9 @@ describe("a vault refused before the Keystore counts the unlock is asked again, 
       jest.advanceTimersByTime(waitMs);
       await flush();
     }
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     while (unwires.length > 0) unwires.pop()!();
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
   });
 });
 

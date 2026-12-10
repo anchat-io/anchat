@@ -101,6 +101,7 @@ import {
   UNAVAILABLE_SLOW_MS,
   wireHistoryVault,
 } from "@/infrastructure/db/historyDrain";
+import { clearReopenWork } from "@/infrastructure/db/historyReopenWork";
 import { historyClosed } from "@/infrastructure/db/historyClosed";
 import { openAtRestLayout } from "@/infrastructure/db/atRestLayout";
 import { historyOpenHeld, holdHistoryOpen } from "@/infrastructure/db/historyBackgroundHold";
@@ -258,6 +259,7 @@ afterEach(async () => {
   forgetHistoryKeySettleRoot(ROOT);
   stopHistoryKeySettle();
   dropMediaKey(ACCOUNT);
+  clearReopenWork();
   await flush();
 });
 

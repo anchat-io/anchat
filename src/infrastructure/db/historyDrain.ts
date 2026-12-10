@@ -25,6 +25,15 @@
  * back, and left as it is (its readers say the same refusal by name). A later process
  * names it once again.
  *
+ * NOTHING TO MOVE, NOTHING HELD. Every opening runs the drain, and almost every one finds
+ * nothing: the device was unlocked the whole time nothing was written. So it first asks the READ
+ * connection, in one statement over the three partial indexes, which columns hold an inbox value
+ * it has not set aside (`inboxColumnsWaiting`). Only those columns take turns on the write lane;
+ * with none, the drain takes no turn at all. (A drain that asked each column in a transaction of
+ * its own queued three turns behind everything the return to the foreground had queued, and an
+ * empty drain took seconds.) A value committed after that read was sealed while the vault was
+ * open, so under the history key, or is the next opening's.
+ *
  * ATOMIC PER BATCH, RESUMABLE. Each batch is one write-lane transaction of at most
  * `DRAIN_BATCH` values, each UPDATE guarded by the value it read (a writer that
  * changed the row meanwhile wins, and the row is read again by the next batch).
@@ -67,6 +76,7 @@ import {
   onHistoryHoldsReleased,
 } from "./historyBackgroundHold";
 import { endAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
+import { afterHistoryReopen } from "./historyReopenWork";
 import type { SqlArg } from "./types";
 
 /** The long-lived history columns, each with its key column (the partial indexes of 0319). */
@@ -87,6 +97,8 @@ const INBOX_HIGH =
 
 /** What the drain needs of the database. */
 export interface DrainDb {
+  /** One read on the read connection: no turn on the write lane. */
+  get<T>(sql: string, args?: readonly SqlArg[]): Promise<T | null>;
   runInTransaction<T>(fn: (tx: DrainTx) => Promise<T>): Promise<T>;
   checkpointTruncate(): Promise<unknown>;
 }
@@ -131,12 +143,44 @@ export function drainHistory(db: DrainDb, vault: HistoryVault): Promise<DrainOut
   return run;
 }
 
+type HistoryPlace = (typeof HISTORY_COLUMNS)[number];
+
+/** The row keys of a place the drain set aside this process, and the clause that skips them. */
+function skipClause(vault: HistoryVault, place: HistoryPlace): { sql: string; args: string[] } {
+  const skipped = [...refusedOf(vault, `${place.table}.${place.column}`)];
+  return {
+    sql:
+      skipped.length > 0 ? ` AND ${place.key} NOT IN (${skipped.map(() => "?").join(", ")})` : "",
+    args: skipped,
+  };
+}
+
+/**
+ * The places that hold an inbox value the drain has not set aside: one statement on the read
+ * connection, each column through its partial index (an EXISTS stops at the first entry).
+ */
+async function inboxColumnsWaiting(db: DrainDb, vault: HistoryVault): Promise<HistoryPlace[]> {
+  const parts: string[] = [];
+  const args: SqlArg[] = [];
+  HISTORY_COLUMNS.forEach((place, i) => {
+    const skip = skipClause(vault, place);
+    parts.push(
+      `EXISTS (SELECT 1 FROM ${place.table} WHERE ${place.column} >= ? AND ${place.column} < ?${skip.sql}) AS c${i}`,
+    );
+    args.push(INBOX_LOW, INBOX_HIGH, ...skip.args);
+  });
+  const row = await db.get<Record<string, number>>(`SELECT ${parts.join(", ")}`, args);
+  return HISTORY_COLUMNS.filter((_, i) => Number(row?.[`c${i}`] ?? 0) !== 0);
+}
+
 async function drainAll(db: DrainDb, vault: HistoryVault): Promise<DrainOutcome> {
   const started = Date.now();
   let values = 0;
   let batches = 0;
   let refused = 0;
-  for (const place of HISTORY_COLUMNS) {
+  // MUTATION: every column asked in a transaction of its own — an empty drain queues three turns.
+  const waiting = await inboxColumnsWaiting(db, vault);
+  for (const place of waiting) {
     for (;;) {
       let batch: BatchResult;
       try {
@@ -156,7 +200,13 @@ async function drainAll(db: DrainDb, vault: HistoryVault): Promise<DrainOutcome>
     }
   }
   if (values > 0) await db.checkpointTruncate();
-  logger.info("atrest.drained", { values, batches, refused, ms: Date.now() - started });
+  logger.info("atrest.drained", {
+    values,
+    batches,
+    refused,
+    columns: waiting.length,
+    ms: Date.now() - started,
+  });
   return { outcome: "drained", values, batches, refused };
 }
 
@@ -172,18 +222,16 @@ interface BatchResult {
 async function drainBatch(
   tx: DrainTx,
   vault: HistoryVault,
-  place: (typeof HISTORY_COLUMNS)[number],
+  place: HistoryPlace,
 ): Promise<BatchResult> {
   const { table, key, column } = place;
   const setAside = refusedOf(vault, `${table}.${column}`);
-  const skipped = [...setAside];
+  const skip = skipClause(vault, place);
   const rows = await tx.getAll<{ k: string; v: string }>(
     `SELECT ${key} AS k, ${column} AS v FROM ${table}
-      WHERE ${column} >= ? AND ${column} < ?${
-        skipped.length > 0 ? ` AND ${key} NOT IN (${skipped.map(() => "?").join(", ")})` : ""
-      }
+      WHERE ${column} >= ? AND ${column} < ?${skip.sql}
       LIMIT ${DRAIN_BATCH}`,
-    [INBOX_LOW, INBOX_HIGH, ...skipped],
+    [INBOX_LOW, INBOX_HIGH, ...skip.args],
   );
   let moved = 0;
   let refused = 0;
@@ -245,11 +293,13 @@ const keyRefusals = new WeakMap<HistoryVault, (err: HistoryKeyError) => void>();
  * every registered vault. Returns the unwire, which also forgets the vault.
  */
 export function wireHistoryVault(vault: HistoryVault, wiring: HistoryVaultWiring): () => void {
-  const runDrain = () => {
+  const drainNow = () =>
     wiring.drain().catch(err => {
       logger.error("atrest.drain_failed", { message: (err as Error)?.message ?? String(err) });
     });
-  };
+  // After the screen's own reads at the opening (`historyReopenWork.ts`): nothing it re-seals is
+  // unreadable meanwhile, an inbox value opens with the open vault.
+  const runDrain = () => afterHistoryReopen("drain", () => vault.isOpen(), drainNow, "first");
   const offUnlocked = vault.onUnlocked(() => {
     // Open: the device is unlocked (the read is the fact), whether or not its event was heard.
     deviceLockedSinceUnlock = false;

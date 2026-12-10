@@ -76,6 +76,11 @@ import {
   wireHistoryVault,
 } from "@/infrastructure/db/historyDrain";
 import {
+  clearReopenWork,
+  reopenTimersHeld,
+  reopenWorkQueued,
+} from "@/infrastructure/db/historyReopenWork";
+import {
   UNLOCK_SETTLE_SLOW_MS,
   UNLOCK_SETTLE_WAITS_MS,
   noteHistoryKeyAwaitingUnlock,
@@ -117,6 +122,8 @@ const appState = AppState as unknown as {
 const appStateHandlers = new Set<(s: string) => void>();
 const realAddEventListener = appState.addEventListener;
 
+/** The timers of the asks: every timer but the opening's own work (`historyReopenWork.ts`). */
+const asksPending = () => jest.getTimerCount() - reopenTimersHeld();
 const flush = async () => {
   for (let i = 0; i < 30; i += 1) await Promise.resolve();
 };
@@ -225,6 +232,7 @@ afterEach(async () => {
   // Every root a spec asked for or held for the unlock is forgotten, its listeners let go.
   for (const root of ALL_ROOTS) forgetHistoryKeySettleRoot(root);
   stopHistoryKeySettle();
+  clearReopenWork();
   jest.clearAllTimers();
   await flush();
 });
@@ -237,7 +245,9 @@ describe("1. state transitions", () => {
     expect(a.vault.isOpen()).toBe(false);
     await unlockPhone(false);
     expect(a.vault.isOpen()).toBe(true);
-    expect(jest.getTimerCount()).toBe(0);
+    // The opening's own work waits for the screen's reads (`historyReopenWork.ts`); no ask is pending.
+    expect(reopenWorkQueued()).toBe(1);
+    expect(asksPending()).toBe(0);
     expect(stub.__historyCalls().probes).toBe(0);
   });
 
@@ -254,7 +264,7 @@ describe("1. state transitions", () => {
     expect(a.vault.isOpen()).toBe(true);
     expect(s.roots).toEqual(["root-a"]);
     expect(stub.__historyCalls().probes).toBe(3);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     s.off();
   });
 
@@ -264,7 +274,7 @@ describe("1. state transitions", () => {
     await unlockPhone(true);
     await throughShortWaits();
     expect(said("error", "atrest.vault_unlock_still_pending")).toHaveLength(1);
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     const probes = stub.__historyCalls().probes;
     await tick(UNLOCK_SETTLE_SLOW_MS);
     await tick(UNLOCK_SETTLE_SLOW_MS);
@@ -273,16 +283,16 @@ describe("1. state transitions", () => {
     keystoreCatchesUp();
     await tick(UNLOCK_SETTLE_SLOW_MS);
     expect(a.vault.isOpen()).toBe(true);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
   });
 
   it("1.4 pending then the device locks again: the asks stop and nothing opens", async () => {
     const a = await wiredVault("root-a");
     lockPhone();
     await unlockPhone(true);
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     lockPhone();
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     keystoreCatchesUp();
     await tick(60_000);
     expect(a.vault.isOpen()).toBe(false);
@@ -297,12 +307,12 @@ describe("1. state transitions", () => {
     const probes = stub.__historyCalls().probes;
     await tick(UNLOCK_SETTLE_SLOW_MS * 3);
     expect(stub.__historyCalls().probes).toBe(probes);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     // The front: the vault wiring's own trigger asks, and the short waits start again.
     appState.currentState = "active";
     unlockRegisteredVaults("app_active");
     await flush();
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     keystoreCatchesUp();
     await tick(UNLOCK_SETTLE_WAITS_MS[0]);
     expect(a.vault.isOpen()).toBe(true);
@@ -328,7 +338,7 @@ describe("2. every native outcome in every phase", () => {
         outcome: "locked",
       });
       expect(logger.error).not.toHaveBeenCalled();
-      expect(jest.getTimerCount()).toBe(0);
+      expect(asksPending()).toBe(0);
       expect(a.vault.isOpen()).toBe(false);
     });
 
@@ -341,7 +351,7 @@ describe("2. every native outcome in every phase", () => {
         outcome: "pending",
       });
       expect(logger.error).not.toHaveBeenCalled();
-      expect(jest.getTimerCount()).toBe(1);
+      expect(asksPending()).toBe(1);
       expect(a.vault.isOpen()).toBe(false);
     });
 
@@ -357,7 +367,7 @@ describe("2. every native outcome in every phase", () => {
         expect(errors[0][1]).toMatchObject({ trigger: "device_unlocked", code: failure });
         const lost = code === "HISTORY_KEY_LOST";
         // A key gone: no retry. One the OS did not hand over: the bounded retries.
-        expect(jest.getTimerCount()).toBe(lost ? 0 : 1);
+        expect(asksPending()).toBe(lost ? 0 : 1);
         expect(a.vault.isOpen()).toBe(false);
         // A key gone is the account's refusal; one the OS did not hand over is not.
         expect(a.keyRefused).toHaveBeenCalledTimes(lost ? 1 : 0);
@@ -368,7 +378,7 @@ describe("2. every native outcome in every phase", () => {
         );
         expect(said("error", "atrest.vault_reopen_failed")).toHaveLength(lost ? 0 : 1);
         // Past the retries, asked again every 30 s while the app is in front (a warning each).
-        expect(jest.getTimerCount()).toBe(lost ? 0 : 1);
+        expect(asksPending()).toBe(lost ? 0 : 1);
       },
     );
 
@@ -392,7 +402,7 @@ describe("2. every native outcome in every phase", () => {
     it("2.5 HISTORY_UNLOCK_PENDING: kept, asked again", async () => {
       await pendingVault();
       await tick(UNLOCK_SETTLE_WAITS_MS[0]);
-      expect(jest.getTimerCount()).toBe(1);
+      expect(asksPending()).toBe(1);
       expect(logger.error).not.toHaveBeenCalled();
     });
 
@@ -402,7 +412,7 @@ describe("2. every native outcome in every phase", () => {
       keystoreCatchesUp();
       stub.__failHistoryProbe("HISTORY_LOCKED");
       await tick(UNLOCK_SETTLE_WAITS_MS[0]);
-      expect(jest.getTimerCount()).toBe(0);
+      expect(asksPending()).toBe(0);
       expect(a.vault.isOpen()).toBe(false);
       expect(logger.error).not.toHaveBeenCalled();
       expect(said("warn", "atrest.history_key_settle_answered")).toEqual([]);
@@ -426,7 +436,7 @@ describe("2. every native outcome in every phase", () => {
         const lost = code === "HISTORY_KEY_LOST";
         expect(a.keyRefused).toHaveBeenCalledTimes(lost ? 1 : 0);
         // One the OS did not hand over is asked again a few times, then said once more.
-        expect(jest.getTimerCount()).toBe(lost ? 0 : 1);
+        expect(asksPending()).toBe(lost ? 0 : 1);
         for (const waitMs of UNAVAILABLE_RETRY_MS) await tick(waitMs);
         await tick(60_000);
         expect(said("error", "atrest.vault_unlock_failed")).toHaveLength(
@@ -434,7 +444,7 @@ describe("2. every native outcome in every phase", () => {
         );
         expect(said("error", "atrest.vault_reopen_failed")).toHaveLength(lost ? 0 : 1);
         // Past the retries, asked again every 30 s while the app is in front (a warning each).
-        expect(jest.getTimerCount()).toBe(lost ? 0 : 1);
+        expect(asksPending()).toBe(lost ? 0 : 1);
       },
     );
 
@@ -467,7 +477,7 @@ describe("2. every native outcome in every phase", () => {
         stub.__failHistoryProbe(code);
         await tick(UNLOCK_SETTLE_WAITS_MS[0]);
         expect(s.roots).toEqual(["wallet"]);
-        expect(jest.getTimerCount()).toBe(0);
+        expect(asksPending()).toBe(0);
         s.off();
       },
     );
@@ -549,10 +559,10 @@ describe("4. two accounts", () => {
     const s = hearSignals();
     lockPhone();
     await unlockPhone(true);
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     unwire(one);
     forgetHistoryVault("root-1");
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     keystoreCatchesUp();
     await tick(120_000);
     expect(s.roots).toEqual([]);
@@ -660,12 +670,12 @@ describe("5. callers", () => {
     await tick(UNLOCK_SETTLE_WAITS_MS[0]);
     // MUTATION: "no key" read as readable — the build is signalled while the store still fails.
     expect(s.roots).toEqual([]);
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     // No other key on the device: the device's own answer (the probe key) says it.
     keystoreCatchesUp();
     await tick(UNLOCK_SETTLE_WAITS_MS[1]);
     expect(s.roots).toEqual(["root-n"]);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     s.off();
   });
 
@@ -706,7 +716,7 @@ describe("10. a root with no key: the device answers, never another root's key",
     await tick(120_000);
     // MUTATION: another root answers for it — its LOST signals the reader on a locked phone.
     expect(s.roots).toEqual([]);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     expect(stub.__historyKeys().has("root-n")).toBe(false);
     s.off();
   });
@@ -748,7 +758,7 @@ describe("10. a root with no key: the device answers, never another root's key",
     // MUTATION: never replaced — the root stays pending and the give-up blames the lag.
     expect(s.roots).toEqual(["root-n"]);
     expect(stub.__probeKey().replaced).toBe(1);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     s.off();
   });
 
@@ -802,7 +812,7 @@ describe("10. a root with no key: the device answers, never another root's key",
     keystoreCatchesUp();
     await tick(UNLOCK_SETTLE_WAITS_MS[0]);
     expect(s.roots).toEqual([]);
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     // It was made again once before the probe gave no answer.
     expect(stub.__probeKey().replaced).toBe(1);
     s.off();
@@ -1081,7 +1091,7 @@ describe("8. iOS", () => {
     const err = await nativeHistoryKeySource.read("wallet").catch(e => e);
     expect(err).toBeInstanceOf(HistoryLockedError);
     expect((err as HistoryLockedError).pending).toBe(false);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
   });
 });
 
@@ -1092,9 +1102,9 @@ describe("9. teardown", () => {
     lockPhone();
     await unlockPhone(true);
     await throughShortWaits();
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     unwire(a);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
   });
 
   it("9.2 a lock clears every pending root, the non-vault ones included", async () => {
@@ -1104,7 +1114,7 @@ describe("9. teardown", () => {
     await unlockPhone(true);
     await nativeHistoryKeySource.read("wallet").catch(() => undefined);
     lockPhone();
-    expect(jest.getTimerCount()).toBe(0);
+    expect(asksPending()).toBe(0);
     keystoreCatchesUp();
     await tick(120_000);
     expect(s.roots).toEqual([]);
@@ -1121,7 +1131,7 @@ describe("9. teardown", () => {
     await nativeHistoryKeySource.read("root-p").catch(() => undefined);
     unwire(a);
     // MUTATION: the full clear on teardown — the session and the picker wait for the next unlock.
-    expect(jest.getTimerCount()).toBe(1);
+    expect(asksPending()).toBe(1);
     keystoreCatchesUp();
     await tick(UNLOCK_SETTLE_WAITS_MS[0]);
     expect([...s.roots].sort()).toEqual(["root-p", "wallet"]);

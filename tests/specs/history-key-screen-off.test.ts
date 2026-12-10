@@ -33,6 +33,7 @@ import {
   registerHistoryVault,
 } from "@/data/crypto/v2/historyVault";
 import { wireHistoryVault } from "@/infrastructure/db/historyDrain";
+import { clearReopenWork, REOPEN_SETTLE_MS } from "@/infrastructure/db/historyReopenWork";
 import {
   UNLOCK_SETTLE_WAITS_MS,
   forgetHistoryKeySettleRoot,
@@ -152,6 +153,7 @@ afterEach(async () => {
   forgetHistoryVault(ROOT);
   forgetHistoryKeySettleRoot(ROOT);
   stopHistoryKeySettle();
+  clearReopenWork();
   jest.clearAllTimers();
   await flush();
 });
@@ -260,13 +262,17 @@ describe("every cycle closes and reopens", () => {
 
   it("screen back on within the lock delay: the vault reopens and its read succeeds", async () => {
     const { vault, drains } = await wiredOpenVault();
+    await tick(REOPEN_SETTLE_MS);
+    expect(drains()).toBe(1);
     screenOff();
     const readsBefore = stub.__historyCalls().reads;
     await screenOn();
     expect(stub.__historyCalls().reads).toBe(readsBefore + 1);
     expect(unlockOutcomes()).toEqual(["open"]);
     expect(vault.isOpen()).toBe(true);
-    // What the opening runs, runs again.
+    // What the opening runs, runs again: after the screen's own reads (`historyReopenWork.ts`).
+    expect(drains()).toBe(1);
+    await tick(REOPEN_SETTLE_MS);
     expect(drains()).toBe(2);
   });
 

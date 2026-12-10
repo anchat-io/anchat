@@ -58,6 +58,7 @@ import {
   type HistoryLockReason,
 } from "@/data/crypto/v2/historyVault";
 import { wireHistoryVault } from "@/infrastructure/db/historyDrain";
+import { clearReopenWork } from "@/infrastructure/db/historyReopenWork";
 import {
   forgetHistoryKeySettleRoot,
   stopHistoryKeySettle,
@@ -133,6 +134,7 @@ afterEach(async () => {
   forgetHistoryVault(ROOT);
   forgetHistoryKeySettleRoot(ROOT);
   stopHistoryKeySettle();
+  clearReopenWork();
   jest.clearAllTimers();
   await flush();
 });

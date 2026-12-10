@@ -48,6 +48,7 @@ import {
   unlockRegisteredVaults,
   wireHistoryVault,
 } from "@/infrastructure/db/historyDrain";
+import { clearReopenWork } from "@/infrastructure/db/historyReopenWork";
 import { nativeHistoryKeySource } from "@/infrastructure/keychain/historyKeyNative";
 import { HISTORY_LOCKED_REASON, waitOf } from "@/infrastructure/sync/outboxWait";
 import { GroupLogBuilder } from "@/infrastructure/grouplog/GroupLogBuilder";
@@ -77,7 +78,10 @@ const seed = new Uint8Array(64).map((_, i) => (i * 13 + 5) & 0xff);
 beforeAll(() => runRngHealthCheck());
 afterAll(() => removeNodeFsRoot());
 beforeEach(() => stub.__resetHistory());
-afterEach(() => stub.__setLocked(false));
+afterEach(() => {
+  stub.__setLocked(false);
+  clearReopenWork();
+});
 
 describe("1. the account identity's secret opens only unlocked", () => {
   beforeEach(async () => {
@@ -147,9 +151,8 @@ describe("1b. a departure is never sent unsigned because the device is locked", 
   it("signDepartureAsThisAccount goes up as the lock, signAdmission too", async () => {
     await SeedStorage.saveSeed(SEED_ROOT, seed.slice());
     const { authStore } = await import("@/state/stores/authStore");
-    const { signDepartureAsThisAccount, signAdmissionAsThisAccount } = await import(
-      "@/infrastructure/crypto/groupStateSigning"
-    );
+    const { signDepartureAsThisAccount, signAdmissionAsThisAccount } =
+      await import("@/infrastructure/crypto/groupStateSigning");
     const before = authStore.getState();
     authStore.setState({ ...before, userId: "u1", rootId: SEED_ROOT } as never);
     try {
@@ -318,8 +321,12 @@ describe("the drain and the unlock, the nits", () => {
     const first = await drainHistory(f.db, vault);
     expect(first).toMatchObject({ outcome: "drained", values: 2, refused: 1 });
     // MUTATION (the refusal thrown): the drain fails at every unlock and the rest stays inbox.
+    // The value set aside is not asked for again: the next drain takes no turn on the lane.
+    const turns = jest.spyOn(f.db, "runInTransaction");
     const second = await drainHistory(f.db, vault);
     expect(second).toEqual({ outcome: "drained", values: 0, batches: 0, refused: 0 });
+    expect(turns).not.toHaveBeenCalled();
+    turns.mockRestore();
     const named = errors.mock.calls.filter(c => c[0] === "atrest.drain_value_refused");
     expect(named).toHaveLength(1);
     // The row and the column, never the value.
