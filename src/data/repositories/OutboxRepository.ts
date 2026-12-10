@@ -962,11 +962,12 @@ const AWAITS_MINTED_KEY = (o: string, h: string) =>
    AND NOT EXISTS (SELECT 1 FROM outbox p WHERE p.outbox_id = ${h}.parent_outbox_id AND p.status = 'SYNCED')`;
 
 /**
- * The selector's one statement (`peekDue`): the rows due now, less every hold. `onlyRow` narrows
- * it to one row (`selectableNow`), with its id bound before the limit. Bound in order: user, now,
- * the door cutoff, now, the running lanes, [the row,] the limit.
+ * The selector's one statement (`peekDue`): the rows due now, less every hold. One row's id, bound
+ * twice, narrows it to that row (`selectableNow`); null, every row. Bound in order: user, now,
+ * the door cutoff, now, the running lanes, the row (twice), the limit. A statement with no
+ * fragment spliced in, so the SQL lint reads it as it runs.
  */
-function dueRowsSql(onlyRow: string): string {
+function dueRowsSql(): string {
   return `SELECT o.* FROM outbox o
        WHERE o.status = 'PENDING'
          AND o.user_id = ?
@@ -995,7 +996,8 @@ function dueRowsSql(onlyRow: string): string {
          -- Nor a row of a lane running now: that lane is fed again when it ends.
          -- MUTATION: not left out — the rows of one hung lane fill every batch.
          AND (${LANE_SQL("o")}) NOT IN (SELECT value FROM json_each(?))
-         ${onlyRow}
+         -- Only this row, when one is named.
+         AND (? IS NULL OR o.outbox_id = ?)
        -- rowid breaks a tie (one transaction, one millisecond) by insertion
        -- order, which the drain's count reads the same way.
        ORDER BY o.conversation_id, o.enqueued_at, o.rowid
@@ -1269,12 +1271,14 @@ export class OutboxRepository implements IOutboxRepository {
     const userId = this.currentUserId;
     // What the selector holds back is named before it is passed over.
     await this.sayHeld(userId);
-    return this.db.getAllFresh<OutboxRow>(dueRowsSql(""), [
+    return this.db.getAllFresh<OutboxRow>(dueRowsSql(), [
       userId,
       now,
       awaitsDoorCutoff(),
       now,
       JSON.stringify(runningLanes),
+      null,
+      null,
       limit,
     ]);
   }
@@ -1287,10 +1291,16 @@ export class OutboxRepository implements IOutboxRepository {
   async selectableNow(outboxId: string): Promise<boolean> {
     if (this.currentUserId === null) return false;
     const now = new Date().toISOString();
-    const rows = await this.db.getAllFresh<{ outbox_id: string }>(
-      dueRowsSql("AND o.outbox_id = ?"),
-      [this.currentUserId, now, awaitsDoorCutoff(), now, JSON.stringify([]), outboxId, 1],
-    );
+    const rows = await this.db.getAllFresh<{ outbox_id: string }>(dueRowsSql(), [
+      this.currentUserId,
+      now,
+      awaitsDoorCutoff(),
+      now,
+      JSON.stringify([]),
+      outboxId,
+      outboxId,
+      1,
+    ]);
     return rows.length > 0;
   }
 
