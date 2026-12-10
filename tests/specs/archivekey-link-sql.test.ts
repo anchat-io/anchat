@@ -62,8 +62,12 @@ function linksOf(name: string): Link[] {
 const [CB] = linksOf(FIRST);
 /** The same pair sealed again, and key A under key B. */
 const [CB_AGAIN, BA] = linksOf(SECOND);
-const byKey = (a: Link, b: Link) =>
-  (a.key_id + a.prev_key_id + a.user_id).localeCompare(b.key_id + b.prev_key_id + b.user_id);
+/** The rows' own order, `ORDER BY key_id, prev_key_id, user_id`: bytes, as SQLite compares. */
+const byKey = (a: Link, b: Link) => {
+  const x = `${a.key_id}\u0000${a.prev_key_id}\u0000${a.user_id}`;
+  const y = `${b.key_id}\u0000${b.prev_key_id}\u0000${b.user_id}`;
+  return x < y ? -1 : x > y ? 1 : 0;
+};
 
 let db: DatabaseSync;
 beforeEach(() => {

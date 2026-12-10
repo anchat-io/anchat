@@ -79,6 +79,16 @@ describe("1. a part applied", () => {
         },
       ),
     );
+  // SQLite's ORDER BY compares bytes; `localeCompare` does not (it puts "g…" before "T…"), so
+  // with random key ids the expected order matched the stored one only half the time.
+  const byConversationThenKey = (
+    x: { conversation_id: string; key_id: string },
+    y: { conversation_id: string; key_id: string },
+  ) => {
+    const a = `${x.conversation_id}\u0000${x.key_id}`;
+    const b = `${y.conversation_id}\u0000${y.key_id}`;
+    return a < b ? -1 : a > b ? 1 : 0;
+  };
   const stored = () =>
     f.raw
       .prepare(
@@ -124,7 +134,7 @@ describe("1. a part applied", () => {
         { conversation_id: "g-a", key_id: a1.keyId, group_state_hash: null },
         { conversation_id: "g-a", key_id: a2.keyId, group_state_hash: null },
         { conversation_id: "g-b", key_id: b1.keyId, group_state_hash: null },
-      ].sort((x, y) => (x.conversation_id + x.key_id).localeCompare(y.conversation_id + y.key_id)),
+      ].sort(byConversationThenKey),
     );
     expect(claims()).toEqual([
       {
