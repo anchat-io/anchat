@@ -54,6 +54,7 @@ var unfinishedMayCall = map[string]string{
 	"group-call-decline":   "anonymous by design: a call-cap socket has no account",
 	"group-call-leave":     "anonymous by design: a call-cap socket has no account",
 	"group-call-heartbeat": "anonymous by design: a call-cap socket has no account",
+	"group-call-remove":    "anonymous by design: a call-cap socket has no account",
 	// The reads of a door's account: public, called
 	// by the router from a door socket, which carries no account. The door is
 	// their whole credential — its row, its capability, its budget; an intro

@@ -8,6 +8,11 @@
 // seat joined and bound to this cap (join_seq 1), and the others ringing; the
 // adder then rings each invitee through its door with its seat and secret.
 //
+// The create may name the call's host seat (`host_seat_id`): the seat of the
+// person who placed the 1:1 call, the only one that may remove someone
+// (`group-call.remove`). It must be the adder's own seat or one it draws
+// (VALIDATION_FAILED `host_seat_id` otherwise). None named: nobody may remove.
+//
 // A retry of the same create (its answer lost) changes nothing and is answered
 // the call. The other party escalating the same 1:1 call at the same moment
 // loses: CONFLICT `origin_call_escalated` with the winner's call id, and its
@@ -37,8 +42,9 @@ type request struct {
 		SeatID string `json:"seat_id"`
 		Secret string `json:"secret"`
 	} `json:"mine"`
-	Seats []oh.GroupCallNewSeat `json:"seats"`
-	Cap   *oh.CallCapGrant      `json:"__cap"`
+	Seats      []oh.GroupCallNewSeat `json:"seats"`
+	HostSeatID string                `json:"host_seat_id"`
+	Cap        *oh.CallCapGrant      `json:"__cap"`
 }
 
 func main() {
@@ -75,6 +81,11 @@ func main() {
 		}
 		return
 	}
+	// MUTATION: any host taken — the right to remove handed to a seat nobody in the call holds.
+	if !oh.ValidHostSeat(req.HostSeatID, req.Mine.SeatID, req.Seats) {
+		oh.AckReason("VALIDATION_FAILED", "host_seat_id", false, nil)
+		return
+	}
 	nowS := oh.NowMillis() / 1000
 	if !oh.AckUnlessCallCapLasts(*req.Cap, nowS) {
 		return
@@ -83,5 +94,6 @@ func main() {
 	create.CallID, create.OriginTag, create.Media = req.CallID, req.OriginTag, req.Media
 	create.Mine.SeatID, create.Mine.Secret = req.Mine.SeatID, req.Mine.Secret
 	create.Seats = req.Seats
+	create.HostSeatID = req.HostSeatID
 	oh.RunSeatCommit("group-call-create", oh.GroupCallCreateOps(create, mineHash, capID, nowS))
 }

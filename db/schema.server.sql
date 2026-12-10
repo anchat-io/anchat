@@ -4,7 +4,7 @@
 -- End state of the server (RQLite namespace) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 12 migration(s) applied, through 0361_room_posting_admins_only.sql.
+-- 13 migration(s) applied, through 0365_group_call_host_and_removed.sql.
 
 CREATE TABLE abuse_reports (
     report_id               TEXT PRIMARY KEY,
@@ -434,7 +434,7 @@ CREATE TABLE group_call_seats (
     state       TEXT NOT NULL CHECK (state IN ('ringing', 'joined', 'gone')),
     left_reason TEXT CHECK (left_reason IN ('LEFT', 'DECLINED', 'MISSED', 'SILENT', 'ENDED')),
     invited_s   INTEGER NOT NULL,
-    last_beat_s INTEGER,
+    last_beat_s INTEGER, removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)),
     PRIMARY KEY (call_id, seat_id)
 );
 
@@ -446,7 +446,7 @@ CREATE TABLE group_calls (
     ended_s    INTEGER,
     end_reason TEXT CHECK (end_reason IN ('EMPTY', 'UNANSWERED', 'SWEPT')),
     version    INTEGER NOT NULL DEFAULT 1
-);
+, host_seat_id TEXT);
 
 CREATE TABLE group_card_keys (
     conversation_id TEXT    NOT NULL,   -- the group itself, never one of its rooms

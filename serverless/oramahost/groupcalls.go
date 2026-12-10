@@ -288,10 +288,10 @@ func (c *SeatCommit) close() {
 	c.Ops = append(c.Ops, Query(`SELECT topic AS verdict FROM commit_marks WHERE key = ? AND name = ? AND ref = ''`,
 		key, seatMarkName))
 	c.call = len(c.Ops)
-	c.Ops = append(c.Ops, Query(`SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?`,
+	c.Ops = append(c.Ops, Query(`SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?`,
 		c.CallID))
 	c.seats = len(c.Ops)
-	c.Ops = append(c.Ops, Query(`SELECT seat_id, state, left_reason, join_seq FROM group_call_seats
+	c.Ops = append(c.Ops, Query(`SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats
 	      WHERE call_id = ? ORDER BY seat_id`, c.CallID))
 }
 
@@ -302,7 +302,9 @@ func (c *SeatCommit) unmark() {
 
 // GroupCallCreateRequest is `group-call.create` (the escalation of a live 1:1
 // call): the call, its origin tag, its media, the adder's own seat and secret,
-// and the seats the adder drew for the others (the origin peer among them).
+// the seats the adder drew for the others (the origin peer among them), and the
+// host's seat — the seat of the person who placed the 1:1 call, one of those
+// drawn ("" for none: nobody may remove in the call).
 type GroupCallCreateRequest struct {
 	CallID    string `json:"call_id"`
 	OriginTag string `json:"origin_tag"`
@@ -311,7 +313,23 @@ type GroupCallCreateRequest struct {
 		SeatID string `json:"seat_id"`
 		Secret string `json:"secret"`
 	} `json:"mine"`
-	Seats []GroupCallNewSeat `json:"seats"`
+	Seats      []GroupCallNewSeat `json:"seats"`
+	HostSeatID string             `json:"host_seat_id"`
+}
+
+// ValidHostSeat reports whether `host` may be a create's host seat: none, the
+// adder's own, or one of the seats it draws. A host outside them would hand the
+// right to remove to a seat nobody in the call holds.
+func ValidHostSeat(host, mine string, seats []GroupCallNewSeat) bool {
+	if host == "" || host == mine {
+		return true
+	}
+	for _, s := range seats {
+		if s.SeatID == host {
+			return true
+		}
+	}
+	return false
 }
 
 // GroupCallCreateOps is the create's commit: the call, the adder's seat joined
@@ -332,9 +350,9 @@ func GroupCallCreateOps(req GroupCallCreateRequest, mineHash, capID string, nowS
 			req.OriginTag, req.CallID, capID})
 	a := seatApplied(req.CallID)
 	c.Ops = append(c.Ops,
-		Exec(`INSERT INTO group_calls (call_id, origin_tag, media, started_s, version)
-		      SELECT ?, ?, ?, ?, 1 WHERE `+a.SQL,
-			append([]interface{}{req.CallID, req.OriginTag, req.Media, nowS}, a.Args...)...),
+		Exec(`INSERT INTO group_calls (call_id, origin_tag, media, started_s, version, host_seat_id)
+		      SELECT ?, ?, ?, ?, 1, NULLIF(?, '') WHERE `+a.SQL,
+			append([]interface{}{req.CallID, req.OriginTag, req.Media, nowS, req.HostSeatID}, a.Args...)...),
 		Exec(`INSERT INTO group_call_seats (call_id, seat_id, secret_hash, bound_cap, join_seq, state, invited_s, last_beat_s)
 		      SELECT ?, ?, ?, ?, 1, 'joined', ?, ? WHERE `+a.SQL,
 			append([]interface{}{req.CallID, req.Mine.SeatID, mineHash, capID, nowS, nowS}, a.Args...)...),
@@ -409,6 +427,7 @@ func GroupCallJoinOps(callID, seatID, secretHash, capID string, nowS int64) *Sea
 	    ELSE 'SEAT_TAKEN:seat_taken' END
 	  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat')`,
 		[]interface{}{secretHash, capID, GroupCallMaxSeats, capID, nowS - GroupCallRebindSeconds, callID, seatID})
+	c.ownSeat = seatID
 	a := seatApplied(callID)
 	c.bump()
 	c.Ops = append(c.Ops, Exec(`UPDATE group_call_seats
@@ -463,6 +482,42 @@ func (c *SeatCommit) depart(reason, from, seatID string) {
 	c.endRule()
 	c.close()
 	c.unmark()
+}
+
+// GroupCallRemoveOps: the host removes someone. The caller's seat must be bound
+// to this cap, joined, and the call's host seat (a right a modified app cannot
+// forge: the cap is the seat's, and the host seat is the create's); the target
+// must be a seat of the call, joined, and not the caller's own. The target goes
+// gone LEFT with `removed`, the version moves, and the end rule runs in the same
+// commit. A target already gone is answered the call as it stands.
+func GroupCallRemoveOps(callID, seatID, targetSeatID, capID string, nowS int64) *SeatCommit {
+	c := newSeatCommit(callID, capID, nowS, `COALESCE((SELECT CASE
+	    WHEN s.bound_cap IS NULL OR s.bound_cap <> ? THEN 'SEAT_REFUSED:seat'
+	    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.ended_s IS NULL)
+	      THEN 'CONFLICT:call_not_live'
+	    WHEN s.state <> 'joined' THEN 'SEAT_REFUSED:seat'
+	    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.host_seat_id = s.seat_id)
+	      THEN 'SEAT_REFUSED:not_host'
+	    WHEN s.seat_id = ? THEN 'VALIDATION_FAILED:target_seat_id'
+	    WHEN NOT EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ?)
+	      THEN 'VALIDATION_FAILED:target_seat_id'
+	    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state = 'gone')
+	      THEN 'OK:unchanged'
+	    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state <> 'joined')
+	      THEN 'CONFLICT:target_not_joined'
+	    ELSE '' END
+	  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat')`,
+		[]interface{}{capID, targetSeatID, targetSeatID, targetSeatID, targetSeatID, callID, seatID})
+	c.ownSeat = seatID
+	a := seatApplied(callID)
+	c.bump()
+	c.Ops = append(c.Ops, Exec(`UPDATE group_call_seats SET state = 'gone', left_reason = 'LEFT', removed = 1
+	      WHERE call_id = ? AND seat_id = ? AND state = 'joined' AND `+a.SQL,
+		append([]interface{}{callID, targetSeatID}, a.Args...)...))
+	c.endRule()
+	c.close()
+	c.unmark()
+	return c
 }
 
 // GroupCallHeartbeatOps: the seat bound to this cap beats. The answer is the
@@ -529,15 +584,20 @@ type GroupCallSeatState struct {
 	State      string `json:"state"`
 	LeftReason string `json:"left_reason,omitempty"`
 	JoinSeq    int64  `json:"join_seq"`
+	// Removed: the host removed this seat (gone, LEFT). Absent otherwise: a
+	// build before it reads the state as it always did.
+	Removed bool `json:"removed,omitempty"`
 }
 
 // GroupCallState is the answer of every seat op.
 type GroupCallState struct {
-	CallID    string               `json:"call_id"`
-	Version   int64                `json:"version"`
-	Ended     bool                 `json:"ended"`
-	EndReason string               `json:"end_reason,omitempty"`
-	Seats     []GroupCallSeatState `json:"seats"`
+	CallID    string `json:"call_id"`
+	Version   int64  `json:"version"`
+	Ended     bool   `json:"ended"`
+	EndReason string `json:"end_reason,omitempty"`
+	// HostSeatID: the seat that may remove someone; absent for a call with none.
+	HostSeatID string               `json:"host_seat_id,omitempty"`
+	Seats      []GroupCallSeatState `json:"seats"`
 }
 
 // onlyOwnUnlessJoined is the state as a seat that is not joined reads it: the
@@ -577,11 +637,13 @@ func (c *SeatCommit) stateFrom(res DBTransactionResult) (GroupCallState, bool) {
 	version, _ := rowInt64(row["version"])
 	_, ended := rowInt64(row["ended_s"])
 	st := GroupCallState{CallID: rowString(row["call_id"]), Version: version, Ended: ended,
-		EndReason: rowString(row["end_reason"]), Seats: []GroupCallSeatState{}}
+		EndReason: rowString(row["end_reason"]), HostSeatID: rowString(row["host_seat_id"]),
+		Seats: []GroupCallSeatState{}}
 	for _, s := range res.At(c.seats).Rows {
 		seq, _ := rowInt64(s["join_seq"])
+		removed, _ := rowInt64(s["removed"])
 		st.Seats = append(st.Seats, GroupCallSeatState{SeatID: rowString(s["seat_id"]), State: rowString(s["state"]),
-			LeftReason: rowString(s["left_reason"]), JoinSeq: seq})
+			LeftReason: rowString(s["left_reason"]), JoinSeq: seq, Removed: removed == 1})
 	}
 	return st, true
 }
@@ -646,6 +708,11 @@ func RunSeatCommit(fn string, c *SeatCommit) {
 	case seatRefusalCodes[code]:
 		var extra map[string]interface{}
 		if haveState {
+			// A refused seat that is not joined (a join of a seat removed or gone, a
+			// call ended) reads itself alone, as an answer as it stands does.
+			if c.ownSeat != "" {
+				state = state.onlyOwnUnlessJoined(c.ownSeat)
+			}
 			extra = map[string]interface{}{"state": state}
 		}
 		AckReason(code, reason, false, extra)

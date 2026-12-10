@@ -51,7 +51,13 @@ func tHash(t *testing.T, secret string) string {
 
 func tCreate(t *testing.T, call, mineSeat, mineSecret, capID string, nowS int64, others ...[2]string) *SeatCommit {
 	t.Helper()
+	return tCreateHosted(t, "", call, mineSeat, mineSecret, capID, nowS, others...)
+}
+
+func tCreateHosted(t *testing.T, host, call, mineSeat, mineSecret, capID string, nowS int64, others ...[2]string) *SeatCommit {
+	t.Helper()
 	var req GroupCallCreateRequest
+	req.HostSeatID = host
 	req.CallID, req.OriginTag, req.Media = call, tOrigin, "VIDEO"
 	req.Mine.SeatID, req.Mine.Secret = mineSeat, mineSecret
 	for _, o := range others {
@@ -123,6 +129,7 @@ func TestSeatOps_everyChangeHoldsOnTheVerdictAndNamesNobody(t *testing.T) {
 		"decline":   GroupCallDeclineOps(tCall1, tSeatB, tHash(t, tSecB), tCapB, testSeatNow),
 		"leave":     GroupCallLeaveOps(tCall1, tSeatB, tCapB, testSeatNow),
 		"heartbeat": GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, testSeatNow),
+		"remove":    GroupCallRemoveOps(tCall1, tSeatA, tSeatC, tCapA, testSeatNow),
 	}
 	for name, c := range commits {
 		if c.Ops[1].SQL[:len("INSERT INTO commit_marks")] != "INSERT INTO commit_marks" {
@@ -177,7 +184,7 @@ const (
 )
 
 func TestRunSeatCommit_answersTheStateOnSuccessAndOnAnOKVerdict(t *testing.T) {
-	c := GroupCallJoinOps(tCall1, tSeatB, tHash(t, tSecB), tCapB, testSeatNow)
+	c := GroupCallAddOps(tCall1, tSeatA, []GroupCallNewSeat{{tSeatD, tHash(t, tSecD)}}, tCapA, testSeatNow)
 	for _, verdict := range []string{"", "OK:unchanged"} {
 		ack := runSeat(t, c, SeatTxResult(c, verdict, tCallRow, tSeatRows, ""))
 		res, _ := ack["result"].(map[string]interface{})
@@ -375,6 +382,10 @@ func TestGroupCallSeats_Vectors(t *testing.T) {
 	vectors := []GroupCallVector{
 		vec("create: A escalates on capA, ringing B and C",
 			tCreate(t, tCall1, tSeatA, tSecA, tCapA, now, [2]string{tSeatB, tSecB}, [2]string{tSeatC, tSecC})),
+		vec("create: A escalates on capA as the host, ringing B and C",
+			tCreateHosted(t, tSeatA, tCall1, tSeatA, tSecA, tCapA, now, [2]string{tSeatB, tSecB}, [2]string{tSeatC, tSecC})),
+		vec("create: A escalates on capA with B the host, ringing B and C",
+			tCreateHosted(t, tSeatB, tCall1, tSeatA, tSecA, tCapA, now, [2]string{tSeatB, tSecB}, [2]string{tSeatC, tSecC})),
 		vec("create: B escalates the same 1:1 call on capB2",
 			tCreate(t, tCall2, tSeatB2, tSecB, tCapB2, now+1, [2]string{tSeatE, tSecE})),
 		vec("join: B on capB", GroupCallJoinOps(tCall1, tSeatB, h(tSecB), tCapB, now+2)),
@@ -393,6 +404,12 @@ func TestGroupCallSeats_Vectors(t *testing.T) {
 		vec("heartbeat: B on capB", GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, now+7)),
 		vec("heartbeat: B on capC", GroupCallHeartbeatOps(tCall1, tSeatB, tCapC, now+7)),
 		vec("heartbeat: B on capB after 100 s", GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, now+100)),
+		vec("remove: A removes C on capA", GroupCallRemoveOps(tCall1, tSeatA, tSeatC, tCapA, now+8)),
+		vec("remove: A removes B on capA", GroupCallRemoveOps(tCall1, tSeatA, tSeatB, tCapA, now+8)),
+		vec("remove: A removes D on capA", GroupCallRemoveOps(tCall1, tSeatA, tSeatD, tCapA, now+8)),
+		vec("remove: A removes itself on capA", GroupCallRemoveOps(tCall1, tSeatA, tSeatA, tCapA, now+8)),
+		vec("remove: B removes C on capB", GroupCallRemoveOps(tCall1, tSeatB, tSeatC, tCapB, now+8)),
+		vec("remove: B removes C on capA", GroupCallRemoveOps(tCall1, tSeatB, tSeatC, tCapA, now+8)),
 		vec("leave: A on capA", GroupCallLeaveOps(tCall1, tSeatA, tCapA, now+8)),
 		vec("leave: B on capB", GroupCallLeaveOps(tCall1, tSeatB, tCapB, now+8)),
 		vec("leave: C on capC", GroupCallLeaveOps(tCall1, tSeatC, tCapC, now+8)),

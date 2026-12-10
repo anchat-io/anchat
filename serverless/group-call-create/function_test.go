@@ -92,6 +92,7 @@ func TestOp_refusedBeforeTheCommit(t *testing.T) {
 			{"seat_id": strings.Repeat("b5", 16), "secret_hash": strings.Repeat("44", 32)},
 			{"seat_id": strings.Repeat("b6", 16), "secret_hash": strings.Repeat("44", 32)},
 			{"seat_id": strings.Repeat("b7", 16), "secret_hash": strings.Repeat("44", 32)}}}, "GROUP_CALL_FULL"},
+		{"a host outside its seats", map[string]interface{}{"host_seat_id": strings.Repeat("b9", 16)}, "VALIDATION_FAILED"},
 		{"expiring cap", map[string]interface{}{"__cap": map[string]interface{}{"cap_id": capID, "resource": oh.CallCapResourcePrefix + strings.Repeat("e", 32),
 			"expires_at": clock/1000 + oh.CallCapJoinMinSeconds - 1}}, "VALIDATION_FAILED"},
 	} {

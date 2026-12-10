@@ -41,7 +41,7 @@ import (
 // socket: opened with a CALL CAP — a pooled, concealed capability, resource
 // `c1.pool.<random>`, that names no door and no device — and serving a group
 // call's seat ops alone (callCapSocketOps: `group-call.create|add|join|
-// decline|leave|heartbeat`), each handed the socket's grant as `__cap` (its
+// decline|leave|heartbeat|remove`), each handed the socket's grant as `__cap` (its
 // id, resource and end). Anything else — a door's op among them — is
 // CAP_SOCKET_OP_REFUSED; and a seat op on a credential or door socket is
 // refused by name (SEAT_OP_NEEDS_CAP_SOCKET / CAP_SOCKET_OP_REFUSED): a seat
@@ -78,12 +78,13 @@ const (
 	opGroupCallDecline   = "group-call.decline"
 	opGroupCallLeave     = "group-call.leave"
 	opGroupCallHeartbeat = "group-call.heartbeat"
+	opGroupCallRemove    = "group-call.remove"
 )
 
 // callCapSocketOps is the whole of what a call-cap socket may call, and what
 // no other socket may.
 var callCapSocketOps = map[string]bool{opGroupCallCreate: true, opGroupCallAdd: true, opGroupCallJoin: true,
-	opGroupCallDecline: true, opGroupCallLeave: true, opGroupCallHeartbeat: true}
+	opGroupCallDecline: true, opGroupCallLeave: true, opGroupCallHeartbeat: true, opGroupCallRemove: true}
 
 // callCapSocket: this capability socket was opened with a call cap, not a door.
 var callCapSocket bool

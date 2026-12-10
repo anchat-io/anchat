@@ -324,6 +324,78 @@ describe("decline, heartbeat, leave and the end rule", () => {
   });
 });
 
+describe("the host removes someone", () => {
+  /** A hosted call: A (the host) and B and C joined, D ringing. */
+  function hosted(host = "create: A escalates on capA as the host, ringing B and C") {
+    run(V(host));
+    run(V("join: B on capB"));
+    run(V("join: C on capC"));
+    run(V("add: A adds D on capA"));
+  }
+
+  it("the host's cap removes a joined seat: gone, LEFT, removed, the version moved", () => {
+    hosted();
+    expect(call()).toMatchObject({ host_seat_id: SEAT.A });
+    const v = call()!.version as number;
+    const r = run(V("remove: A removes C on capA"));
+    expect(r.verdict).toBe("");
+    expect(seat(SEAT.C)).toMatchObject({ state: "gone", left_reason: "LEFT", removed: 1 });
+    expect(call()).toMatchObject({ version: v + 1, ended_s: null });
+    // The answer names the host seat and the removed one.
+    const calls = r.rows.find(rows => rows[0] && "host_seat_id" in rows[0])!;
+    expect(calls[0]).toMatchObject({ host_seat_id: SEAT.A });
+    // Removed again: answered as it stands, nothing changes.
+    const before = snapshot();
+    expect(run(V("remove: A removes C on capA")).verdict).toBe("OK:unchanged");
+    expect(snapshot()).toBe(before);
+  });
+
+  it("a seat that is not the host's, or a cap not bound to it, is refused and changes nothing", () => {
+    hosted();
+    const before = snapshot();
+    // MUTATION: no host check — any party removes anyone.
+    expect(run(V("remove: B removes C on capB")).verdict).toBe("SEAT_REFUSED:not_host");
+    // MUTATION: the cap not checked — a modified app presents another cap for the host seat.
+    expect(run(V("remove: B removes C on capA")).verdict).toBe("SEAT_REFUSED:seat");
+    expect(run(V("remove: A removes itself on capA")).verdict).toBe(
+      "VALIDATION_FAILED:target_seat_id",
+    );
+    // A ring is not removed (cancelling a ring is not this op).
+    expect(run(V("remove: A removes D on capA")).verdict).toBe("CONFLICT:target_not_joined");
+    expect(snapshot()).toBe(before);
+  });
+
+  it("a call with another host, or none, lets nobody else remove", () => {
+    hosted("create: A escalates on capA with B the host, ringing B and C");
+    expect(run(V("remove: A removes C on capA")).verdict).toBe("SEAT_REFUSED:not_host");
+    db.exec("DELETE FROM group_calls; DELETE FROM group_call_seats;");
+    run(V("create: A escalates on capA, ringing B and C"));
+    run(V("join: B on capB"));
+    run(V("join: C on capC"));
+    expect(call()!.host_seat_id).toBeNull();
+    // MUTATION: the creator taken as the host when none is named.
+    expect(run(V("remove: A removes C on capA")).verdict).toBe("SEAT_REFUSED:not_host");
+  });
+
+  it("a removed seat's secret cannot take it again", () => {
+    hosted();
+    run(V("remove: A removes C on capA"));
+    // MUTATION: the seat marked SILENT — the removed phone takes its seat back with its secret.
+    expect(run(V("join: C on capC2 after 30 s")).verdict).toBe("CONFLICT:seat_gone");
+    expect(seat(SEAT.C)).toMatchObject({ state: "gone", removed: 1 });
+  });
+
+  it("removing one of two joined with nobody ringing ends the call", () => {
+    hosted();
+    run(V("decline: D on capD"));
+    run(V("leave: B on capB"));
+    expect(call()!.ended_s).toBeNull();
+    run(V("remove: A removes C on capA"));
+    // MUTATION: the end rule skipped — the host sits alone in a call.
+    expect(call()).toMatchObject({ ended_s: NOW + 8, end_reason: "EMPTY" });
+  });
+});
+
 describe("the reaper", () => {
   it("a ring past 30 s is MISSED, and a call nobody answered ends UNANSWERED", () => {
     run(V("create: A escalates on capA, ringing B and C"));

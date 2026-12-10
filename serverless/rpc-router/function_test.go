@@ -901,8 +901,8 @@ func TestGroupCallOps_refusedOnACredentialSocket(t *testing.T) {
 			t.Fatalf("%s refused on a credential socket: %+v", op, oh.Host.Publishes)
 		}
 	}
-	if len(callCapSocketOps) != 6 {
-		t.Fatalf("the six seat ops: %v", callCapSocketOps)
+	if len(callCapSocketOps) != 7 {
+		t.Fatalf("the seven seat ops: %v", callCapSocketOps)
 	}
 	// The reaper is no op of anyone's; the old group call functions are gone.
 	raw, err := os.ReadFile(filepath.Join("..", "group-call-reap", "function.yaml"))

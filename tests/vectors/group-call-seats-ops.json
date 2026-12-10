@@ -41,12 +41,13 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO group_calls (call_id, origin_tag, media, started_s, version)\n\t\t      SELECT ?, ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "INSERT INTO group_calls (call_id, origin_tag, media, started_s, version, host_seat_id)\n\t\t      SELECT ?, ?, ?, ?, 1, NULLIF(?, '') WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
           "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
           "VIDEO",
           1800000000,
+          "",
           "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
           "group-call-seat"
         ]
@@ -99,14 +100,274 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT call_id AS winner FROM group_calls WHERE origin_tag = ?",
+        "args": [
+          "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "create: A escalates on capA as the host, ringing B and C",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      VALUES (?, ?, '', CASE\n\t\t        WHEN (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003e= ?\n\t\t          THEN 'RATE_LIMITED:call_cap_ops_budget'\n\t\t        ELSE CASE\n\t  WHEN EXISTS (SELECT 1 FROM group_calls g JOIN group_call_seats s ON s.call_id = g.call_id\n\t                WHERE g.call_id = ? AND g.origin_tag = ? AND s.seat_id = ? AND s.secret_hash = ? AND s.bound_cap = ?)\n\t    THEN 'OK:replayed'\n\t  WHEN EXISTS (SELECT 1 FROM group_calls WHERE origin_tag = ?) THEN 'CONFLICT:origin_call_escalated'\n\t  WHEN EXISTS (SELECT 1 FROM group_calls WHERE call_id = ?) THEN 'CONFLICT:call_id_taken'\n\t  WHEN EXISTS (SELECT 1 FROM group_call_seats WHERE bound_cap = ?) THEN 'CONFLICT:call_cap_used'\n\t  ELSE '' END END)",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat",
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000,
+          600,
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n\t\t      SELECT ?, ? WHERE EXISTS (SELECT 1 FROM commit_marks\n\t\t                                 WHERE key = ? AND name = ? AND ref = '' AND topic NOT LIKE 'RATE_LIMITED:%')",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1800000000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_calls (call_id, origin_tag, media, started_s, version, host_seat_id)\n\t\t      SELECT ?, ?, ?, ?, 1, NULLIF(?, '') WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+          "VIDEO",
+          1800000000,
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_call_seats (call_id, seat_id, secret_hash, bound_cap, join_seq, state, invited_s, last_beat_s)\n\t\t      SELECT ?, ?, ?, ?, 1, 'joined', ?, ? WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1800000000,
+          1800000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_call_seats (call_id, seat_id, secret_hash, state, invited_s)\n\t      SELECT ?, ?, ?, 'ringing', ? WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "9f72ea0cf49536e3c66c787f705186df9a4378083753ae9536d65b3ad7fcddc4",
+          1800000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_call_seats (call_id, seat_id, secret_hash, state, invited_s)\n\t      SELECT ?, ?, ?, 'ringing', ? WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "deb0e38ced1e41de6f92e70e80c418d2d356afaaa99e26f5939dbc7d3ef4772a",
+          1800000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT topic AS verdict FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT call_id AS winner FROM group_calls WHERE origin_tag = ?",
+        "args": [
+          "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "create: A escalates on capA with B the host, ringing B and C",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      VALUES (?, ?, '', CASE\n\t\t        WHEN (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003e= ?\n\t\t          THEN 'RATE_LIMITED:call_cap_ops_budget'\n\t\t        ELSE CASE\n\t  WHEN EXISTS (SELECT 1 FROM group_calls g JOIN group_call_seats s ON s.call_id = g.call_id\n\t                WHERE g.call_id = ? AND g.origin_tag = ? AND s.seat_id = ? AND s.secret_hash = ? AND s.bound_cap = ?)\n\t    THEN 'OK:replayed'\n\t  WHEN EXISTS (SELECT 1 FROM group_calls WHERE origin_tag = ?) THEN 'CONFLICT:origin_call_escalated'\n\t  WHEN EXISTS (SELECT 1 FROM group_calls WHERE call_id = ?) THEN 'CONFLICT:call_id_taken'\n\t  WHEN EXISTS (SELECT 1 FROM group_call_seats WHERE bound_cap = ?) THEN 'CONFLICT:call_cap_used'\n\t  ELSE '' END END)",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat",
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000,
+          600,
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n\t\t      SELECT ?, ? WHERE EXISTS (SELECT 1 FROM commit_marks\n\t\t                                 WHERE key = ? AND name = ? AND ref = '' AND topic NOT LIKE 'RATE_LIMITED:%')",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1800000000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_calls (call_id, origin_tag, media, started_s, version, host_seat_id)\n\t\t      SELECT ?, ?, ?, ?, 1, NULLIF(?, '') WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+          "VIDEO",
+          1800000000,
+          "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_call_seats (call_id, seat_id, secret_hash, bound_cap, join_seq, state, invited_s, last_beat_s)\n\t\t      SELECT ?, ?, ?, ?, 1, 'joined', ?, ? WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "02d449a31fbb267c8f352e9968a79e3e5fc95c1bbeaa502fd6454ebde5a4bedc",
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1800000000,
+          1800000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_call_seats (call_id, seat_id, secret_hash, state, invited_s)\n\t      SELECT ?, ?, ?, 'ringing', ? WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "9f72ea0cf49536e3c66c787f705186df9a4378083753ae9536d65b3ad7fcddc4",
+          1800000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_call_seats (call_id, seat_id, secret_hash, state, invited_s)\n\t      SELECT ?, ?, ?, 'ringing', ? WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "deb0e38ced1e41de6f92e70e80c418d2d356afaaa99e26f5939dbc7d3ef4772a",
+          1800000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT topic AS verdict FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -170,12 +431,13 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO group_calls (call_id, origin_tag, media, started_s, version)\n\t\t      SELECT ?, ?, ?, ?, 1 WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "INSERT INTO group_calls (call_id, origin_tag, media, started_s, version, host_seat_id)\n\t\t      SELECT ?, ?, ?, ?, 1, NULLIF(?, '') WHERE EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
           "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
           "VIDEO",
           1800000001,
+          "",
           "group-call:a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
           "group-call-seat"
         ]
@@ -216,14 +478,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
         ]
@@ -315,14 +577,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -407,14 +669,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -499,14 +761,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -591,14 +853,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -683,14 +945,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -775,14 +1037,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -867,14 +1129,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -958,14 +1220,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -1049,14 +1311,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -1140,14 +1402,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -1231,14 +1493,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -1338,14 +1600,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -1445,14 +1707,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -1573,14 +1835,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -1701,14 +1963,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -1829,14 +2091,668 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "remove: A removes C on capA",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      VALUES (?, ?, '', CASE\n\t\t        WHEN (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003e= ?\n\t\t          THEN 'RATE_LIMITED:call_cap_ops_budget'\n\t\t        ELSE COALESCE((SELECT CASE\n\t    WHEN s.bound_cap IS NULL OR s.bound_cap \u003c\u003e ? THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.ended_s IS NULL)\n\t      THEN 'CONFLICT:call_not_live'\n\t    WHEN s.state \u003c\u003e 'joined' THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.host_seat_id = s.seat_id)\n\t      THEN 'SEAT_REFUSED:not_host'\n\t    WHEN s.seat_id = ? THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ?)\n\t      THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state = 'gone')\n\t      THEN 'OK:unchanged'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state \u003c\u003e 'joined')\n\t      THEN 'CONFLICT:target_not_joined'\n\t    ELSE '' END\n\t  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat') END)",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat",
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000,
+          600,
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n\t\t      SELECT ?, ? WHERE EXISTS (SELECT 1 FROM commit_marks\n\t\t                                 WHERE key = ? AND name = ? AND ref = '' AND topic NOT LIKE 'RATE_LIMITED:%')",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1800000000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET version = version + 1 WHERE call_id = ? AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'LEFT', removed = 1\n\t      WHERE call_id = ? AND seat_id = ? AND state = 'joined' AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          1800000008,
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'ENDED'\n\t\t      WHERE call_id = ? AND state \u003c\u003e 'gone'\n\t\t        AND EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = group_call_seats.call_id AND g.ended_s IS NOT NULL)\n\t\t        AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT topic AS verdict FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "remove: A removes B on capA",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      VALUES (?, ?, '', CASE\n\t\t        WHEN (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003e= ?\n\t\t          THEN 'RATE_LIMITED:call_cap_ops_budget'\n\t\t        ELSE COALESCE((SELECT CASE\n\t    WHEN s.bound_cap IS NULL OR s.bound_cap \u003c\u003e ? THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.ended_s IS NULL)\n\t      THEN 'CONFLICT:call_not_live'\n\t    WHEN s.state \u003c\u003e 'joined' THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.host_seat_id = s.seat_id)\n\t      THEN 'SEAT_REFUSED:not_host'\n\t    WHEN s.seat_id = ? THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ?)\n\t      THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state = 'gone')\n\t      THEN 'OK:unchanged'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state \u003c\u003e 'joined')\n\t      THEN 'CONFLICT:target_not_joined'\n\t    ELSE '' END\n\t  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat') END)",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat",
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000,
+          600,
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n\t\t      SELECT ?, ? WHERE EXISTS (SELECT 1 FROM commit_marks\n\t\t                                 WHERE key = ? AND name = ? AND ref = '' AND topic NOT LIKE 'RATE_LIMITED:%')",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1800000000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET version = version + 1 WHERE call_id = ? AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'LEFT', removed = 1\n\t      WHERE call_id = ? AND seat_id = ? AND state = 'joined' AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          1800000008,
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'ENDED'\n\t\t      WHERE call_id = ? AND state \u003c\u003e 'gone'\n\t\t        AND EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = group_call_seats.call_id AND g.ended_s IS NOT NULL)\n\t\t        AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT topic AS verdict FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "remove: A removes D on capA",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      VALUES (?, ?, '', CASE\n\t\t        WHEN (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003e= ?\n\t\t          THEN 'RATE_LIMITED:call_cap_ops_budget'\n\t\t        ELSE COALESCE((SELECT CASE\n\t    WHEN s.bound_cap IS NULL OR s.bound_cap \u003c\u003e ? THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.ended_s IS NULL)\n\t      THEN 'CONFLICT:call_not_live'\n\t    WHEN s.state \u003c\u003e 'joined' THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.host_seat_id = s.seat_id)\n\t      THEN 'SEAT_REFUSED:not_host'\n\t    WHEN s.seat_id = ? THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ?)\n\t      THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state = 'gone')\n\t      THEN 'OK:unchanged'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state \u003c\u003e 'joined')\n\t      THEN 'CONFLICT:target_not_joined'\n\t    ELSE '' END\n\t  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat') END)",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat",
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000,
+          600,
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
+          "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
+          "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
+          "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n\t\t      SELECT ?, ? WHERE EXISTS (SELECT 1 FROM commit_marks\n\t\t                                 WHERE key = ? AND name = ? AND ref = '' AND topic NOT LIKE 'RATE_LIMITED:%')",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1800000000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET version = version + 1 WHERE call_id = ? AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'LEFT', removed = 1\n\t      WHERE call_id = ? AND seat_id = ? AND state = 'joined' AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          1800000008,
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'ENDED'\n\t\t      WHERE call_id = ? AND state \u003c\u003e 'gone'\n\t\t        AND EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = group_call_seats.call_id AND g.ended_s IS NOT NULL)\n\t\t        AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT topic AS verdict FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "remove: A removes itself on capA",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      VALUES (?, ?, '', CASE\n\t\t        WHEN (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003e= ?\n\t\t          THEN 'RATE_LIMITED:call_cap_ops_budget'\n\t\t        ELSE COALESCE((SELECT CASE\n\t    WHEN s.bound_cap IS NULL OR s.bound_cap \u003c\u003e ? THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.ended_s IS NULL)\n\t      THEN 'CONFLICT:call_not_live'\n\t    WHEN s.state \u003c\u003e 'joined' THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.host_seat_id = s.seat_id)\n\t      THEN 'SEAT_REFUSED:not_host'\n\t    WHEN s.seat_id = ? THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ?)\n\t      THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state = 'gone')\n\t      THEN 'OK:unchanged'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state \u003c\u003e 'joined')\n\t      THEN 'CONFLICT:target_not_joined'\n\t    ELSE '' END\n\t  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat') END)",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat",
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000,
+          600,
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n\t\t      SELECT ?, ? WHERE EXISTS (SELECT 1 FROM commit_marks\n\t\t                                 WHERE key = ? AND name = ? AND ref = '' AND topic NOT LIKE 'RATE_LIMITED:%')",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1800000000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET version = version + 1 WHERE call_id = ? AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'LEFT', removed = 1\n\t      WHERE call_id = ? AND seat_id = ? AND state = 'joined' AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          1800000008,
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'ENDED'\n\t\t      WHERE call_id = ? AND state \u003c\u003e 'gone'\n\t\t        AND EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = group_call_seats.call_id AND g.ended_s IS NOT NULL)\n\t\t        AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT topic AS verdict FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "remove: B removes C on capB",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "ccap:c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+          1799996400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      VALUES (?, ?, '', CASE\n\t\t        WHEN (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003e= ?\n\t\t          THEN 'RATE_LIMITED:call_cap_ops_budget'\n\t\t        ELSE COALESCE((SELECT CASE\n\t    WHEN s.bound_cap IS NULL OR s.bound_cap \u003c\u003e ? THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.ended_s IS NULL)\n\t      THEN 'CONFLICT:call_not_live'\n\t    WHEN s.state \u003c\u003e 'joined' THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.host_seat_id = s.seat_id)\n\t      THEN 'SEAT_REFUSED:not_host'\n\t    WHEN s.seat_id = ? THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ?)\n\t      THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state = 'gone')\n\t      THEN 'OK:unchanged'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state \u003c\u003e 'joined')\n\t      THEN 'CONFLICT:target_not_joined'\n\t    ELSE '' END\n\t  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat') END)",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat",
+          "ccap:c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+          1799996400000,
+          600,
+          "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n\t\t      SELECT ?, ? WHERE EXISTS (SELECT 1 FROM commit_marks\n\t\t                                 WHERE key = ? AND name = ? AND ref = '' AND topic NOT LIKE 'RATE_LIMITED:%')",
+        "args": [
+          "ccap:c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+          1800000000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET version = version + 1 WHERE call_id = ? AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'LEFT', removed = 1\n\t      WHERE call_id = ? AND seat_id = ? AND state = 'joined' AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          1800000008,
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'ENDED'\n\t\t      WHERE call_id = ? AND state \u003c\u003e 'gone'\n\t\t        AND EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = group_call_seats.call_id AND g.ended_s IS NOT NULL)\n\t\t        AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT topic AS verdict FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "remove: B removes C on capA",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003c= ?",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO commit_marks (key, name, ref, topic)\n\t\t      VALUES (?, ?, '', CASE\n\t\t        WHEN (SELECT COUNT(*) FROM user_lookups WHERE caller_user_id = ? AND looked_up_at \u003e ?) \u003e= ?\n\t\t          THEN 'RATE_LIMITED:call_cap_ops_budget'\n\t\t        ELSE COALESCE((SELECT CASE\n\t    WHEN s.bound_cap IS NULL OR s.bound_cap \u003c\u003e ? THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.ended_s IS NULL)\n\t      THEN 'CONFLICT:call_not_live'\n\t    WHEN s.state \u003c\u003e 'joined' THEN 'SEAT_REFUSED:seat'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = s.call_id AND g.host_seat_id = s.seat_id)\n\t      THEN 'SEAT_REFUSED:not_host'\n\t    WHEN s.seat_id = ? THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN NOT EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ?)\n\t      THEN 'VALIDATION_FAILED:target_seat_id'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state = 'gone')\n\t      THEN 'OK:unchanged'\n\t    WHEN EXISTS (SELECT 1 FROM group_call_seats t WHERE t.call_id = s.call_id AND t.seat_id = ? AND t.state \u003c\u003e 'joined')\n\t      THEN 'CONFLICT:target_not_joined'\n\t    ELSE '' END\n\t  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat') END)",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat",
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1799996400000,
+          600,
+          "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO user_lookups (caller_user_id, looked_up_at)\n\t\t      SELECT ?, ? WHERE EXISTS (SELECT 1 FROM commit_marks\n\t\t                                 WHERE key = ? AND name = ? AND ref = '' AND topic NOT LIKE 'RATE_LIMITED:%')",
+        "args": [
+          "ccap:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          1800000000000,
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET version = version + 1 WHERE call_id = ? AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'LEFT', removed = 1\n\t      WHERE call_id = ? AND seat_id = ? AND state = 'joined' AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          1800000008,
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE group_call_seats SET state = 'gone', left_reason = 'ENDED'\n\t\t      WHERE call_id = ? AND state \u003c\u003e 'gone'\n\t\t        AND EXISTS (SELECT 1 FROM group_calls g WHERE g.call_id = group_call_seats.call_id AND g.ended_s IS NOT NULL)\n\t\t        AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT topic AS verdict FROM commit_marks WHERE key = ? AND name = ? AND ref = ''",
+        "args": [
+          "group-call:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "group-call-seat"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
+        "args": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ]
+      },
+      {
+        "kind": "query",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -1936,14 +2852,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -2043,14 +2959,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
@@ -2150,14 +3066,14 @@
       },
       {
         "kind": "query",
-        "sql": "SELECT call_id, version, ended_s, end_reason FROM group_calls WHERE call_id = ?",
+        "sql": "SELECT call_id, version, ended_s, end_reason, host_seat_id FROM group_calls WHERE call_id = ?",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
       },
       {
         "kind": "query",
-        "sql": "SELECT seat_id, state, left_reason, join_seq FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
+        "sql": "SELECT seat_id, state, left_reason, join_seq, removed FROM group_call_seats\n\t      WHERE call_id = ? ORDER BY seat_id",
         "args": [
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         ]
