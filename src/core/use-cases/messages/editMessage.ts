@@ -32,7 +32,6 @@ import { DIRECT_V2_ENCRYPTION_VERSION } from "@/data/crypto/v2/directEnvelope";
 import { editIdempotencyKey } from "@/shared/editState";
 import { logger } from "@/infrastructure/logger";
 import {
-  QUEUED_EDIT_OP,
   holdTapSeal,
   pendingCreateJobOf,
   queuedEditPayload,
@@ -200,7 +199,7 @@ export async function editMessage(
       },
     );
     const queuedRow = await deps.outbox.enqueue(tx, {
-      op: QUEUED_EDIT_OP,
+      op: "message.edit",
       idempotency_key: editIdempotencyKey(input.messageId, versionId),
       conversation_id: msg.conversation_id,
       parent_outbox_id: createJob,
