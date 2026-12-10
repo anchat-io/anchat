@@ -103,6 +103,18 @@ export class CallCannotTakeError extends Error {
   }
 }
 
+/**
+ * The call the add was for ended while the add ran (its own end, or the other side's): the add
+ * is over with it. Not a failure of the add's: nothing is said for it.
+ */
+export class AddCallEndedError extends Error {
+  readonly code = "GROUP_CALL_ADD_CALL_ENDED";
+  constructor() {
+    super("GROUP_CALL_ADD_CALL_ENDED: the call ended while the add ran");
+    this.name = "AddCallEndedError";
+  }
+}
+
 export function addFailureOf(err: unknown): AddFailure {
   // MUTATION: one error for both causes — a full call and one not connected both say
   // "Check your connection".
@@ -140,6 +152,9 @@ export async function addInBackground(input: {
     const outcome = addOutcome(await input.add(invitees), input.nameOf);
     if (outcome.notice) input.notify("Not everyone was added", outcome.notice);
   } catch (err) {
+    // The call itself ended meanwhile: the end says it; no add alert over it.
+    // MUTATION: alerted — "Couldn't add" pops up after the call is over.
+    if (err instanceof AddCallEndedError) return;
     const failure = addFailureOf(err);
     input.failed(failure, err);
     input.notify(ADD_FAILURE_TEXT[failure].title, ADD_FAILURE_TEXT[failure].body);

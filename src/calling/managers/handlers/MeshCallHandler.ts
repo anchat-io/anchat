@@ -48,7 +48,7 @@ import { meshSendBudget } from "@/calling/media/videoSenderPolicy";
 import { MeshMedia } from "@/calling/mesh/meshMedia";
 import { MeshScreen } from "@/calling/mesh/meshScreen";
 import { serializeSdpForWire } from "../utils/sdpUtils";
-import { CallState, isDepartingTile, type Call, type MeshTileStatus } from "../../types/CallTypes";
+import { CallState, isDepartingTile, type Call, type MeshPartyStatus } from "../../types/CallTypes";
 import type { LeftReason } from "@/calling/mesh/groupCallWire";
 import {
   judgeOffer,
@@ -370,16 +370,6 @@ export class MeshCallHandler {
     if (!this.current()) return;
     this.screen.setUnnamed(seatIds);
     this.publishState();
-  }
-
-  /** `userIds` are being added to this call: their tiles say so until they are rung. */
-  showAdding(userIds: readonly string[]): void {
-    this.screen.setAdding(userIds);
-  }
-
-  /** The add of `userIds` is over: a tile still "adding" (nobody rang it) goes. */
-  dropAdding(userIds: readonly string[]): void {
-    this.screen.dropAdding(userIds);
   }
 
   /** `userId` is rung into this call (a seat ringing, whose the roster says). */
@@ -910,7 +900,7 @@ export class MeshCallHandler {
     this.publishState();
   }
 
-  private setStatus(userId: string, status: MeshTileStatus): void {
+  private setStatus(userId: string, status: MeshPartyStatus): void {
     this.screen.setStatus(userId, status);
   }
 

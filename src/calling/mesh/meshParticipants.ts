@@ -11,6 +11,7 @@ import {
   CallParticipantRole,
   ParticipantConnectionState,
   type CallParticipant,
+  type MeshPartyStatus,
   type MeshTileStatus,
   isDepartingTile,
 } from "@/calling/types/CallTypes";
@@ -40,8 +41,7 @@ export function ownTileAvatar(
   return { avatarUrl, encryptionKey: info.encryptionKey, isUserAvatar: info.isCustom };
 }
 
-const CONNECTION_OF: Record<MeshTileStatus, ParticipantConnectionState> = {
-  adding: ParticipantConnectionState.CONNECTING,
+const CONNECTION_OF: Record<MeshPartyStatus, ParticipantConnectionState> = {
   ringing: ParticipantConnectionState.CONNECTING,
   no_answer: ParticipantConnectionState.DISCONNECTED,
   declined: ParticipantConnectionState.DISCONNECTED,
@@ -58,7 +58,7 @@ const CONNECTION_OF: Record<MeshTileStatus, ParticipantConnectionState> = {
 export function meshParticipant(
   userId: string,
   profile: LocalProfile,
-  status: MeshTileStatus,
+  status: MeshPartyStatus,
   now: number,
 ): CallParticipant {
   return {
@@ -82,7 +82,7 @@ export function meshParticipant(
 /** Moves an existing entry to `status`, keeping its media state. */
 export function withMeshStatus(
   participant: CallParticipant,
-  status: MeshTileStatus,
+  status: MeshPartyStatus,
 ): CallParticipant {
   return { ...participant, connectionState: CONNECTION_OF[status], meshStatus: status };
 }
@@ -173,4 +173,78 @@ export function meshTilesOf(call: Pick<Call, "participants">, selfUserId: string
           },
         ],
   );
+}
+
+/** A person of the add this phone is running, as far as their local profile has been read. */
+export interface PendingInvitee {
+  userId: string;
+  displayName?: string;
+  avatarUrl?: string;
+  avatarEncryptionKey?: string;
+  isUserAvatar?: boolean;
+}
+
+/**
+ * The tiles the call screen draws: the call's people, plus the add this phone is running.
+ *   - a group call: its parties' tiles (`meshTilesOf`);
+ *   - a 1:1 call with an add running: the peer's tile (its entry in the call, its status from
+ *     the call's state), so the screen is a grid from the tap;
+ *   - a 1:1 call with no add running: none (the 1:1 screen);
+ *   - then, either way, each person of the running add who is not a tile already, in the add's
+ *     order, "adding". A person is one tile: a party's own tile wins over the pending one, which is
+ *     how "Adding…" turns into "Ringing…" in place.
+ * Reads only: nothing is written into the call for the add (`pendingAdd` is the manager's).
+ * MUTATION: the pending add read only on a 1:1 call — no tile between the adoption and the
+ * server's answer.
+ */
+export function callTilesOf(
+  call: Pick<Call, "participants" | "mesh" | "state" | "callerId" | "calleeId">,
+  selfUserId: string,
+  pendingAdd: readonly PendingInvitee[] | null,
+): MeshTile[] {
+  let tiles: MeshTile[];
+  if (call.mesh) {
+    tiles = meshTilesOf(call, selfUserId);
+  } else if (pendingAdd) {
+    const peerId = call.callerId === selfUserId ? call.calleeId : call.callerId;
+    const peer = peerId ? call.participants.get(peerId) : undefined;
+    tiles = peerId
+      ? [
+          {
+            userId: peerId,
+            displayName: peer?.displayName,
+            avatarUrl: peer?.avatarUrl,
+            avatarEncryptionKey: peer?.avatarEncryptionKey,
+            isUserAvatar: peer?.isUserAvatar,
+            isAudioMuted: peer?.isAudioMuted ?? false,
+            isVideoEnabled: peer?.isVideoEnabled ?? false,
+            status:
+              call.state === CallState.CONNECTED
+                ? "connected"
+                : call.state === CallState.RECONNECTING
+                  ? "reconnecting"
+                  : "connecting",
+          },
+        ]
+      : [];
+  } else {
+    return [];
+  }
+  if (!pendingAdd) return tiles;
+  const shown = new Set(tiles.map(t => t.userId));
+  for (const invitee of pendingAdd) {
+    if (invitee.userId === selfUserId || shown.has(invitee.userId)) continue;
+    shown.add(invitee.userId);
+    tiles.push({
+      userId: invitee.userId,
+      displayName: invitee.displayName,
+      avatarUrl: invitee.avatarUrl,
+      avatarEncryptionKey: invitee.avatarEncryptionKey,
+      isUserAvatar: invitee.isUserAvatar,
+      isAudioMuted: false,
+      isVideoEnabled: false,
+      status: "adding",
+    });
+  }
+  return tiles;
 }

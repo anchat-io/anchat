@@ -555,14 +555,14 @@ describe("the escalation of a 1:1 call", () => {
       return { t, readAt, adoptedAtRead, hint };
     }
 
-    it("at adoption the invitee's tile is Adding… until the add's answer, then Ringing…", async () => {
+    it("at adoption nothing is written for the invitee; the add's answer makes them a party, ringing", async () => {
       const e = escalation(1, () => {});
       let answerAdd: () => void = () => {};
-      let addingAtAdd: string | undefined;
+      let inviteeAtAdd: boolean | undefined;
       e.t.kit.seats.add.mockReset();
       e.t.kit.seats.add.mockImplementation(async (...args: unknown[]) => {
         e.t.ops.push({ op: "add", args });
-        addingAtAdd = e.t.current()?.participants.get("c")?.meshStatus;
+        inviteeAtAdd = e.t.current()?.participants.has("c");
         await new Promise<void>(r => (answerAdd = r));
         const [callId, , fresh] = args as [string, unknown, Array<{ seatId: string }>];
         const d = drawnSeats(e.t);
@@ -582,23 +582,24 @@ describe("the escalation of a 1:1 call", () => {
       });
       const adding = e.t.calls.add(e.t.current()!, ["c"]);
       for (let i = 0; i < 100 && !e.t.ops.some(o => o.op === "add"); i++) await flush();
-      // MUTATION: showAdding left out of the escalation — nobody shown until the server answers.
-      expect(addingAtAdd).toBe("adding");
+      // MUTATION: the invitee rung, or drawn, at the adoption — before its seat exists.
+      expect(inviteeAtAdd).toBe(false);
       answerAdd();
       await adding;
       expect(e.t.current()?.participants.get("c")?.meshStatus).toBe("ringing");
     });
 
-    it("an escalation failing after adoption leaves no Adding… tile", async () => {
+    it("seats.add failing after adoption leaves the group call with the peer alone", async () => {
       const e = escalation(1, () => {});
       e.t.kit.seats.add.mockReset();
       e.t.kit.seats.add.mockImplementation(async () => {
         throw new RpcError({ code: "SERVER_ERROR" as never, message: "boom" });
       });
       await expect(e.t.calls.add(e.t.current()!, ["c"])).rejects.toBeInstanceOf(RpcError);
-      // MUTATION: no finally / dropAdding — "Adding…" stays for a person nobody rings.
       expect(e.t.current()?.mesh).toBeTruthy();
-      expect(e.t.current()?.participants.has("c")).toBe(false);
+      // MUTATION: an "adding" participant left behind (the old showAdding path kept).
+      const others = [...e.t.current()!.participants.keys()].filter(u => u !== "a");
+      expect(others).toEqual(["b"]);
     });
 
     it("the adder reads the server at the peer's hint, not at the next poll", async () => {
@@ -705,11 +706,11 @@ describe("the escalation of a 1:1 call", () => {
     });
     t.answers.leave = [wire(2, [])];
     const origin = t.current();
-    const before = [...origin!.participants.keys()];
+    const before = structuredClone([...origin!.participants]);
     await expect(t.calls.add(origin!, ["c"])).rejects.toBeInstanceOf(EscalationLapsedError);
     expect(t.current()).toBe(origin);
-    // Lapsed before adoption: no tile was ever made, and the 1:1 call's people are as they were.
-    expect([...origin!.participants.keys()]).toEqual(before);
+    // Lapsed before adoption: the 1:1 call's people are deep-equal to what they were.
+    expect([...origin!.participants]).toEqual(before);
     expect(meshTilesOf(origin!, "a")).toEqual([]);
     // Lapsed: the doors read for the add go with it.
     expect(t.signaling.forgetWarmedForAdd).toHaveBeenCalledWith("c1");
@@ -722,12 +723,12 @@ describe("the escalation of a 1:1 call", () => {
     const t = setup();
     peerAgrees(t, false);
     const origin = t.current()!;
-    const before = [...origin.participants.keys()];
+    const before = structuredClone([...origin.participants]);
     await expect(t.calls.add(origin, ["c"])).rejects.toBeInstanceOf(CallAddRefusedError);
-    // MUTATION: an adding tile born at the tap — the 1:1 call holds a person nobody added.
+    // MUTATION: a participant written for the invitee — the 1:1 call holds a person nobody added.
     expect(t.current()).toBe(origin);
     expect(origin.mesh).toBeUndefined();
-    expect([...origin.participants.keys()]).toEqual(before);
+    expect([...origin.participants]).toEqual(before);
     expect(meshTilesOf(origin, "a")).toEqual([]);
   });
 
@@ -808,8 +809,17 @@ describe("the escalation of a 1:1 call", () => {
         },
       ),
     ];
+    let settled = false;
     const adding = t.calls.add(t.current()!, ["c"]);
+    void adding.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
     await flush();
+    // The first create was refused: the add is still running (its tiles stay "Adding…") until
+    // the add through the winner's call settles.
+    // MUTATION: the add over at the refused create — the pending add cleared before the winner's.
+    expect(settled).toBe(false);
     // The winner's seat for this device arrives over the 1:1 call.
     await t.calls.onGroupEvent({
       callId: "c1",
@@ -2032,7 +2042,7 @@ describe("in the call", () => {
       expect(t.calls.handler.heldParties().has("d")).toBe(false);
     }
 
-    it("an add draws its invitee's tile at once, Adding…, then Ringing… at the server's answer", async () => {
+    it("an add to a group call writes nothing for its invitee until the server's answer rings them", async () => {
       const t = await inCall();
       let answerAdd: () => void = () => {};
       t.kit.seats.add.mockImplementationOnce(async (...args: unknown[]) => {
@@ -2044,23 +2054,22 @@ describe("in the call", () => {
       });
       const agree = aAgrees(t);
       const adding = t.calls.add(t.current()!, ["d"]);
-      await flush();
-      // MUTATION: no tile until the server's answer — seconds with no sign of the add.
-      expect(t.current()?.participants.get("d")?.meshStatus).toBe("adding");
       for (let i = 0; i < 50 && !t.ops.some(o => o.op === "add"); i++) await flush();
+      // The "Adding…" tile is the screen's, from the running add: no participant for it.
+      // MUTATION: an "adding" participant written into the call (the old path).
+      expect(t.current()?.participants.has("d")).toBe(false);
       answerAdd();
       await adding;
       clearInterval(agree);
       expect(t.current()?.participants.get("d")?.meshStatus).toBe("ringing");
     });
 
-    it("an add that fails takes its Adding… tile away", async () => {
+    it("an add to a group call that fails leaves no participant for its invitee", async () => {
       const t = await inCall();
       t.answers.add = [new RpcError({ code: "SERVER_ERROR" as never, message: "boom" })];
       const agree = aAgrees(t);
       await expect(t.calls.add(t.current()!, ["d"])).rejects.toBeInstanceOf(RpcError);
       clearInterval(agree);
-      // MUTATION: the tile left — "Adding…" for a person nobody rings.
       expect(t.current()?.participants.has("d")).toBe(false);
     });
 

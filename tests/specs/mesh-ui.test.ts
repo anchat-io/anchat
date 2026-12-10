@@ -45,6 +45,7 @@ import {
   meshRingWith,
   meshTilesOf,
   meshParticipant,
+  callTilesOf,
 } from "@/calling/mesh/meshParticipants";
 import { meshHistoryEntry, ownSeconds } from "@/calling/mesh/meshHistory";
 import { AddNeedsPaidTierError, CallAddRefusedError } from "@/calling/mesh/addVeto";
@@ -52,6 +53,7 @@ import { EscalationLapsedError } from "@/calling/mesh/addPicker";
 import { useCallStore } from "@/calling/state/callStore";
 import { MESH_GRID_GAP, meshGridFrame, meshLayout } from "@/calling/mesh/meshLayout";
 import { ADDING_TEXT, callScreenView } from "@/calling/mesh/addingLine";
+import { CALL_TILE_EVENTS, syncCallTiles } from "@/calling/mesh/callTilesSync";
 import { ownTileAvatar } from "@/calling/mesh/meshParticipants";
 import { toCallEntry } from "@/features/calls/callEntry";
 import { RpcError } from "@/infrastructure/sync/types";
@@ -156,33 +158,164 @@ describe("an add on its way", () => {
     expect(slotsLeft([{ status: "connected" }, { status: "adding" }], true)).toBe(1);
   });
 
-  it("a 1:1 call being escalated keeps its layout and says Adding… under the name", () => {
-    // MUTATION: the grid chosen from the add in progress — a grid before anyone was added.
-    expect(callScreenView({ mesh: false, addInProgress: true })).toEqual({
-      grid: false,
-      addingLine: ADDING_TEXT,
-    });
-    // A group call: its grid, and the adding tiles say it; no line.
-    expect(callScreenView({ mesh: true, addInProgress: true })).toEqual({
-      grid: true,
-      addingLine: null,
-    });
-    expect(callScreenView({ mesh: false, addInProgress: false })).toEqual({
-      grid: false,
-      addingLine: null,
-    });
+  it("the grid is the screen for a 1:1 call being added to and for any group call; no adding line", () => {
+    // MUTATION: the grid from `mesh` alone — nothing is shown at the tap (the owner's symptom).
+    expect(callScreenView({ mesh: false, pendingAdd: [{ userId: "c" }] })).toEqual({ grid: true });
+    expect(callScreenView({ mesh: true, pendingAdd: null })).toEqual({ grid: true });
+    expect(callScreenView({ mesh: true, pendingAdd: [{ userId: "c" }] })).toEqual({ grid: true });
+    expect(callScreenView({ mesh: false, pendingAdd: null })).toEqual({ grid: false });
     const screen = src("calling/components/CallScreen.tsx");
-    expect(screen).toMatch(/const isMesh = screenView\.grid;/);
-    expect(screen).toMatch(/screenView\.addingLine !== null &&/);
+    expect(screen).toMatch(
+      /const isMesh = callScreenView\(\{ mesh: !!currentCall\?\.mesh, pendingAdd \}\)\.grid;/,
+    );
+    expect(screen).not.toMatch(/\.addingLine/);
   });
 
   it("the call screen's Add is off while an add runs, told by the manager", () => {
     const screen = src("calling/components/CallScreen.tsx");
     // MUTATION: Add left on — a second tap starts a second add.
+    expect(screen).toMatch(/const addInProgress = pendingAdd !== null;/);
     expect(screen).toMatch(/if \(addInProgress\) return;/);
     expect(screen).toMatch(/"Add people to the call",\s*addInProgress,/);
+  });
+});
+
+describe("the call's tiles, with the add this phone is running", () => {
+  const peer = (over: Partial<Call> = {}) =>
+    call({
+      state: CallState.CONNECTED,
+      participants: new Map([
+        [
+          "b",
+          {
+            userId: "b",
+            displayName: "Bob",
+            avatarUrl: "bob.png",
+            isAudioMuted: true,
+            isVideoEnabled: true,
+          } as never,
+        ],
+        ["a", { userId: "a", displayName: "Me" } as never],
+      ]),
+      ...over,
+    });
+  const pending = [{ userId: "c", displayName: "Cy" }];
+
+  it("a 1:1 call with a pending add: the peer's tile, its status from the call, then the invitee adding", () => {
+    // MUTATION: the peer left out — a grid of the invitee alone.
+    expect(callTilesOf(peer(), "a", pending)).toEqual([
+      {
+        userId: "b",
+        displayName: "Bob",
+        avatarUrl: "bob.png",
+        avatarEncryptionKey: undefined,
+        isUserAvatar: undefined,
+        isAudioMuted: true,
+        isVideoEnabled: true,
+        status: "connected",
+      },
+      {
+        userId: "c",
+        displayName: "Cy",
+        avatarUrl: undefined,
+        avatarEncryptionKey: undefined,
+        isUserAvatar: undefined,
+        isAudioMuted: false,
+        isVideoEnabled: false,
+        status: "adding",
+      },
+    ]);
+    // MUTATION: the status fixed to "connected" — a dropped 1:1 connection drawn as live.
+    expect(callTilesOf(peer({ state: CallState.RECONNECTING }), "a", pending)[0]!.status).toBe(
+      "reconnecting",
+    );
+    expect(callTilesOf(peer({ state: CallState.CONNECTING }), "a", pending)[0]!.status).toBe(
+      "connecting",
+    );
+  });
+
+  it("a 1:1 call with no pending add has no tiles", () => {
+    // MUTATION: tiles kept after the add ended — the grid outlives the add.
+    expect(callTilesOf(peer(), "a", null)).toEqual([]);
+  });
+
+  it("a pending invitee who is already a party is one tile, the party's", () => {
+    const group = call({
+      mesh: { originCallId: "c1", ringConversationId: null, ringId: null },
+      participants: new Map([
+        ["b", meshParticipant("b", { displayName: "Bob" }, "connected", 0)],
+        ["c", meshParticipant("c", { displayName: "Cy" }, "ringing", 0)],
+      ]),
+    });
+    const tiles = callTilesOf(group, "a", pending);
+    // MUTATION: two tiles for one person, or "adding" winning over "ringing".
+    expect(tiles.map(t => [t.userId, t.status])).toEqual([
+      ["b", "connected"],
+      ["c", "ringing"],
+    ]);
+  });
+
+  it("a group call with a pending add appends only the invitees not yet parties, in the add's order", () => {
+    const group = call({
+      mesh: { originCallId: "c1", ringConversationId: null, ringId: null },
+      participants: new Map([["b", meshParticipant("b", { displayName: "Bob" }, "connected", 0)]]),
+    });
+    const tiles = callTilesOf(group, "a", [{ userId: "d" }, { userId: "b" }, { userId: "c" }]);
+    // MUTATION: the pending add ignored once `mesh` is set — no tile between the adoption and
+    // the server's answer.
+    expect(tiles.map(t => [t.userId, t.status])).toEqual([
+      ["b", "connected"],
+      ["d", "adding"],
+      ["c", "adding"],
+    ]);
+  });
+
+  it("the tiles' people and order are the same just before and just after the adoption", () => {
+    const before = callTilesOf(peer(), "a", pending);
+    // Adopted: the same call object becomes the group call, the peer a party on the same entry.
+    const after = callTilesOf(
+      call({
+        callId: "g1",
+        state: CallState.CONNECTED,
+        mesh: { originCallId: "c1", ringConversationId: null, ringId: null },
+        participants: new Map([
+          ["b", meshParticipant("b", { displayName: "Bob" }, "connected", 0)],
+          ["a", { userId: "a" } as never],
+        ]),
+      }),
+      "a",
+      pending,
+    );
+    // MUTATION: the peer's tile re-keyed — its picture redrawn at the adoption.
+    expect(after.map(t => t.userId)).toEqual(before.map(t => t.userId));
+    expect(after.map(t => t.status)).toEqual(["connected", "adding"]);
+  });
+
+  it("the store follows the add alone: its progress draws the grid, its end on a 1:1 call empties it", () => {
+    const live = peer();
+    let pendingNow: { userId: string; displayName?: string }[] | null = pending;
+    const source = { getCurrentCall: () => live, pendingAdd: () => pendingNow };
+    useCallStore.getState().setMeshTiles([]);
+    // `call:add_progress` alone: no participant event.
+    // MUTATION: the sync left on `call?.mesh` only — the tap draws nothing on a 1:1 call.
+    syncCallTiles(source, "a", { running: true } as never);
+    expect(useCallStore.getState().meshTiles.map(t => t.userId)).toEqual(["b", "c"]);
+    expect(useCallStore.getState().pendingAdd).toEqual(pending);
+    pendingNow = null;
+    syncCallTiles(source, "a", { running: false } as never);
+    expect(useCallStore.getState().meshTiles).toEqual([]);
+    expect(useCallStore.getState().pendingAdd).toBeNull();
+    // The overlay follows the four events with this one sync.
+    expect(CALL_TILE_EVENTS).toEqual([
+      "call:participant_joined",
+      "call:participant_left",
+      "call:state_changed",
+      "call:add_progress",
+    ]);
     const overlay = src("calling/components/GlobalCallOverlay.tsx");
-    expect(overlay).toMatch(/"call:add_progress"[\s\S]{0,120}setAddInProgress\(running\)/);
+    expect(overlay).toMatch(
+      /for \(const event of CALL_TILE_EVENTS\) wire\(\)\.on\(manager, event, syncTiles\);/,
+    );
   });
 });
 

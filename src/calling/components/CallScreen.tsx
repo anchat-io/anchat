@@ -344,12 +344,11 @@ export function CallScreen({
 
   // A mesh call of up to 4: its own grid, and Add on any live 1:1
   // or mesh call — never on a Space.
-  // An add already on its way: Add is off until it is over (one add at a time). On a call that
-  // is not a group call yet, the 1:1 layout stays and a line under the name says so: no invitee
-  // is drawn before the call is a group call (`callScreenView`).
-  const addInProgress = useCallStore((state: CallStore) => state.addInProgress);
-  const screenView = callScreenView({ mesh: !!currentCall?.mesh, addInProgress });
-  const isMesh = screenView.grid;
+  // An add already on its way: Add is off until it is over (one add at a time), and the screen
+  // is the grid from the tap, the invitees' tiles "Adding…" (`callScreenView`, `callTilesOf`).
+  const pendingAdd = useCallStore((state: CallStore) => state.pendingAdd);
+  const addInProgress = pendingAdd !== null;
+  const isMesh = callScreenView({ mesh: !!currentCall?.mesh, pendingAdd }).grid;
   const meshTiles = useCallStore((state: CallStore) => state.meshTiles);
   // One other person left in a mesh call: drawn like a 1:1 call, this phone's
   // own picture in the small window (MeshCallView).
@@ -514,9 +513,6 @@ export function CallScreen({
         {calleeName}
       </Text>
       <Text style={styles.statusText}>{getStatusText()}</Text>
-      {screenView.addingLine !== null && (
-        <Text style={styles.statusText}>{screenView.addingLine}</Text>
-      )}
     </Animated.View>
   );
 
@@ -928,9 +924,6 @@ export function CallScreen({
                         {displayName}
                       </Text>
                       <Text style={styles.callInfoDuration}>{getStatusText()}</Text>
-                      {screenView.addingLine !== null && (
-                        <Text style={styles.callInfoDuration}>{screenView.addingLine}</Text>
-                      )}
                     </>,
                     styles.callInfoPill,
                   )}

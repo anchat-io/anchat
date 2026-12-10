@@ -214,26 +214,25 @@ export interface CallParticipant {
    * A mesh call's tile state: rung, didn't answer, or its pair's
    * connection. Absent on a 1:1 or Space participant.
    */
-  meshStatus?: MeshTileStatus;
+  meshStatus?: MeshPartyStatus;
 }
 
 /**
- * What a mesh tile says beyond its media: being added (this phone's Add is on its way to the
- * server), rung, its pair's state, or — for a moment before the tile leaves — that a rung
- * person did not answer or declined.
+ * What a mesh call's party is beyond its media: rung, its pair's state, or — for a moment before
+ * the tile leaves — that a rung person did not answer or declined.
  * `unnamed`: someone is in the call on a seat this phone shows nobody on (its
  * roster cannot name it, or it refused the person): a tile with no name and no
  * picture, never paired.
  */
-export type MeshTileStatus =
-  | "adding"
-  | "ringing"
-  | "no_answer"
-  | "declined"
-  | "connecting"
-  | "connected"
-  | "reconnecting"
-  | "unnamed";
+export type MeshPartyStatus =
+  "ringing" | "no_answer" | "declined" | "connecting" | "connected" | "reconnecting" | "unnamed";
+
+/**
+ * What a tile says: a party's status, or "adding" — a person of the add this phone is running
+ * who is no party of the call yet (`callTilesOf`). "adding" is a tile's alone: no participant
+ * ever holds it.
+ */
+export type MeshTileStatus = MeshPartyStatus | "adding";
 
 /** The participant key of the tile of seat `seatId` that this phone shows nobody on. */
 export function unnamedTileKey(seatId: string): string {

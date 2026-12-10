@@ -51,6 +51,7 @@ jest.mock("@/calling/services/CallHistoryService", () => ({ deriveStatus: () => 
 jest.mock("@/infrastructure/turn", () => ({ TurnUnavailableError: class extends Error {} }));
 
 import { showAlert } from "@/shared/alert";
+import { addInBackground } from "@/calling/mesh/addPicker";
 import { CallManager } from "@/calling/managers/CallManager";
 import { endReasonOfSetupFailure } from "@/calling/managers/handlers/P2PCallHandler";
 import { alertCallNotStarted, alertRingLimited } from "@/calling/callNotStartedAlert";
@@ -173,8 +174,15 @@ describe("one add at a time (single flight)", () => {
         }),
     );
     (m as unknown as { mesh: unknown }).mesh = { addBlocked: () => null, add };
+    // Each person's local profile, as this phone's rows hold it.
+    (m as unknown as { resolveUserProfile: unknown }).resolveUserProfile = async (u: string) => ({
+      displayName: u.toUpperCase(),
+    });
+    // The add's progress as it changes: running, or not (a profile read says running again).
     const progress: boolean[] = [];
-    m.on("call:add_progress", ({ running }: { running: boolean }) => progress.push(running));
+    m.on("call:add_progress", ({ running }: { running: boolean }) => {
+      if (progress[progress.length - 1] !== running) progress.push(running);
+    });
     return { m, add, progress, release: () => release() };
   }
 
@@ -201,6 +209,51 @@ describe("one add at a time (single flight)", () => {
     // MUTATION: the progress left on after a failure — Add stays off, the line stays up.
     expect(t.progress).toEqual([true, false]);
     expect(t.m.isAdding()).toBe(false);
+  });
+
+  it("the running add carries its people's profiles as they are read", async () => {
+    const t = adding();
+    const first = t.m.addToCall(["carol"]);
+    expect(t.m.pendingAdd()).toEqual([{ userId: "carol" }]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(t.m.pendingAdd()).toEqual([{ userId: "carol", displayName: "CAROL" }]);
+    t.release();
+    await first;
+    expect(t.m.pendingAdd()).toBeNull();
+  });
+
+  it("the call ending mid-add clears the pending add and raises no add alert", async () => {
+    const t = adding();
+    let fail: (err: Error) => void = () => undefined;
+    t.add.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    const notify = jest.fn();
+    const failed = jest.fn();
+    const running = addInBackground({
+      invitees: ["carol"],
+      add: ids => t.m.addToCall(ids),
+      nameOf: id => id,
+      close: () => undefined,
+      notify,
+      failed,
+    });
+    expect(t.m.pendingAdd()).not.toBeNull();
+    // The call ends (a hang-up here or there): the add is over with it, at once.
+    await t.m.endCallInternal(CallEndReason.REMOTE_HANGUP, { fromServer: true });
+    // MUTATION: left running — an "Adding…" tile outlives the call.
+    expect(t.m.pendingAdd()).toBeNull();
+    expect(t.progress).toEqual([true, false]);
+    // The add's own steps then fail on the call that is gone.
+    fail(new Error("[MeshCalls] the call ended during the add"));
+    await running;
+    // MUTATION: the failure said as the add's — "Couldn't add" after the call is over.
+    expect(notify).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it("an Add of other people while one runs is refused; after it, the next goes", async () => {

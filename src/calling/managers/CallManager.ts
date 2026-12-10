@@ -38,7 +38,8 @@ import { logRingSeen, type RingVia } from "./callTiming";
 import { logRingOutcomes } from "../native/ringOutcomes";
 import { CONTACTS_CHANGED } from "@/infrastructure/records/recordProjections";
 import type { MeshInbound } from "@/calling/mesh/MeshSignaling";
-import { CallCannotTakeError, type AddAnswer } from "@/calling/mesh/addPicker";
+import { AddCallEndedError, CallCannotTakeError, type AddAnswer } from "@/calling/mesh/addPicker";
+import type { LocalProfile, PendingInvitee } from "@/calling/mesh/meshParticipants";
 import { meshCallTitle } from "@/calling/mesh/meshParticipants";
 import { AppState, Platform, type AppStateStatus } from "react-native";
 import { CallAudioController } from "../audio/CallAudioController";
@@ -181,8 +182,12 @@ export class CallManager extends EventEmitter {
   private webrtcManager: WebRTCManager | null = null;
   private sfuClient: SFUClient | null = null;
   private signaling: CallSignaling | null = null;
-  /** The add on its way (`addToCall`), and whom it adds. */
-  private addRunning: { invitees: string[]; promise: Promise<AddAnswer> } | null = null;
+  /** The add on its way (`addToCall`): whom it adds, their local profiles as read, its promise. */
+  private addRunning: {
+    invitees: string[];
+    profiles: Map<string, LocalProfile>;
+    promise: Promise<AddAnswer>;
+  } | null = null;
   private currentCall: Call | null = null;
   /** The 1:1 start being placed, until it painted or was refused (`initiateCall`'s single flight). */
   private outgoingStart: { calleeId: string; promise: Promise<Call> } | null = null;
@@ -2188,7 +2193,9 @@ export class CallManager extends EventEmitter {
    * Ring `invitees` into the live call, after the veto round: escalates a 1:1
    * call, adds to a group call. One add at a time: asked again while one runs, the same
    * people are that add (its promise), anyone else is refused (`not_in_call`). While it runs,
-   * `call:add_progress` says so (the screen's Add is off).
+   * the call screen draws its people from it (`pendingAdd`, `callTilesOf`): `call:add_progress`
+   * says it at the start, at each profile read, and at its end — where its promise settles,
+   * whatever the outcome, or where the call ends.
    * MUTATION: no single flight — a second Add escalates the same 1:1 call again, loses to the
    * first (`origin_call_escalated`) and says "couldn't add".
    */
@@ -2202,13 +2209,21 @@ export class CallManager extends EventEmitter {
       return Promise.reject(new CallCannotTakeError("not_in_call"));
     }
     const promise = this.runAdd(invitees);
-    const entry = { invitees: [...invitees], promise };
+    const entry = { invitees: [...invitees], profiles: new Map<string, LocalProfile>(), promise };
     this.addRunning = entry;
-    this.emit("call:add_progress", { running: true });
+    this.emitAddProgress();
+    // Each person's name and picture, read from this phone's own rows; not waited for.
+    for (const userId of entry.invitees) {
+      void this.resolveUserProfile(userId).then(profile => {
+        if (this.addRunning !== entry) return;
+        entry.profiles.set(userId, profile);
+        this.emitAddProgress();
+      });
+    }
     const done = () => {
       if (this.addRunning !== entry) return;
       this.addRunning = null;
-      this.emit("call:add_progress", { running: false });
+      this.emitAddProgress();
     };
     promise.then(done, done);
     return promise;
@@ -2219,11 +2234,39 @@ export class CallManager extends EventEmitter {
     return this.addRunning !== null;
   }
 
+  /** The people of the add on its way, as far as their profiles were read; null when none. */
+  pendingAdd(): PendingInvitee[] | null {
+    const running = this.addRunning;
+    if (!running) return null;
+    return running.invitees.map(userId => ({ userId, ...running.profiles.get(userId) }));
+  }
+
+  private emitAddProgress(): void {
+    const pending = this.pendingAdd();
+    this.emit("call:add_progress", { running: pending !== null, invitees: pending ?? [] });
+  }
+
   private async runAdd(invitees: readonly string[]): Promise<AddAnswer> {
     const call = this.currentCall;
     const blocked = call ? this.mesh.addBlocked(call) : "not_in_call";
     if (!call || blocked !== null) throw new CallCannotTakeError(blocked ?? "not_in_call");
-    const answer = await this.mesh.add(call, invitees);
+    let answer: AddAnswer;
+    try {
+      answer = await this.mesh.add(call, invitees);
+    } catch (err) {
+      // The call itself ended meanwhile (its group call included): the add is over with it, and
+      // it is no failure of the add's to tell. MUTATION: rethrown as it came — a "couldn't add"
+      // alert after the call the add was for has ended.
+      const now = this.currentCall;
+      const on = !!now && (now.callId === call.callId || now.mesh?.originCallId === call.callId);
+      if (!on) {
+        logger.info("call.mesh.add_stopped_by_call_end", {
+          error: err instanceof Error ? err.name : "unknown",
+        });
+        throw new AddCallEndedError();
+      }
+      throw err;
+    }
     const now = this.currentCall;
     if (now?.mesh) this.showMeshName(now);
     return answer;
@@ -2332,6 +2375,12 @@ export class CallManager extends EventEmitter {
 
     const call = this.currentCall;
     this.currentCall = null;
+    // The add this phone was running is over with the call: no tile of it outlives the call.
+    // MUTATION: left running — the grid's "Adding…" tile stays after the call ended.
+    if (this.addRunning) {
+      this.addRunning = null;
+      this.emitAddProgress();
+    }
 
     // Stop the Android camera/mic foreground service that kept capture alive in
     // the background (started in P2PCallHandler.initializeWebRTC). Runs on EVERY

@@ -161,7 +161,8 @@ if (__DEV__) installCallDebugGlobals(getCallManager);
 
 import type { CallEndReason, Call, VideoConsentAnswer } from "../types/CallTypes";
 import { getCaller, isIncomingRinging, CallState, nativeCallIdOf } from "../types/CallTypes";
-import { meshRingWith, meshTilesOf } from "../mesh/meshParticipants";
+import { CALL_TILE_EVENTS, syncCallTiles } from "../mesh/callTilesSync";
+import { meshRingWith } from "../mesh/meshParticipants";
 import { callEndedText } from "../callEndedText";
 import { SpaceCallError } from "../managers/handlers/GroupCallHandler";
 import { SfuAuthRequiredError, SfuIdentityError } from "../managers/sfuErrors";
@@ -1003,19 +1004,13 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
           },
         );
 
-        // A mesh call's tiles: a snapshot of its people at every
-        // change, so the grid re-renders (the call's own map is mutated in place).
-        const syncMeshTiles = ({ call }: { call: Call | null }) => {
-          if (call?.mesh) useCallStore.getState().setMeshTiles(meshTilesOf(call, userId!));
-        };
-        wire().on(manager, "call:participant_joined", syncMeshTiles);
-        wire().on(manager, "call:participant_left", syncMeshTiles);
-        wire().on(manager, "call:state_changed", syncMeshTiles);
-        // An add on its way: the call screen's Add is off until it is over.
-        useCallStore.getState().setAddInProgress(manager.isAdding());
-        wire().on(manager, "call:add_progress", ({ running }: { running: boolean }) =>
-          useCallStore.getState().setAddInProgress(running),
-        );
+        // The call's tiles: a snapshot of its people and of the add this phone is running, at
+        // every change of either, so the grid re-renders (the call's own map is mutated in
+        // place) and a 1:1 call being added to is a grid from the tap (`callTilesOf`).
+        const syncTiles = (payload?: { call?: Call | null } | null) =>
+          syncCallTiles(manager, userId!, payload);
+        syncTiles();
+        for (const event of CALL_TILE_EVENTS) wire().on(manager, event, syncTiles);
 
         // Listen for video consent request (participant receives this from host)
         wire().on(manager, "call:video_consent_request", (payload: any) => {
