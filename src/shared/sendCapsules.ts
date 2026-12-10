@@ -33,6 +33,12 @@ interface Capsule {
 }
 
 const capsules = new Map<string, Capsule>();
+/**
+ * The background time the process ran on ended while the app is behind, and none is held since
+ * (`OutboxLifecycleGuard`): a tap that writes its message then lets what it made go
+ * (`releaseTapCapsules`), until time is held again or the app is back in front.
+ */
+let timeOver = false;
 
 /** How a seal is kept for a send (`DirectMessageCrypto.sealForSelf`, `sealAttachmentKey`). */
 export interface ForSend {
@@ -66,11 +72,14 @@ function drop(sealed: string): void {
 
 /**
  * The tap that made these capsules settled: written, they stay until their rows settle or the
- * background time ends; not written, no row will ever carry them, and they go now.
+ * background time ends; not written, no row will ever carry them, and they go now. Written while
+ * the app is behind with its background time already over, they go now too: nothing would drop
+ * them before their rows settle at the return, and the plaintext would sit through the lock.
  */
 export function releaseTapCapsules(sealed: Iterable<string>, written: boolean): void {
   for (const s of sealed) {
-    if (!written) {
+    // MUTATION: kept as written past the background time — plaintext in memory through the lock.
+    if (!written || timeOver) {
       drop(s);
       continue;
     }
@@ -121,9 +130,15 @@ export function forgetSendCapsulesOnRow(payload: string): void {
  * the sends goes, except what a tap still running holds (it holds the same plaintext itself).
  */
 export function forgetSendCapsulesAtTimeEnd(): void {
+  timeOver = true;
   for (const [sealed, capsule] of [...capsules]) {
     if (!capsule.tap) drop(sealed);
   }
+}
+
+/** Background time is held again, or the app is back in front: sends may keep capsules again. */
+export function sendCapsuleTimeHeld(): void {
+  timeOver = false;
 }
 
 /** Every capsule, gone: the account's teardown (a logout, a switch, an erase, duress). */

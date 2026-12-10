@@ -70,6 +70,7 @@ import {
   releaseTapCapsules,
   releaseTapCapsulesWhen,
   sendCapsuleOf,
+  sendCapsuleTimeHeld,
   sendCapsulesHeld,
 } from "@/shared/sendCapsules";
 
@@ -80,6 +81,8 @@ beforeAll(() => runRngHealthCheck());
 
 beforeEach(async () => {
   forgetAllSendCapsules();
+  // A process in front: whatever an earlier spec left behind is not this one's.
+  sendCapsuleTimeHeld();
   vault = await openHistoryVault(new Uint8Array(randomBytes(32)));
   adapter = new DirectMessageCryptoAdapter(
     async () => ({ history: vault }) as unknown as DirectMessageCryptoConfig,
@@ -268,6 +271,43 @@ describe("a capsule goes when the background time the process runs on ends", () 
     // The tap holds the same plaintext itself, and writes its message from it.
     expect(sendCapsuleOf("anc3:tap")).toBeDefined();
     releaseTapCapsules(["anc3:tap"], true);
+  });
+
+  it("a tap that writes after the time ended behind: what it made goes as it settles", async () => {
+    // The tap seals its files' keys, then the app leaves and its time is given back.
+    keepSendCapsule("anc3:key-late", new TextEncoder().encode("k"), { tap: true });
+    leave();
+    await settle();
+    expect(sendCapsuleOf("anc3:key-late")).toBeDefined();
+    // The message is written behind, no time held: nothing would drop the key before its upload
+    // settles at the return.
+    // MUTATION: released as written by clearing the flag alone — the key sits through the lock.
+    releaseTapCapsules(["anc3:key-late"], true);
+    expect(sendCapsuleOf("anc3:key-late")).toBeUndefined();
+  });
+
+  it("time held again, or the app back in front: a written tap's capsules stay", async () => {
+    leave();
+    await settle();
+    // Back in front: kept again.
+    mockAppState.set("active");
+    keepSendCapsule("anc3:front-tap", new TextEncoder().encode("f"), { tap: true });
+    releaseTapCapsules(["anc3:front-tap"], true);
+    expect(sendCapsuleOf("anc3:front-tap")).toBeDefined();
+    // Behind again with a round holding time: kept for that round.
+    let finish!: () => void;
+    drainDue.mockImplementation(
+      () =>
+        new Promise(r => {
+          finish = () => r({ drained: true, due: 0, waiting: 0, stopped: false });
+        }),
+    );
+    leave();
+    await settle();
+    keepSendCapsule("anc3:in-time", new TextEncoder().encode("t"), { tap: true });
+    releaseTapCapsules(["anc3:in-time"], true);
+    expect(sendCapsuleOf("anc3:in-time")).toBeDefined();
+    finish();
   });
 
   it("the OS's expiry: they go at once", async () => {

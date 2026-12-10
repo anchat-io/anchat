@@ -57,7 +57,7 @@ import {
   onBackgroundTimeExpired,
 } from "anchat-background-task";
 import { logger } from "@/infrastructure/logger";
-import { forgetSendCapsulesAtTimeEnd } from "@/shared/sendCapsules";
+import { forgetSendCapsulesAtTimeEnd, sendCapsuleTimeHeld } from "@/shared/sendCapsules";
 import type { OutboxFlusher } from "@/infrastructure/sync/OutboxFlusher";
 
 /**
@@ -168,6 +168,7 @@ export class OutboxLifecycleGuard {
     // foreground is not a time-bounded suspend window, no flushAndWait.
     if ((prev === "inactive" || prev === "background") && next === "active") {
       this.heldMs = 0;
+      sendCapsuleTimeHeld();
       // The drain held for the background is over: the flusher sends in front on its own.
       // MUTATION: not aborted — its poll goes on to its deadline in the seconds after the return.
       this.drainAbort?.abort();
@@ -294,6 +295,8 @@ export class OutboxLifecycleGuard {
       : this.flushTimeoutMs;
     if (taskId) {
       this.roundTask = taskId;
+      // Time held again: the sends this round carries may keep what they need.
+      sendCapsuleTimeHeld();
       // iOS says how long it gives: the round ends a margin before it.
       const seconds = await backgroundSecondsRemaining();
       if (typeof seconds === "number") {
