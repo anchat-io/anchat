@@ -79,6 +79,14 @@ export class MeshNegotiation {
     return turn;
   }
 
+  /**
+   * The party is out of the call here: nothing new is queued behind the steps of theirs
+   * already running (a later step starts a lane of its own).
+   */
+  forget(peerId: string): void {
+    this.tails.delete(peerId);
+  }
+
   /** The call is over here: nothing is queued after the steps already running. */
   clear(): void {
     this.tails.clear();

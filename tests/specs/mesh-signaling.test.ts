@@ -293,8 +293,68 @@ it("a re-bind on the same device keeps its session: its next frames name the new
 it("forgets a party that left: its frames are no one's", async () => {
   const { mesh } = setup();
   await mesh.partyJoined({ userId: "c", deviceId: "c-dev", joinSeq: 2 });
-  mesh.partyLeft("c");
+  await mesh.partyLeft("c");
   expect(await mesh.receive(offer("c", "c-dev", "hs", 2))).toEqual([]);
+});
+
+it("a party that leaves while its frame is being opened: the frame is dropped by name, nothing throws", async () => {
+  const { crypto } = fakeCrypto();
+  let release!: () => void;
+  const gate = new Promise<void>(r => (release = r));
+  const slow = {
+    ...crypto,
+    open: async (...args: Parameters<typeof crypto.open>) => {
+      await gate;
+      return crypto.open(...args);
+    },
+  };
+  const mesh = new MeshSignaling(
+    "g1",
+    new CallSessionStore(),
+    () => slow as never,
+    async () => undefined,
+  );
+  await mesh.partyJoined({ userId: "c", deviceId: "c-dev", joinSeq: 2 });
+  const opening = mesh.receive(offer("c", "c-dev", "hs", 2));
+  const leaving = mesh.partyLeft("c");
+  release();
+  // In the opening turn: the frame being opened finishes first, then the party goes.
+  // MUTATION: partyLeft outside the turn and `admit`'s non-null assertion — a TypeError.
+  await expect(opening).resolves.toHaveLength(1);
+  await leaving;
+  expect(mesh.party("c")).toBeUndefined();
+  // A frame opened after the leave: no party, dropped by name.
+  expect(await mesh.receive(offer("c", "c-dev", "hs", 2))).toEqual([]);
+});
+
+it("seals nothing for a party that left while its devices were read", async () => {
+  const { crypto, sealed } = fakeCrypto();
+  let release!: () => void;
+  const gate = new Promise<void>(r => (release = r));
+  const slow = {
+    ...crypto,
+    targetsFor: async (u: string) => {
+      await gate;
+      return crypto.targetsFor(u);
+    },
+  };
+  const delivered: string[] = [];
+  const mesh = new MeshSignaling(
+    "g1",
+    new CallSessionStore(),
+    () => slow as never,
+    async to => {
+      delivered.push(to);
+    },
+  );
+  await mesh.partyJoined({ userId: "c", deviceId: "c-dev", joinSeq: 2 });
+  const sending = mesh.send("c", { type: "group.media", audio: true, video: false });
+  await mesh.partyLeft("c");
+  release();
+  await sending;
+  // MUTATION: the party not read again after the wait — a handshake to a party that left.
+  expect(sealed).toEqual([]);
+  expect(delivered).toEqual([]);
 });
 
 it("hands on what came on the 1:1 call before the hand-over, judged as if it came now", async () => {

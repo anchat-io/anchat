@@ -227,10 +227,10 @@ describe("a member who left a group call and is added again", () => {
   }
 
   /** Bob hangs up: his signaling lets the call go; the server says his seat is gone. */
-  function leave(t: Net) {
+  async function leave(t: Net) {
     t.onPhone.clearPeer(CALL);
-    t.aliceMesh.partyLeft(BOB);
-    t.carolMesh.partyLeft(BOB);
+    await t.aliceMesh.partyLeft(BOB);
+    await t.carolMesh.partyLeft(BOB);
   }
 
   /** Carol answers Bob; his phone opens it: the pair is set up both ways. */
@@ -255,7 +255,7 @@ describe("a member who left a group call and is added again", () => {
     // First stay: Bob's offer to Carol is his frame number 4.
     const first = await stay(t, SEAT_B1, 3, 3);
     await carolAnswers(t, first.bobMesh);
-    leave(t);
+    await leave(t);
 
     // A copy of his first stay's handshake to Carol lands late, after he left.
     const before = t.atCarolOfBob.frames.length;
@@ -285,7 +285,7 @@ describe("a member who left a group call and is added again", () => {
     // First stay: Bob's offer to Carol is his frame number 6 — a number his second
     // stay does not reach at Carol, so his counter's window alone would take it.
     const first = await stay(t, SEAT_B1, 3, 5);
-    leave(t);
+    await leave(t);
     const second = await stay(t, SEAT_B2, 4, 3);
 
     const atCarol = t.atCarolOfBob.frames.length;

@@ -33,6 +33,8 @@ export class MeshScreen {
      * local profile read): the tile is born with it, not "camera off".
      */
     private readonly streamOf: (userId: string) => MediaStream | undefined,
+    /** Whether this phone still holds `userId` as a party of its call. */
+    private readonly held: (userId: string) => boolean,
   ) {}
 
   /** `userId`'s tile says `status`; a party not shown yet gets a tile, named from the local db. */
@@ -51,6 +53,10 @@ export class MeshScreen {
     void this.host.resolveUserProfile(userId).then(profile => {
       const live = this.current();
       if (!live || live.participants.has(userId)) return;
+      // The party left while its name was read: no tile is born for it.
+      // MUTATION: not checked again — a `rung` then a `left` inside the read leaves a tile
+      // nothing removes.
+      if (!this.held(userId)) return;
       const born = meshParticipant(userId, profile, status, Date.now());
       // A stream that came first is its proof of a camera on, as one that comes
       // later is (MeshCallHandler.onRemoteStream). Without it the tile drew the

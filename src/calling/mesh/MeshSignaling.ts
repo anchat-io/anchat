@@ -319,15 +319,21 @@ export class MeshSignaling {
    * devices' sessions go, and their counters' windows with them: added again, the
    * party counts from 0 on new sessions. MUTATION: the windows kept — "a member who
    * left and is added again connects" fails.
+   *
+   * In the opening turn: a frame of theirs being opened finishes first, and one opened
+   * after finds no party (`admit` drops it by name). MUTATION: outside the turn — an open
+   * that awaited the crypto reads a party that left meanwhile and throws.
    */
-  partyLeft(userId: string): void {
-    const known = this.parties.get(userId);
-    const devices = new Set(this.store.devicesOf(userId));
-    if (known?.deviceId) devices.add(known.deviceId);
-    for (const deviceId of devices) this.forgetDevice(userId, deviceId);
-    this.parties.delete(userId);
-    this.unannounced.delete(userId);
-    this.held.delete(userId);
+  partyLeft(userId: string): Promise<void> {
+    return this.inTurn(async () => {
+      const known = this.parties.get(userId);
+      const devices = new Set(this.store.devicesOf(userId));
+      if (known?.deviceId) devices.add(known.deviceId);
+      for (const deviceId of devices) this.forgetDevice(userId, deviceId);
+      this.parties.delete(userId);
+      this.unannounced.delete(userId);
+      this.held.delete(userId);
+    });
   }
 
   party(userId: string): MeshParty | undefined {
@@ -349,7 +355,14 @@ export class MeshSignaling {
       throw new Error(`[MeshSignaling] ${to} has not joined this call (type=${String(data.type)})`);
     }
     const crypto = this.crypto();
-    const all = (await crypto.targetsFor(to)).filter(t => !this.isRemoved(to, t.deviceId));
+    const roster = await crypto.targetsFor(to);
+    // Read again after the wait: a party that left meanwhile is sealed nothing (a fresh
+    // handshake would spend one of its prekeys for a call it is out of).
+    if (this.parties.get(to) !== party) {
+      logger.info("call.mesh.send_dropped", { why: "party not held", type: String(data.type) });
+      return;
+    }
+    const all = roster.filter(t => !this.isRemoved(to, t.deviceId));
     const targets = party.deviceId ? all.filter(t => t.deviceId === party.deviceId) : all;
     if (targets.length === 0) {
       throw new Error(`[MeshSignaling] ${to}'s joined device is not on their roster any more`);
@@ -466,7 +479,7 @@ export class MeshSignaling {
   }
 
   /** `work` after every open (and release) started before it; a failure does not stop the chain. */
-  private inTurn(work: () => Promise<MeshInbound[]>): Promise<MeshInbound[]> {
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
     const turn = this.opening.then(work);
     this.opening = turn.then(
       () => undefined,
@@ -550,7 +563,13 @@ export class MeshSignaling {
       fresh.clear();
       return [];
     }
-    const party = this.parties.get(sender)!;
+    const party = this.parties.get(sender);
+    if (!party) {
+      // The party left while this frame was being opened.
+      logger.info("call.mesh.frame_dropped", { reason: "sender left" });
+      fresh?.clear();
+      return [];
+    }
     const seq = joinSeqOf(event);
     const named = party.deviceId === device;
     const naming =

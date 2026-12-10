@@ -310,6 +310,64 @@ describe("the handover from the 1:1 handler", () => {
   });
 });
 
+describe("nothing of a party that is not held", () => {
+  it("a party that left while its offer waited on its lane gets no pair and no tile", async () => {
+    const t = setup("c");
+    const ring = call({
+      callId: "g1",
+      direction: CallDirection.INCOMING,
+      participants: new Map(),
+      mesh: { originCallId: null, ringConversationId: "dm", ringId: "f".repeat(32) },
+    });
+    t.seat(ring);
+    // The offer's ICE gathering holds b's lane while a's leave comes.
+    let gathered!: () => void;
+    t.webrtc.createOffer.mockImplementationOnce(async (peerId: string) => {
+      await new Promise<void>(r => (gathered = r));
+      t.webrtc.pcs.get(peerId)!.signalingState = "have-local-offer";
+      return { type: "offer", sdp: `offer-to-${peerId}` };
+    });
+    const mesh = t.signaling.startMesh("g1");
+    const starting = t.handler.startAsJoiner(ring, mesh, 3, [
+      { userId: "b", deviceId: "b-dev", joinSeq: 2 },
+      { userId: "a", deviceId: "a-dev", joinSeq: 1 },
+    ]);
+    await flush();
+    await t.handler.partyLeft("a", true, "LEFT");
+    gathered();
+    await starting;
+    await flush();
+    // MUTATION: no guard in `offerTo` — a's queued offer opens a pair and a tile for good.
+    expect(t.webrtc.created).toEqual(["b"]);
+    expect(t.sent.filter(x => x.to === "a")).toEqual([]);
+    expect(ring.participants.has("a")).toBe(false);
+  });
+
+  it("a tile whose name is read after the party left is not born", async () => {
+    const t = setup("c");
+    const ring = call({
+      callId: "g1",
+      direction: CallDirection.INCOMING,
+      participants: new Map(),
+      mesh: { originCallId: null, ringConversationId: "dm", ringId: "f".repeat(32) },
+    });
+    t.seat(ring);
+    let named!: () => void;
+    t.host.resolveUserProfile = async (id: string) => {
+      await new Promise<void>(r => (named = r));
+      return { displayName: id };
+    };
+    const mesh = t.signaling.startMesh("g1");
+    await t.handler.startAsJoiner(ring, mesh, 3, []);
+    await t.handler.partyRung(mesh, "d");
+    await t.handler.partyLeft("d", true, "LEFT");
+    named();
+    await flush();
+    // MUTATION: not checked again after the read — d's tile is born and nothing removes it.
+    expect(ring.participants.has("d")).toBe(false);
+  });
+});
+
 describe("the joiner", () => {
   it("the joiner offers to every joined party, its device known or not, and to no one else", async () => {
     const t = setup("c");

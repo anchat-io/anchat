@@ -94,6 +94,7 @@ export class MeshCallHandler {
       host,
       () => this.current(),
       userId => this.remoteStreams.get(userId),
+      userId => this.isHeld(userId),
     );
     this.media = new MeshMedia({
       candidate: (peerId, candidate) => this.sendPairFrame(peerId, "call.mesh.ice", { candidate }),
@@ -246,10 +247,28 @@ export class MeshCallHandler {
     return held;
   }
 
+  /** Whether `userId` is a party this phone holds now (rung or joined). */
+  private isHeld(userId: string): boolean {
+    return this.meshSignaling()?.party(userId) !== undefined;
+  }
+
+  /**
+   * A queued step for a party that is no longer held: dropped by name, nothing opened and
+   * no tile set. False when the party is held.
+   */
+  private droppedFor(userId: string, step: string): boolean {
+    if (this.isHeld(userId)) return false;
+    logger.info("call.mesh.step_dropped", { why: "party not held", step });
+    return true;
+  }
+
   /** This phone offers the pair with `userId`: it is the later joiner of the two. On its lane. */
   private async offerTo(userId: string, joinSeq: number | null): Promise<void> {
     const webrtc = this.host.getWebRTCManager();
     if (!webrtc || !this.current()) return;
+    // MUTATION: no guard — a party that left while this offer waited on its lane gets a
+    // pair and a "Reconnecting…" tile nothing removes.
+    if (this.droppedFor(userId, "offer")) return;
     this.setStatus(userId, "connecting");
     const pair = await this.pairs.open(userId, "offerer", joinSeq);
     const offer = await webrtc.createOffer(userId);
@@ -304,8 +323,9 @@ export class MeshCallHandler {
     const call = this.current();
     if (!call) return;
     this.pairs.close(userId);
+    this.negotiation.forget(userId);
     this.remoteStreams.delete(userId);
-    this.meshSignaling()?.partyLeft(userId);
+    await this.meshSignaling()?.partyLeft(userId);
     if (answered) call.participants.delete(userId);
     else {
       // "Didn't answer" (or "Declined") for a moment, then the tile goes and its
@@ -437,6 +457,7 @@ export class MeshCallHandler {
   ): Promise<void> {
     const webrtc = this.host.getWebRTCManager();
     if (!webrtc) return;
+    if (this.droppedFor(from, "offer_in")) return;
     if (fresh) {
       // A first offer, or one under a newer join of theirs: a new connection.
       await this.pairs.open(from, "answerer", joinSeq);
@@ -559,6 +580,7 @@ export class MeshCallHandler {
     const webrtc = this.host.getWebRTCManager();
     const pair = this.pairs.get(userId);
     if (!webrtc || !pair || !this.current()) return;
+    if (this.droppedFor(userId, "ice_restart")) return;
     const offer = await webrtc.attemptIceRestart(userId);
     if (!offer) {
       logger.warn("call.mesh.ice_restart_not_possible", {});
@@ -606,6 +628,7 @@ export class MeshCallHandler {
       logger.info("call.mesh.recovery_superseded", { callId: this.call?.callId ?? null });
       return;
     }
+    if (this.droppedFor(pair.userId, "recover")) return;
     if (pair.role === "offerer") {
       await this.offerAfresh(pair);
       return;
@@ -712,6 +735,11 @@ export class MeshCallHandler {
     logger.warn("call.mesh.pair_lost", { callId: this.call?.callId ?? null, why });
     this.pairs.close(userId);
     this.remoteStreams.delete(userId);
+    if (this.droppedFor(userId, "pair_lost")) {
+      void this.applyBudget();
+      this.publishState();
+      return;
+    }
     this.setStatus(userId, "reconnecting");
     void this.applyBudget();
     this.publishState();

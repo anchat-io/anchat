@@ -1494,6 +1494,23 @@ describe("in the call", () => {
     });
   });
 
+  it("two states that come together are acted on one after the other: a party leaves once", async () => {
+    const t = await inCall();
+    const gone = wire(3, [
+      seat(seatOfUser("a"), "joined", 1),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "gone", 0, "MISSED"),
+    ]);
+    t.answers.heartbeat = [gone, gone];
+    const left = jest.spyOn(t.calls.handler, "partyLeft");
+    t.ticks[0]!.onTick();
+    t.ticks[0]!.onTick();
+    await flush();
+    await flush();
+    // MUTATION: no turn — both reconciles read c held and leave it twice.
+    expect(left).toHaveBeenCalledTimes(1);
+  });
+
   it("a seat the roster does not name asks for the rosters; a roster that names it rings its tile", async () => {
     const t = await inCall();
     const unknown = "d".repeat(32);
