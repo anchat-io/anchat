@@ -7,6 +7,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BackHandler,
+  Pressable,
   View,
   Text,
   StyleSheet,
@@ -46,6 +47,7 @@ import {
   blockFailedNotice,
   pipAllowed,
   pipOffNotice,
+  shownPipNotice,
 } from "@/features/screenshotBlock/callScreenshotGuard";
 import { useCallManager } from "../hooks/useCallManager";
 import { slotsLeft, ADD_FAILURE_TEXT } from "../mesh/addPicker";
@@ -202,13 +204,15 @@ export function CallScreen({
       // best-effort — no PiP running
     }
   }, [pipOk]);
-  const screenshotNotices =
-    shownCallId === null
-      ? []
-      : [
-          pipOffNotice(Platform.OS, shownCallId, screenshotDecision),
-          blockFailedNotice(shownCallId, screenshotDecision, captureState),
-        ].filter((n): n is string => n !== null);
+  // The PiP notice can be closed; it stays closed for this call and comes back in the next.
+  const [pipNoticeClosedFor, setPipNoticeClosedFor] = useState<string | null>(null);
+  const pipNotice = shownPipNotice(
+    shownCallId === null ? null : pipOffNotice(Platform.OS, shownCallId, screenshotDecision),
+    shownCallId,
+    pipNoticeClosedFor,
+  );
+  const failedNotice =
+    shownCallId === null ? null : blockFailedNotice(shownCallId, screenshotDecision, captureState);
 
   // Callee avatar encryption settings derived from the unified participants
   // The avatar/name shown in the call UI is ALWAYS the REMOTE party. On an
@@ -896,17 +900,33 @@ export function CallScreen({
 
           {/* Screenshot Block during the call: why there is no PiP (iPhone), or that the
               block did not turn on — in the screen's secondary text. */}
-          {screenshotNotices.length > 0 && (
+          {(pipNotice !== null || failedNotice !== null) && (
             <View
-              pointerEvents="none"
+              pointerEvents="box-none"
               style={[styles.screenshotNotices, { top: insets.top + 64 }]}
               testID="call-screenshot-notices"
             >
-              {screenshotNotices.map(n => (
-                <Text key={n} style={styles.statusText}>
-                  {n}
-                </Text>
-              ))}
+              {pipNotice !== null && (
+                <View style={[styles.noticePill, styles.noticePillClosable]}>
+                  <Text style={styles.noticeText}>{pipNotice}</Text>
+                  {/* The app's close, as its closable cards draw it. */}
+                  <Pressable
+                    style={styles.noticeClose}
+                    onPress={() => setPipNoticeClosedFor(shownCallId)}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close notice"
+                    testID="call-pip-notice-close"
+                  >
+                    <IconSymbol name="xmark" size={10} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+              )}
+              {failedNotice !== null && (
+                <View style={styles.noticePill}>
+                  <Text style={styles.noticeText}>{failedNotice}</Text>
+                </View>
+              )}
             </View>
           )}
 
@@ -1063,6 +1083,34 @@ function createStyles(theme: any) {
       left: 16,
       right: 16,
       alignItems: "center",
+    },
+    // A notice over the call's picture: white on a translucent dark pill, readable over a
+    // light picture as over a dark one (the bare secondary text vanished on a bright video).
+    noticePill: {
+      backgroundColor: "rgba(0,0,0,0.6)",
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      marginTop: 6,
+      maxWidth: "100%",
+    },
+    noticeText: {
+      fontSize: 14,
+      color: "#FFFFFF",
+      textAlign: "center",
+    },
+    noticePillClosable: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
+    noticeClose: {
+      width: 20,
+      height: 20,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: "rgba(255,255,255,0.2)",
     },
 
     // Video views

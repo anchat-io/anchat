@@ -41,6 +41,7 @@ import {
   pipAllowed,
   pipOffNotice,
   ringModalMayShow,
+  shownPipNotice,
 } from "@/features/screenshotBlock/callScreenshotGuard";
 import { ERROR_CODES } from "@/shared/errorMessages";
 import { logger } from "@/infrastructure/logger";
@@ -293,7 +294,7 @@ describe("a block that did not turn on is said, with its code", () => {
   it("the call screen and the ring show it", () => {
     const screen = readFileSync(join(ROOT, "src/calling/components/CallScreen.tsx"), "utf8");
     expect(screen).toMatch(/blockFailedNotice\(shownCallId, screenshotDecision, captureState\)/);
-    expect(screen).toContain("{screenshotNotices.map(");
+    expect(screen).toMatch(/<Text style=\{styles\.noticeText\}>\{failedNotice\}<\/Text>/);
     const overlay = readFileSync(
       join(ROOT, "src/calling/components/GlobalCallOverlay.tsx"),
       "utf8",
@@ -343,6 +344,32 @@ describe("iPhone picture-in-picture while the block protects the call", () => {
     expect(screen).toMatch(
       /if \(Platform\.OS !== "ios" \|\| pipOk\) return;\s*try \{\s*stopIOSPIP\(remoteRtcRef\)/,
     );
-    expect(screen).toContain("styles.statusText}>\n                  {n}");
+    // Readable over a light picture as over a dark one: white on a dark translucent pill.
+    // MUTATION: the bare secondary text — white over a bright video.
+    expect(screen).toMatch(
+      /<View style=\{\[styles\.noticePill, styles\.noticePillClosable\]\}>\s*<Text style=\{styles\.noticeText\}>\{pipNotice\}/,
+    );
+    expect(screen).toMatch(/noticePill: \{\s*backgroundColor: "rgba\(0,0,0,0\.6\)"/);
+  });
+});
+
+describe("the PiP notice's close", () => {
+  const text = "Picture-in-picture is off while Screenshot Block protects this call.";
+
+  it("hides the notice for the rest of this call; the next call shows it again", () => {
+    expect(shownPipNotice(text, "c1", null)).toBe(text);
+    // MUTATION: the close ignored — the notice stays over the call's picture.
+    expect(shownPipNotice(text, "c1", "c1")).toBeNull();
+    expect(shownPipNotice(text, "c2", "c1")).toBe(text);
+    expect(shownPipNotice(null, "c1", null)).toBeNull();
+  });
+
+  it("the close is the app's own X, and it closes the notice for the call shown", () => {
+    const screen = readFileSync(join(ROOT, "src/calling/components/CallScreen.tsx"), "utf8");
+    expect(screen).toMatch(/onPress=\{\(\) => setPipNoticeClosedFor\(shownCallId\)\}/);
+    expect(screen).toMatch(
+      /accessibilityLabel="Close notice"[\s\S]{0,120}<IconSymbol name="xmark"/,
+    );
+    expect(screen).toMatch(/shownPipNotice\([\s\S]*?pipNoticeClosedFor,\s*\)/);
   });
 });
