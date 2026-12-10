@@ -263,6 +263,48 @@ describe("A-2 rests on a Reanimated whose settled values reach React before evic
   });
 });
 
+/**
+ * A further defect, held here: on React Native 0.86, Reanimated up to 4.7.0 sent
+ * Android's synchronous prop updates to views that had no native view yet or no
+ * longer had one. Each throw was caught and logged with its full stack on the
+ * main thread, once per animated view and per native event, so a chat with many
+ * animated rows froze for seconds on open and on unlock (Pixel). Fixed upstream
+ * in 4.7.1 (software-mansion/react-native-reanimated#10435): the update is skipped
+ * when the mounting manager has no such view, and any other failure is a one-line
+ * warning. Native: it reaches a phone only with a rebuild.
+ */
+describe("Android's synchronous prop updates skip views that are not mounted", () => {
+  const ROOT = path.join(__dirname, "..", "..");
+  const atLeast471 = (v: string) => {
+    const [maj, min, pat] = v.split(".").map(n => parseInt(n, 10));
+    return maj > 4 || (maj === 4 && (min > 7 || (min === 7 && pat >= 1)));
+  };
+
+  it("the lockfile resolves react-native-reanimated to 4.7.1 or later", () => {
+    const lock = fs.readFileSync(path.join(ROOT, "pnpm-lock.yaml"), "utf8");
+    const resolved = [...lock.matchAll(/^ {2}react-native-reanimated@(\d+\.\d+\.\d+)/gm)].map(
+      m => m[1],
+    );
+    expect(resolved.length).toBeGreaterThan(0);
+    // MUTATION: a downgrade below 4.7.1 brings the main-thread exception flood back.
+    for (const v of resolved) expect({ v, ok: atLeast471(v) }).toEqual({ v, ok: true });
+  });
+
+  it("the installed native proxy checks the view exists and never logs the full stack", () => {
+    const proxy = fs.readFileSync(
+      path.join(
+        ROOT,
+        "node_modules",
+        "react-native-reanimated",
+        "android/src/main/java/com/swmansion/reanimated/NativeProxy.kt",
+      ),
+      "utf8",
+    );
+    expect(proxy).toContain("getViewExists");
+    expect(proxy).not.toContain('failed for tag $viewTag", e)');
+  });
+});
+
 describe("I-5: the unread badge rolls only on an arrival", () => {
   it("rolls up, never down, and not past 99", () => {
     expect(rollsFrom(2, 3)).toBe(true);

@@ -1,5 +1,5 @@
 /**
- * Packages held away from what `expo install --check` asks for, below or above it (SDK 57 upgrade; react-native-reanimated held above it). Each hold is deliberate, has its reason here, and is excluded from
+ * Packages held away from what `expo install --check` asks for, below or above it (SDK 57 upgrade; react-native-reanimated and react-native-worklets held above it). Each hold is deliberate, has its reason here, and is excluded from
  * the check in `package.json` (`expo.install.exclude`), so the check stays a list
  * of what is owed and never a standing nag someone "fixes" by accepting it.
  * Moving one is a change of its own, with its reason gone and a test on real phones.
@@ -38,13 +38,20 @@ const HOLDS: Array<{ name: string; version: string; why: string }> = [
   },
   {
     name: "react-native-reanimated",
-    version: "4.5.5",
+    version: "4.7.2",
     why:
-      "Expo's check asks for a DOWNGRADE (SDK 57's table, 57.0.34 included, names 4.5.1). 4.5.1-4.5.2 " +
-      "evict a settled animated value by age before React has received it (upstream #9987 / #9527, " +
-      "fixed in 4.5.3), so a view snaps back to a stale value after the JS thread stalls: the chat " +
-      "list's avatars stayed shrunk and faded mid-screen on a just-linked Pixel (27/11). " +
-      "Same minor, same worklets (0.10.1) and React Native peers",
+      "Expo's check asks for a DOWNGRADE (SDK 57's table, 57.0.34 included, names 4.5.1). 4.5.x on " +
+      "React Native 0.86 throws and logs a mounting exception with its full stack on the main thread " +
+      "for every animated view that has no native view yet or any more, once per native event: " +
+      "multi-second frozen frames on chat open and unlock (Pixel). Fixed upstream in 4.7.1 " +
+      "(#10435); 4.7.2 is the last release that supports React Native 0.86",
+  },
+  {
+    name: "react-native-worklets",
+    version: "0.13.2",
+    why:
+      "Expo's check asks for a DOWNGRADE (SDK 57's table names 0.10.1). Reanimated 4.7 pairs only " +
+      "with worklets 0.13.x, and its native build fails on any other worklets version",
   },
 ];
 

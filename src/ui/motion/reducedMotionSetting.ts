@@ -1,7 +1,7 @@
 /**
  * The OS's reduced-motion setting, LIVE.
  *
- * reanimated 4.5's `useReducedMotion()` is a constant read once when the module
+ * reanimated's `useReducedMotion()` is a constant read once when the module
  * loads (`hook/useReducedMotion.ts`: "whether the reduced motion setting was
  * enabled when the app started"), and the setting that `ReduceMotion.System`
  * consults is seeded at the same moment and never re-read. A user who turns the

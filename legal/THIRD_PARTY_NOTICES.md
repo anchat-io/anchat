@@ -8,7 +8,7 @@ The JavaScript list is the app's whole production dependency tree, so it also na
 
 ## Licences
 
-- MIT: 908
+- MIT: 906
 - Apache-2.0: 51
 - ISC: 47
 - BSD-3-Clause: 34
@@ -77,8 +77,6 @@ From `pnpm licenses list --prod` over the installed packages.
 - **@babel/helper-skip-transparent-expression-wrappers** 7.29.13 — MIT
   - Copyright (c) 2014-present Sebastian McKenzie and other contributors
 - **@babel/helper-string-parser** 7.29.14 — MIT
-  - Copyright (c) 2014-present Sebastian McKenzie and other contributors
-- **@babel/helper-string-parser** 7.29.7 — MIT
   - Copyright (c) 2014-present Sebastian McKenzie and other contributors
 - **@babel/helper-validator-identifier** 7.29.7 — MIT
   - Copyright (c) 2014-present Sebastian McKenzie and other contributors
@@ -215,8 +213,6 @@ From `pnpm licenses list --prod` over the installed packages.
 - **@babel/traverse** 7.29.14 — MIT
   - Copyright (c) 2014-present Sebastian McKenzie and other contributors
 - **@babel/types** 7.29.14 — MIT
-  - Copyright (c) 2014-present Sebastian McKenzie and other contributors
-- **@babel/types** 7.29.7 — MIT
   - Copyright (c) 2014-present Sebastian McKenzie and other contributors
 - **@bcoe/v8-coverage** 0.2.3 — MIT
   - Copyright © 2015-2017 Charles Samborski
@@ -1598,7 +1594,7 @@ From `pnpm licenses list --prod` over the installed packages.
   - Copyright (c) 2021 Kiryl Ziusko
 - **react-native-qrcode-svg** 6.3.21 — MIT
   - Copyright (c) 2016 JerryShen
-- **react-native-reanimated** 4.5.5 — MIT
+- **react-native-reanimated** 4.7.2 — MIT
   - Copyright (c) 2016 Software Mansion \<swmansion.com\>
 - **react-native-safe-area-context** 5.7.0 — MIT
   - Copyright (c) 2019 Th3rd Wave
@@ -1614,7 +1610,7 @@ From `pnpm licenses list --prod` over the installed packages.
 - **react-native-webrtc** 124.0.7 — MIT
   - Copyright (c) 2017-present React Native WebRTC Community
   - Copyright (c) 2015-2017 Howard Yang
-- **react-native-worklets** 0.10.1 — MIT
+- **react-native-worklets** 0.13.2 — MIT
   - Copyright (c) 2024 nobody
 - **react-refresh** 0.14.2 — MIT
   - Copyright (c) Facebook, Inc. and its affiliates.
