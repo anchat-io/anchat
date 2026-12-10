@@ -66,6 +66,8 @@ export const CALL_CAP_POOL_SIZE = 8;
 export const CALL_CAP_JOIN_MIN_MS = 13 * 3600 * 1000;
 /** No refill this soon after a seat op. */
 export const CALL_CAP_REFILL_QUIET_MS = 2 * 60_000;
+/** The calls whose bound cap is held in memory at once (the live call, and one ending). */
+const BOUND_CAPS_HELD = 4;
 /** With no `retry_after` named, a refused or failed mint waits this long before the next. */
 export const CALL_CAP_MINT_BACKOFF_MS = 5 * 60_000;
 
@@ -132,6 +134,12 @@ export class CallCapPool {
   private refilling: Promise<void> | null = null;
   /** When the last seat op took its cap; none yet: -Infinity. */
   private lastSeatOpMs = Number.NEGATIVE_INFINITY;
+  /**
+   * The cap each call's ops go on, as the table bound it: a heartbeat (every 15 s) takes it
+   * from here, with no transaction on the database queue the app's writes share. The table
+   * stays the record; this is what it said, dropped whenever the binding changes.
+   */
+  private readonly bound = new Map<string, CallCap>();
 
   constructor(private readonly deps: CallCapPoolDeps) {
     this.now = deps.now ?? Date.now;
@@ -277,6 +285,9 @@ export class CallCapPool {
     this.lastSeatOpMs = now;
     const binds = purpose === "create" || purpose === "join";
     const minLeftS = Math.floor((now + (binds ? CALL_CAP_JOIN_MIN_MS : 0)) / 1000);
+    // MUTATION: read from the table every time — each beat queues behind the app's writes.
+    const held = this.bound.get(callId);
+    if (held && held.expiresAtMs > minLeftS * 1000) return held;
     const cap = await this.deps.db.runInTransaction(async tx => {
       // A cap reserved for a re-bind (`used_at` NULL) is not the seat's until the server
       // answered on it (`promoteReserved`).
@@ -309,7 +320,23 @@ export class CallCapPool {
       logger.warn("call.caps.none_held", { purpose });
       throw new NoCallCapError(purpose);
     }
-    return toCap(cap);
+    const taken = toCap(cap);
+    this.remember(callId, taken);
+    return taken;
+  }
+
+  /** `cap` is `callId`'s bound cap now. A few calls at most are held. */
+  private remember(callId: string, cap: CallCap): void {
+    this.bound.delete(callId);
+    this.bound.set(callId, cap);
+    while (this.bound.size > BOUND_CAPS_HELD) {
+      this.bound.delete(this.bound.keys().next().value as string);
+    }
+  }
+
+  /** Every call's held cap that is `capId`: the table changed it. */
+  private forget(capId: string): void {
+    for (const [callId, cap] of this.bound) if (cap.capId === capId) this.bound.delete(callId);
   }
 
   /**
@@ -353,6 +380,7 @@ export class CallCapPool {
    * replaced (`replacedCapId`) is given up for good — in one transaction.
    */
   async promoteReserved(capId: string, replacedCapId: string | null): Promise<void> {
+    if (replacedCapId !== null) this.forget(replacedCapId);
     await this.deps.db.runInTransaction(async tx => {
       await tx.execute(`UPDATE call_caps SET used_at = ? WHERE cap_id = ?`, [
         Math.floor(this.now() / 1000),
@@ -370,6 +398,7 @@ export class CallCapPool {
    * for the call draws another. It stays bound to that call: never another's.
    */
   async retire(capId: string): Promise<void> {
+    this.forget(capId);
     await this.deps.db.runInTransaction(async tx => {
       await tx.execute(`UPDATE call_caps SET expires_at = 0 WHERE cap_id = ?`, [capId]);
     });

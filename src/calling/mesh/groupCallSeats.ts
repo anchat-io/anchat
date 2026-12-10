@@ -199,9 +199,18 @@ export class GroupCallSeats {
     op: GroupCallOp,
     payload: Record<string, unknown>,
   ): Promise<GroupCallState> {
+    const startedAt = Date.now();
     const cap = await this.deps.pool.take(callId, purpose);
+    const tookAt = Date.now();
     try {
-      return await this.sendOn(cap, op, payload);
+      const state = await this.sendOn(cap, op, payload);
+      // The two halves apart: the cap taken here, then the server's answer.
+      logger.debug("call.mesh.seat_op_timing", {
+        op,
+        cap_ms: tookAt - startedAt,
+        net_ms: Date.now() - tookAt,
+      });
+      return state;
     } catch (err) {
       // MUTATION: an expiring cap sent again as it is — the server refuses it again, and the
       // join (or the create) never lands while a fresh cap sits in the pool.

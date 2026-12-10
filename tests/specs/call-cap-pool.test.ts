@@ -465,6 +465,33 @@ describe("the seat ops", () => {
     expect(await p.unusedCount()).toBe(1);
   });
 
+  it("a heartbeat takes the bound cap from memory: no transaction, its two times logged apart", async () => {
+    seed(40 * H, 2);
+    const beat = state([{ seat_id: "1".repeat(32), state: "joined", join_seq: 1 }]);
+    const { s, sent, p } = seats([state(), beat, beat]);
+    const seat = drawSeat();
+    await s.join(CALL, seat);
+    const tx = jest.spyOn(f.db, "runInTransaction");
+    await s.heartbeat(CALL, seat.seatId);
+    await s.heartbeat(CALL, seat.seatId);
+    // MUTATION: the table read every time — each beat queues behind the app's writes.
+    expect(tx).not.toHaveBeenCalled();
+    expect(sent.map(x => x.token)).toEqual(["token-1", "token-1", "token-1"]);
+    const { logger } = await import("@/infrastructure/logger");
+    expect(logger.debug).toHaveBeenCalledWith(
+      "call.mesh.seat_op_timing",
+      expect.objectContaining({
+        op: "group-call.heartbeat",
+        cap_ms: expect.any(Number),
+        net_ms: expect.any(Number),
+      }),
+    );
+    // A cap retired is forgotten: the next op reads the table again, and gets none.
+    tx.mockRestore();
+    await p.retire((await p.take(CALL, "bound")).capId);
+    await expect(p.take(CALL, "bound")).rejects.toBeInstanceOf(NoCallCapError);
+  });
+
   it("a state the server answers that is not the contract's is refused by name", async () => {
     seed(40 * H);
     const { s } = seats([{ call_id: CALL, version: 1, ended: false, seats: [{ seat_id: "x" }] }]);
