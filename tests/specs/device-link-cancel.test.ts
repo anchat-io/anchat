@@ -1,13 +1,15 @@
 /**
- * Leaving a link on either phone tells the other at once: both machines run
- * against one in-memory relay and one clock, as two phones would.
+ * Leaving a link on the existing phone tells the new one at once: both machines
+ * run against one in-memory relay and one clock, as two phones would.
  *
  * What it must hold, each with the mutation that breaks it:
- *   - the new phone's cancel at its code takes slot 4 with its abort, and the
- *     existing phone ends at once with "The other phone cancelled.";
- *   - the existing phone's cancel (its Cancel, its header back) writes its abort,
- *     and the new phone ends at once with the same line;
- *   - only an abort that opens under slot 4's key ends a link that way;
+ *   - every way A leaves an open link (back, the screen gone, the app in the
+ *     background — one `cancel` of the machine) writes `link-cancelled` in slot 4,
+ *     its own slot, and D ends at once with "The other phone cancelled.";
+ *   - a leave after the challenge waits for D's reveal, so D does not show its
+ *     code to nobody;
+ *   - D has no cancel: it never writes slot 4, and leaving writes nothing;
+ *   - a slot-4 writer that is not A ends A's grant as link-slot-taken;
  *   - a phone that goes away without a word still ends at the link's life.
  */
 import * as fs from "node:fs";
@@ -17,18 +19,15 @@ import * as core from "@/data/crypto/core";
 import { CURRENT_SUITE } from "@/data/crypto/v2/cipherSuite";
 import {
   decodeLinkChallenge,
-  decodeLinkDone,
   decodeLinkQr,
   decodeLinkSlot4,
   drawLinkEphemeral,
-  drawLinkRendezvous,
   encodeLinkAbort,
   encodeLinkHello,
   encodeLinkReveal,
   LINK_LIFE_MS,
   linkCode,
   linkCommit,
-  linkRelayAuth,
   linkSlotKey,
   linkTranscriptHash,
   openLinkSlot,
@@ -47,6 +46,7 @@ import {
   type AcceptLinkDeps,
   type AcceptState,
 } from "@/core/use-cases/deviceLink/acceptLink";
+import { linkAbortReason, LinkRelayTransientError } from "@/core/use-cases/deviceLink/linkRelay";
 import { deviceLinkProblem, ERROR_CODES } from "@/shared/errorMessages";
 import { relayDouble, until, virtualTimer, type RelayDouble } from "../helpers/linkRelayDouble";
 
@@ -130,8 +130,8 @@ async function twoPhones(over: Partial<OfferLinkDeps> = {}) {
 }
 
 /** Both phones at the code: the new one shows it, the existing one asks for it. */
-async function atTheCode(over: Partial<OfferLinkDeps> = {}) {
-  const p = await twoPhones(over);
+async function atTheCode() {
+  const p = await twoPhones();
   await until(
     () =>
       p.acceptStates.some(s => s.kind === "show-code") &&
@@ -144,102 +144,53 @@ async function atTheCode(over: Partial<OfferLinkDeps> = {}) {
   return { ...p, code: shown.code, rv: p.relay.onlyRendezvous() };
 }
 
-describe("Cancel on the new phone", () => {
-  it("writes its abort in slot 4, and the existing phone ends at once with the line", async () => {
-    // MUTATION: the new phone leaves without a word — the existing one waits out the link life.
-    const p = await atTheCode();
-    const cancelledAt = p.timer.nowMs();
-    p.fresh.cancel();
-    const end = await p.existing.done;
-    expect(end).toEqual({
-      kind: "failed",
-      reason: "link-peer-aborted",
-      peerReason: "link-cancelled",
-    });
-    expect(p.timer.nowMs() - cancelledAt).toBeLessThan(10_000);
-    expect(p.offerStates[p.offerStates.length - 1]).toEqual(end);
-    if (end.kind !== "failed") throw new Error("not failed");
-    const told = deviceLinkProblem(end.reason, end.peerReason, "existing");
-    expect(told.message).toBe(CANCELLED);
-    expect(told.code).toBe("LNK-040");
-    expect(ERROR_CODES["LNK-040"]).toBeDefined();
-    // The phrase was never read: nothing can follow D's abort in slot 4.
-    expect(p.calls).not.toContain("readPhrase");
-    await p.fresh.done;
-  });
+/** The existing phone alone, the new one played by hand up to the code entry. */
+async function existingAtTheCode(relay: RelayDouble = relayDouble()) {
+  const timer = virtualTimer();
+  const states: OfferState[] = [];
+  const calls: string[] = [];
+  const existing = offerLink(offerDeps(relay, timer, calls), s => states.push(s));
+  await until(() => states.some(s => s.kind === "showing-qr"));
+  const phone = handPlayedPhone(qrOf(states, timer));
+  const rv = relay.onlyRendezvous();
+  relay.inject(rv, 1, phone.blob(1, phone.hello));
+  await until(() => relay.slot(rv, 2) !== null);
+  const nonceA = decodeLinkChallenge(phone.open(2, relay.slot(rv, 2)!)!);
+  relay.inject(rv, 3, phone.blob(3, encodeLinkReveal(phone.nonceD)));
+  await until(() => states.some(s => s.kind === "enter-code"));
+  const t = linkTranscriptHash(phone.qr.body, phone.hello, nonceA, phone.nonceD);
+  return { relay, timer, states, calls, existing, phone, rv, code: linkCode(t) };
+}
 
-  it("after the code was typed, the grant's write finds D's abort and ends by its name", async () => {
-    // MUTATION: the slot-4 conflict left as link-slot-taken, the alarm for a second writer.
-    let release: ((ok: boolean) => void) | null = null;
-    const p = await atTheCode({
-      stepUp: () => new Promise<boolean>(r => (release = r)),
-    });
-    p.existing.submitCode(p.code);
-    await until(() => release !== null);
-    // D cancels while A's owner passes the step-up.
-    p.fresh.cancel();
-    await p.fresh.done;
-    release!(true);
-    const end = await p.existing.done;
-    expect(end).toEqual({
-      kind: "failed",
-      reason: "link-peer-aborted",
-      peerReason: "link-cancelled",
-    });
-    // Slot 4 holds D's abort: no grant was written.
-    const slot4 = openLinkSlot(
-      linkSlotKey(qrOf(p.offerStates, p.timer), 4),
-      p.relay.slot(p.rv, 4)!,
-    )!;
-    expect(decodeLinkSlot4(slot4)).toEqual({ kind: "abort", reason: "link-cancelled" });
-  });
+const read = (rel: string) => fs.readFileSync(path.join(__dirname, "../../src", rel), "utf8");
 
-  it("when the existing phone's answer got there first, DONE in slot 5 says it", async () => {
-    // MUTATION: a cancel that finds slot 4 taken says nothing more.
-    const relay = relayDouble();
-    const timer = virtualTimer();
-    const states: OfferState[] = [];
-    const accepted: AcceptState[] = [];
-    const existing = offerLink(offerDeps(relay, timer, []), s => states.push(s));
-    await until(() => states.some(s => s.kind === "showing-qr"));
-    const qr = qrOf(states, timer);
-    const fresh = acceptLink(qr.text, acceptDeps(relay, timer, []), s => accepted.push(s));
-    await until(() => accepted.some(s => s.kind === "show-code"));
-    // D has not read slot 4 yet when its owner cancels.
-    const get = relay.get.bind(relay);
-    relay.get = async input => (input.afterSlot === 3 ? [] : get(input));
-    existing.cancel();
-    await existing.done;
-    fresh.cancel();
-    await fresh.done;
-    const rv = relay.onlyRendezvous();
-    expect(decodeLinkDone(openLinkSlot(linkSlotKey(qr, 5), relay.slot(rv, 5)!)!)).toBe(
-      "link-cancelled",
-    );
-  });
-});
-
-describe("Cancel on the existing phone", () => {
+describe("Leaving the link on the existing phone", () => {
   it("at the code entry writes link-cancelled, and the new phone ends at once with the line", async () => {
     // MUTATION: the owner's leaving written as link-peer-aborted — the new phone says "stopped".
     const p = await atTheCode();
-    const cancelledAt = p.timer.nowMs();
-    p.existing.cancel();
+    const leftAt = p.timer.nowMs();
+    expect(p.existing.cancel()).toBe(true);
     const end = await p.fresh.done;
     expect(end).toEqual({
       kind: "failed",
       reason: "link-peer-aborted",
       peerReason: "link-cancelled",
     });
-    expect(p.timer.nowMs() - cancelledAt).toBeLessThan(10_000);
+    expect(p.timer.nowMs() - leftAt).toBeLessThan(5_000);
+    expect(p.acceptStates[p.acceptStates.length - 1]).toEqual(end);
     if (end.kind !== "failed") throw new Error("not failed");
-    expect(deviceLinkProblem(end.reason, end.peerReason, "new").message).toBe(CANCELLED);
+    expect(deviceLinkProblem(end.reason, end.peerReason, "new")).toEqual({
+      message: CANCELLED,
+      code: "LNK-040",
+    });
+    expect(ERROR_CODES["LNK-040"]).toBeDefined();
+    expect(p.calls).not.toContain("readPhrase");
     expect(p.calls).not.toContain("import");
     await p.existing.done;
   });
 
   it("while the QR shows, after the challenge: the abort follows the reveal", async () => {
-    // MUTATION: a cancel before slot 3 writes nothing — the new phone shows its code to nobody.
+    // MUTATION: a leave before slot 3 writes nothing — the new phone shows its code to nobody.
     const relay = relayDouble();
     const timer = virtualTimer();
     const states: OfferState[] = [];
@@ -260,133 +211,161 @@ describe("Cancel on the existing phone", () => {
     });
   });
 
-  it("the header back leaves through the same cancel as the Cancel button", () => {
-    // MUTATION: the header back calls router.back() alone, the abort left to the unmount.
-    const src = fs.readFileSync(
-      path.join(__dirname, "../../src/features/deviceLink/screens/LinkDeviceScreen.tsx"),
-      "utf8",
-    );
-    expect(src).toMatch(/<InnerGlassHeader[^>]*onBackPress=\{cancel\}/);
-    expect(src).toMatch(
-      /const cancel = useCallback\(\(\) => \{\s*if \(open\) leaveLinkOffer\(\);\s*router\.back\(\);/,
-    );
-    // The QR and the code entry each carry the Cancel button.
-    const cancels = src.match(/onPress=\{cancel\}[^]*?>Cancel</g) ?? [];
-    expect(cancels.length).toBe(2);
-  });
-});
-
-describe("The new phone's code has a way out", () => {
-  it("show-code draws a Cancel that leaves the link, then goes back", () => {
-    // MUTATION: the code drawn alone — no way out until the link's life ends.
-    const src = fs.readFileSync(
-      path.join(__dirname, "../../src/features/deviceLink/components/LinkAcceptStep.tsx"),
-      "utf8",
-    );
-    const showCode = src.slice(src.indexOf('state.kind === "show-code"'));
-    const branch = showCode.slice(0, showCode.indexOf("} else if"));
-    expect(branch).toMatch(/onPress=\{cancel\}[^]*?>Cancel</);
-    expect(src).toMatch(
-      /const cancel = useCallback\(\(\) => \{\s*leaveLinkAccept\(\);\s*onBack\(\);/,
-    );
-  });
-});
-
-describe("Only the linked peer's abort ends a link as cancelled", () => {
-  it("a foreign abort in slot 4 does not end the existing phone's code entry", async () => {
-    // MUTATION: any blob in slot 4 read as D's cancel, unopened.
+  it("before the challenge is written, does not wait for a reveal that cannot come", async () => {
+    // MUTATION: the challenge marked sent before its put — a leave mid-put waits 30 s for slot 3.
     const relay = relayDouble();
     const timer = virtualTimer();
     const states: OfferState[] = [];
+    const put = relay.put.bind(relay);
+    let slot2Asked = false;
+    relay.put = input => {
+      if (input.slot !== 2) return put(input);
+      slot2Asked = true;
+      // The challenge's put hangs until the link is left.
+      return new Promise((_resolve, reject) => {
+        input.signal?.addEventListener("abort", () => reject(linkAbortReason(input.signal!)));
+      });
+    };
     const existing = offerLink(offerDeps(relay, timer, []), s => states.push(s));
     await until(() => states.some(s => s.kind === "showing-qr"));
     const phone = handPlayedPhone(qrOf(states, timer));
-    const rv = relay.onlyRendezvous();
-    relay.inject(rv, 1, phone.blob(1, phone.hello));
-    await until(() => relay.slot(rv, 2) !== null);
-    const nonceA = decodeLinkChallenge(phone.open(2, relay.slot(rv, 2)!)!);
-    relay.inject(rv, 3, phone.blob(3, encodeLinkReveal(phone.nonceD)));
-    await until(() => states.some(s => s.kind === "enter-code"));
-
-    // Without the QR's secret a put is refused outright.
-    const stranger = drawLinkRendezvous(timer.nowMs());
-    await expect(
-      relay.put({
-        rvId: phone.qr.rvId,
-        auth: linkRelayAuth({ rvId: phone.qr.rvId, linkSecret: stranger.linkSecret }),
-        slot: 4,
-        blob: sealLinkSlot(linkSlotKey(phone.qr, 4), encodeLinkAbort("link-cancelled")),
-      }),
-    ).rejects.toMatchObject({ reason: "link-rendezvous-gone" });
-
-    // An abort sealed under another key (another link's, another slot's) lands, and opens nowhere.
-    const foreignKey = linkSlotKey({ rvId: phone.qr.rvId, linkSecret: stranger.linkSecret }, 4);
-    relay.inject(rv, 4, sealLinkSlot(foreignKey, encodeLinkAbort("link-cancelled")));
-    for (let i = 0; i < 20; i++) {
-      timer.advance(1_000);
-      await new Promise(r => setImmediate(r));
-    }
-    expect(states.some(s => s.kind === "failed")).toBe(false);
-
-    // The code still decides; the grant's write then names the second writer.
-    const t = linkTranscriptHash(phone.qr.body, phone.hello, nonceA, phone.nonceD);
-    existing.submitCode(linkCode(t));
-    expect(await existing.done).toMatchObject({
-      kind: "failed",
-      reason: "link-slot-taken",
-      peerReason: null,
-    });
+    relay.inject(relay.onlyRendezvous(), 1, phone.blob(1, phone.hello));
+    await until(() => slot2Asked);
+    const leftAt = timer.nowMs();
+    const get = relay.get.bind(relay);
+    let readsAfter = 0;
+    relay.get = input => {
+      readsAfter++;
+      return get(input);
+    };
+    existing.cancel();
+    await existing.done;
+    expect(readsAfter).toBe(0);
+    expect(timer.nowMs() - leftAt).toBeLessThan(1_000);
   });
 
-  it("a foreign abort in slot 4 is not the other phone's cancel on the new phone", async () => {
+  it("writes before the QR is answered nothing, and ends", async () => {
     const relay = relayDouble();
     const timer = virtualTimer();
     const states: OfferState[] = [];
-    const accepted: AcceptState[] = [];
     const existing = offerLink(offerDeps(relay, timer, []), s => states.push(s));
     await until(() => states.some(s => s.kind === "showing-qr"));
-    const fresh = acceptLink(qrOf(states, timer).text, acceptDeps(relay, timer, []), s =>
-      accepted.push(s),
-    );
-    await until(() => accepted.some(s => s.kind === "show-code"));
-    const qr = qrOf(states, timer);
-    const other = drawLinkRendezvous(timer.nowMs());
-    relay.inject(
-      relay.onlyRendezvous(),
-      4,
-      sealLinkSlot(
-        linkSlotKey({ rvId: qr.rvId, linkSecret: other.linkSecret }, 4),
-        encodeLinkAbort("link-cancelled"),
-      ),
-    );
-    const end = await fresh.done;
-    expect(end).toMatchObject({ kind: "failed", reason: "link-grant-malformed" });
-    if (end.kind !== "failed") throw new Error("not failed");
-    expect(end.peerReason).toBeNull();
-    expect(deviceLinkProblem(end.reason, end.peerReason, "new").message).not.toBe(CANCELLED);
     existing.cancel();
     await existing.done;
+    expect(relay.puts).toEqual([]);
+  });
+
+  it("an abort whose answer was lost is sent again as the same bytes, and still reaches D", async () => {
+    // MUTATION: the abort sealed inside the retry — the second try is new bytes, refused as
+    // slot_taken, and logged as not written while D reads it anyway; or worse, never lands.
+    const p = await atTheCode();
+    const put = p.relay.put.bind(p.relay);
+    let lost = false;
+    const refused: string[] = [];
+    p.relay.put = async input => {
+      if (input.slot === 4 && !lost) {
+        lost = true;
+        await put(input);
+        throw new LinkRelayTransientError("the answer was lost");
+      }
+      try {
+        return await put(input);
+      } catch (err) {
+        refused.push(String(err));
+        throw err;
+      }
+    };
+    p.existing.cancel();
+    expect(await p.fresh.done).toMatchObject({ peerReason: "link-cancelled" });
+    await p.existing.done;
+    expect(lost).toBe(true);
+    expect(refused).toEqual([]);
+  });
+
+  it("the back, the screen going and the app going to the background each leave through cancel", () => {
+    // MUTATION: the background path ends the session without cancelling — D waits out the link.
+    const sessions = read("features/deviceLink/linkSessions.ts");
+    const background = sessions.slice(sessions.indexOf('next === "background"'));
+    expect(background.slice(0, 300)).toMatch(
+      /log\("ended_in_background", \{\}\);\s*if \(handle\.cancel\(\)\) \{\s*mine\.detach\(\);/,
+    );
+    expect(sessions).toMatch(
+      /export function leaveLinkOffer\(\): void \{[^}]*if \(offer\?\.handle\.cancel\(\)\) \{\s*offer\.detach\(\);/,
+    );
+    // A session left before its grant writes no state after: none to show on reopening.
+    expect(sessions).toMatch(/if \(live\) offerState\.set\(s\);/);
+    expect(sessions).toMatch(/detach\(\) \{\s*live = false;\s*sub\.remove\(\);/);
+    const screen = read("features/deviceLink/screens/LinkDeviceScreen.tsx");
+    // The header back leaves the screen; its unmount leaves the link.
+    expect(screen).toMatch(/onBackPress=\{\(\) => router\.back\(\)\}/);
+    expect(screen).toMatch(/return \(\) => leaveLinkOffer\(\);/);
+  });
+});
+
+describe("The new phone has no cancel", () => {
+  it("leaving at its code writes nothing: slot 4 stays the existing phone's", async () => {
+    // MUTATION: D writes an abort or a DONE when it leaves.
+    const p = await atTheCode();
+    const before = p.relay.puts.length;
+    p.fresh.cancel();
+    await p.fresh.done;
+    expect(p.relay.puts.slice(before)).toEqual([]);
+    expect(p.relay.slot(p.rv, 4)).toBeNull();
+    p.existing.cancel();
+    await p.existing.done;
+  });
+
+  it("its code has a Back that leaves this phone's link only", () => {
+    // MUTATION: the code drawn alone — with the existing phone killed, no way out until the
+    // link's life ends. The leave it calls writes nothing (the test above).
+    const src = read("features/deviceLink/components/LinkAcceptStep.tsx");
+    const showCode = src.slice(src.indexOf('state.kind === "show-code"'));
+    const branch = showCode.slice(0, showCode.indexOf("} else if"));
+    expect(branch).toMatch(
+      /<TouchableOpacity onPress=\{back\} activeOpacity=\{0\.7\}>\s*<Text style=\{styles\.back\}>Back<\/Text>/,
+    );
+    expect(src).toMatch(
+      /const back = useCallback\(\(\) => \{\s*leaveLinkAccept\(\);\s*onBack\(\);/,
+    );
+  });
+
+  it("no screen of either phone says Cancel", () => {
+    for (const rel of [
+      "features/deviceLink/components/LinkAcceptStep.tsx",
+      "features/deviceLink/screens/LinkDeviceScreen.tsx",
+    ]) {
+      expect(read(rel)).not.toMatch(/>\s*Cancel\s*</);
+    }
+  });
+});
+
+describe("A slot-4 writer that is not the existing phone", () => {
+  it("does not end the code entry, and ends the grant as link-slot-taken", async () => {
+    // MUTATION: a QR holder's abort read as the peer's — "cancelled" hides a second device.
+    const w = await existingAtTheCode();
+    // Someone who saw the QR writes a well-sealed abort into A's slot.
+    w.relay.inject(
+      w.rv,
+      4,
+      sealLinkSlot(linkSlotKey(w.phone.qr, 4), encodeLinkAbort("link-cancelled")),
+    );
+    for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+    expect(w.states.some(s => s.kind === "failed")).toBe(false);
+    w.existing.submitCode(w.code);
+    const end = await w.existing.done;
+    expect(end).toEqual({ kind: "failed", reason: "link-slot-taken", peerReason: null });
+    if (end.kind !== "failed") throw new Error("not failed");
+    expect(deviceLinkProblem(end.reason, end.peerReason, "existing").code).toBe("LNK-011");
   });
 });
 
 describe("A phone that goes away without a word", () => {
   it("leaves the existing phone's code entry to end at the link's life", async () => {
-    // MUTATION: the slot-4 watch ends the code entry on its own clock, or never lets it end.
-    const relay = relayDouble();
-    const timer = virtualTimer();
-    const states: OfferState[] = [];
-    const existing = offerLink(offerDeps(relay, timer, []), s => states.push(s));
-    await until(() => states.some(s => s.kind === "showing-qr"));
-    const phone = handPlayedPhone(qrOf(states, timer));
-    const rv = relay.onlyRendezvous();
-    relay.inject(rv, 1, phone.blob(1, phone.hello));
-    await until(() => relay.slot(rv, 2) !== null);
-    relay.inject(rv, 3, phone.blob(3, encodeLinkReveal(phone.nonceD)));
-    await until(() => states.some(s => s.kind === "enter-code"));
+    const w = await existingAtTheCode();
     for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r));
-    expect(states.some(s => s.kind === "failed")).toBe(false);
-    timer.advance(LINK_LIFE_MS);
-    expect(await existing.done).toEqual({
+    expect(w.states.some(s => s.kind === "failed")).toBe(false);
+    w.timer.advance(LINK_LIFE_MS);
+    expect(await w.existing.done).toEqual({
       kind: "failed",
       reason: "link-expired",
       peerReason: null,
@@ -394,40 +373,31 @@ describe("A phone that goes away without a word", () => {
   });
 
   it("leaves the new phone's code to end at the link's life", async () => {
-    const relay = relayDouble();
-    const timer = virtualTimer();
-    const states: OfferState[] = [];
-    const accepted: AcceptState[] = [];
-    // The existing phone answers up to the code, then is gone: it writes nothing more.
-    const existing = offerLink(offerDeps(relay, timer, []), s => states.push(s));
-    await until(() => states.some(s => s.kind === "showing-qr"));
-    const startedAt = timer.nowMs();
-    const fresh = acceptLink(qrOf(states, timer).text, acceptDeps(relay, timer, []), s =>
-      accepted.push(s),
-    );
-    await until(() => accepted.some(s => s.kind === "show-code"));
-    // Its relay is cut off: no write of its reaches the rendezvous.
-    relay.put = async () => {
+    // MUTATION: the new phone ends early on its own, or never.
+    const p = await atTheCode();
+    const startedAt = p.timer.nowMs();
+    // The existing phone is cut off: no write of its reaches the rendezvous.
+    p.relay.put = async () => {
       throw new Error("cut off");
     };
-    existing.cancel();
-    expect(await fresh.done).toEqual({
+    p.existing.cancel();
+    expect(await p.fresh.done).toEqual({
       kind: "failed",
       reason: "link-expired",
       peerReason: null,
     });
-    expect(timer.nowMs() - startedAt).toBeGreaterThanOrEqual(LINK_LIFE_MS - 1_000);
-    await existing.done;
+    expect(p.timer.nowMs() - startedAt).toBeGreaterThanOrEqual(LINK_LIFE_MS - 2_000);
+    await p.existing.done;
   });
 });
 
 describe("the cancelled line", () => {
-  it("is LNK-040 on both phones, and only for the peer's cancel", () => {
-    for (const side of ["existing", "new"] as const) {
-      const told = deviceLinkProblem("link-peer-aborted", "link-cancelled", side);
-      expect(told).toEqual({ message: CANCELLED, code: "LNK-040" });
-      expect(deviceLinkProblem("link-peer-aborted", null, side).code).toBe("LNK-018");
-    }
+  it("is LNK-040 for the existing phone's link-cancelled", () => {
+    expect(deviceLinkProblem("link-peer-aborted", "link-cancelled", "new")).toEqual({
+      message: CANCELLED,
+      code: "LNK-040",
+    });
+    expect(deviceLinkProblem("link-peer-aborted", null, "new").code).toBe("LNK-018");
   });
 });
 

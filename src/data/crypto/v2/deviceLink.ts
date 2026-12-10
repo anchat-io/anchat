@@ -22,10 +22,6 @@
  *   GRANT      = canonical([ "anchat-link-grant-v1", sealed(2048) ]) | canonical([ "anchat-link-abort-v1", reason ])
  *   DONE       = canonical([ "anchat-link-done-v1", outcome ])
  *
- *   Slot 4's abort is A's refusal, or D's cancel once its reveal is written:
- *   D's only slot before A's answer (slot 5 needs slot 4), so D's cancel takes
- *   slot 4 and no grant can follow it. A reads it during the code entry.
- *
  *   T          = SHA-256(canonical([ "anchat-link-transcript-v1", qr_body, HELLO, nonce_A, nonce_D ]))
  *   code       = be_u64(SHA-256("anchat-link-code-v1" ‖ T)[0..8]) mod 10^6, six digits
  *
@@ -153,7 +149,7 @@ export type DeviceLinkReason =
   // either side
   | "link-expired"
   | "link-peer-aborted"
-  /** The owner pressed Cancel (or left the screen) on the other phone: written as its abort. */
+  /** The owner left the existing phone's link before the grant: written as A's abort. */
   | "link-cancelled"
   // D opening the grant
   | "link-grant-not-mine"

@@ -92,8 +92,9 @@ export default function LinkAcceptStep({
     [onImport, lock],
   );
 
-  // Leaving tells the other phone at once (the link writes its cancel), then goes back as Back does.
-  const cancel = useCallback(() => {
+  // Leaves this phone's link only: nothing is written to the relay. The other phone, if it
+  // still runs, ends by its own leave or at the link's life.
+  const back = useCallback(() => {
     leaveLinkAccept();
     onBack();
   }, [onBack]);
@@ -131,8 +132,8 @@ export default function LinkAcceptStep({
           {`${state.code.slice(0, 3)} ${state.code.slice(3)}`}
         </Text>
         <Text style={styles.body}>Type this code on your other phone.</Text>
-        <TouchableOpacity onPress={cancel} activeOpacity={0.7}>
-          <Text style={styles.back}>Cancel</Text>
+        <TouchableOpacity onPress={back} activeOpacity={0.7}>
+          <Text style={styles.back}>Back</Text>
         </TouchableOpacity>
       </>
     );

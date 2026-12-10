@@ -138,6 +138,12 @@ interface OfferSession {
   handle: OfferLinkHandle;
   /** The device whose join request this session approves, once the grant is out. */
   approvingDeviceId: string | null;
+  /**
+   * The link was left before its grant: the session ends now, its state with it,
+   * and nothing its machine does later (the abort written in the background)
+   * reaches a screen or the next session.
+   */
+  detach(): void;
 }
 
 const offerState = store<OfferState | null>(null);
@@ -157,11 +163,13 @@ export function useLinkApprovingDevice(): string | null {
 /** Start a link from this (existing) device. A running one is ended first. */
 export function startLinkOffer(wallet: () => OfferWallet): void {
   if (offer) {
-    offer.handle.cancel();
+    if (offer.handle.cancel()) offer.detach();
     // The ended offer's `done` no longer clears it (the session is replaced): end its approval here.
     approvingStore.set(null);
   }
   const log = linkLog("A");
+  // False once the session is detached: its machine's later states are no one's.
+  let live = true;
   // The device id this session armed (`onApproving`), so its end disarms it whatever ended it.
   let armed: string | null = null;
   // The head the check right before the grant read: the one the grant names (no older one).
@@ -231,14 +239,30 @@ export function startLinkOffer(wallet: () => OfferWallet): void {
       approve: (pin, deadlineMs, signal) => approveLinked(pin, deadlineMs, signal, log),
       log,
     },
-    s => offerState.set(s),
+    s => {
+      if (live) offerState.set(s);
+    },
   );
-  offer = { handle, approvingDeviceId: null };
+  offer = {
+    handle,
+    approvingDeviceId: null,
+    detach() {
+      live = false;
+      sub.remove();
+      if (offer === mine) offer = null;
+      offerState.set(null);
+    },
+  };
   const mine = offer;
-  // After the grant the session lives in the foreground only.
+  // The session lives in the foreground only. Before the grant, going to the background
+  // leaves the link as the owner leaving does: D is told, and the screen starts anew.
   const sub = AppState.addEventListener("change", next => {
     if (next === "background" && offer === mine) {
       log("ended_in_background", {});
+      if (handle.cancel()) {
+        mine.detach();
+        return;
+      }
       offer = null;
       approvingStore.set(null);
       offerState.set({ kind: "failed", reason: "link-approval-interrupted", peerReason: null });
@@ -253,6 +277,11 @@ export function startLinkOffer(wallet: () => OfferWallet): void {
   });
 }
 
+/** No link is running and none has ended on screen: one left before its grant, or never started. */
+export function linkOfferGone(): boolean {
+  return offer === null && offerState.get() === null;
+}
+
 /** A link whose grant is out and which is approving its join: a screen opened now follows it. */
 export function linkOfferApproving(): boolean {
   const s = offerState.get();
@@ -265,7 +294,11 @@ export function submitLinkCode(code: string): void {
 
 /** The owner left the link screen: before the grant the link is aborted, after it the approval goes on. */
 export function leaveLinkOffer(): void {
-  offer?.handle.cancel();
+  // Left before the grant: ended here at once (the abort is written in the background).
+  if (offer?.handle.cancel()) {
+    offer.detach();
+    return;
+  }
   const s = offerState.get();
   if (!offer || (s && (s.kind === "linked" || s.kind === "failed"))) offerState.set(null);
 }

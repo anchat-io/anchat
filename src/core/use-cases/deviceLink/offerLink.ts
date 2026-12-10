@@ -13,9 +13,10 @@
  *   4. Slot 3: D's reveal. It must open the commit (`link-commit-mismatch`)
  *      before any code field exists.
  *   5. The owner TYPES the code D shows. ONE try: a wrong code ends the link
- *      (`link-code-mismatch`, slot 4 = abort) and a new QR is needed. While
- *      the code is awaited, slot 4 is watched: D's cancel is an abort there,
- *      and ends the link at once (`link-peer-aborted`).
+ *      (`link-code-mismatch`, slot 4 = abort) and a new QR is needed.
+ *      Leaving before the grant (back, the screen gone, the app in the
+ *      background) aborts with `link-cancelled`, after D's reveal if the
+ *      challenge is out, so D says so at once.
  *   6. Step-up (`link-step-up-refused` → abort). Then ONE check, asked again now: still a member, still room for a device, and a join
  *      request could still be stored; a refusal aborts by its name, and a check
  *      that cannot be made is `link-admission-unavailable`, never a pass. Only
@@ -36,7 +37,6 @@ import {
   decodeLinkDone,
   decodeLinkHello,
   decodeLinkReveal,
-  decodeLinkSlot4,
   DeviceLinkError,
   drawLinkNonce,
   drawLinkRendezvous,
@@ -177,8 +177,11 @@ export type OfferState =
 export interface OfferLinkHandle {
   /** The typed code (one try). Resolves once the attempt is judged. */
   submitCode(code: string): void;
-  /** The owner left the screen: before slot 4 the link is aborted. */
-  cancel(): void;
+  /**
+   * The owner left the link: before slot 4 it is aborted (true), and D is told
+   * `link-cancelled` in the background; after slot 4 the approval goes on (false).
+   */
+  cancel(): boolean;
   /** Ends with the final state. */
   done: Promise<OfferState>;
 }
@@ -199,13 +202,9 @@ class CancelledError extends Error {
 }
 
 /**
- * How often slot 4 is read while the code is awaited, for D's cancel. Slower
- * than a slot wait: D polls the same rendezvous meanwhile, within one get budget.
- */
-const PEER_CANCEL_POLL_MS = 3_000;
-/**
- * How long a cancel after the challenge waits for D's reveal, so that its
- * abort can follow it in slot 4 (the relay's order). D writes it within a poll.
+ * How long a leave after the challenge waits for D's reveal, so that its abort
+ * can follow it in slot 4 (the relay's order): D writes it within a poll, and
+ * would otherwise show its code to nobody until the link's life ends.
  */
 const CANCEL_REACH_MS = 30_000;
 
@@ -238,7 +237,9 @@ export function offerLink(deps: OfferLinkDeps, onState: (s: OfferState) => void)
       codeResolve?.(code);
     },
     cancel() {
-      if (!granted) abortLink(controller, new CancelledError());
+      if (granted) return false;
+      abortLink(controller, new CancelledError());
+      return true;
     },
     done,
   };
@@ -255,7 +256,7 @@ async function run(
   const { relay, timer } = deps;
   let qr: LinkQr | null = null;
   let auth: Uint8Array | null = null;
-  // Whether the challenge was sent: D's reveal may then follow, and a cancel waits for it.
+  // Whether the challenge is written: D's reveal may then follow, and a leave waits for it.
   let challengeSent = false;
   // Whether slot 3 exists: only then can slot 4 carry an abort (the relay's order).
   let mayAbort = false;
@@ -268,15 +269,11 @@ async function run(
   const writeAbort = async (reason: DeviceLinkReason) => {
     // Slot 4 holds the grant once it is written: an abort can no longer follow it.
     if (!qr || !auth || !mayAbort || isGranted()) return;
+    // Sealed once: a retry after a lost answer sends the same bytes, never a second writer.
+    const blob = sealLinkSlot(linkSlotKey(qr, 4), encodeLinkAbort(reason));
     try {
       await withRelayRetry(
-        () =>
-          relay.put({
-            rvId: qr!.rvId,
-            auth: auth!,
-            slot: 4,
-            blob: sealLinkSlot(linkSlotKey(qr!, 4), encodeLinkAbort(reason)),
-          }),
+        () => relay.put({ rvId: qr!.rvId, auth: auth!, slot: 4, blob }),
         deadline(),
         timer,
       );
@@ -336,8 +333,8 @@ async function run(
 
     // nonce_A only now, after the commit is held: D cannot choose its keys after seeing it.
     const nonceA = drawLinkNonce();
-    challengeSent = true;
     await putSlot(relay, qr, auth, 2, encodeLinkChallenge(nonceA), deadline(), timer, signal);
+    challengeSent = true;
     lastSlotAt = timer.nowMs();
 
     // Slot 3: the reveal must open the commit before any code field exists.
@@ -352,9 +349,7 @@ async function run(
     const transcript = linkTranscriptHash(qr.body, hello.body, nonceA, nonceD);
 
     onState({ kind: "enter-code", displayName: hello.displayName, platform: hello.platform });
-    const typed = await awaitCode(codePromise, deadline(), timer, signal, stop =>
-      watchPeerCancel(relay, qr!, auth!, timer, stop),
-    );
+    const typed = await awaitCode(codePromise, deadline(), timer, signal);
     if (!linkCodeMatches(typed, transcript)) throw new DeviceLinkError("link-code-mismatch");
 
     if (!(await deps.stepUp())) throw new DeviceLinkError("link-step-up-refused");
@@ -392,16 +387,7 @@ async function run(
     throwIfLinkAborted(signal);
     setGranted(true);
     deps.onApproving(hello.deviceId);
-    try {
-      await putSlot(relay, qr, auth, 4, encodeLinkGrantSlot(sealed), deadline(), timer);
-    } catch (err) {
-      // D cancelled between the code and the grant: its abort holds slot 4.
-      if (err instanceof DeviceLinkError && err.reason === "link-slot-taken") {
-        const peer = await peerAbortIn(relay, qr, auth);
-        if (peer) throw new DeviceLinkError("link-peer-aborted", peer.reason);
-      }
-      throw err;
-    }
+    await putSlot(relay, qr, auth, 4, encodeLinkGrantSlot(sealed), deadline(), timer);
     const grantedAt = timer.nowMs();
     deps.log("granted", { platform: hello.platform });
     onState({ kind: "approving", displayName: hello.displayName });
@@ -442,8 +428,6 @@ async function run(
   } catch (err) {
     if (err instanceof CancelledError) {
       if (qr && auth && challengeSent && !mayAbort) {
-        // Left before the reveal: D writes it within a poll and would then
-        // show its code to nobody, so the abort follows it.
         try {
           await awaitLinkSlot(
             relay,
@@ -465,12 +449,7 @@ async function run(
       return { kind: "failed", reason: "link-peer-aborted", peerReason: null };
     }
     if (err instanceof DeviceLinkError) {
-      // D's own abort holds slot 4: nothing to answer it with.
-      if (
-        err.reason !== "link-expired" &&
-        err.reason !== "link-rendezvous-gone" &&
-        err.reason !== "link-peer-aborted"
-      ) {
+      if (err.reason !== "link-expired" && err.reason !== "link-rendezvous-gone") {
         await writeAbort(err.reason);
       }
       deps.log(err.reason, { level: alarm(err.reason) });
@@ -508,13 +487,12 @@ async function namedStep<T>(
   }
 }
 
-/** The typed code, or the link's end: the owner left, D cancelled, or 5 minutes passed. */
+/** The typed code, or the link's end: the owner left, or 5 minutes passed. */
 async function awaitCode(
   codePromise: Promise<string>,
   deadlineMs: number,
   timer: LinkTimer,
   signal: AbortSignal,
-  watchPeer: (stop: AbortSignal) => Promise<never>,
 ): Promise<string> {
   const stop = new AbortController();
   const onAbort = () => abortLink(stop, linkAbortReason(signal));
@@ -524,11 +502,9 @@ async function awaitCode(
   });
   // The race reads it; marked handled so its later end (stopped below) is no stray rejection.
   left.catch(() => undefined);
-  const peer = watchPeer(stop.signal);
-  peer.catch(() => undefined);
   try {
     throwIfLinkAborted(signal);
-    return await Promise.race([codePromise, left, peer]);
+    return await Promise.race([codePromise, left]);
   } finally {
     signal.removeEventListener("abort", onAbort);
     abortLink(stop, new CancelledError());
@@ -561,80 +537,6 @@ async function putSlot(
     timer,
     signal,
   );
-}
-
-/**
- * D's cancel during the code entry: slot 4 read every few seconds, and an
- * abort found there (sealed under slot 4's key, so written by a holder of the
- * QR's secret, as every slot is) ends the link as `link-peer-aborted` with
- * D's reason. Anything else there is not D's cancel and ends nothing here; the
- * grant's write names it (`link-slot-taken`). A relay failure stops the watch
- * in silence: the code and the link life decide.
- */
-async function watchPeerCancel(
-  relay: LinkRelay,
-  qr: LinkQr,
-  auth: Uint8Array,
-  timer: LinkTimer,
-  stop: AbortSignal,
-): Promise<never> {
-  const never = new Promise<never>(() => {});
-  for (;;) {
-    try {
-      await timer.sleep(PEER_CANCEL_POLL_MS, stop);
-    } catch {
-      return never;
-    }
-    let held: Uint8Array | null | undefined;
-    try {
-      held = await slot4Of(relay, qr, auth, stop);
-    } catch {
-      return never;
-    }
-    if (held === undefined) continue;
-    const peer = held ? abortOf(qr, held) : null;
-    if (peer) throw new DeviceLinkError("link-peer-aborted", peer.reason);
-    return never;
-  }
-}
-
-/** Slot 4's blob, null once erased (a slot 5 followed), undefined while empty. */
-async function slot4Of(
-  relay: LinkRelay,
-  qr: LinkQr,
-  auth: Uint8Array,
-  signal?: AbortSignal,
-): Promise<Uint8Array | null | undefined> {
-  const slots = await relay.get({ rvId: qr.rvId, auth, afterSlot: 3, signal });
-  const four = slots.find(s => s.slot === 4);
-  if (four) return four.blob;
-  return slots.some(s => s.slot === 5) ? null : undefined;
-}
-
-/** An abort in slot 4 that opens under slot 4's key, or null. */
-function abortOf(qr: LinkQr, blob: Uint8Array): { reason: DeviceLinkReason | null } | null {
-  const body = openLinkSlot(linkSlotKey(qr, 4), blob);
-  if (!body) return null;
-  try {
-    const decoded = decodeLinkSlot4(body);
-    return decoded.kind === "abort" ? { reason: decoded.reason } : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The abort D wrote in slot 4, read once (the grant's write found it taken), or null. */
-async function peerAbortIn(
-  relay: LinkRelay,
-  qr: LinkQr,
-  auth: Uint8Array,
-): Promise<{ reason: DeviceLinkReason | null } | null> {
-  try {
-    const held = await slot4Of(relay, qr, auth);
-    return held ? abortOf(qr, held) : null;
-  } catch {
-    return null;
-  }
 }
 
 /**

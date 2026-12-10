@@ -8,9 +8,6 @@
  *   3. Slot 2: A's challenge. Slot 3: the reveal. Only once the reveal is
  *      written is the code shown — D only displays; the grant arriving is the
  *      answer.
- *      Leaving from here on (Cancel, Back) tells A at once: an abort in slot 4,
- *      D's only slot before A's answer, so no grant can follow it — or, when
- *      A's grant or abort got there first, a DONE in slot 5.
  *   4. Slot 4: the grant (or A's abort, `link-peer-aborted`). Opened with the
  *      ephemeral key, which is zeroed at once and on every exit; the inner T
  *      must be this transcript's.
@@ -49,7 +46,6 @@ import {
   decodeLinkSlot4,
   DeviceLinkError,
   drawLinkNonce,
-  encodeLinkAbort,
   encodeLinkDone,
   encodeLinkHello,
   encodeLinkReveal,
@@ -247,50 +243,11 @@ async function run(
   // is the seed-holding phone of today and a failure leaves the ordinary join.
   let phase: "link" | "import" | "verify" | "join" = "link";
   let grantSeen = false;
-  // Whether the reveal was sent: from then on a cancel is told to A in slot 4.
-  let revealSent = false;
   let lastSlotAt = timer.nowMs();
   const deadline = () => lastSlotAt + LINK_LIFE_MS;
   const finish = (s: AcceptState): AcceptState => {
     onState(s);
     return s;
-  };
-  // The owner left: A is told at once, by the slot this phone may write now.
-  const writeCancel = async () => {
-    if (!qr || !auth) return;
-    const reason: DeviceLinkReason = "link-cancelled";
-    if (grantSeen) {
-      await writeDone(reason);
-      return;
-    }
-    if (!revealSent) return;
-    const put = (slot: LinkSlot, body: Uint8Array) =>
-      withRelayRetry(
-        () =>
-          relay.put({
-            rvId: qr!.rvId,
-            auth: auth!,
-            slot,
-            blob: sealLinkSlot(linkSlotKey(qr!, slot), body),
-          }),
-        timer.nowMs() + 30_000,
-        timer,
-      );
-    try {
-      try {
-        await put(4, encodeLinkAbort(reason));
-      } catch (err) {
-        // A's grant or abort holds slot 4 already: DONE follows it.
-        if (!(err instanceof DeviceLinkError && err.reason === "link-slot-taken")) throw err;
-        await put(5, encodeLinkDone(reason));
-      }
-    } catch (err) {
-      // A then ends at the link's life, as for a phone that went away.
-      deps.log("abort_not_written", {
-        reason,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
   };
   const writeDone = async (outcome: LinkOutcome) => {
     // Slot 5 follows slot 4 (the relay's order): before a grant, nothing to answer.
@@ -342,7 +299,6 @@ async function run(
     if (!challengeBody) throw new DeviceLinkError("link-challenge-malformed", null, "slot 2");
     const nonceA = decodeLinkChallenge(challengeBody);
 
-    revealSent = true;
     await putSlot(relay, qr, auth, 3, encodeLinkReveal(nonceD), deadline(), timer, signal);
     lastSlotAt = timer.nowMs();
     const transcript = linkTranscriptHash(qr.body, helloBody, nonceA, nonceD);
@@ -484,7 +440,6 @@ async function run(
     }
     if (err instanceof CancelledError) {
       deps.log("cancelled", {});
-      await writeCancel();
       return { kind: "failed", reason: "link-peer-aborted", peerReason: null };
     }
     // A relay failure is always named by the relay port (`link-relay-unavailable`

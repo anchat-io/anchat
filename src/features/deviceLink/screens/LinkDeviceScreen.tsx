@@ -8,12 +8,14 @@
  *   4. "Sending your account…", "Adding the new phone…", then "Linked" or the
  *      failure's sentence.
  *
- * Leaving the screen before the grant aborts the link; after it the session
+ * Leaving the screen before the grant (or the app going to the background)
+ * aborts the link, and the new phone is told at once; after it the session
  * approves the join for 10 minutes in the foreground (`linkSessions.ts`).
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AppState,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -37,6 +39,7 @@ import { deviceLinkProblem, formatUserError } from "@/shared/errorMessages";
 import {
   leaveLinkOffer,
   linkOfferApproving,
+  linkOfferGone,
   startLinkOffer,
   submitLinkCode,
   useLinkOfferState,
@@ -85,6 +88,17 @@ export default function LinkDeviceScreen() {
     return () => leaveLinkOffer();
   }, []);
 
+  // A link the app's going to the background ended before its grant (the new phone was told):
+  // back in the foreground, a new QR, as on opening the screen.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", next => {
+      if (next !== "active" || !linkOfferGone()) return;
+      setCode("");
+      startLinkOffer(() => walletRef.current);
+    });
+    return () => sub.remove();
+  }, []);
+
   // The QR is the rendezvous secret: no screenshot or recording while it shows.
   const showingQr = state?.kind === "showing-qr";
   useEffect(() => {
@@ -97,15 +111,6 @@ export default function LinkDeviceScreen() {
     if (!/^[0-9]{6}$/.test(code)) return;
     submitLinkCode(code);
   }, [code]);
-
-  // Leaving an open link tells the new phone at once: the offer writes its cancel before the
-  // screen goes, whichever way it is left (Cancel, the header back). An ended link has nothing
-  // to tell; the unmount leaves it.
-  const open = state?.kind !== "linked" && state?.kind !== "failed";
-  const cancel = useCallback(() => {
-    if (open) leaveLinkOffer();
-    router.back();
-  }, [open, router]);
 
   const restart = useCallback(() => {
     setCode("");
@@ -127,9 +132,6 @@ export default function LinkDeviceScreen() {
         </Text>
         <Text style={styles.timer}>Time left {countdown(state.expiresAtMs - now)}</Text>
         <Text style={styles.note}>Only link a phone you are holding.</Text>
-        <TouchableOpacity onPress={cancel} activeOpacity={0.7}>
-          <Text style={styles.back}>Cancel</Text>
-        </TouchableOpacity>
       </>
     );
   } else if (state.kind === "enter-code") {
@@ -157,9 +159,6 @@ export default function LinkDeviceScreen() {
           activeOpacity={0.8}
         >
           <Text style={styles.buttonText}>Continue</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={cancel} activeOpacity={0.7}>
-          <Text style={styles.back}>Cancel</Text>
         </TouchableOpacity>
       </>
     );
@@ -205,7 +204,7 @@ export default function LinkDeviceScreen() {
   return (
     <View style={styles.container}>
       <Stack.Screen options={{ headerShown: false }} />
-      <InnerGlassHeader title="Link a new device" onBackPress={cancel} />
+      <InnerGlassHeader title="Link a new device" onBackPress={() => router.back()} />
       {/* The code field's keyboard lifts the centred content, so the field
           and its Continue button stay above it. */}
       <KeyboardAvoidingView
@@ -299,13 +298,6 @@ const makeStyles = (theme: AppTheme) =>
     },
     buttonText: { fontSize: 16, fontWeight: "700", color: "#000" },
     disabled: { opacity: 0.5 },
-    // The secondary action, as the new phone's Back is drawn.
-    back: {
-      textAlign: "center",
-      color: theme.colors.textSecondary,
-      fontSize: 14,
-      paddingVertical: 12,
-    },
     error: { fontSize: 15, color: theme.colors.error, textAlign: "center", lineHeight: 22 },
     working: { alignItems: "center", gap: 12, paddingVertical: 40 },
   });

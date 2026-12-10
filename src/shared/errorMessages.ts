@@ -1471,7 +1471,8 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
     where: "deviceLink (link-admission-unavailable)",
   },
   "LNK-040": {
-    summary: "The other phone's owner cancelled the link (its abort or DONE says link-cancelled)",
+    summary:
+      "The existing phone left the link before the grant (back, the screen closed, the app in the background): its abort says link-cancelled",
     where: "deviceLink (link-cancelled)",
   },
 };
