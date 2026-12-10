@@ -155,9 +155,9 @@ export const ESCALATION_JOIN_WAIT_MS = 10_000;
 /** The server's reaper period: a seat past the silence window is out within this much more. */
 export const SERVER_REAP_MS = 30_000;
 /**
- * The beats a call's wakes (`group.leave`, `group.changed`) may ask for in an hour, beside
- * the tick's 240: well under a cap's 600 ops an hour, so a party flooding wakes cannot spend
- * this phone's seat-op budget and make its seat go SILENT.
+ * The beats each kind of a call's wakes (`group.leave`, `group.changed`) may ask for in an
+ * hour: 240 ticks and 2 × 60 wakes stay well under a cap's 600 ops an hour, so a party
+ * flooding wakes cannot spend this phone's seat-op budget and make its seat go SILENT.
  */
 export const WAKE_BEATS_PER_HOUR = 60;
 /**
@@ -213,8 +213,11 @@ interface Session {
    * rosters stay apart (each refused someone) never answer each other for ever.
    */
   rosterSent: Map<string, Set<string>>;
-  /** When each wake of the last hour asked for a beat (`WAKE_BEATS_PER_HOUR`). */
-  wakes: number[];
+  /**
+   * When each wake of the last hour asked for a beat, by kind (`WAKE_BEATS_PER_HOUR` each): a
+   * flood of one kind never spends the other's.
+   */
+  wakes: { leave: number[]; changed: number[] };
   /**
    * The seats out of this phone's call, and why: the device on them was removed from its
    * roster, or this phone refused the person a roster named on it (`admitSeats`). Never
@@ -437,7 +440,7 @@ export class MeshCalls {
       unpaired: new Map(),
       saidLeft: new Map(),
       rosterSent: new Map(),
-      wakes: [],
+      wakes: { leave: [], changed: [] },
       out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
@@ -569,7 +572,7 @@ export class MeshCalls {
       unpaired: new Map(),
       saidLeft: new Map(),
       rosterSent: new Map(),
-      wakes: [],
+      wakes: { leave: [], changed: [] },
       out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
@@ -1019,7 +1022,7 @@ export class MeshCalls {
       unpaired: new Map(),
       saidLeft: new Map(),
       rosterSent: new Map(),
-      wakes: [],
+      wakes: { leave: [], changed: [] },
       out: new Map(),
       conversationId: ring.conversationId,
       startedAtIso: new Date(ring.startedAtMs).toISOString(),
@@ -1468,7 +1471,7 @@ export class MeshCalls {
       this.session === session && session.last ? this.reconcile(call, session, session.last) : null,
     )
       .then(follow => follow?.())
-      .then(() => (this.wakeAllowed(session) ? this.beat(call) : undefined))
+      .then(() => (this.wakeAllowed(session, "leave") ? this.beat(call) : undefined))
       .catch((err: unknown) =>
         logger.warn("call.mesh.leave_read_failed", {
           error: err instanceof Error ? err.name : "unknown",
@@ -1519,18 +1522,30 @@ export class MeshCalls {
     }
     const state = await this.host.groupCalls().seats.remove(call.callId, session.seat, targetSeat);
     logger.info("call.mesh.removed_party", {});
-    // Before the answer is applied: the removed party's sessions go with it.
+    // The wakes are sealed now, while every party is held (the removed one included: its
+    // sessions go with the state below), and delivered after this phone applied its state —
+    // the host's screen never waits for a slow wake.
+    // MUTATION: the state applied after the wakes — the host waits on the slowest party.
     const parties = mesh.partyIds().filter(u => mesh.party(u)?.joinSeq != null);
-    await Promise.all(
+    const sealed = await Promise.all(
       parties.map(p =>
-        mesh.send(p, { type: "group.changed" }).catch((err: unknown) =>
+        mesh.seal(p, { type: "group.changed" }).catch((err: unknown) => {
           logger.warn("call.mesh.change_frame_unsent", {
             error: err instanceof Error ? err.name : "unknown",
-          }),
-        ),
+          });
+          return null;
+        }),
       ),
     );
     await this.applyState(call, state);
+    for (const deliver of sealed) {
+      if (!deliver) continue;
+      void deliver().catch((err: unknown) =>
+        logger.warn("call.mesh.change_frame_unsent", {
+          error: err instanceof Error ? err.name : "unknown",
+        }),
+      );
+    }
   }
 
   /**
@@ -1543,7 +1558,7 @@ export class MeshCalls {
     const call = this.host.getCurrentCall();
     const session = this.session;
     if (!call || !session || session.callId !== callId) return;
-    if (!this.wakeAllowed(session)) return;
+    if (!this.wakeAllowed(session, "changed")) return;
     this.beat(call).catch((err: unknown) =>
       logger.warn("call.mesh.change_read_failed", {
         error: err instanceof Error ? err.name : "unknown",
@@ -1555,14 +1570,15 @@ export class MeshCalls {
    * Whether a wake may ask for a beat now: at most WAKE_BEATS_PER_HOUR in a rolling hour.
    * MUTATION: no bound — a flood of wakes spends the seat's ops and it goes SILENT.
    */
-  private wakeAllowed(session: Session): boolean {
+  private wakeAllowed(session: Session, kind: "leave" | "changed"): boolean {
     const now = this.host.groupCalls().now();
-    session.wakes = session.wakes.filter(t => now - t < 3_600_000);
-    if (session.wakes.length >= WAKE_BEATS_PER_HOUR) {
-      logger.warn("call.mesh.wake_dropped", { wakes: session.wakes.length });
+    const wakes = session.wakes[kind].filter(t => now - t < 3_600_000);
+    session.wakes[kind] = wakes;
+    if (wakes.length >= WAKE_BEATS_PER_HOUR) {
+      logger.warn("call.mesh.wake_dropped", { kind, wakes: wakes.length });
       return false;
     }
-    session.wakes.push(now);
+    wakes.push(now);
     return true;
   }
 

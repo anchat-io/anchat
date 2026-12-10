@@ -2008,6 +2008,58 @@ describe("in the call", () => {
       expect(t.calls.handler.heldParties().has("d")).toBe(false);
     });
 
+    it("the host's screen never waits for a slow wake; the removed party is still sent one", async () => {
+      const t = await hostInCall();
+      const removed = wire(
+        4,
+        [
+          seat(seatOfUser("a"), "joined", 1),
+          seat(seatOfUser("b"), "joined", 2),
+          seat(seatOfUser("c"), "joined", 3),
+          { seat_id: D, state: "gone", left_reason: "LEFT", join_seq: 4, removed: true },
+        ],
+        { host_seat_id: seatOfUser("b") },
+      );
+      t.kit.seats.remove = jest.fn(async () => {
+        const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+        return parseGroupCallState(removed, "remove");
+      });
+      // Every delivery hangs (a slow network to each party).
+      const delivering: string[] = [];
+      (t.mesh() as unknown as { deliver: (to: string) => Promise<void> }).deliver = to => {
+        delivering.push(to);
+        return new Promise<void>(() => undefined);
+      };
+      // MUTATION: the state applied after the wakes — this never resolves.
+      await t.calls.remove(t.current()!, "d");
+      expect(t.calls.handler.heldParties().has("d")).toBe(false);
+      await flush();
+      expect(delivering.sort()).toEqual(["a", "c", "d"]);
+    });
+
+    it("a flood of change frames leaves the leave frames their own beats", async () => {
+      const t = await hostInCall();
+      const same = wire(
+        3,
+        [
+          seat(seatOfUser("a"), "joined", 1),
+          seat(seatOfUser("b"), "joined", 2),
+          seat(seatOfUser("c"), "joined", 3),
+          seat(D, "joined", 4),
+        ],
+        { host_seat_id: seatOfUser("b") },
+      );
+      t.answers.heartbeat = Array.from({ length: 80 }, () => same);
+      for (let i = 0; i < 70; i++) t.calls.onCallChanged(CALL);
+      await flush();
+      const before = t.kit.seats.heartbeat.mock.calls.length;
+      t.calls.onPartyLeaving(CALL, "a", 1);
+      await flush();
+      await flush();
+      // MUTATION: one budget — the change frames spent the leave's beat.
+      expect(t.kit.seats.heartbeat.mock.calls.length).toBe(before + 1);
+    });
+
     it("a change frame reads the call at once and removes nobody by itself; past the bound, nothing", async () => {
       const t = await hostInCall();
       const before = t.kit.seats.heartbeat.mock.calls.length;

@@ -361,6 +361,18 @@ export class MeshSignaling {
    * roster: only the one in the call acts on it, and its answer names it.
    */
   async send(to: string, data: Record<string, unknown>): Promise<void> {
+    await (
+      await this.seal(to, data)
+    )();
+  }
+
+  /**
+   * `send`'s first half: `data` sealed for `to` now, on the sessions held now; the delivery is
+   * handed back to run when the caller chooses (a frame sealed before this phone lets go of
+   * the party, delivered after). A party that left meanwhile is sealed nothing: the delivery
+   * then does nothing.
+   */
+  async seal(to: string, data: Record<string, unknown>): Promise<() => Promise<void>> {
     const party = this.parties.get(to);
     if (!party || party.joinSeq === null) {
       throw new Error(`[MeshSignaling] ${to} has not joined this call (type=${String(data.type)})`);
@@ -371,7 +383,7 @@ export class MeshSignaling {
     // handshake would spend one of its prekeys for a call it is out of).
     if (this.parties.get(to) !== party) {
       logger.info("call.mesh.send_dropped", { why: "party not held", type: String(data.type) });
-      return;
+      return async () => undefined;
     }
     const all = roster.filter(t => !this.isRemoved(to, t.deviceId));
     const targets = party.deviceId ? all.filter(t => t.deviceId === party.deviceId) : all;
@@ -386,7 +398,7 @@ export class MeshSignaling {
       event as unknown as Record<string, unknown>,
       targets,
     );
-    await this.deliver(to, String(data.type), data, frame);
+    return () => this.deliver(to, String(data.type), data, frame);
   }
 
   /**
