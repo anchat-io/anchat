@@ -5,11 +5,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
@@ -247,7 +249,8 @@ class AnchatDeviceKeyModule : Module() {
     // (setUnlockedDeviceRequired), held in StrongBox where the phone has one,
     // else the TEE, else secure hardware that does not say which kind; a key in
     // software is refused and removed. The wrap is a file in the no-backup dir.
-    // A read while locked is HISTORY_LOCKED, never "absent".
+    // A read while locked is HISTORY_LOCKED, never "absent"; one in the moment
+    // between the keyguard's unlock and the Keystore's is HISTORY_UNLOCK_PENDING.
 
     AsyncFunction("historyKeyStore") { id: String, key: String ->
       requireHistoryId(id)
@@ -473,7 +476,13 @@ class AnchatDeviceKeyModule : Module() {
 
   /**
    * A Keystore failure while the device is locked is HISTORY_LOCKED (the key is
-   * there and waits for the unlock); any other is `otherwise`, with its cause.
+   * there and waits for the unlock). One the Keystore answers "not authenticated"
+   * while the keyguard already says unlocked is HISTORY_UNLOCK_PENDING: the
+   * keyguard lets go before the Keystore counts the device unlocked (a resume or
+   * an unlock event can land in between), and the wrapping key has no
+   * user-authentication requirement of its own, so that refusal can only be its
+   * unlocked-device requirement. It waits as a lock does and is asked again
+   * shortly. Any other failure is `otherwise`, with its cause.
    */
   private fun historyFailure(e: Exception, otherwise: String): DeviceKeyException {
     if (e is DeviceKeyException) return e
@@ -483,11 +492,30 @@ class AnchatDeviceKeyModule : Module() {
       } catch (_: Exception) {
         false
       }
-    return if (locked) {
-      DeviceKeyException("HISTORY_LOCKED", "the device is locked", e)
-    } else {
-      DeviceKeyException(otherwise, e.message ?: e.javaClass.simpleName, e)
+    return when {
+      locked -> DeviceKeyException("HISTORY_LOCKED", "the device is locked", e)
+      refusedForUnlock(e) ->
+        DeviceKeyException("HISTORY_UNLOCK_PENDING", "the Keystore does not count the device unlocked yet", e)
+      else -> DeviceKeyException(otherwise, e.message ?: e.javaClass.simpleName, e)
     }
+  }
+
+  /** Whether the Keystore refused for the device's unlock state, anywhere in the cause chain. */
+  private fun refusedForUnlock(e: Throwable): Boolean {
+    var cause: Throwable? = e
+    var depth = 0
+    while (cause != null && depth < 8) {
+      if (cause is UserNotAuthenticatedException) return true
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        cause is android.security.KeyStoreException &&
+        cause.requiresUserAuthentication()
+      ) {
+        return true
+      }
+      cause = cause.cause
+      depth += 1
+    }
+    return false
   }
 
   /** A new wrapping key (any stale one under the id replaced): StrongBox, else the TEE; never software. */

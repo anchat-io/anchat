@@ -80,12 +80,19 @@ const INBOX_SECRET_BYTES = X25519_BYTES + MLKEM_SEED_BYTES;
 const INBOX_PAD_STEP = 256;
 const MEDIA_KEY_INFO = "anchat-media-key-v2";
 
-/** The history key is not in memory (the phone is locked, or has not been unlocked since the open). */
+/**
+ * The history key is not in memory (the phone is locked, or has not been unlocked since the open).
+ * `pending`: the OS already says unlocked and its key store does not hand the key over yet (an
+ * Android Keystore lags the keyguard's unlock by a moment). The same wait; the vault registry
+ * asks again shortly instead of waiting for the next unlock (`historyDrain.ts`).
+ */
 export class HistoryLockedError extends Error {
   readonly code = "HISTORY_LOCKED" as const;
-  constructor(what: string) {
+  readonly pending: boolean;
+  constructor(what: string, opts: { pending?: boolean } = {}) {
     super(`HISTORY_LOCKED: ${what} waits for the device to be unlocked`);
     this.name = "HistoryLockedError";
+    this.pending = opts.pending === true;
   }
 }
 
@@ -99,9 +106,7 @@ export class HistoryValueError extends Error {
 }
 
 export type HistoryKeyFailure =
-  | "atrest.history_key_lost"
-  | "atrest.history_key_wrong"
-  | "atrest.history_key_unavailable";
+  "atrest.history_key_lost" | "atrest.history_key_wrong" | "atrest.history_key_unavailable";
 
 /** The history key itself is missing or wrong: the account is removed and added again. */
 export class HistoryKeyError extends Error {
@@ -219,7 +224,11 @@ interface OpenKeys {
   mediaKey: Uint8Array;
 }
 
-export type UnlockOutcome = "open" | "locked";
+/**
+ * `pending`: refused for the lock while the OS already says unlocked (`HistoryLockedError.pending`):
+ * still closed, and worth asking again in a moment.
+ */
+export type UnlockOutcome = "open" | "locked" | "pending";
 
 /**
  * One account root's history: seals in the form the moment allows, opens what it
@@ -245,7 +254,8 @@ export class HistoryVault {
 
   /**
    * Read the history key and open the inbox secret with it. "locked" while the
-   * device is locked (nothing changes); a key that is gone or does not open the
+   * device is locked, "pending" while its unlock has not reached the key store yet (nothing
+   * changes either way); a key that is gone or does not open the
    * inbox secret is `HistoryKeyError`, never "locked". Single flight.
    */
   unlock(): Promise<UnlockOutcome> {
@@ -261,7 +271,7 @@ export class HistoryVault {
     try {
       historyKey = await this.source.read(this.rootId);
     } catch (err) {
-      if (err instanceof HistoryLockedError) return "locked";
+      if (err instanceof HistoryLockedError) return err.pending ? "pending" : "locked";
       throw err;
     }
     if (historyKey === null) {

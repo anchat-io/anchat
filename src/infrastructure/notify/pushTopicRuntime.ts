@@ -18,6 +18,7 @@ import { PUSH_TOPIC_SECRET_BYTES } from "@/data/crypto/v2/pushTag";
 import { pushChannel } from "@/channels/push";
 import { getConnectionLayer } from "@/infrastructure/sync/connection/ConnectionLayer";
 import { SeedStorage } from "@/data/crypto/mnemonic/SeedStorage";
+import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
 import { PushTopicKeeper, type LeaveOutcome, type PushTokens } from "./PushTopicKeeper";
 import { pushTagWriter } from "./PushTagWriter";
 import {
@@ -106,6 +107,7 @@ export function pushTopicKeeper(): PushTopicKeeper {
       const timer = setTimeout(run, ms);
       return () => clearTimeout(timer);
     },
+    onUnlock: run => onHistoryVaultUnlocked(() => run()),
   });
   return keeper;
 }

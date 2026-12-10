@@ -32,6 +32,7 @@ import {
   type HistoryKeySource,
 } from "@/data/crypto/v2/historyVault";
 import { DbKeyError } from "./dbKey";
+import { askAgainAfterSettle } from "./historyDrain";
 
 /** What the layout needs of the database: a statement and a row, on the write connection. */
 export interface AtRestDb {
@@ -99,6 +100,9 @@ export async function openAtRestLayout(
   try {
     const outcome = await vault.unlock();
     logger.info("atrest.vault_opened", { state: outcome });
+    // Opened in the moment the key store lags the OS's unlock: the triggers that would ask
+    // again may all have fired already, so it is asked again shortly (after it is registered).
+    if (outcome === "pending") askAgainAfterSettle();
   } catch (err) {
     if (err instanceof HistoryKeyError) {
       if (err.code === "atrest.history_key_unavailable") {

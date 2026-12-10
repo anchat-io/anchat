@@ -45,6 +45,7 @@
 import { pushTagOf, pushTopicIdOf } from "@/data/crypto/v2/pushTag";
 import type { PushProvider } from "@/channels/pushTypes";
 import { logger } from "@/infrastructure/logger";
+import { isDeviceLockWait } from "@/shared/keychain/keychainLock";
 import {
   CAP_MINT_COUNT,
   CAP_TTL_SECONDS,
@@ -134,6 +135,13 @@ export interface PushTopicKeeperDeps {
   now(): number;
   /** A timer for a failed pass's retry; returns its cancel. */
   schedule(run: () => void, ms: number): () => void;
+  /**
+   * The phone's unlock, heard as its history key becoming readable (`onHistoryVaultUnlocked`):
+   * a failed pass is run again then too, not only on the backoff — a pass that met the lock
+   * (the accounts' names, a key under the history key) can finish at once. Returns the
+   * unsubscribe. Absent: the backoff alone.
+   */
+  onUnlock?(run: () => void): () => void;
 }
 
 /**
@@ -141,7 +149,7 @@ export interface PushTopicKeeperDeps {
  * (the iPhone's silent-push task, Android's headless tasks), so a phone left closed for days
  * still re-registers before Orama forgets its topic.
  */
-export type RefreshReason = "serve" | "token" | "foreground" | "background" | "retry";
+export type RefreshReason = "serve" | "token" | "foreground" | "background" | "retry" | "unlock";
 
 /**
  * A failed pass is run again after these waits, the last one repeated, while the account serves: a pass that met no network used to wait for the next foreground.
@@ -321,17 +329,28 @@ export class PushTopicKeeper {
     this.failures = 0;
   }
 
-  /** A failed pass is run again on the backoff while the account it was for still serves. */
+  /**
+   * A failed pass is run again on the backoff while the account it was for still serves, or at
+   * the phone's unlock if that comes first (`onUnlock`): whichever fires first runs it, once.
+   */
   private retryLater(): void {
     if (!this.serving || this.cancelRetry) return;
     const account = this.serving;
     const waitMs = RETRY_BACKOFF_MS[Math.min(this.failures, RETRY_BACKOFF_MS.length - 1)];
     this.failures += 1;
     logger.info("push.topic_pass_retry_scheduled", { waitMs, failures: this.failures });
-    this.cancelRetry = this.deps.schedule(() => {
+    const fire = (reason: RefreshReason) => {
+      const cancel = this.cancelRetry;
       this.cancelRetry = null;
-      if (this.serving === account) void this.refreshSaid("retry");
-    }, waitMs);
+      cancel?.();
+      if (this.serving === account) void this.refreshSaid(reason);
+    };
+    const cancelTimer = this.deps.schedule(() => fire("retry"), waitMs);
+    const cancelUnlock = this.deps.onUnlock?.(() => fire("unlock")) ?? (() => undefined);
+    this.cancelRetry = () => {
+      cancelTimer();
+      cancelUnlock();
+    };
   }
 
   /**
@@ -388,7 +407,9 @@ export class PushTopicKeeper {
       // A pass that went through: no retry is owed.
       this.stopRetry();
     } catch (err) {
-      logger.warn("push.topic_pass_failed", { reason, error: errText(err) });
+      // A pass that met the lock waits for the unlock, which runs it again: a state, not a failure.
+      if (isDeviceLockWait(err)) logger.info("push.topic_pass_waits_unlock", { reason });
+      else logger.warn("push.topic_pass_failed", { reason, error: errText(err) });
       this.retryLater();
     }
   }
@@ -613,13 +634,11 @@ export class PushTopicKeeper {
     const pair = entry.pair;
     const topicId = pushTopicIdOf(pair.alert);
     const named = entry.named;
-    if (
-      !(
-        named?.mailboxId === entry.mailboxId &&
-        named.topicId === topicId &&
-        named.provider === tokens.provider
-      )
-    ) {
+    if (!(
+      named?.mailboxId === entry.mailboxId &&
+      named.topicId === topicId &&
+      named.provider === tokens.provider
+    )) {
       await account.pushTopic({
         alert: { topic_id: topicId, provider: tokens.provider },
         voip:

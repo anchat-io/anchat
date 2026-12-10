@@ -45,6 +45,8 @@ import { authStore } from "@/state/stores/authStore";
 import { logger } from "@/infrastructure/logger";
 import { tryGetLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { useInfraTick } from "@/presentation/hooks/useInfraReactivity";
+import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
+import { isDeviceLockWait } from "@/shared/keychain/keychainLock";
 
 /** The least time between two passes in one process. */
 const MIN_INTERVAL_MS = 10 * 60 * 1000;
@@ -74,8 +76,12 @@ export function OwnDeviceMaintenance(): null {
   // one: the new account's run of the effect returned on the old pass's
   // `inFlight`, and nothing else would run it again before the next foreground.
   const [accountMoved, setAccountMoved] = useState(0);
+  // The phone's unlock, heard as its history key becoming readable: a pass that met the lock
+  // (the seed opens only unlocked) runs again then, not a minute later.
+  const [unlocked, setUnlocked] = useState(0);
 
   useEffect(() => subscribeLockAppState(next => setForeground(next === "active")), []);
+  useEffect(() => onHistoryVaultUnlocked(() => setUnlocked(n => n + 1)), []);
 
   const present =
     isSignedIn && !isResolving && (!canGate || isUnlocked) && foreground && !covered && !callCovers;
@@ -105,6 +111,12 @@ export function OwnDeviceMaintenance(): null {
         // Reported, and allowed again at the next present stretch: nothing
         // here is lost — the next pass decides afresh from the head.
         lastRunFor = null;
+        // The seed opens only unlocked: a pass that met the lock waits for the unlock,
+        // which runs it again (`unlocked`). A state, not a failure.
+        if (isDeviceLockWait(err)) {
+          logger.info("ownDevice.maintenance_waits_unlock", { userId });
+          return;
+        }
         logger.warn("ownDevice.maintenance_failed", {
           userId,
           error: err instanceof Error ? err.message : String(err),
@@ -114,7 +126,7 @@ export function OwnDeviceMaintenance(): null {
         inFlight = null;
         if (authStore.getState().userId !== userId) setAccountMoved(n => n + 1);
       });
-  }, [present, presentTick, infraTick, accountMoved]);
+  }, [present, presentTick, infraTick, accountMoved, unlocked]);
 
   // THE PRIMARY ROLE MOVED, AND NOT BY THIS PHONE: the one device
   // the account keeps when it goes unused is now another. Said like a device

@@ -51,3 +51,14 @@ export function isKeychainLockError(err: unknown): boolean {
     code === "-25308"
   );
 }
+
+/**
+ * Whether `err` is a wait for the device's unlock: a keychain item not readable yet
+ * (`isKeychainLockError`), or the history key held back (`HistoryLockedError`, read by its
+ * code so this file stays free of imports). For callers that say such a wait at info and run
+ * again at the unlock, apart from a failure.
+ */
+export function isDeviceLockWait(err: unknown): boolean {
+  if (isKeychainLockError(err)) return true;
+  return (err as { code?: unknown } | null)?.code === "HISTORY_LOCKED";
+}

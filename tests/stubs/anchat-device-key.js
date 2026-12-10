@@ -54,14 +54,18 @@ const coded = (code, message) => Object.assign(new Error(message), { code });
 // The history key (historyVault.ts): id -> base64 of 32 bytes, and a lock switch.
 // While `__setLocked(true)`, a read or a store refuses HISTORY_LOCKED as the
 // native module does; a delete still works (an erase can land locked).
+// While `__setUnlockPending(true)` (the device unlocked, the Keystore not counting it
+// yet), a read or a store refuses HISTORY_UNLOCK_PENDING as the Android module does.
 const historyKeys = new Map();
 let deviceLocked = false;
+let unlockPending = false;
 const lockListeners = { deviceLocked: new Set(), deviceUnlocked: new Set() };
 
 module.exports = {
   __esModule: true,
   historyKeyStore: async (id, key) => {
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
+    if (unlockPending) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
     if (historyKeys.has(id)) throw coded("HISTORY_KEY_EXISTS", "stub: a history key is stored");
     if (Buffer.from(key, "base64").length !== 32)
       throw coded("HISTORY_KEY_INVALID", "stub: not 32 bytes");
@@ -69,6 +73,7 @@ module.exports = {
   },
   historyKeyRead: async id => {
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
+    if (unlockPending) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
     return historyKeys.has(id) ? historyKeys.get(id) : null;
   },
   historyKeyDelete: async id => {
@@ -90,11 +95,16 @@ module.exports = {
     deviceLocked = locked;
     for (const cb of lockListeners[locked ? "deviceLocked" : "deviceUnlocked"]) cb();
   },
+  /** Test-only: the Keystore lags the unlock (reads refused HISTORY_UNLOCK_PENDING), or caught up. */
+  __setUnlockPending: pending => {
+    unlockPending = pending;
+  },
   /** Test-only: the stored history keys, and a reset between specs. */
   __historyKeys: () => historyKeys,
   __resetHistory: () => {
     historyKeys.clear();
     deviceLocked = false;
+    unlockPending = false;
   },
   createPinKey: async alias => {
     pinCalls.push({ op: "create", alias });

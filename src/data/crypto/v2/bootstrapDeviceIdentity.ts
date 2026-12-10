@@ -21,6 +21,7 @@ import { SeedStorage } from "@/data/crypto/mnemonic/SeedStorage";
 import { AccountIdentityLockedError, loadAccountIdentity } from "./accountIdentityStore";
 import type { AccountIdentityKeyPair } from "./accountIdentity";
 import { HISTORY_UNLOCKED } from "./historyVault";
+import { isDeviceLockWait } from "@/shared/keychain/keychainLock";
 import { getWrapKey, keychainDeliveryKeyStore } from "./secretStore";
 import { runRngHealthCheck } from "../rng/healthCheck";
 import { ensureDeviceIdentity } from "@/core/use-cases/deviceIdentity/ensureDeviceIdentity";
@@ -108,6 +109,13 @@ async function runBootstrap(userId: string, rootId: string): Promise<void> {
       accountIdentity.secretKey.fill(0);
     }
   } catch (err) {
+    // Any later step that met the lock (the seed, a key under the history key) waits for
+    // the unlock the same way: a state, run again then, never a failure.
+    if (isDeviceLockWait(err)) {
+      logger.info("cryptoV2.bootstrap_waits_unlock", { userId });
+      rerunAtUnlock(() => void bootstrapDeviceIdentityV2(userId, rootId));
+      return;
+    }
     logger.warn("cryptoV2.bootstrap_threw", {
       userId,
       error: err instanceof Error ? err.message : String(err),

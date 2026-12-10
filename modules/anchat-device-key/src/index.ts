@@ -158,7 +158,9 @@ export function listPinKeys(): Promise<string[]> {
 // group; Android the bytes' AES-GCM wrap under a Keystore key with
 // `setUnlockedDeviceRequired(true)`, StrongBox, else the TEE, never software.
 // Refusals carry their code: HISTORY_LOCKED (the device is locked: wait for the
-// unlock), HISTORY_KEY_EXISTS, HISTORY_KEY_LOST (Android: the wrap is here and its
+// unlock), HISTORY_UNLOCK_PENDING (Android: the keyguard is unlocked and the
+// Keystore does not count the device unlocked yet: wait, and ask again shortly),
+// HISTORY_KEY_EXISTS, HISTORY_KEY_LOST (Android: the wrap is here and its
 // Keystore key is not), HISTORY_KEY_INVALID, HISTORY_KEY_UNAVAILABLE (anything
 // else, with its cause), HISTORY_KEY_DELETE_FAILED.
 
@@ -170,7 +172,10 @@ export function historyKeyStore(id: string, key: string): Promise<void> {
   return native().historyKeyStore(id, key);
 }
 
-/** The key under `id` (standard base64), or null when none is stored. Locked: HISTORY_LOCKED. */
+/**
+ * The key under `id` (standard base64), or null when none is stored. Locked:
+ * HISTORY_LOCKED; in the moment the Keystore lags the keyguard's unlock: HISTORY_UNLOCK_PENDING.
+ */
 export function historyKeyRead(id: string): Promise<string | null> {
   return native().historyKeyRead(id);
 }

@@ -32,6 +32,10 @@ function mapped(err: unknown, what: string): Error {
   switch (codeOf(err)) {
     case "HISTORY_LOCKED":
       return new HistoryLockedError(what);
+    // The keyguard is unlocked and the Keystore does not count it yet: the lock's wait, asked
+    // again shortly (never "unavailable", which no unlock retries).
+    case "HISTORY_UNLOCK_PENDING":
+      return new HistoryLockedError(what, { pending: true });
     case "HISTORY_KEY_EXISTS":
       return new HistoryKeyExistsError();
     case "HISTORY_KEY_LOST":

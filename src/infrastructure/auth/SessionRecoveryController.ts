@@ -38,7 +38,7 @@ import { getConnectionLayer } from "@/infrastructure/sync/connection/ConnectionL
 // Imported from the file (not the @/infrastructure/auth index) and called
 // lazily inside runRecover so there is no module-init cycle.
 import { getJwtSessionManager } from "@/infrastructure/auth/JwtSessionManager";
-import { isKeychainLockError } from "@/shared/keychain/keychainLock";
+import { isDeviceLockWait } from "@/shared/keychain/keychainLock";
 import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
 import { logger } from "@/infrastructure/logger";
 
@@ -323,7 +323,7 @@ class SessionRecoveryController {
     try {
       seedExists = await SeedStorage.hasSeed(rootId);
     } catch (err) {
-      if (isKeychainLockError(err)) {
+      if (isDeviceLockWait(err)) {
         this.setState("locked");
         return;
       }
@@ -351,7 +351,10 @@ class SessionRecoveryController {
         // Keep the SDK session storage pointed at this account too, so a refresh
         // during/after recovery reads THIS account's jwt/refreshToken slot.
         getConnectionLayer().setSessionAccount(rootId);
-        const pwd = await readInternalPassword(); // throws KeychainLockedError if locked
+        // Throws KeychainLockedError while locked, and in the moment the key store lags the
+        // phone's unlock: parked `locked`, and the history key becoming readable (the vault
+        // registry's signal, asked again until the key store catches up) runs this again.
+        const pwd = await readInternalPassword();
         if (pwd === null) return "absent" as const;
         // Bound the unlock so a hung SDK call cannot wedge the mutex / stick the
         // controller in "recovering". The leaked unlock promise (if it ever
@@ -365,7 +368,7 @@ class SessionRecoveryController {
         return "ok" as const;
       });
     } catch (err) {
-      if (isKeychainLockError(err)) {
+      if (isDeviceLockWait(err)) {
         this.setState("locked");
         return;
       }
