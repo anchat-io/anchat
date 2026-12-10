@@ -40,6 +40,13 @@
  * starts again. A lock, a
  * new trigger (`restartHistoryKeySettle`) and a stack going (`forgetHistoryKeySettleRoot`) end or
  * restart it. One timer for all roots, one ask at a time.
+ *
+ * HELD BACK IS A STATE. Past the waits the vault is not "locked" and not "opening": the OS says
+ * unlocked and its key store keeps refusing. That is said by name (`historyKeyHeldBack`, heard
+ * with `onHistoryKeyHeldBackChanged`) for a screen to show, from the moment the waits run out
+ * until an ask is answered, the device locks, or no root is pending any more. A trigger (the
+ * unlock event, the app's return, the app lock's release) asks again from the shortest wait,
+ * and the state stands meanwhile.
  */
 
 import { AppState, type NativeEventSubscription } from "react-native";
@@ -65,11 +72,36 @@ const readableListeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let asks = 0;
 let gaveUp = false;
+/** Past the waits with a root still pending (`historyKeyHeldBack`). */
+let heldBack = false;
+const heldBackListeners = new Set<(heldBack: boolean) => void>();
 let asking = false;
 let foregroundSub: NativeEventSubscription | null = null;
 /** The return to the front, while a root is pending and the slow repeat waits for it. */
 let pendingForegroundSub: NativeEventSubscription | null = null;
 let unlockEventsOff: (() => void) | null = null;
+
+/**
+ * Whether the history key is held back: the waits ran out with the OS saying unlocked and its
+ * key store still refusing. Not "locked" and not "opening": a state of its own for the screens.
+ */
+export function historyKeyHeldBack(): boolean {
+  return heldBack;
+}
+
+/** Hear `historyKeyHeldBack` change. Returns the unsubscribe. */
+export function onHistoryKeyHeldBackChanged(cb: (heldBack: boolean) => void): () => void {
+  heldBackListeners.add(cb);
+  return () => {
+    heldBackListeners.delete(cb);
+  };
+}
+
+function setHeldBack(next: boolean): void {
+  if (heldBack === next) return;
+  heldBack = next;
+  for (const cb of [...heldBackListeners]) cb(next);
+}
 
 /** A read of `rootId` was refused HISTORY_UNLOCK_PENDING: it is asked again shortly. */
 export function noteHistoryKeyPending(rootId: string): void {
@@ -124,6 +156,7 @@ export function stopHistoryKeySettle(): void {
   clearTimer();
   pendingRoots.clear();
   resetCount();
+  setHeldBack(false);
 }
 
 /**
@@ -143,6 +176,7 @@ export function forgetHistoryKeySettleRoot(rootId: string): void {
   if (pendingRoots.size === 0) {
     clearTimer();
     resetCount();
+    setHeldBack(false);
   }
 }
 
@@ -188,6 +222,8 @@ function scheduleAsk(): void {
   if (!gaveUp && asks >= UNLOCK_SETTLE_WAITS_MS.length) {
     gaveUp = true;
     logger.error("atrest.vault_unlock_still_pending", { asks, roots: pendingRoots.size });
+    // MUTATION: not exposed — a screen can only say "locked" of a phone that is unlocked.
+    setHeldBack(true);
   }
   let waitMs: number;
   if (gaveUp) {
@@ -259,6 +295,7 @@ async function askAgain(): Promise<void> {
   if (pendingRoots.size === 0) {
     // Nothing left: a later, ordinary lag starts from the shortest wait and is no failure.
     resetCount();
+    setHeldBack(false);
   }
   const vaultRoots = answered.filter(rootId => findHistoryVault(rootId) !== null);
   for (const rootId of answered) {

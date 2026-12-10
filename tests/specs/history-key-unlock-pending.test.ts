@@ -72,12 +72,16 @@ import { clearReopenWork } from "@/infrastructure/db/historyReopenWork";
 import {
   UNLOCK_SETTLE_SLOW_MS,
   UNLOCK_SETTLE_WAITS_MS,
+  historyKeyHeldBack,
+  onHistoryKeyHeldBackChanged,
   stopHistoryKeySettle,
 } from "@/infrastructure/keychain/historyKeySettle";
+import { unlockRegisteredVaults } from "@/infrastructure/db/historyDrain";
 import { AppState } from "react-native";
 import { sessionRecoveryController } from "@/infrastructure/auth/SessionRecoveryController";
 
 const stub = deviceKey as unknown as {
+  __historyCalls: () => { reads: number; probes: number };
   __setLocked: (locked: boolean) => void;
   __setUnlockPending: (pending: boolean) => void;
   __resetHistory: () => void;
@@ -282,6 +286,62 @@ describe("a vault refused before the Keystore counts the unlock is asked again, 
     expect(asksPending()).toBe(1);
     while (unwires.length > 0) unwires.pop()!();
     expect(asksPending()).toBe(0);
+  });
+});
+
+describe("held back past the waits is a state of its own", () => {
+  async function pastTheWaits(): Promise<void> {
+    for (const waitMs of UNLOCK_SETTLE_WAITS_MS) {
+      jest.advanceTimersByTime(waitMs);
+      await flush();
+    }
+  }
+
+  it("eight pending answers: exposed, heard once, one probe per ask", async () => {
+    await wiredVault("root-a");
+    await wiredVault("root-b");
+    const heard: boolean[] = [];
+    const off = onHistoryKeyHeldBackChanged(b => heard.push(b));
+    await unlockWithKeystoreLagging();
+    const probes = stub.__historyCalls().probes;
+    expect(historyKeyHeldBack()).toBe(false);
+    await pastTheWaits();
+    // MUTATION: not exposed — the screens can only say "locked" of an unlocked phone.
+    expect(historyKeyHeldBack()).toBe(true);
+    expect(heard).toEqual([true]);
+    // MUTATION: every root probed at each ask — two vaults, twice the Keystore operations.
+    expect(stub.__historyCalls().probes - probes).toBe(UNLOCK_SETTLE_WAITS_MS.length);
+    off();
+  });
+
+  it("a trigger asks again from the first wait, the state standing until an answer", async () => {
+    const vault = await wiredVault("root-c");
+    await unlockWithKeystoreLagging();
+    await pastTheWaits();
+    expect(historyKeyHeldBack()).toBe(true);
+    const probes = stub.__historyCalls().probes;
+    // The app lock released, the app's return: a trigger.
+    unlockRegisteredVaults("app_lock_unlocked");
+    await flush();
+    expect(historyKeyHeldBack()).toBe(true);
+    // MUTATION: no re-ask on a trigger — the slow repeat's 30 s instead of the shortest wait.
+    jest.advanceTimersByTime(UNLOCK_SETTLE_WAITS_MS[0]);
+    await flush();
+    expect(stub.__historyCalls().probes).toBe(probes + 1);
+    stub.__setUnlockPending(false);
+    jest.advanceTimersByTime(UNLOCK_SETTLE_WAITS_MS[1]);
+    await flush();
+    expect(vault.isOpen()).toBe(true);
+    expect(historyKeyHeldBack()).toBe(false);
+  });
+
+  it("the device locking ends it", async () => {
+    await wiredVault("root-c");
+    await unlockWithKeystoreLagging();
+    await pastTheWaits();
+    expect(historyKeyHeldBack()).toBe(true);
+    stub.__setLocked(true);
+    expect(historyKeyHeldBack()).toBe(false);
   });
 });
 
