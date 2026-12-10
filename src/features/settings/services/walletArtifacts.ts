@@ -83,6 +83,7 @@ import { PrefixedWalletStorage } from "@/infrastructure/sdk/PrefixedWalletStorag
 import { destroyWrapKey } from "@/data/crypto/v2/secretStore";
 import { forgetHistoryVault } from "@/data/crypto/v2/historyVault";
 import { nativeHistoryKeySource } from "@/infrastructure/keychain/historyKeyNative";
+import { deleteUnlockProbeKey } from "anchat-device-key";
 import { destroySendHighwaters } from "@/data/crypto/v2/sendHighwater";
 import { pendingTxStore } from "@/features/wallet/state/pendingTxStore";
 import { nftCacheKey } from "@/features/wallet/nftChains";
@@ -283,6 +284,10 @@ export async function purgeWalletArtifacts(rootId: string, knownAddress?: string
         await nativeHistoryKeySource.delete(rootId);
       },
     },
+    // The key the device is asked its unlock state with (Android): it seals nothing, and an
+    // erase (a duress Vanish among them) leaves no key of the app's behind. Made again by the
+    // next probe that needs it.
+    { artifact: "unlock-probe-key", run: () => deleteUnlockProbeKey() },
     { artifact: "sdk-wallet-data", run: () => PrefixedWalletStorage.clearForRootId(rootId) },
     { artifact: "active-wallet-pointer", run: () => clearActiveWalletPointer(rootId) },
     { artifact: "last-account", run: () => clearLastAccount(rootId) },

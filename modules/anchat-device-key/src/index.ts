@@ -37,6 +37,7 @@ interface NativeAnchatDeviceKey {
   historyKeyStore(id: string, key: string): Promise<void>;
   historyKeyRead(id: string): Promise<string | null>;
   historyKeyProbe(id: string): Promise<boolean | null>;
+  deleteUnlockProbeKey(): Promise<void>;
   historyKeyDelete(id: string): Promise<void>;
   historyKeyLevel(id: string): Promise<HistoryKeyHolder>;
   isDeviceLocked(): Promise<boolean>;
@@ -185,10 +186,19 @@ export function historyKeyRead(id: string): Promise<string | null> {
  * Whether the key under `id` is readable now, its bytes kept in the module: true, or a refusal
  * as `historyKeyRead`. With none under `id`, the device answers for it: Android asks a key kept
  * only for this question (usable only while the device is unlocked), iOS whether protected data
- * is available. Null (Android): that question could not be asked.
+ * is available. A probe key broken for another reason is made again once. Null (Android): that
+ * question could not be asked even then.
  */
 export function historyKeyProbe(id: string): Promise<boolean | null> {
   return native().historyKeyProbe(id);
+}
+
+/**
+ * Removes the key `historyKeyProbe` asks for a root with no key (Android; nothing on iOS): an
+ * account's erase leaves no key of the app's behind. The next probe makes it again.
+ */
+export function deleteUnlockProbeKey(): Promise<void> {
+  return native().deleteUnlockProbeKey();
 }
 
 /** Removes the key under `id`; works while locked; one that is not there is already removed. */

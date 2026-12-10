@@ -50,8 +50,8 @@ import { headlessCallJudgeFor } from "@/calling/delivery/headlessRingWiring";
 import { wakeMark } from "@/infrastructure/notify/wakeMark";
 import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
 import {
-  forgetHistoryKeySettleRoot,
   noteHistoryKeyAwaitingUnlock,
+  releaseHistoryKeyAwaitingUnlock,
 } from "@/infrastructure/keychain/historyKeySettle";
 import { isDeviceLockWait } from "@/shared/keychain/keychainLock";
 
@@ -284,10 +284,15 @@ function follow(userId: string | null): void {
 let rebuildArmed: { userId: string; off: () => void; heldRoot: string | null } | null = null;
 
 function rebuildAtUnlock(userId: string, err: unknown): void {
-  rebuildArmed?.off();
+  const previous = rebuildArmed;
+  previous?.off();
   const off = onHistoryVaultUnlocked(() => {
     off();
-    if (rebuildArmed?.off === off) rebuildArmed = null;
+    // Disarmed, the held root still noted: a rebuild that meets the lock again carries it, and
+    // the account going lets it go.
+    if (rebuildArmed?.off === off) {
+      rebuildArmed = { userId, off: () => undefined, heldRoot: rebuildArmed.heldRoot };
+    }
     if (wanted !== userId || lastError?.userId !== userId) return;
     // As an auth change does: the build, then the live start queued behind it.
     follow(userId);
@@ -297,9 +302,14 @@ function rebuildAtUnlock(userId: string, err: unknown): void {
   // mapped); a plain lock is held for the unlock, which no stack of this account hears.
   const pending = (err as { pending?: unknown } | null)?.pending === true;
   const { userId: signedIn, rootId } = authStore.getState();
-  const heldRoot = !pending && signedIn === userId && rootId ? rootId : null;
-  if (heldRoot) noteHistoryKeyAwaitingUnlock(heldRoot);
-  rebuildArmed = { userId, off, heldRoot };
+  const held = !pending && signedIn === userId && rootId ? rootId : null;
+  if (held) noteHistoryKeyAwaitingUnlock(held);
+  // Armed again for the same account: a root it held before is still held, and still its own.
+  const carried = previous?.userId === userId ? previous.heldRoot : null;
+  if (previous && previous.userId !== userId && previous.heldRoot) {
+    releaseHistoryKeyAwaitingUnlock(previous.heldRoot);
+  }
+  rebuildArmed = { userId, off, heldRoot: held ?? carried };
 }
 
 /** The account went: a rebuild armed for it asks nothing any more. */
@@ -307,7 +317,7 @@ function releaseRebuild(userId: string | null): void {
   if (!rebuildArmed || rebuildArmed.userId === userId) return;
   rebuildArmed.off();
   // The root held for its unlock is no one's wait any more.
-  if (rebuildArmed.heldRoot) forgetHistoryKeySettleRoot(rebuildArmed.heldRoot);
+  if (rebuildArmed.heldRoot) releaseHistoryKeyAwaitingUnlock(rebuildArmed.heldRoot);
   rebuildArmed = null;
 }
 

@@ -13,6 +13,7 @@ import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
+import android.util.Log
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -313,6 +314,16 @@ class AnchatDeviceKeyModule : Module() {
       deviceUnlockedForKeystore()
     }
 
+    // Removes the probe key (`deviceUnlockedForKeystore`): an account's erase leaves no key of
+    // the app's behind; the next probe makes it again.
+    AsyncFunction("deleteUnlockProbeKey") {
+      try {
+        keyStore().deleteEntry(UNLOCK_PROBE_ALIAS)
+      } catch (e: Exception) {
+        throw DeviceKeyException("HISTORY_KEY_DELETE_FAILED", e.message ?: e.javaClass.simpleName, e)
+      }
+    }
+
     // Removes the wrap and its Keystore key; what is not there is already removed.
     AsyncFunction("historyKeyDelete") { id: String ->
       requireHistoryId(id)
@@ -494,22 +505,40 @@ class AnchatDeviceKeyModule : Module() {
   /**
    * The device's own answer: an operation begun with the probe key, which is usable only while
    * the device is unlocked. True when it begins; HISTORY_LOCKED / HISTORY_UNLOCK_PENDING when
-   * the Keystore refuses for the unlock state; null for any other failure (nothing is said
-   * about the unlock then). The key seals nothing: it exists only to be asked.
+   * the Keystore refuses for the unlock state. Any other failure is the probe key's own (the
+   * keyguard says unlocked then, or `historyFailure` would have said locked): it is deleted,
+   * made again and asked once more; null only when that fails too. The cause is logged, naming
+   * the probe key, so a give-up says why. The key seals nothing: it exists only to be asked.
    */
   private fun deviceUnlockedForKeystore(): Boolean? {
+    val first = probeWithUnlockKey() ?: return true
+    if (isUnlockRefusal(first)) throw first
+    Log.w(LOG_TAG, "unlock probe key $UNLOCK_PROBE_ALIAS failed (${first.message}): replacing it", first.cause)
+    try {
+      keyStore().deleteEntry(UNLOCK_PROBE_ALIAS)
+    } catch (e: Exception) {
+      Log.w(LOG_TAG, "unlock probe key $UNLOCK_PROBE_ALIAS could not be deleted", e)
+    }
+    val again = probeWithUnlockKey() ?: return true
+    if (isUnlockRefusal(again)) throw again
+    Log.e(LOG_TAG, "unlock probe key $UNLOCK_PROBE_ALIAS failed again after it was made anew (${again.message})", again.cause)
+    return null
+  }
+
+  /** One operation begun and finished with the probe key: null when it went through. */
+  private fun probeWithUnlockKey(): DeviceKeyException? =
     try {
       val cipher = Cipher.getInstance(HISTORY_CIPHER)
       cipher.init(Cipher.ENCRYPT_MODE, unlockProbeKey())
       // Finished, so the Keystore holds no operation open for it.
       cipher.doFinal()
-      return true
+      null
     } catch (e: Exception) {
-      val failure = historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
-      if (failure.code == "HISTORY_LOCKED" || failure.code == "HISTORY_UNLOCK_PENDING") throw failure
-      return null
+      historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
     }
-  }
+
+  private fun isUnlockRefusal(e: DeviceKeyException): Boolean =
+    e.code == "HISTORY_LOCKED" || e.code == "HISTORY_UNLOCK_PENDING"
 
   /** The probe key, made once (in hardware where the phone has it) and kept. */
   private fun unlockProbeKey(): SecretKey {
@@ -781,6 +810,7 @@ class AnchatDeviceKeyModule : Module() {
     const val HISTORY_PREFIX = "io.anchat.history."
     // Its own name, under no prefix a sweep or a listing reads.
     const val UNLOCK_PROBE_ALIAS = "io.anchat.unlockprobe.v1"
+    const val LOG_TAG = "AnchatDeviceKey"
     const val LOCK_POLL_MS = 1000L
     const val HISTORY_CIPHER = "AES/GCM/NoPadding"
     const val GCM_IV_BYTES = 12

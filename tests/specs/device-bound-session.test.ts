@@ -389,6 +389,26 @@ describe("a forgotten account's device key goes with it", () => {
     expect(await existingDeviceSignerFor(BOB)).toBeNull();
   });
 
+  it("12.1 the erase (a duress Vanish's included) deletes the unlock probe key; the next probe makes it again", async () => {
+    const probe = deviceKeyStub as unknown as {
+      __probeKey: () => { made: boolean; deleted: number };
+      historyKeyProbe: (id: string) => Promise<boolean | null>;
+    };
+    // A root with no history key is answered by the probe key: it exists from here on.
+    expect(await probe.historyKeyProbe("root-z")).toBe(true);
+    expect(probe.__probeKey().made).toBe(true);
+    await register("root-a", ALICE);
+    const deletedBefore = probe.__probeKey().deleted;
+    const failed = await purge("root-a");
+    // MUTATION: the step left out — the Keystore keeps a key of the app after the erase.
+    expect(failed).not.toContain("unlock-probe-key");
+    expect(probe.__probeKey().made).toBe(false);
+    expect(probe.__probeKey().deleted).toBe(deletedBefore + 1);
+    // Made again lazily, by the next probe that needs it.
+    expect(await probe.historyKeyProbe("root-z")).toBe(true);
+    expect(probe.__probeKey().made).toBe(true);
+  });
+
   it("the purge clears the last-account record that names it, so the sweep can tell the accounts", async () => {
     await register("root-b", BOB);
     await AsyncStorage.setItem(

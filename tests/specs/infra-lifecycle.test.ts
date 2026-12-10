@@ -117,6 +117,7 @@ function setup() {
   let lifecycle!: typeof import("@/infrastructure/infraLifecycle");
   let store!: typeof import("@/state/stores/authStore");
   let unlockSignal!: typeof import("@/data/crypto/v2/historyUnlockSignal");
+  let settleLoop!: typeof import("@/infrastructure/keychain/historyKeySettle");
   let deviceKey!: {
     __setLocked: (locked: boolean) => void;
     __historyKeys: () => Map<string, string>;
@@ -135,6 +136,7 @@ function setup() {
     lifecycle = require("@/infrastructure/infraLifecycle");
     store = require("@/state/stores/authStore");
     unlockSignal = require("@/data/crypto/v2/historyUnlockSignal");
+    settleLoop = require("@/infrastructure/keychain/historyKeySettle");
   });
 
   const signIn = (
@@ -180,6 +182,7 @@ function setup() {
     historyKeyReadable: (rootId: string) => unlockSignal.emitHistoryVaultUnlocked(rootId),
     signalListeners: () => unlockSignal.historyVaultUnlockListenerCount(),
     onSignal: (cb: (root: string) => void) => unlockSignal.onHistoryVaultUnlocked(cb),
+    notePending: (root: string) => settleLoop.noteHistoryKeyPending(root),
     foregroundListeners: () => foregroundHandlers.size,
     promoted: () => promoted,
     builds: () => builds,
@@ -293,6 +296,46 @@ describe("infraLifecycle", () => {
     await new Promise(r => setTimeout(r, 300));
     await settle();
     expect(heard).toEqual([]);
+    off();
+  });
+
+  it("a rebuild armed twice for the same account keeps its held root; the switch lets it go", async () => {
+    const t = setup();
+    t.deviceKey.__setLocked(true);
+    t.lifecycle.startInfraLifecycle();
+    // A plain lock (the root held), then the Keystore's lag on the next try (not held again).
+    t.lockBuilds(2, { pending: false });
+    t.signIn("u1");
+    await settle();
+    t.lockBuilds(1, { pending: true });
+    t.historyKeyReadable("other");
+    await settle();
+    expect(t.builds()).toBe(2);
+    expect(t.foregroundListeners()).toBe(1);
+    t.signIn("u2");
+    await settle();
+    // MUTATION: the second arming drops the held root — the switch cannot let it go.
+    expect(t.foregroundListeners()).toBe(0);
+  });
+
+  it("an account switch keeps another reader's pending entry for the held root", async () => {
+    const t = setup();
+    t.deviceKey.__setLocked(true);
+    t.lifecycle.startInfraLifecycle();
+    t.lockBuilds(1, { pending: false });
+    t.signIn("u1");
+    await settle();
+    // Another reader of the same root met the Keystore's lag.
+    t.notePending("u1");
+    const heard: string[] = [];
+    const off = t.onSignal(root => heard.push(root));
+    t.signIn("u2");
+    await settle();
+    t.deviceKey.__setLocked(false);
+    await new Promise(r => setTimeout(r, 300));
+    await settle();
+    // MUTATION: the switch forgets the root outright — the other reader is never signalled.
+    expect(heard).toContain("u1");
     off();
   });
 

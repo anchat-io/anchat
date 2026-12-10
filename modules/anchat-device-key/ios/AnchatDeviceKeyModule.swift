@@ -313,7 +313,8 @@ public final class AnchatDeviceKeyModule: Module {
 
         // Whether the key under `id` is readable now, its bytes kept here: true, or a refusal as
         // `historyKeyRead`. With none stored under `id`, the device answers: the class-A key
-        // is there exactly while protected data is available (no lag on iOS).
+        // is there exactly while protected data is available (no lag on iOS). The keychain is
+        // asked off the main thread; only that one property is read on it.
         AsyncFunction("historyKeyProbe") { (id: String) -> Bool in
             try Self.requireHistoryId(id)
             var q = Self.historyQuery(id)
@@ -326,7 +327,10 @@ public final class AnchatDeviceKeyModule: Module {
             case errSecSuccess:
                 return true
             case errSecItemNotFound:
-                guard UIApplication.shared.isProtectedDataAvailable else {
+                let available = Thread.isMainThread
+                    ? UIApplication.shared.isProtectedDataAvailable
+                    : DispatchQueue.main.sync { UIApplication.shared.isProtectedDataAvailable }
+                guard available else {
                     throw DeviceKeyError("HISTORY_LOCKED", "the device is locked")
                 }
                 return true
@@ -335,7 +339,10 @@ public final class AnchatDeviceKeyModule: Module {
             default:
                 throw DeviceKeyError("HISTORY_KEY_UNAVAILABLE", "SecItemCopyMatching: \(status)")
             }
-        }.runOnQueue(.main)
+        }
+
+        // There is no probe key on iOS (`historyKeyProbe` asks protected data): nothing to remove.
+        AsyncFunction("deleteUnlockProbeKey") { () in }
 
         // Removes the key; one that is not there is already removed. Works
         // while the phone is locked (an erase can land then).

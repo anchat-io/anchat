@@ -62,8 +62,10 @@ let unlockPending = false;
 let probeFailure = null;
 // "android" (the default) or "ios": iOS has no lag, so it never answers HISTORY_UNLOCK_PENDING.
 let platform = "android";
-// Android: the probe key cannot be asked (a Keystore failure that is not the unlock state).
+// Android: the probe key is broken (a Keystore failure that is not the unlock state):
+// "once" — made again, it answers; true — it fails even made again.
 let probeKeyBroken = false;
+const probeKey = { made: false, replaced: 0, deleted: 0 };
 const lagging = () => unlockPending && platform === "android";
 let readFailure = null;
 let probeHold = null;
@@ -101,8 +103,24 @@ module.exports = {
     }
     // No key under `id`: the device answers (Android's probe key, iOS's protected data).
     // Never another root's key.
-    if (platform === "android" && probeKeyBroken) return null;
+    if (platform === "android") {
+      probeKey.made = true;
+      if (probeKeyBroken) {
+        // As the module: deleted, made again, asked once more.
+        probeKey.replaced += 1;
+        if (probeKeyBroken === "once") {
+          probeKeyBroken = false;
+          return true;
+        }
+        return null;
+      }
+    }
     return true;
+  },
+  deleteUnlockProbeKey: async () => {
+    if (platform !== "android") return;
+    probeKey.made = false;
+    probeKey.deleted += 1;
   },
   historyKeyLevel: async () => "strongbox",
   isDeviceLocked: async () => deviceLocked,
@@ -132,10 +150,12 @@ module.exports = {
   __setPlatform: p => {
     platform = p;
   },
-  /** Test-only: Android's probe key cannot be asked. */
+  /** Test-only: Android's probe key is broken: "once" (made again it answers) or for good (true). */
   __breakProbeKey: broken => {
     probeKeyBroken = broken;
   },
+  /** Test-only: whether the probe key exists, how often it was replaced and deleted. */
+  __probeKey: () => ({ ...probeKey }),
   /** Test-only: a read refuses with this code once the lock and the lag let it through. */
   __failHistoryRead: code => {
     readFailure = code;
@@ -160,6 +180,9 @@ module.exports = {
     probeFailure = null;
     platform = "android";
     probeKeyBroken = false;
+    probeKey.made = false;
+    probeKey.replaced = 0;
+    probeKey.deleted = 0;
     readFailure = null;
     probeHold = null;
     historyCalls.reads = 0;

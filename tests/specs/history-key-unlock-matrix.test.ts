@@ -78,6 +78,7 @@ import {
   restartHistoryKeySettle,
   stopHistoryKeySettle,
   forgetHistoryKeySettleRoot,
+  releaseHistoryKeyAwaitingUnlock,
 } from "@/infrastructure/keychain/historyKeySettle";
 import { sessionRecoveryController } from "@/infrastructure/auth/SessionRecoveryController";
 import { mediaKeyHeldEpoch } from "@/shared/plainMedia";
@@ -93,7 +94,8 @@ const ALL_ROOTS = ["root-a", "root-b", "root-1", "root-2", "root-s", "root-n", "
 
 const stub = deviceKey as unknown as {
   __setPlatform: (p: "android" | "ios") => void;
-  __breakProbeKey: (broken: boolean) => void;
+  __breakProbeKey: (broken: boolean | "once") => void;
+  __probeKey: () => { made: boolean; replaced: number; deleted: number };
   __setLocked: (locked: boolean) => void;
   __setUnlockPending: (pending: boolean) => void;
   __failHistoryProbe: (code: Code | null) => void;
@@ -712,6 +714,62 @@ describe("10. a root with no key: the device answers, never another root's key",
     s.off();
   });
 
+  it("10.8 Android, the probe key broken once (not the unlock state): made again, it answers, one signal", async () => {
+    stub.__historyKeys().clear();
+    stub.__breakProbeKey("once");
+    const s = hearSignals();
+    stub.__setUnlockPending(true);
+    await nativeHistoryKeySource.store("root-n", new Uint8Array(32).fill(7)).catch(() => undefined);
+    keystoreCatchesUp();
+    await tick(UNLOCK_SETTLE_WAITS_MS[0]);
+    // MUTATION: never replaced — the root stays pending and the give-up blames the lag.
+    expect(s.roots).toEqual(["root-n"]);
+    expect(stub.__probeKey().replaced).toBe(1);
+    expect(jest.getTimerCount()).toBe(0);
+    s.off();
+  });
+
+  it("10.9 the Android probe key is replaced once, its cause logged by name; null only if that fails too", () => {
+    const kt = readFileSync(
+      join(
+        __dirname,
+        "../../modules/anchat-device-key/android/src/main/java/expo/modules/anchatdevicekey/AnchatDeviceKeyModule.kt",
+      ),
+      "utf8",
+    );
+    const fn = kt.slice(
+      kt.indexOf("private fun deviceUnlockedForKeystore"),
+      kt.indexOf("private fun probeWithUnlockKey"),
+    );
+    expect(fn).toMatch(
+      /val first = probeWithUnlockKey\(\) \?: return true\n\s*if \(isUnlockRefusal\(first\)\) throw first/,
+    );
+    expect(fn).toMatch(/Log\.w\(LOG_TAG, "unlock probe key \$UNLOCK_PROBE_ALIAS failed/);
+    expect(fn).toMatch(/keyStore\(\)\.deleteEntry\(UNLOCK_PROBE_ALIAS\)/);
+    expect(fn).toMatch(
+      /val again = probeWithUnlockKey\(\) \?: return true\n\s*if \(isUnlockRefusal\(again\)\) throw again/,
+    );
+    expect(fn).toMatch(
+      /Log\.e\(LOG_TAG, "unlock probe key \$UNLOCK_PROBE_ALIAS failed again[^\n]*\n\s*return null\n\s*\}/,
+    );
+    // Never HISTORY_KEY_UNAVAILABLE for the probe key's own failure.
+    expect(fn).not.toMatch(/throw DeviceKeyException\("HISTORY_KEY_UNAVAILABLE"/);
+  });
+
+  it("10.10 a root held for the unlock and pending for another reader: released, the pending read is still asked", async () => {
+    const s = hearSignals();
+    stub.__setUnlockPending(true);
+    await storeKey("root-n");
+    await nativeHistoryKeySource.read("root-n").catch(() => undefined);
+    noteHistoryKeyAwaitingUnlock("root-n");
+    releaseHistoryKeyAwaitingUnlock("root-n");
+    keystoreCatchesUp();
+    await tick(UNLOCK_SETTLE_WAITS_MS[0]);
+    // MUTATION: the release forgets the root outright — the other reader waits for the next unlock.
+    expect(s.roots).toEqual(["root-n"]);
+    s.off();
+  });
+
   it("10.4 Android, the probe key cannot be asked: no answer, no signal, kept", async () => {
     stub.__historyKeys().clear();
     stub.__breakProbeKey(true);
@@ -722,6 +780,8 @@ describe("10. a root with no key: the device answers, never another root's key",
     await tick(UNLOCK_SETTLE_WAITS_MS[0]);
     expect(s.roots).toEqual([]);
     expect(jest.getTimerCount()).toBe(1);
+    // It was made again once before the probe gave no answer.
+    expect(stub.__probeKey().replaced).toBe(1);
     s.off();
   });
 
@@ -759,10 +819,11 @@ describe("10. a root with no key: the device answers, never another root's key",
     const device = kt.slice(kt.indexOf("private fun deviceUnlockedForKeystore"));
     const fn = device.slice(0, device.indexOf("private fun unlockProbeKey"));
     // Only the unlock state's refusals go up; anything else is "could not ask".
-    expect(fn).toMatch(
-      /HISTORY_LOCKED" \|\| failure\.code == "HISTORY_UNLOCK_PENDING"\) throw failure/,
-    );
+    expect(fn).toMatch(/if \(isUnlockRefusal\(first\)\) throw first/);
     expect(fn).toMatch(/return null/);
+    expect(kt).toMatch(
+      /private fun isUnlockRefusal\(e: DeviceKeyException\): Boolean =\n\s*e\.code == "HISTORY_LOCKED" \|\| e\.code == "HISTORY_UNLOCK_PENDING"/,
+    );
     expect(kt).toMatch(
       /setUnlockedDeviceRequired\(true\)[\s\S]*UNLOCK_PROBE_ALIAS = "io\.anchat\.unlockprobe\.v1"/,
     );
@@ -944,6 +1005,12 @@ describe("7. the probe", () => {
     const sp = swift.slice(swift.indexOf('AsyncFunction("historyKeyProbe")'));
     const sbody = sp.slice(0, sp.indexOf("AsyncFunction(", 10));
     expect(sbody).toMatch(/-> Bool in/);
+    // The keychain is asked off the main thread: the probe stays on the default queue, and only
+    // the protected-data property is read on the main one.
+    expect(sbody).not.toMatch(/runOnQueue/);
+    expect(sbody).toMatch(
+      /DispatchQueue\.main\.sync \{ UIApplication\.shared\.isProtectedDataAvailable \}/,
+    );
     // The copied item is let go at once.
     expect(sbody).toMatch(/SecItemCopyMatching\(q as CFDictionary, &item\)\n\s*item = nil/);
     expect(sbody).not.toMatch(/base64EncodedString/);
@@ -960,7 +1027,7 @@ describe("8. iOS", () => {
     expect(swift).not.toMatch(/HISTORY_UNLOCK_PENDING/);
     // A root with no item: the device answers by its protected data, locked is HISTORY_LOCKED.
     expect(swift).toMatch(
-      /case errSecItemNotFound:\n\s*guard UIApplication\.shared\.isProtectedDataAvailable else \{\n\s*throw DeviceKeyError\("HISTORY_LOCKED"/,
+      /case errSecItemNotFound:[\s\S]{0,260}isProtectedDataAvailable[\s\S]{0,120}guard available else \{\n\s*throw DeviceKeyError\("HISTORY_LOCKED"/,
     );
     expect(swift).toMatch(/"keychain_when_unlocked"/);
   });

@@ -116,6 +116,15 @@ export function stopHistoryKeySettle(): void {
   resetCount();
 }
 
+/**
+ * Nothing waits for `rootId`'s unlock any more (its account went): it is held no longer. A
+ * pending read of the same root by another reader is still asked.
+ */
+export function releaseHistoryKeyAwaitingUnlock(rootId: string): void {
+  awaitingUnlock.delete(rootId);
+  if (awaitingUnlock.size === 0) releaseForeground();
+}
+
 /** A stack went: its own root is asked no more; the others' (the picker's, the wallet's) are. */
 export function forgetHistoryKeySettleRoot(rootId: string): void {
   pendingRoots.delete(rootId);
