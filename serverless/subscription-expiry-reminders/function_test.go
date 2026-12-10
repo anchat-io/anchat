@@ -7,6 +7,8 @@
 package main
 
 import (
+	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -202,5 +204,94 @@ func TestAnnounceEnded_aTestTierThatEndedByTimeIsAnnouncedOnceInTheCommitThatMar
 	mark := oh.SQLOf(ops, "UPDATE tier_overrides SET ended_announced_until = until")
 	if !strings.Contains(mark, oh.TierOverrideEndedUnannouncedSQL) {
 		t.Fatalf("the mark holds the lookup's predicate: %s", mark)
+	}
+}
+
+// nftPrefs is a stored NFT grant whose chain read proved `code` `ageMs` ago.
+func nftPrefs(code string, ageMs int64) string {
+	return `{"nft_collection_type":"` + code + `","nft_verified_at":` + strconv.FormatInt(oh.FakeNowMs()-ageMs, 10) + `}`
+}
+
+// runWithCandidate runs the cron over one due VIP or PREMIUM line whose owner's
+// preferences are `prefs`, the slot free to win, and answers the output.
+func runWithCandidate(t *testing.T, tier, prefs string) string {
+	t.Helper()
+	oh.ResetHost()
+	oh.Host.ClockMs = oh.FakeNowMs()
+	oh.ScriptDevices("apns", "ntfy", "fcm") // three standing devices
+	row, err := json.Marshal([]map[string]interface{}{{
+		"subscription_id": "s1", "user_id": "u1", "tier": tier, "days_left": 0.5, "preferences": prefs,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oh.Host.QueryResults = []string{string(row), nothingEnded}
+	oh.Host.RowsAffected = 1 // the slot is won
+	return oh.RunMain(t, main, `{}`)
+}
+
+// The account's tier is the highest of its lines and its NFT: a line that ends
+// under an NFT of the same tier or higher ends nothing, and is not reminded.
+func TestReminders_anNftAtTheLinesTierOrHigher_keepsTheAccountCovered(t *testing.T) {
+	for _, c := range []struct{ name, tier, code string }{
+		{"same tier", "PREMIUM", "700"},
+		{"same tier VIP", "VIP", "100"},
+		{"higher tier", "PREMIUM", "100"},
+	} {
+		out := runWithCandidate(t, c.tier, nftPrefs(c.code, 60_000))
+		// MUTATION: the NFT not read — "Premium ending soon" to an NFT holder
+		// who stays Premium.
+		if !strings.Contains(out, `"sent":0`) || !strings.Contains(out, `"nft_covered":1`) || len(oh.Host.Pushes) != 0 {
+			t.Fatalf("%s: no reminder; got %s, %d pushes", c.name, out, len(oh.Host.Pushes))
+		}
+		// MUTATION: the slot claimed before the check — a covered line burns
+		// its slot.
+		for _, e := range oh.Host.Executes {
+			if strings.Contains(e.Query, "subscription_reminder_log") {
+				t.Fatalf("%s: no slot claimed; got %s", c.name, e.Query)
+			}
+		}
+	}
+}
+
+func TestReminders_anNftBelowTheLinesTier_stillReminds(t *testing.T) {
+	// An NFT Premium account whose VIP line ends loses VIP.
+	out := runWithCandidate(t, "VIP", nftPrefs("700", 60_000))
+	// MUTATION: any NFT read as coverage — the VIP is lost without a word.
+	if !strings.Contains(out, `"sent":1`) || len(oh.PushesTo(t, "apns")) != 1 {
+		t.Fatalf("the VIP reminder is sent: %s", out)
+	}
+}
+
+func TestReminders_anNftWhoseProofRanOut_stillReminds(t *testing.T) {
+	out := runWithCandidate(t, "PREMIUM", nftPrefs("100", oh.NftVerifiedForMs))
+	// MUTATION: the stored code read without its proof time — a sold NFT keeps
+	// silencing the reminder of a tier it no longer grants.
+	if !strings.Contains(out, `"sent":1`) || len(oh.PushesTo(t, "apns")) != 1 {
+		t.Fatalf("a grant past its proof covers nothing: %s", out)
+	}
+}
+
+func TestReminders_noNft_reminds(t *testing.T) {
+	for _, prefs := range []string{"", `{"theme":"dark"}`} {
+		out := runWithCandidate(t, "PREMIUM", prefs)
+		if !strings.Contains(out, `"sent":1`) || len(oh.PushesTo(t, "apns")) != 1 {
+			t.Fatalf("prefs %q: the reminder is sent: %s", prefs, out)
+		}
+	}
+}
+
+// The preferences are read with the candidates, in the same statement: one read
+// for the batch, never one per row.
+func TestReminders_thePreferencesComeWithTheCandidates(t *testing.T) {
+	runWithCandidate(t, "PREMIUM", "")
+	q := oh.Host.Queries[0].Query
+	if !strings.Contains(q, "LEFT JOIN users u ON u.user_id = s.user_id") || !strings.Contains(q, "AS preferences") {
+		t.Fatalf("the candidates carry the owner's preferences: %s", q)
+	}
+	for _, later := range oh.Host.Queries[1:] {
+		if strings.Contains(later.Query, "preferences") {
+			t.Fatalf("no read of the preferences per row: %s", later.Query)
+		}
 	}
 }

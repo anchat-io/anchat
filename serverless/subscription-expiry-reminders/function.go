@@ -35,6 +35,7 @@ func main() {
 		UserID         string  `json:"user_id"`
 		Tier           string  `json:"tier"`
 		DaysLeft       float64 `json:"days_left"`
+		Preferences    string  `json:"preferences"`
 	}
 	// The user's EFFECTIVE coverage row = their subscription with the LATEST
 	// expiry (NOT EXISTS a later one for the same user). Reminders track when that
@@ -48,10 +49,14 @@ func main() {
 	// line that renews by itself (auto_renew = 1) is the store's to renew and is
 	// never reminded; nor is one refunded or revoked. A store line
 	// whose renewal failed is told by its own push (payment_issue, storeline.go).
+	// The account's preferences come with each row (one read for the batch): an
+	// NFT grant is coverage too (see nftCovers).
 	oh.DBQueryInto(
 		`SELECT s.subscription_id, s.user_id, s.tier,
-		        julianday(s.expires_at) - julianday('now') AS days_left
+		        julianday(s.expires_at) - julianday('now') AS days_left,
+		        COALESCE(u.preferences, '') AS preferences
 		 FROM subscriptions s
+		 LEFT JOIN users u ON u.user_id = s.user_id
 		 WHERE s.expires_at IS NOT NULL
 		   AND s.source <> 'ADMIN'
 		   AND NOT (s.source IN ('APPLE', 'GOOGLE') AND s.auto_renew = 1)
@@ -65,10 +70,15 @@ func main() {
 		nil, &rows,
 	)
 
-	sent, deduped := 0, 0
+	sent, deduped, nftCovered := 0, 0, 0
+	nowMs := oh.NowMillis()
 	for _, r := range rows {
 		slot := reminderSlot(r.DaysLeft)
 		if slot == "" {
+			continue
+		}
+		if nftCovers(r.Preferences, r.Tier, nowMs) {
+			nftCovered++
 			continue
 		}
 		won, err := claimReminder(r.SubscriptionID, slot)
@@ -95,6 +105,7 @@ func main() {
 		"candidates":      len(rows),
 		"sent":            sent,
 		"deduped":         deduped,
+		"nft_covered":     nftCovered,
 		"ended_announced": announced,
 		"ended_more":      more,
 	})
@@ -176,6 +187,17 @@ func announceEnded() (announced int, more bool, err error) {
 		}
 	}
 	return announced, more, nil
+}
+
+// nftCovers reports whether the account's NFT grant keeps it at `tier` or
+// higher at `nowMs`, by the rule every tier read applies (oh.NftTierAt: the
+// grant counts only while its chain read is fresh). The account's tier is the
+// highest of its granting lines and its NFT, so a line ending under such a
+// grant changes nothing and is not reminded; a line above the NFT's tier still
+// takes that tier away and is.
+func nftCovers(preferences, tier string, nowMs int64) bool {
+	nft := oh.NftTierAt(preferences, nowMs)
+	return nft != "" && oh.TierRank(nft) >= oh.TierRank(tier)
 }
 
 // reminderSlot picks the SINGLE most-relevant slot for a coverage row with
