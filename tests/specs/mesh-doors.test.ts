@@ -79,6 +79,10 @@ class Doors {
   readonly lastRingFields = new Map<Uint8Array, Carried["ring"]>();
   /** When set, the next ring END waits here before it lands (a slow deposit). */
   holdEnd: Promise<void> | null = null;
+  /** A device's next ring ENDs refused with these errors (a lost socket), one per attempt. */
+  readonly refuseEnd = new Map<string, Error[]>();
+  /** Every ring END send tried, refused or not: to whom, under which deposit id. */
+  readonly endAttempts: Array<{ to: string; depositId: string }> = [];
   /** A ring START to this device waits here before it lands (a slow deposit), by device. */
   readonly holdStart = new Map<string, Promise<void>>();
   /** A ring START to one of these devices is refused with its error. */
@@ -147,6 +151,11 @@ class Doors {
         const ring = route.kind === "stored" ? route.ring : undefined;
         const refused = ring?.phase === "start" ? this.refuseRing.get(device.deviceId) : undefined;
         if (refused) throw refused;
+        if (ring?.phase === "end" && route.kind === "stored") {
+          this.endAttempts.push({ to: device.deviceId, depositId: route.depositId ?? "" });
+          const endRefusal = this.refuseEnd.get(device.deviceId)?.shift();
+          if (endRefusal) throw endRefusal;
+        }
         const heldStart = ring?.phase === "start" ? this.holdStart.get(device.deviceId) : undefined;
         if (heldStart) {
           this.holdStart.delete(device.deviceId);
@@ -394,6 +403,51 @@ describe("a group call over doors", () => {
     // MUTATION: the refusal's ends through `cancelMeshRings(callId)` — the call is gone, and the
     // tablet rings on.
     expect(ends).toEqual([tablet.deviceId]);
+  });
+
+  describe("a group ring's ends: owed until answered, one at a time, sealed once", () => {
+    const lost = () =>
+      new RpcError({ code: "SERVER_ERROR" as never, message: "socket lost", retryable: true });
+    const endsTo = (t: { doors: Doors }) =>
+      t.doors.carried.filter(c => c.ring?.phase === "end").map(c => c.to);
+
+    it("a failed group end is sent again by the next cancel", async () => {
+      const t = await setup();
+      await ringBob(t.adder);
+      // The phone's end fails at its send and at the one more pass.
+      t.doors.refuseEnd.set(phone.deviceId, [lost(), lost()]);
+      await t.adder.cancelMeshRings(CALL, [BOB]);
+      expect(endsTo(t)).toEqual([tablet.deviceId]);
+      // MUTATION: the entry deleted before the send — the next cancel finds nothing to end.
+      await t.adder.cancelMeshRings(CALL, [BOB]);
+      expect(endsTo(t).sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
+    });
+
+    it("an end in flight is not sent twice", async () => {
+      const t = await setup();
+      await ringBob(t.adder);
+      let release: () => void = () => {};
+      t.doors.holdEnd = new Promise<void>(r => (release = r));
+      const first = t.adder.cancelMeshRings(CALL, [BOB]);
+      await until(() => t.doors.holdEnd === null, "the first end on its way");
+      const second = t.adder.cancelMeshRings(CALL, [BOB]);
+      release();
+      await Promise.all([first, second]);
+      // MUTATION: no ending set — the second cancel sends the ends the first is sending.
+      expect(endsTo(t).sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
+    });
+
+    it("a retry re-sends the same deposit", async () => {
+      const t = await setup();
+      await ringBob(t.adder);
+      t.doors.refuseEnd.set(phone.deviceId, [lost()]);
+      await t.adder.cancelMeshRings(CALL, [BOB]);
+      const toPhone = t.doors.endAttempts.filter(a => a.to === phone.deviceId);
+      expect(toPhone).toHaveLength(2);
+      // MUTATION: sealed again — the retry is a second deposit, and a second handshake step.
+      expect(toPhone[1]!.depositId).toBe(toPhone[0]!.depositId);
+      expect(endsTo(t).sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
+    });
   });
 
   it("a device whose ring is refused logs the server's code and reason", async () => {

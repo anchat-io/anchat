@@ -122,7 +122,17 @@ import { logger } from "@/infrastructure/logger";
 import type { RatchetTarget } from "@/core/use-cases/messages/encryptDirectMessage";
 import { RpcError } from "@/infrastructure/sync/types";
 import { generateUUID } from "@/shared/uuid";
-import { MeshSignaling, type MeshInbound } from "@/calling/mesh/MeshSignaling";
+import {
+  MeshNoRingSessionError,
+  MeshSignaling,
+  type MeshInbound,
+} from "@/calling/mesh/MeshSignaling";
+import {
+  endOwedRings,
+  RingEndLedger,
+  type RingEndOutcome,
+  type SealedRingEnd,
+} from "./ringEndLedger";
 import {
   newDeviceRingTiming,
   newRingTiming,
@@ -247,16 +257,11 @@ interface CallContext {
   /** The caller's side: the callee devices rung (their ring deposit landed). */
   rung: string[];
   /**
-   * The caller's side: the rung devices whose ring's end (`call.cancel` / `call.taken`, `r` phase
-   * end) was sent. A hang-up while the ring is still being placed ends the devices rung so far;
-   * the ring loop ends the rest itself, and none is ended twice.
+   * The caller's side: each rung device's ring end (`call.cancel` / `call.taken`, `r` phase end):
+   * owed, on its way, or answered (`RingEndLedger`). A hang-up while the ring is still being
+   * placed ends the devices rung so far; the ring loop ends the rest itself, none twice.
    */
-  ringEndedFor: Set<string>;
-  /**
-   * The rung devices whose ring's end is on its way now: not sent again meanwhile, and owed again
-   * if it fails (`ringEndedFor` holds only the ends that went).
-   */
-  ringEnding: Set<string>;
+  ringEnds: RingEndLedger;
   /** `sendInviteToUser` is waiting on `ringing`: the context is dropped by it, not by a clear. */
   ringInFlight: boolean;
   /** The ring's fields as sealed in `r` (the caller's), for the end's `r`. */
@@ -637,7 +642,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
    */
   private meshRung = new Map<
     string,
-    { fields: Omit<RingFields, "ringDepositId" | "phase">; devices: string[] }
+    { fields: Omit<RingFields, "ringDepositId" | "phase">; devices: string[]; ends: RingEndLedger }
   >();
   /**
    * Group rings opened here (the invitee's side), by call: the session the ring
@@ -733,6 +738,8 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     ctx: CallContext | undefined,
   ): void {
     mesh?.clear();
+    // The group call's rings go with it: their ends owed any more ride sessions just cleared.
+    if (mesh && this.mesh === null) this.meshRung = new Map();
     if (ctx && this.calls.get(callId) === ctx && this.activeCallId !== callId) {
       const noSessionYet = !ctx.peerUserId || ctx.store.devicesOf(ctx.peerUserId).length === 0;
       if (ctx.ringInFlight) {
@@ -1208,7 +1215,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       // MUTATION: ended through `cancelMeshRings(callId)` — with the call ended meanwhile, the
       // lookup finds no call and the device that rang rings on for its 30 s.
       if (rung.length > 0) {
-        this.meshRung.set(input.invitee, { fields, devices: rung });
+        this.meshRung.set(input.invitee, { fields, devices: rung, ends: new RingEndLedger() });
         await this.sendMeshRingEnds(mesh, [input.invitee]);
       }
       if (refusal) throw refusal;
@@ -1216,7 +1223,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       return rung.length;
     }
     if (rung.length === 0) throw new NoDeviceRungError(link.devices.length);
-    this.meshRung.set(input.invitee, { fields, devices: rung });
+    this.meshRung.set(input.invitee, { fields, devices: rung, ends: new RingEndLedger() });
     // Rung: how many of the devices behind the door, and how many of those on the roster. A ring
     // that rang one device of three reads apart from one that rang all.
     logger.info("call.mesh.ring_sent", {
@@ -1243,47 +1250,91 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     const doors = this.doors();
     for (const invitee of invitees) {
       const rung = this.meshRung.get(invitee);
-      this.meshRung.delete(invitee);
       if (!rung) {
         // Its ring still being placed: it ends what it rang once it is (`ringIntoMesh`).
         const ringing = this.meshRinging.get(invitee);
         if (ringing?.callId === mesh.callId) ringing.cancelled = true;
         continue;
       }
-      try {
-        const key = await doors.requireRingKey(invitee);
-        const link = await this.meshLink(invitee);
-        const targets = (await this.callCrypto().targetsFor(invitee)).filter(t =>
-          rung.devices.includes(t.deviceId),
-        );
-        for (const target of targets) {
-          const device = link.devices.find(d => d.deviceId === target.deviceId);
-          if (!device) continue;
-          const depositId = doors.newDepositId();
-          const r = await doors.sealRingFor(
-            device,
-            key,
-            { ...rung.fields, phase: "end" },
-            depositId,
-          );
-          const frame = await mesh.sealEvent([target], "call.cancel", {});
-          const envelope = parseCallFrame(frame).envelopes.get(device.deviceId)?.envelope;
-          if (!envelope) continue;
-          // Sealed once; the same deposit through the door read again, should this one have closed.
-          await this.throughDoor("call.cancel", this.meshDoorOf(invitee), via =>
-            doors.send(via, deviceBehind(via, device.deviceId), envelope, {
-              kind: "stored",
+      // Kept until every device is ended: an end that failed is sent by the next cancel.
+      // MUTATION: the entry deleted before the send — a failed end is never owed again.
+      await endOwedRings({
+        ledger: rung.ends,
+        devices: rung.devices,
+        prepare: async () => ({
+          key: await doors.requireRingKey(invitee),
+          link: await this.meshLink(invitee),
+          targets: new Map(
+            (await this.callCrypto().targetsFor(invitee)).map(t => [t.deviceId, t] as const),
+          ),
+        }),
+        endOne: async ({ key, link, targets }, deviceId) => {
+          let sealed = rung.ends.sealedFor(deviceId);
+          if (!sealed) {
+            const target = targets.get(deviceId);
+            const device = link.devices.find(d => d.deviceId === deviceId);
+            if (!target || !device) {
+              logger.info("call.mesh.ring_end_device_gone", {
+                why: target ? "not_behind_door" : "not_on_roster",
+              });
+              return "gone";
+            }
+            const depositId = doors.newDepositId();
+            const r = await doors.sealRingFor(
+              device,
+              key,
+              { ...rung.fields, phase: "end" },
               depositId,
-              ring: { r, phase: "end" },
-            }),
-          );
-        }
-      } catch (err) {
-        logger.warn("call.mesh.ring_end_failed", {
-          error: err instanceof Error ? err.name : "unknown",
-        });
+            );
+            let frame: Record<string, unknown>;
+            try {
+              frame = await mesh.sealEvent([target], "call.cancel", {});
+            } catch (err) {
+              if (!(err instanceof MeshNoRingSessionError)) throw err;
+              logger.info("call.mesh.ring_end_device_gone", { why: "no_session" });
+              return "gone";
+            }
+            const envelope = parseCallFrame(frame).envelopes.get(deviceId)?.envelope;
+            if (!envelope)
+              throw new Error("[CallSignaling] the ring end's seal carries no envelope");
+            sealed = { envelope, depositId, r };
+            rung.ends.keepSealed(deviceId, sealed);
+          }
+          return this.sendSealedEnd("call.cancel", this.meshDoorOf(invitee), deviceId, sealed);
+        },
+        failed: fields => logger.warn("call.mesh.ring_end_failed", fields),
+      });
+      if (rung.ends.allEnded(rung.devices) && this.meshRung.get(invitee) === rung) {
+        this.meshRung.delete(invitee);
       }
     }
+  }
+
+  /**
+   * One device's sealed ring end, through the door rule: the same deposit every attempt. A
+   * device the door read again no longer lists is out of reach: ended, said.
+   */
+  private async sendSealedEnd(
+    type: string,
+    door: { read: () => Promise<CallLink>; drop: (closed: CallLink) => Promise<void> },
+    deviceId: string,
+    sealed: SealedRingEnd,
+  ): Promise<RingEndOutcome> {
+    const doors = this.doors();
+    try {
+      await this.throughDoor(type, door, via =>
+        doors.send(via, deviceBehind(via, deviceId), sealed.envelope, {
+          kind: "stored",
+          depositId: sealed.depositId,
+          ring: { r: sealed.r, phase: "end" },
+        }),
+      );
+    } catch (err) {
+      if (!(err instanceof DeviceNotBehindDoorError)) throw err;
+      logger.info("call.ring_end_device_gone", { type, why: "not_behind_door" });
+      return "gone";
+    }
+    return "sent";
   }
 
   /**
@@ -1602,7 +1653,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       // being sent are ended here. A refusal: the devices that rang meanwhile are ended, and the
       // ring fails by the refusal's name.
       // MUTATION: left out — a device rung after the hang-up, or beside a refusal, rings on.
-      const left = ctx.rung.filter(d => !ctx.ringEndedFor.has(d));
+      const left = ctx.rung.filter(d => !ctx.ringEnds.isEnded(d));
       if (left.length > 0) await this.sendRingEnd(ctx, payload.callId, "call.cancel", {}, left);
       if (refusal && !ctx.ended) throw refusal;
       logger.info("call.ring_stopped_by_hang_up", { rung: ctx.rung.length });
@@ -1890,8 +1941,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
         conversationId: null,
         link: null,
         rung: [],
-        ringEndedFor: new Set(),
-        ringEnding: new Set(),
+        ringEnds: new RingEndLedger(),
         ringInFlight: false,
         ringFields: null,
         rHash: null,
@@ -2062,68 +2112,56 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   ): Promise<void> {
     const peer = ctx.peerUserId;
     const fields = ctx.ringFields;
-    // Each rung device's ring is ended once: not while its end is on its way, and not after it
-    // went. An end that failed is owed again (a later end, the hang-up's or the ring's, sends it).
+    // Each rung device's ring is ended once: not while its end is on its way, and not after its
+    // deposit was answered. An end that failed is owed again: one more pass here, then any
+    // later end (the hang-up's or the ring's) sends it.
     // MUTATION: marked ended before the send — a failed end is never owed again, and the device
     // rings on.
-    const owed = devices.filter(d => !ctx.ringEndedFor.has(d) && !ctx.ringEnding.has(d));
-    if (!peer || !fields || owed.length === 0) return;
-    for (const d of owed) ctx.ringEnding.add(d);
-    try {
-      await this.sendRingEnds(ctx, callId, type, body, peer, fields, owed);
-    } finally {
-      for (const d of owed) ctx.ringEnding.delete(d);
-    }
-  }
-
-  private async sendRingEnds(
-    ctx: CallContext,
-    callId: string,
-    type: "call.cancel" | "call.taken",
-    body: CallEventBodies["call.cancel"] | CallEventBodies["call.taken"],
-    peer: string,
-    fields: Omit<RingFields, "ringDepositId" | "phase">,
-    owed: readonly string[],
-  ): Promise<void> {
+    if (!peer || !fields || ctx.ringEnds.owed(devices).length === 0) return;
     const doors = this.doors();
-    const key = await doors.requireRingKey(peer);
-    const link = await this.linkOf(ctx, peer);
-    const targets = (await this.callCrypto().targetsFor(peer)).filter(t =>
-      owed.includes(t.deviceId),
-    );
-    for (const target of targets) {
-      const device = link.devices.find(d => d.deviceId === target.deviceId);
-      if (!device) continue;
-      if (!ctx.store.devicesOf(peer).includes(target.deviceId)) {
-        // A ring's end rides the ring's session. With none held for this device, the seal would
-        // open a fresh handshake that is no ring: the callee drops it ("a handshake that is no
-        // ring") and spends a prekey on it. Refused by name. MUTATION: sealed anyway — "a ring's
-        // end to a device with no session is refused by name, never sent as a handshake" fails.
-        logger.warn("call.ring_end_failed", { type, error: "RingEndNoSessionError" });
-        continue;
-      }
-      try {
-        const depositId = doors.newDepositId();
-        const r = await doors.sealRingFor(device, key, { ...fields, phase: "end" }, depositId);
-        const envelope = (
-          await this.sealEvent(ctx, callId, type, body as CallEventBodies[typeof type], [target])
-        ).get(target.deviceId)!;
-        // Sealed once; the same deposit through the door read again, should this one have closed.
-        await this.throughDoor(type, this.callDoorOf(ctx, peer), via =>
-          doors.send(via, deviceBehind(via, device.deviceId), envelope, {
-            kind: "stored",
-            depositId,
-            ring: { r, phase: "end" },
-          }),
-        );
-        ctx.ringEndedFor.add(device.deviceId);
-      } catch (err) {
-        logger.warn("call.ring_end_failed", {
-          type,
-          error: err instanceof Error ? err.name : "unknown",
-        });
-      }
-    }
+    await endOwedRings({
+      ledger: ctx.ringEnds,
+      devices,
+      prepare: async () => ({
+        key: await doors.requireRingKey(peer),
+        link: await this.linkOf(ctx, peer),
+        targets: new Map(
+          (await this.callCrypto().targetsFor(peer)).map(t => [t.deviceId, t] as const),
+        ),
+      }),
+      endOne: async ({ key, link, targets }, deviceId) => {
+        let sealed = ctx.ringEnds.sealedFor(deviceId);
+        if (!sealed) {
+          const target = targets.get(deviceId);
+          const device = link.devices.find(d => d.deviceId === deviceId);
+          if (!target || !device) {
+            logger.info("call.ring_end_device_gone", {
+              type,
+              why: target ? "not_behind_door" : "not_on_roster",
+            });
+            return "gone";
+          }
+          if (!ctx.store.devicesOf(peer).includes(deviceId)) {
+            // A ring's end rides the ring's session. With none held for this device, the seal
+            // would open a fresh handshake that is no ring: the callee drops it ("a handshake
+            // that is no ring") and spends a prekey on it. Refused by name. MUTATION: sealed
+            // anyway — "a ring's end to a device with no session is refused by name, never sent
+            // as a handshake" fails.
+            logger.warn("call.ring_end_failed", { type, error: "RingEndNoSessionError" });
+            return "gone";
+          }
+          const depositId = doors.newDepositId();
+          const r = await doors.sealRingFor(device, key, { ...fields, phase: "end" }, depositId);
+          const envelope = (
+            await this.sealEvent(ctx, callId, type, body as CallEventBodies[typeof type], [target])
+          ).get(deviceId)!;
+          sealed = { envelope, depositId, r };
+          ctx.ringEnds.keepSealed(deviceId, sealed);
+        }
+        return this.sendSealedEnd(type, this.callDoorOf(ctx, peer), deviceId, sealed);
+      },
+      failed: fields => logger.warn("call.ring_end_failed", { type, ...fields }),
+    });
   }
 
   /**

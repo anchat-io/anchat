@@ -105,8 +105,8 @@ class Doors {
   holdRing: Promise<void> | null = null;
   /** A device's ring seal `r` waits here before it is made (a slow seal), by device. */
   readonly holdSeal = new Map<string, Promise<void>>();
-  /** A device's next ring END refused with this error (a lost socket), once. */
-  readonly refuseEnd = new Map<string, Error>();
+  /** A device's next ring ENDs refused with these errors (a lost socket), one per attempt. */
+  readonly refuseEnd = new Map<string, Error[]>();
   /** When set, the next ring END waits here before it lands (a slow deposit). */
   holdEnd: Promise<void> | null = null;
   /** The door each person's link is read through now (a default one when unset). */
@@ -190,11 +190,9 @@ class Doors {
         const ring = route.kind === "stored" ? route.ring : undefined;
         const refusal = ring?.phase === "start" ? net.refuseRing.get(device.deviceId) : undefined;
         if (refusal) throw refusal;
-        const endRefusal = ring?.phase === "end" ? net.refuseEnd.get(device.deviceId) : undefined;
-        if (endRefusal) {
-          net.refuseEnd.delete(device.deviceId);
-          throw endRefusal;
-        }
+        const endRefusal =
+          ring?.phase === "end" ? net.refuseEnd.get(device.deviceId)?.shift() : undefined;
+        if (endRefusal) throw endRefusal;
         if (ring?.phase === "start" && net.holdRing) {
           const hold = net.holdRing;
           net.holdRing = null;
@@ -822,10 +820,10 @@ describe("a 1:1 call over doors", () => {
     const t = await setup();
     t.caller.setPeer(CALL, BOB);
     await t.caller.sendInviteToUser(BOB, invite);
-    t.doors.refuseEnd.set(
-      phone.deviceId,
-      new RpcError({ code: "SERVER_ERROR" as never, message: "socket lost", retryable: true }),
-    );
+    const lost = () =>
+      new RpcError({ code: "SERVER_ERROR" as never, message: "socket lost", retryable: true });
+    // Refused at its first send and at the one more pass after it.
+    t.doors.refuseEnd.set(phone.deviceId, [lost(), lost()]);
     await t.caller.sendCancel(CALL, DM);
     expect(t.doors.carried.filter(c => c.ring?.phase === "end").map(c => c.to)).toEqual([
       tablet.deviceId,
