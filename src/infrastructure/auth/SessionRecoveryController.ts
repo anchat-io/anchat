@@ -40,6 +40,7 @@ import { getConnectionLayer } from "@/infrastructure/sync/connection/ConnectionL
 import { getJwtSessionManager } from "@/infrastructure/auth/JwtSessionManager";
 import { isDeviceLockWait } from "@/shared/keychain/keychainLock";
 import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
+import { HistoryKeyError } from "@/data/crypto/v2/historyVault";
 import { logger } from "@/infrastructure/logger";
 
 export type RecoveryState = "idle" | "locked" | "recovering" | "live" | "needs_onboarding";
@@ -375,7 +376,13 @@ class SessionRecoveryController {
       // WALLET_LOCKED / SDK init hiccup / any other unlock error → LOCKED + retry
       // on the next unlock signal. NEVER clearSession: a transient unlock
       // failure is not a definitive absence.
-      logger.warn("session.recovery.unlock_failed", { error: String(err) });
+      // The wallet's history key itself gone, wrong or not handed over: a real key failure,
+      // said as one (still `locked`, never a clear). Anything else stays a warning.
+      if (isHistoryKeyFailure(err)) {
+        logger.error("session.recovery.unlock_failed", err, { cause: "history_key" });
+      } else {
+        logger.warn("session.recovery.unlock_failed", { error: String(err) });
+      }
       this.setState("locked");
       return;
     }
@@ -396,6 +403,16 @@ class SessionRecoveryController {
     // nothing to correct.
     this.setState("live");
   }
+}
+
+/**
+ * The history key failed for a reason that is not the lock: a `HistoryKeyError`, or the wallet
+ * password's own "no key" (`atrest.history_key_lost`, WalletAuthService).
+ */
+function isHistoryKeyFailure(err: unknown): boolean {
+  if (err instanceof HistoryKeyError) return true;
+  const message = err instanceof Error ? err.message : String(err);
+  return /atrest\.history_key_(lost|wrong|unavailable)/.test(message);
 }
 
 export const sessionRecoveryController = new SessionRecoveryController();

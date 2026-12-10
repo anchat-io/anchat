@@ -299,26 +299,18 @@ class AnchatDeviceKeyModule : Module() {
     }
 
     // Whether the Keystore hands the key under `id` over now, without its bytes leaving the
-    // module: true, or null when no history key is stored on this device at all; refusals as
-    // `historyKeyRead`. With none under `id` (a store refused before it landed), another history
-    // key on the device answers for it: the unlocked-device state is the device's, not a key's.
+    // module: true, or a refusal as `historyKeyRead`. With none under `id` (a store refused
+    // before it landed), the device answers: the unlocked-device state is the device's, asked
+    // of a key kept only for this question (`unlockProbeKey`), never of another root's key.
+    // Null: that question could not be asked (no Keystore answer either way).
     AsyncFunction("historyKeyProbe") { id: String ->
       requireHistoryId(id)
-      val probed =
-        if (historyFile(id).exists()) {
-          id
-        } else {
-          File(context().noBackupFilesDir, "history")
-            .listFiles()
-            ?.map { it.name }
-            ?.filter { it.endsWith(".bin") }
-            ?.map { it.removeSuffix(".bin") }
-            ?.firstOrNull { HISTORY_ID.matches(it) }
-        }
-      if (probed == null) return@AsyncFunction null
-      val opened = openHistoryKey(probed) ?: return@AsyncFunction null
-      opened.fill(0)
-      true
+      if (historyFile(id).exists()) {
+        val opened = openHistoryKey(id) ?: return@AsyncFunction null
+        opened.fill(0)
+        return@AsyncFunction true
+      }
+      deviceUnlockedForKeystore()
     }
 
     // Removes the wrap and its Keystore key; what is not there is already removed.
@@ -497,6 +489,42 @@ class AnchatDeviceKeyModule : Module() {
       throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", "the history key opened to ${opened.size} bytes")
     }
     return opened
+  }
+
+  /**
+   * The device's own answer: an operation begun with the probe key, which is usable only while
+   * the device is unlocked. True when it begins; HISTORY_LOCKED / HISTORY_UNLOCK_PENDING when
+   * the Keystore refuses for the unlock state; null for any other failure (nothing is said
+   * about the unlock then). The key seals nothing: it exists only to be asked.
+   */
+  private fun deviceUnlockedForKeystore(): Boolean? {
+    try {
+      val cipher = Cipher.getInstance(HISTORY_CIPHER)
+      cipher.init(Cipher.ENCRYPT_MODE, unlockProbeKey())
+      // Finished, so the Keystore holds no operation open for it.
+      cipher.doFinal()
+      return true
+    } catch (e: Exception) {
+      val failure = historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
+      if (failure.code == "HISTORY_LOCKED" || failure.code == "HISTORY_UNLOCK_PENDING") throw failure
+      return null
+    }
+  }
+
+  /** The probe key, made once (in hardware where the phone has it) and kept. */
+  private fun unlockProbeKey(): SecretKey {
+    (keyStore().getKey(UNLOCK_PROBE_ALIAS, null) as SecretKey?)?.let { return it }
+    val spec =
+      KeyGenParameterSpec.Builder(UNLOCK_PROBE_ALIAS, KeyProperties.PURPOSE_ENCRYPT)
+        .setKeySize(256)
+        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setRandomizedEncryptionRequired(true)
+        .setUnlockedDeviceRequired(true)
+        .build()
+    val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+    generator.init(spec)
+    return generator.generateKey()
   }
 
   private fun requireHistoryId(id: String) {
@@ -751,6 +779,8 @@ class AnchatDeviceKeyModule : Module() {
     const val ATTEST_PREFIX = "io.anchat.attest."
     const val PIN_PREFIX = "io.anchat.pinkey."
     const val HISTORY_PREFIX = "io.anchat.history."
+    // Its own name, under no prefix a sweep or a listing reads.
+    const val UNLOCK_PROBE_ALIAS = "io.anchat.unlockprobe.v1"
     const val LOCK_POLL_MS = 1000L
     const val HISTORY_CIPHER = "AES/GCM/NoPadding"
     const val GCM_IV_BYTES = 12

@@ -60,6 +60,11 @@ const historyKeys = new Map();
 let deviceLocked = false;
 let unlockPending = false;
 let probeFailure = null;
+// "android" (the default) or "ios": iOS has no lag, so it never answers HISTORY_UNLOCK_PENDING.
+let platform = "android";
+// Android: the probe key cannot be asked (a Keystore failure that is not the unlock state).
+let probeKeyBroken = false;
+const lagging = () => unlockPending && platform === "android";
 let readFailure = null;
 let probeHold = null;
 const historyCalls = { reads: 0, probes: 0 };
@@ -69,7 +74,7 @@ module.exports = {
   __esModule: true,
   historyKeyStore: async (id, key) => {
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
-    if (unlockPending) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
+    if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
     if (historyKeys.has(id)) throw coded("HISTORY_KEY_EXISTS", "stub: a history key is stored");
     if (Buffer.from(key, "base64").length !== 32)
       throw coded("HISTORY_KEY_INVALID", "stub: not 32 bytes");
@@ -78,7 +83,7 @@ module.exports = {
   historyKeyRead: async id => {
     historyCalls.reads += 1;
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
-    if (unlockPending) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
+    if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
     if (readFailure) throw coded(readFailure, `stub: ${readFailure}`);
     return historyKeys.has(id) ? historyKeys.get(id) : null;
   },
@@ -89,11 +94,15 @@ module.exports = {
     historyCalls.probes += 1;
     if (probeHold) await probeHold;
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
-    if (unlockPending) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
-    if (probeFailure) throw coded(probeFailure, `stub: ${probeFailure}`);
-    if (historyKeys.has(id)) return true;
-    // As the Android module: another history key answers for a root with none.
-    return historyKeys.size > 0 ? true : null;
+    if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
+    if (historyKeys.has(id)) {
+      if (probeFailure) throw coded(probeFailure, `stub: ${probeFailure}`);
+      return true;
+    }
+    // No key under `id`: the device answers (Android's probe key, iOS's protected data).
+    // Never another root's key.
+    if (platform === "android" && probeKeyBroken) return null;
+    return true;
   },
   historyKeyLevel: async () => "strongbox",
   isDeviceLocked: async () => deviceLocked,
@@ -119,6 +128,14 @@ module.exports = {
   __failHistoryProbe: code => {
     probeFailure = code;
   },
+  /** Test-only: behave as the Android module (default) or the iOS one. */
+  __setPlatform: p => {
+    platform = p;
+  },
+  /** Test-only: Android's probe key cannot be asked. */
+  __breakProbeKey: broken => {
+    probeKeyBroken = broken;
+  },
   /** Test-only: a read refuses with this code once the lock and the lag let it through. */
   __failHistoryRead: code => {
     readFailure = code;
@@ -141,6 +158,8 @@ module.exports = {
     deviceLocked = false;
     unlockPending = false;
     probeFailure = null;
+    platform = "android";
+    probeKeyBroken = false;
     readFailure = null;
     probeHold = null;
     historyCalls.reads = 0;

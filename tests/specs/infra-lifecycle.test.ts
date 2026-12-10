@@ -50,6 +50,10 @@ function setup() {
     },
   }));
   jest.doMock("@/auth/getAuthToken", () => ({ getAuthToken: async () => null }));
+  // No stack and no vault here: the settle loop asks the registry only whether a root has one.
+  // The real registry would load the crypto core's native library once per isolated registry,
+  // a handle no spec can release (the worker then fails to exit).
+  jest.doMock("@/data/crypto/v2/historyVault", () => ({ findHistoryVault: () => null }));
   jest.doMock("@/calling/delivery/headlessRingWiring", () => ({
     headlessCallJudgeFor: () => ({}),
   }));
@@ -175,6 +179,8 @@ function setup() {
     },
     historyKeyReadable: (rootId: string) => unlockSignal.emitHistoryVaultUnlocked(rootId),
     signalListeners: () => unlockSignal.historyVaultUnlockListenerCount(),
+    onSignal: (cb: (root: string) => void) => unlockSignal.onHistoryVaultUnlocked(cb),
+    foregroundListeners: () => foregroundHandlers.size,
     promoted: () => promoted,
     builds: () => builds,
     holdShutdowns: () => (holdShutdown = true),
@@ -266,6 +272,28 @@ describe("infraLifecycle", () => {
     // MUTATION: the plain lock not held for the unlock — nothing signals, no rebuild.
     expect(t.events).toEqual(["build#1:u1", "build#2:u1", "promote#2"]);
     expect(t.lives).toEqual(["live#2:u1"]);
+  });
+
+  it("an account switch with a held root: the root is forgotten, its listeners let go, nothing signalled", async () => {
+    const t = setup();
+    t.deviceKey.__setLocked(true);
+    t.lifecycle.startInfraLifecycle();
+    t.lockBuilds(1, { pending: false });
+    t.signIn("u1");
+    await settle();
+    expect(t.foregroundListeners()).toBe(1);
+    const heard: string[] = [];
+    const off = t.onSignal(root => heard.push(root));
+    t.signIn("u2");
+    await settle();
+    // MUTATION: the held root kept — u1's root is probed and signalled after the switch.
+    expect(t.foregroundListeners()).toBe(0);
+    t.deviceKey.__setLocked(false);
+    t.toFront();
+    await new Promise(r => setTimeout(r, 300));
+    await settle();
+    expect(heard).toEqual([]);
+    off();
   });
 
   it("a rebuild armed for an account that went asks nothing: the next account builds once", async () => {
@@ -600,6 +628,26 @@ describe("infraLifecycle", () => {
       expect(t.builds()).toBe(1);
       expect(t.lives).toEqual(["live#1:u1"]);
       expect(t.lifecycle.getInfraReadiness()).toEqual({ userId: "u1", live: true, error: null });
+    });
+
+    it("a failed live start that went live another way leaves no retry armed", async () => {
+      jest.useFakeTimers();
+      try {
+        const t = setup();
+        t.lifecycle.startInfraLifecycle();
+        t.failLive(true);
+        t.signIn("u1");
+        await jest.advanceTimersByTimeAsync(0);
+        expect(jest.getTimerCount()).toBe(1);
+        t.failLive(false);
+        t.signIn("u1");
+        await jest.advanceTimersByTimeAsync(0);
+        expect(t.lives).toEqual(["live#1:u1"]);
+        // MUTATION: the retry left armed — a timer that outlives the need (and the test worker).
+        expect(jest.getTimerCount()).toBe(0);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it("tries a failed live start again on its own, backing off", async () => {

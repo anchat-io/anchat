@@ -16,13 +16,15 @@
  *    refusal is routed as at any unlock;
  *  - with none (no stack is up for it), the registry's signal is fired for it here, and the
  *    reader's own read says what it finds.
- * A probe still pending keeps the root; so does one with no key on the device to probe (a store
- * refused before it landed is not a readable key). A probe that finds the device locked drops
- * the root: the lock and its unlock say what follows.
+ * A root with no key yet (a store refused before it landed) is answered by the device itself
+ * (`historyKeyProbe`), never by another root's key. A probe still pending keeps the root; so does
+ * one that could not ask at all (null). A probe that finds the device locked drops the root: the
+ * lock and its unlock say what follows.
  *
  * A root whose reader must wait for an unlock no stack hears (a new database's layout refused for
  * the lock, `infraLifecycle.ts`) is held apart (`noteHistoryKeyAwaitingUnlock`) and probed again
- * when the app comes to the front, or at the next trigger.
+ * when the app comes to the front, at the device's unlock event (a screen already in front over
+ * the keyguard, a call's, makes no foreground edge), or at the next trigger.
  *
  * The asks come on `UNLOCK_SETTLE_WAITS_MS`, about a minute in all. Past it the Keystore still
  * refusing while the OS says unlocked is not the lag any more (a weak biometric or a trust agent
@@ -34,7 +36,7 @@
  */
 
 import { AppState, type NativeEventSubscription } from "react-native";
-import { historyKeyProbe } from "anchat-device-key";
+import { historyKeyProbe, onDeviceLockChange } from "anchat-device-key";
 
 import { logger } from "@/infrastructure/logger";
 import { emitHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
@@ -57,6 +59,7 @@ let asks = 0;
 let gaveUp = false;
 let asking = false;
 let foregroundSub: NativeEventSubscription | null = null;
+let unlockEventsOff: (() => void) | null = null;
 
 /** A read of `rootId` was refused HISTORY_UNLOCK_PENDING: it is asked again shortly. */
 export function noteHistoryKeyPending(rootId: string): void {
@@ -74,6 +77,10 @@ export function noteHistoryKeyAwaitingUnlock(rootId: string): void {
   foregroundSub ??= AppState.addEventListener("change", state => {
     if (state === "active") restartHistoryKeySettle();
   });
+  unlockEventsOff ??= onDeviceLockChange(
+    () => undefined,
+    () => restartHistoryKeySettle(),
+  );
 }
 
 /**
@@ -130,9 +137,12 @@ function clearTimer(): void {
   timer = null;
 }
 
+/** Nothing is held for the unlock any more: its triggers are let go. */
 function releaseForeground(): void {
   foregroundSub?.remove();
   foregroundSub = null;
+  unlockEventsOff?.();
+  unlockEventsOff = null;
 }
 
 function foreground(): boolean {
@@ -170,7 +180,7 @@ type ProbeAnswer = "answered" | "pending" | "locked";
 
 async function probe(rootId: string): Promise<ProbeAnswer> {
   try {
-    // No key on the device to probe is not a readable key: still pending.
+    // Null: the probe could not ask (not even the device): no answer, still pending.
     return (await historyKeyProbe(rootId)) === true ? "answered" : "pending";
   } catch (err) {
     const code = codeOf(err);

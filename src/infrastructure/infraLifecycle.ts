@@ -49,7 +49,10 @@ import { endCallsForAccountTeardown, endLiveCallKeepManager } from "@/calling/ma
 import { headlessCallJudgeFor } from "@/calling/delivery/headlessRingWiring";
 import { wakeMark } from "@/infrastructure/notify/wakeMark";
 import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
-import { noteHistoryKeyAwaitingUnlock } from "@/infrastructure/keychain/historyKeySettle";
+import {
+  forgetHistoryKeySettleRoot,
+  noteHistoryKeyAwaitingUnlock,
+} from "@/infrastructure/keychain/historyKeySettle";
 import { isDeviceLockWait } from "@/shared/keychain/keychainLock";
 
 export interface InfraReadiness {
@@ -70,6 +73,8 @@ let current: {
   infra: LocalFirstInfra;
   live: boolean;
   liveFailures: number;
+  /** The live start's own retry, while one is armed: let go once it is live or retired. */
+  liveRetry: ReturnType<typeof setTimeout> | null;
 } | null = null;
 // The user whose infra is being retired, from the moment the decision is made.
 // Readiness drops for them at once, well before the singleton is cleared.
@@ -206,6 +211,10 @@ function follow(userId: string | null): void {
       // made the shutdown start at the flip itself, and hooks still reading
       // the closing database surfaced as `LocalDb not initialized`.
       retiring = previous.userId;
+      if (previous.liveRetry !== null) {
+        clearTimeout(previous.liveRetry);
+        previous.liveRetry = null;
+      }
       notify();
       await new Promise(resolve => setTimeout(resolve, 0));
       try {
@@ -255,7 +264,13 @@ function follow(userId: string | null): void {
     }
 
     // Step 5 — promote.
-    current = { userId: userIdToBuild, infra: built, live: false, liveFailures: 0 };
+    current = {
+      userId: userIdToBuild,
+      infra: built,
+      live: false,
+      liveFailures: 0,
+      liveRetry: null,
+    };
     setLocalFirstInfra(built);
     notify();
   });
@@ -266,7 +281,7 @@ function follow(userId: string | null): void {
  * Keystore's catching up too: `historyKeySettle.ts`), for a build that met the lock. One-shot,
  * one listener; a build for another account, or one that went through, asks nothing.
  */
-let rebuildArmed: { userId: string; off: () => void } | null = null;
+let rebuildArmed: { userId: string; off: () => void; heldRoot: string | null } | null = null;
 
 function rebuildAtUnlock(userId: string, err: unknown): void {
   rebuildArmed?.off();
@@ -278,18 +293,21 @@ function rebuildAtUnlock(userId: string, err: unknown): void {
     follow(userId);
     followLive();
   });
-  rebuildArmed = { userId, off };
   // The signal must come: a refusal in the Keystore's lag is asked again already (where it was
   // mapped); a plain lock is held for the unlock, which no stack of this account hears.
   const pending = (err as { pending?: unknown } | null)?.pending === true;
   const { userId: signedIn, rootId } = authStore.getState();
-  if (!pending && signedIn === userId && rootId) noteHistoryKeyAwaitingUnlock(rootId);
+  const heldRoot = !pending && signedIn === userId && rootId ? rootId : null;
+  if (heldRoot) noteHistoryKeyAwaitingUnlock(heldRoot);
+  rebuildArmed = { userId, off, heldRoot };
 }
 
 /** The account went: a rebuild armed for it asks nothing any more. */
 function releaseRebuild(userId: string | null): void {
   if (!rebuildArmed || rebuildArmed.userId === userId) return;
   rebuildArmed.off();
+  // The root held for its unlock is no one's wait any more.
+  if (rebuildArmed.heldRoot) forgetHistoryKeySettleRoot(rebuildArmed.heldRoot);
   rebuildArmed = null;
 }
 
@@ -328,7 +346,9 @@ async function goLiveIfWanted(): Promise<void> {
         LIVE_RETRY_MAX_MS,
         LIVE_RETRY_FIRST_MS * 2 ** (target.liveFailures - 1),
       );
-      setTimeout(() => {
+      if (target.liveRetry !== null) clearTimeout(target.liveRetry);
+      target.liveRetry = setTimeout(() => {
+        target.liveRetry = null;
         if (current === target && !target.live) followLive();
       }, delay);
     }
@@ -336,6 +356,11 @@ async function goLiveIfWanted(): Promise<void> {
   }
   if (current !== target) return;
   target.live = true;
+  // Live another way (an auth change asked again): the armed retry has nothing to do.
+  if (target.liveRetry !== null) {
+    clearTimeout(target.liveRetry);
+    target.liveRetry = null;
+  }
   if (lastError?.userId === target.userId) lastError = null;
   notify();
 }

@@ -182,10 +182,10 @@ export function historyKeyRead(id: string): Promise<string | null> {
 }
 
 /**
- * Whether the key under `id` is readable now, its bytes kept in the module: true, or null when
- * none can be probed (Android: no history key on the device at all; iOS: none under `id`).
- * Refusals as `historyKeyRead`. With none under `id`, Android answers with another history key:
- * the unlocked-device state is the device's.
+ * Whether the key under `id` is readable now, its bytes kept in the module: true, or a refusal
+ * as `historyKeyRead`. With none under `id`, the device answers for it: Android asks a key kept
+ * only for this question (usable only while the device is unlocked), iOS whether protected data
+ * is available. Null (Android): that question could not be asked.
  */
 export function historyKeyProbe(id: string): Promise<boolean | null> {
   return native().historyKeyProbe(id);

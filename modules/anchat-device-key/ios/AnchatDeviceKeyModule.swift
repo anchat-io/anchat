@@ -311,26 +311,31 @@ public final class AnchatDeviceKeyModule: Module {
             }
         }
 
-        // Whether the key under `id` is readable now, its bytes kept here: true, or nil when
-        // none is stored. Refusals as `historyKeyRead`.
-        AsyncFunction("historyKeyProbe") { (id: String) -> Bool? in
+        // Whether the key under `id` is readable now, its bytes kept here: true, or a refusal as
+        // `historyKeyRead`. With none stored under `id`, the device answers: the class-A key
+        // is there exactly while protected data is available (no lag on iOS).
+        AsyncFunction("historyKeyProbe") { (id: String) -> Bool in
             try Self.requireHistoryId(id)
             var q = Self.historyQuery(id)
             q[kSecReturnData as String] = true
             q[kSecMatchLimit as String] = kSecMatchLimitOne
             var item: CFTypeRef?
             let status = SecItemCopyMatching(q as CFDictionary, &item)
+            item = nil
             switch status {
             case errSecSuccess:
                 return true
             case errSecItemNotFound:
-                return nil
+                guard UIApplication.shared.isProtectedDataAvailable else {
+                    throw DeviceKeyError("HISTORY_LOCKED", "the device is locked")
+                }
+                return true
             case errSecInteractionNotAllowed:
                 throw DeviceKeyError("HISTORY_LOCKED", "the device is locked")
             default:
                 throw DeviceKeyError("HISTORY_KEY_UNAVAILABLE", "SecItemCopyMatching: \(status)")
             }
-        }
+        }.runOnQueue(.main)
 
         // Removes the key; one that is not there is already removed. Works
         // while the phone is locked (an erase can land then).
