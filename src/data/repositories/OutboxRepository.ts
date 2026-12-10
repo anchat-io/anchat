@@ -962,6 +962,47 @@ const AWAITS_MINTED_KEY = (o: string, h: string) =>
    AND NOT EXISTS (SELECT 1 FROM outbox p WHERE p.outbox_id = ${h}.parent_outbox_id AND p.status = 'SYNCED')`;
 
 /**
+ * The selector's one statement (`peekDue`): the rows due now, less every hold. `onlyRow` narrows
+ * it to one row (`selectableNow`), with its id bound before the limit. Bound in order: user, now,
+ * the door cutoff, now, the running lanes, [the row,] the limit.
+ */
+function dueRowsSql(onlyRow: string): string {
+  return `SELECT o.* FROM outbox o
+       WHERE o.status = 'PENDING'
+         AND o.user_id = ?
+         AND (o.next_attempt_at IS NULL OR o.next_attempt_at <= ?)
+         -- Not behind an older write of the same thing, which is waiting in
+         -- backoff and so not selected itself: the row skipped would otherwise
+         -- let the next one through ahead of it.
+         AND NOT EXISTS (SELECT 1 FROM outbox h WHERE ${BEHIND_OLDER_OF_KEY("o", "h")})
+         -- Nor written into a conversation whose creation has not settled:
+         -- the creation is selected alone, the rest after it.
+         AND NOT EXISTS (SELECT 1 FROM outbox c WHERE ${AWAITS_CREATE("o", "c")})
+         -- Nor a group message while a key another job minted is still only on
+         -- this device: sealed under it, it would be shut to the group.
+         AND NOT EXISTS (SELECT 1 FROM outbox m WHERE ${AWAITS_MINTED_KEY("o", "m")})
+         -- Nor a private group's content while this account's accept is on its way: sealed
+         -- before it lands, its key is bound to a membership without the sender.
+         AND NOT EXISTS (SELECT 1 FROM outbox a WHERE ${AWAITS_OWN_ACCEPT("o", "a")})
+         -- Nor a delivery-plane row whose copies wait for a door.
+         AND NOT (${AWAITS_DOOR("o")})
+         -- Nor a row whose deadline parents are unsettled, before its deadline.
+         AND NOT (${AWAITS_DEADLINE_PARENTS("o")})
+         -- Nor an unconfirmed vanish (or its notices) the start has not settled yet.
+         AND NOT (${HELD_BY_UNCONFIRMED_VANISH("o")})
+         -- Nor a write the account's suspension holds: it waits for the lift.
+         AND NOT (${HELD_BY_SUSPENSION("o")})
+         -- Nor a row of a lane running now: that lane is fed again when it ends.
+         -- MUTATION: not left out — the rows of one hung lane fill every batch.
+         AND (${LANE_SQL("o")}) NOT IN (SELECT value FROM json_each(?))
+         ${onlyRow}
+       -- rowid breaks a tie (one transaction, one millisecond) by insertion
+       -- order, which the drain's count reads the same way.
+       ORDER BY o.conversation_id, o.enqueued_at, o.rowid
+       LIMIT ?`;
+}
+
+/**
  * The op of a private group's log change (`GROUP_LOG_APPEND_OP`, `GroupLogWriter.ts`), spelled
  * here because a repository does not import the log's writer. `private-group-e2e.test.ts` fails
  * if they drift.
@@ -1228,41 +1269,29 @@ export class OutboxRepository implements IOutboxRepository {
     const userId = this.currentUserId;
     // What the selector holds back is named before it is passed over.
     await this.sayHeld(userId);
-    return this.db.getAllFresh<OutboxRow>(
-      `SELECT o.* FROM outbox o
-       WHERE o.status = 'PENDING'
-         AND o.user_id = ?
-         AND (o.next_attempt_at IS NULL OR o.next_attempt_at <= ?)
-         -- Not behind an older write of the same thing, which is waiting in
-         -- backoff and so not selected itself: the row skipped would otherwise
-         -- let the next one through ahead of it.
-         AND NOT EXISTS (SELECT 1 FROM outbox h WHERE ${BEHIND_OLDER_OF_KEY("o", "h")})
-         -- Nor written into a conversation whose creation has not settled:
-         -- the creation is selected alone, the rest after it.
-         AND NOT EXISTS (SELECT 1 FROM outbox c WHERE ${AWAITS_CREATE("o", "c")})
-         -- Nor a group message while a key another job minted is still only on
-         -- this device: sealed under it, it would be shut to the group.
-         AND NOT EXISTS (SELECT 1 FROM outbox m WHERE ${AWAITS_MINTED_KEY("o", "m")})
-         -- Nor a private group's content while this account's accept is on its way: sealed
-         -- before it lands, its key is bound to a membership without the sender.
-         AND NOT EXISTS (SELECT 1 FROM outbox a WHERE ${AWAITS_OWN_ACCEPT("o", "a")})
-         -- Nor a delivery-plane row whose copies wait for a door.
-         AND NOT (${AWAITS_DOOR("o")})
-         -- Nor a row whose deadline parents are unsettled, before its deadline.
-         AND NOT (${AWAITS_DEADLINE_PARENTS("o")})
-         -- Nor an unconfirmed vanish (or its notices) the start has not settled yet.
-         AND NOT (${HELD_BY_UNCONFIRMED_VANISH("o")})
-         -- Nor a write the account's suspension holds: it waits for the lift.
-         AND NOT (${HELD_BY_SUSPENSION("o")})
-         -- Nor a row of a lane running now: that lane is fed again when it ends.
-         -- MUTATION: not left out — the rows of one hung lane fill every batch.
-         AND (${LANE_SQL("o")}) NOT IN (SELECT value FROM json_each(?))
-       -- rowid breaks a tie (one transaction, one millisecond) by insertion
-       -- order, which the drain's count reads the same way.
-       ORDER BY o.conversation_id, o.enqueued_at, o.rowid
-       LIMIT ?`,
-      [userId, now, awaitsDoorCutoff(), now, JSON.stringify(runningLanes), limit],
+    return this.db.getAllFresh<OutboxRow>(dueRowsSql(""), [
+      userId,
+      now,
+      awaitsDoorCutoff(),
+      now,
+      JSON.stringify(runningLanes),
+      limit,
+    ]);
+  }
+
+  /**
+   * Whether the selector would take `outboxId` now, by the very rule it selects with: what a
+   * tap asks before it seals its own row (`sealQueuedSendAtTap`), so no row is sealed ahead of
+   * one the outbox holds it behind (an older write of the same thing, a key another job minted).
+   */
+  async selectableNow(outboxId: string): Promise<boolean> {
+    if (this.currentUserId === null) return false;
+    const now = new Date().toISOString();
+    const rows = await this.db.getAllFresh<{ outbox_id: string }>(
+      dueRowsSql("AND o.outbox_id = ?"),
+      [this.currentUserId, now, awaitsDoorCutoff(), now, JSON.stringify([]), outboxId, 1],
     );
+    return rows.length > 0;
   }
 
   /**

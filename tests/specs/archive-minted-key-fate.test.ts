@@ -508,13 +508,14 @@ describe("a message refused for good hands over nothing", () => {
       },
     );
     const edit = f.raw.prepare(`SELECT * FROM outbox WHERE op = 'message.edit'`).get() as Row;
-    // Nothing minted at the tap: the edit carries a seal request and no hand-over.
-    expect(JSON.parse(edit.payload).seal).toMatchObject({ kind: "group" });
-    expect(handOvers(edit.outbox_id)).toHaveLength(0);
+    // Sealed at its tap (a public group's edit with nothing ahead of it): minted there, its
+    // hand-over queued as its child in the seal's own transaction.
+    expect(JSON.parse(edit.payload).seal).toBeUndefined();
+    expect(JSON.parse(edit.payload).encrypted_content).toEqual(expect.any(String));
+    expect(handOvers(edit.outbox_id)).toHaveLength(1);
 
     run.flusher.kick();
-    // Sealed, minted (its hand-over queued as its child in the seal's own
-    // transaction), sent, refused: the row closes and the key goes back.
+    // Sent, refused: the row closes and the key goes back.
     await settle(
       () =>
         handOvers(edit.outbox_id).length === 1 &&

@@ -33,7 +33,14 @@ import { DIRECT_V2_ENCRYPTION_VERSION } from "@/data/crypto/v2/directEnvelope";
 import { isConversationClosed } from "@/data/repositories/conversationWipes";
 import { roomPostingIn } from "@/data/repositories/ParticipantRoomRepositories";
 import { mayPostInRoom } from "@/shared/roomPosting";
-import { QUEUED_SEND_OP, queuedSendPayload } from "./queuedSend";
+import {
+  QUEUED_SEND_OP,
+  holdTapSeal,
+  queuedSendPayload,
+  readQueuedSend,
+  sealQueuedSendAtTap,
+  type QueuedSend,
+} from "./queuedSend";
 import { DM_SEND_OP, dmSendPayload } from "@/core/use-cases/dm/sendDm";
 import { GRP_SEND_OP, grpSendPayload } from "@/core/use-cases/groups/grpPlanners";
 import { isPrivateGroupIn } from "@/core/use-cases/groups/privateGroup";
@@ -402,6 +409,12 @@ export async function sendTextMessage(
     { tap: true },
   );
 
+  // A public group's row the tap seals itself once it has committed (`sealQueuedSendAtTap`).
+  let sealAtTap = null as {
+    outboxId: string;
+    queued: QueuedSend;
+    settle: (seal: Promise<unknown> | null) => void;
+  } | null;
   // Atomic local persistence. No sessions or chain are stepped here, so there is
   // no state to race for and nothing to retry (the seal has both: `queuedSend`).
   const persisted = deps.db.runInTransaction(async tx => {
@@ -579,37 +592,76 @@ export async function sendTextMessage(
       });
       return;
     }
-    await deps.outbox.enqueue(tx, {
+    // Everything the server takes except the ciphertext, which the first seal makes.
+    const queuedPayload = queuedSendPayload(
+      {
+        message_id: messageId,
+        conversation_id: input.conversationId,
+        sender_id: input.userId,
+        content_type: contentType,
+        reply_to_message_id: input.replyToMessageId ?? null,
+        metadata,
+        encryption_version: encryptionVersion,
+        sent_at: sentAt,
+        version_id: versionId,
+      },
+      {
+        kind: "group",
+        user_id: input.userId,
+        recipient_user_id: null,
+        version_id: versionId,
+        sent_at: sentAt,
+        self_sealed: selfSealed,
+      },
+    );
+    const queuedRow = await deps.outbox.enqueue(tx, {
       op: QUEUED_SEND_OP,
       idempotency_key: messageId,
       conversation_id: input.conversationId,
       parent_outbox_id: upload?.outbox_id,
-      // Everything the server takes except the ciphertext, which the flusher
-      // makes when it sends the row.
-      payload: queuedSendPayload(
-        {
-          message_id: messageId,
-          conversation_id: input.conversationId,
-          sender_id: input.userId,
-          content_type: contentType,
-          reply_to_message_id: input.replyToMessageId ?? null,
-          metadata,
-          encryption_version: encryptionVersion,
-          sent_at: sentAt,
-          version_id: versionId,
-        },
-        {
-          kind: "group",
-          user_id: input.userId,
-          recipient_user_id: null,
-          version_id: versionId,
-          sent_at: sentAt,
-          self_sealed: selfSealed,
-        },
-      ),
+      payload: queuedPayload,
     });
+    // A public group's message with no files: its first seal is the tap's own, below, and no
+    // pass seals the row before it has run. One with files is sealed when its upload completes,
+    // by the outbox (it waits for the unlock if it must).
+    if (!hasAttachments) {
+      sealAtTap = {
+        outboxId: queuedRow.outbox_id,
+        queued: readQueuedSend(queuedPayload)!,
+        settle: holdTapSeal(queuedRow.outbox_id),
+      };
+    }
   }, SEND_TEXT_TX);
-  await releaseTapCapsulesWhen(persisted, [selfSealed]);
+  try {
+    await releaseTapCapsulesWhen(persisted, [selfSealed]);
+  } catch (err) {
+    sealAtTap?.settle(null);
+    throw err;
+  }
+  // Sealed before the tap resolves, while the history is open: the row then carries the sealed,
+  // signed payload, and a lock that comes next stops nothing (`sealQueuedSendAtTap`).
+  if (sealAtTap && deps.groupCrypto && deps.directCrypto) {
+    const { outboxId, queued, settle } = sealAtTap;
+    // Only a row the outbox would take now: never sealed ahead of one it is held behind.
+    // MUTATION: sealed whatever the selector holds — a message seals under a key not landed.
+    const selectable = await deps.outbox.selectableNow(outboxId).catch(() => false);
+    const sealing = !selectable
+      ? Promise.resolve()
+      : sealQueuedSendAtTap(
+          { outboxId, queued },
+          {
+            db: deps.db,
+            outbox: deps.outbox,
+            messageRepo: deps.messageRepo,
+            directCrypto: deps.directCrypto,
+            groupCrypto: deps.groupCrypto,
+          },
+        );
+    settle(sealing);
+    await sealing;
+  } else {
+    sealAtTap?.settle(null);
+  }
 
   logger.info("sendTextMessage.persisted", {
     messageId,

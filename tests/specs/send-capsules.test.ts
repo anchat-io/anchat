@@ -374,7 +374,7 @@ describe("a tap releases what it made", () => {
     const send = read("core/use-cases/messages/sendMessage.ts");
     expect(send).toMatch(/keysForBody,\s*\{ tap: true \},\s*\);/);
     expect(send).toMatch(
-      /\}, SEND_TEXT_TX\);\s*await releaseTapCapsulesWhen\(persisted, \[selfSealed\]\);/,
+      /\}, SEND_TEXT_TX\);[^]*?await releaseTapCapsulesWhen\(persisted, \[selfSealed\]\);/,
     );
     const edit = read("core/use-cases/messages/editMessage.ts");
     expect(edit).toMatch(/await releaseTapCapsulesWhen\(written, \[selfSealed\]\);/);

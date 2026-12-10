@@ -1200,6 +1200,11 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
     );
   }
 
+  async openAccountSigningKey(): Promise<Uint8Array> {
+    const config = await this.config();
+    return config.accountSigningSecretKey();
+  }
+
   async encrypt(input: {
     conversationId: string;
     messageId: string;
@@ -1211,6 +1216,7 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
     sentAtMs: number;
     nowIso: string;
     nowMs: number;
+    signingSecretKey?: Uint8Array;
   }): Promise<GroupEncryptResult> {
     const config = await this.config();
     // Before a key is minted or a chain stepped for a message nobody will open.
@@ -1428,13 +1434,16 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
       attachmentKeys?: Record<string, { key: string; thumbnailKey?: string; name?: string }>;
       nowIso: string;
       nowMs: number;
+      signingSecretKey?: Uint8Array;
     },
     /** Already bound (`encodeBoundBody`). */
     body: Uint8Array,
     chain: Extract<ChainVerdict, { kind: "verified" }>,
     config: GroupMessageCryptoConfig,
   ): Promise<GroupEncryptResult> {
-    const signingSecretKey = await config.accountSigningSecretKey();
+    // Opened by the caller first (a seal at the tap: its own to zero), or here, zeroed here.
+    const given = input.signingSecretKey;
+    const signingSecretKey = given ?? (await config.accountSigningSecretKey());
     let sent: Awaited<ReturnType<typeof sendArchiveMessage>>;
     try {
       sent = await sendArchiveMessage(
@@ -1458,7 +1467,7 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
         },
       );
     } finally {
-      signingSecretKey.fill(0);
+      if (!given) signingSecretKey.fill(0);
     }
 
     logger.info("archiveCrypto.send", {

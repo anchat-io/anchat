@@ -31,7 +31,15 @@ import type { GroupMessageCrypto } from "@/infrastructure/crypto/GroupMessageCry
 import { DIRECT_V2_ENCRYPTION_VERSION } from "@/data/crypto/v2/directEnvelope";
 import { editIdempotencyKey } from "@/shared/editState";
 import { logger } from "@/infrastructure/logger";
-import { pendingCreateJobOf, queuedEditPayload } from "./queuedSend";
+import {
+  QUEUED_EDIT_OP,
+  holdTapSeal,
+  pendingCreateJobOf,
+  queuedEditPayload,
+  readQueuedEdit,
+  sealQueuedSendAtTap,
+  type QueuedSend,
+} from "./queuedSend";
 import { DM_EDIT_OP, dmEditPayload } from "@/core/use-cases/dm/editDm";
 import { GRP_EDIT_OP, grpEditPayload } from "@/core/use-cases/groups/grpPlanners";
 import { isPrivateGroupIn } from "@/core/use-cases/groups/privateGroup";
@@ -51,9 +59,12 @@ interface EditMessageDeps {
   messageRepo: MessageRepository;
   outbox: OutboxRepository;
   /** Seals the new text for this device (the row's copy, and what the seal opens). */
-  directCrypto?: Pick<DirectMessageCrypto, "sealForSelf">;
-  /** Required for GROUP/CHANNEL — which reader the edit is stamped for. */
-  groupCrypto?: Pick<GroupMessageCrypto, "sendVersionFor">;
+  directCrypto?: Pick<DirectMessageCrypto, "sealForSelf"> & Partial<DirectMessageCrypto>;
+  /**
+   * Required for GROUP/CHANNEL — which reader the edit is stamped for. Whole, a public group's
+   * edit is sealed at its tap (`sealQueuedSendAtTap`).
+   */
+  groupCrypto?: Pick<GroupMessageCrypto, "sendVersionFor"> & Partial<GroupMessageCrypto>;
   now?: () => Date;
 }
 
@@ -113,6 +124,12 @@ export async function editMessage(
   // No session or chain is stepped here: nothing to race for, nothing to retry
   // (the seal has both: the deposit scheduler's for a DM, `sealQueuedSend` for
   // a group).
+  // A public group's edit row the tap seals itself once it has committed.
+  let sealAtTap = null as {
+    outboxId: string;
+    queued: QueuedSend;
+    settle: (seal: Promise<unknown> | null) => void;
+  } | null;
   const written = deps.db.runInTransaction(async tx => {
     // An edit is new text: in a read-only room it is the group's owner's and
     // admins' alone, as a send is (the server refuses it, `ROOM_READ_ONLY`).
@@ -164,8 +181,26 @@ export async function editMessage(
       });
       return;
     }
-    await deps.outbox.enqueue(tx, {
-      op: "message.edit",
+    const editPayload = queuedEditPayload(
+      {
+        message_id: input.messageId,
+        conversation_id: msg.conversation_id,
+        edit_nonce: versionId,
+        encryption_version: encryptionVersion,
+        edited_at: editedAt,
+      },
+      {
+        kind: "group",
+        user_id: input.userId,
+        recipient_user_id: null,
+        version_id: versionId,
+        // The time the body binds: an edit's is its own.
+        sent_at: editedAt,
+        self_sealed: selfSealed,
+      },
+    );
+    const queuedRow = await deps.outbox.enqueue(tx, {
+      op: QUEUED_EDIT_OP,
       idempotency_key: editIdempotencyKey(input.messageId, versionId),
       conversation_id: msg.conversation_id,
       parent_outbox_id: createJob,
@@ -174,27 +209,49 @@ export async function editMessage(
       // encryption_version, edited_at. `edit_nonce` is the version id: the
       // server's idempotency key and the `version_id` it stores, so a retry of
       // this edit dedupes and another edit never does.
-      payload: queuedEditPayload(
-        {
-          message_id: input.messageId,
-          conversation_id: msg.conversation_id,
-          edit_nonce: versionId,
-          encryption_version: encryptionVersion,
-          edited_at: editedAt,
-        },
-        {
-          kind: "group",
-          user_id: input.userId,
-          recipient_user_id: null,
-          version_id: versionId,
-          // The time the body binds: an edit's is its own.
-          sent_at: editedAt,
-          self_sealed: selfSealed,
-        },
-      ),
+      payload: editPayload,
     });
+    // Its first seal is the tap's own, below, when nothing waits ahead of it: an edit of a
+    // message still unsent is sealed after it, by the outbox.
+    if (createJob === undefined) {
+      sealAtTap = {
+        outboxId: queuedRow.outbox_id,
+        queued: readQueuedEdit(editPayload)!,
+        settle: holdTapSeal(queuedRow.outbox_id),
+      };
+    }
   });
-  await releaseTapCapsulesWhen(written, [selfSealed]);
+  try {
+    await releaseTapCapsulesWhen(written, [selfSealed]);
+  } catch (err) {
+    sealAtTap?.settle(null);
+    throw err;
+  }
+  const direct = deps.directCrypto;
+  const group = deps.groupCrypto;
+  // Sealed before the tap resolves, while the history is open (`sealQueuedSendAtTap`).
+  if (sealAtTap && direct?.openOwn && group?.encrypt && group.openAccountSigningKey) {
+    const { outboxId, queued, settle } = sealAtTap;
+    // Only a row the outbox would take now: never sealed ahead of one it is held behind.
+    // MUTATION: sealed whatever the selector holds — a message seals under a key not landed.
+    const selectable = await deps.outbox.selectableNow(outboxId).catch(() => false);
+    const sealing = !selectable
+      ? Promise.resolve()
+      : sealQueuedSendAtTap(
+          { outboxId, queued },
+          {
+            db: deps.db,
+            outbox: deps.outbox,
+            messageRepo: deps.messageRepo,
+            directCrypto: direct as DirectMessageCrypto,
+            groupCrypto: group as GroupMessageCrypto,
+          },
+        );
+    settle(sealing);
+    await sealing;
+  } else {
+    sealAtTap?.settle(null);
+  }
   logger.info("editMessage.queued", {
     messageId: input.messageId,
     direct: isDirect,

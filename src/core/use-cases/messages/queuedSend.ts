@@ -449,6 +449,88 @@ export async function sealQueuedSend(
   input: { outboxId: string; queued: QueuedSend },
   deps: SealQueuedSendDeps,
 ): Promise<Record<string, unknown> | null> {
+  // Sealed at its tap meanwhile, or being: that seal is the row's, and what it stored is sent.
+  // MUTATION: not waited for — a pass seals the row the tap is sealing, and with the vault
+  // closed meets the lock and holds a sealed row for the unlock.
+  const atTap = tapSeals.get(input.outboxId);
+  if (atTap) {
+    await atTap;
+    const row = await deps.db.getFresh<{ payload: string }>(
+      `SELECT payload FROM outbox WHERE outbox_id = ?`,
+      [input.outboxId],
+    );
+    // Settled by the tap's seal (the message gone or deleted): nothing to send.
+    if (!row) return null;
+    const payload = JSON.parse(row.payload) as Record<string, unknown>;
+    const still =
+      input.queued.purpose === "edit" ? readQueuedEdit(payload) : readQueuedSend(payload);
+    if (still === null) return payload;
+    // The tap's seal did not land (the history closed first, a fact to wait for): sealed here.
+    return sealQueuedSendWith({ outboxId: input.outboxId, queued: still }, deps);
+  }
+  return sealQueuedSendWith(input, deps);
+}
+
+/**
+ * The seals made at their taps, by outbox row, from before the tap's transaction commits until
+ * the seal settles: a pass that reaches the row meanwhile waits for it (`sealQueuedSend`).
+ */
+const tapSeals = new Map<string, Promise<void>>();
+
+/**
+ * Held from inside the tap's transaction, as its row is written: the row is never sealed by a
+ * pass while its tap seals it. Returns the settle: the seal the tap runs once it has committed,
+ * or nothing (its transaction did not commit, or it does not seal).
+ */
+export function holdTapSeal(outboxId: string): (seal: Promise<unknown> | null) => void {
+  let settle!: () => void;
+  const held = new Promise<void>(resolve => (settle = resolve));
+  tapSeals.set(outboxId, held);
+  return seal => {
+    const done = () => {
+      if (tapSeals.get(outboxId) === held) tapSeals.delete(outboxId);
+      settle();
+    };
+    if (seal) seal.then(done, done);
+    else done();
+  };
+}
+
+/**
+ * The FIRST seal of a public group's message or edit with no attachments, run by its tap, before
+ * the tap resolves: the same seal the outbox runs (`sealQueuedSend`), so a send started just
+ * before a lock goes out with the vault closed, its row carrying the sealed, signed payload. Its
+ * first step takes the account's signing secret from the history, before anything else of the
+ * seal is awaited, and zeroes it when the seal ends: never kept beyond this call, never carried
+ * past it. A seal that cannot be made now (the history closed already, a key on its way, the
+ * network) leaves the row as it was: the outbox seals it, and waits for the unlock if it must.
+ * Never throws.
+ */
+export async function sealQueuedSendAtTap(
+  input: { outboxId: string; queued: QueuedSend },
+  deps: SealQueuedSendDeps,
+): Promise<void> {
+  let signingSecretKey: Uint8Array | null = null;
+  try {
+    // MUTATION: left to the outbox pass — a send tapped just before the lock waits for the unlock.
+    signingSecretKey = await deps.groupCrypto.openAccountSigningKey();
+    await sealQueuedSendWith(input, deps, signingSecretKey);
+  } catch (err) {
+    logger.info("sealQueuedSend.at_tap_left_to_outbox", {
+      messageId: input.queued.wire.message_id,
+      purpose: input.queued.purpose,
+      error: err instanceof Error ? err.name : String(err),
+    });
+  } finally {
+    signingSecretKey?.fill(0);
+  }
+}
+
+async function sealQueuedSendWith(
+  input: { outboxId: string; queued: QueuedSend },
+  deps: SealQueuedSendDeps,
+  signingSecretKey?: Uint8Array,
+): Promise<Record<string, unknown> | null> {
   const { wire } = input.queued;
   const messageId = wire.message_id as string;
   const conversationId = wire.conversation_id as string;
@@ -478,7 +560,14 @@ export async function sealQueuedSend(
   if (present.deleted_at !== null) return settleMoot("message-deleted");
 
   try {
-    return await sealOnce(input.outboxId, messageId, conversationId, input.queued, deps);
+    return await sealOnce(
+      input.outboxId,
+      messageId,
+      conversationId,
+      input.queued,
+      deps,
+      signingSecretKey,
+    );
   } catch (err) {
     // A wipe removed the job while the seal ran: the seal's transaction rolled
     // back whole (no session stepped), and there is nothing to send.
@@ -493,6 +582,7 @@ async function sealOnce(
   conversationId: string,
   queued: QueuedSend,
   deps: SealQueuedSendDeps,
+  signingSecretKey?: Uint8Array,
 ): Promise<Record<string, unknown>> {
   const { seal, wire, purpose } = queued;
   const startedAt = Date.now();
@@ -529,6 +619,7 @@ async function sealOnce(
           attachmentKeys: body.attachmentKeys,
           sentAtMs,
           ...clock,
+          ...(signingSecretKey ? { signingSecretKey } : {}),
         });
         const ciphertext = groupSend.payload;
         // The tap stamped the row from `sendVersionFor`; the crypto states it

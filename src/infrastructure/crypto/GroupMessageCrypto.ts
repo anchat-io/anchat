@@ -159,6 +159,13 @@ export interface GroupMessageCrypto {
    */
   sendVersionFor(conversationId: string): Promise<number>;
 
+  /**
+   * The account's signing secret, opened from the history now: the caller's to zero, and to
+   * hold no longer than the one seal it is opened for (`sealQueuedSendAtTap`). Throws
+   * `AccountIdentityLockedError` (a `HistoryLockedError`) while the history is closed.
+   */
+  openAccountSigningKey(): Promise<Uint8Array>;
+
   encrypt(input: {
     conversationId: string;
     /** What the body is bound to: every reader checks it against its row. */
@@ -177,6 +184,11 @@ export interface GroupMessageCrypto {
     /** THIS DEVICE'S clock now — what the chain and the sessions record. */
     nowIso: string;
     nowMs: number;
+    /**
+     * An archive message's signing secret, opened by the caller before anything else of its
+     * seal (`openAccountSigningKey`): the caller zeroes it. Absent: opened here, and zeroed here.
+     */
+    signingSecretKey?: Uint8Array;
   }): Promise<GroupEncryptResult>;
 
   /**
