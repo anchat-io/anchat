@@ -12,7 +12,6 @@
  *   - EncryptionService for decryption (lazy, per-message, in-memory cache)
  */
 
-import { trackUserSend } from "@/infrastructure/lifecycle/userSends";
 import {
   isDeviceOnlyConversation,
   freshReader,
@@ -1166,161 +1165,156 @@ export function useMessages({
   // -- actions ------------------------------------------------------------
 
   const sendMessage = useCallback(
-    // A send the user started, from the tap: a device lock waits for it, in the background time
-    // the OS grants (`userSends.ts`).
-    (content: string, options?: SendMessageOptions): Promise<Message | undefined> =>
-      trackUserSend(
-        (async (): Promise<Message | undefined> => {
-          if (!conversationId || !userId) throw new Error("conversationId + userId required");
-          const infra = getLocalFirstInfra();
+    async (content: string, options?: SendMessageOptions): Promise<Message | undefined> => {
+      if (!conversationId || !userId) throw new Error("conversationId + userId required");
+      const infra = getLocalFirstInfra();
 
-          // Identity + timestamp generated NOW so the optimistic placeholder and the
-          // eventual DB row share one message_id (reconciliation-by-id).
-          const messageId = generateUUID();
-          const sentAt = new Date().toISOString();
-          // The version the persisted row will hold, so the placeholder
-          // and the cached plaintext are keyed on it from the first paint.
-          const versionId = mintVersionId();
-          const hasAttachments = !!(options?.attachments && options.attachments.length > 0);
-          // Mirror sendTextMessage's default exactly (FILE when attachment-only) so
-          // the placeholder's content_type matches the persisted row — no flicker.
-          const contentType = (options?.contentType ??
-            (hasAttachments ? "FILE" : "TEXT")) as DecryptedMessage["content_type"];
-          const mentionedUserIds = options?.metadata?.mentioned_user_ids as string[] | undefined;
+      // Identity + timestamp generated NOW so the optimistic placeholder and the
+      // eventual DB row share one message_id (reconciliation-by-id).
+      const messageId = generateUUID();
+      const sentAt = new Date().toISOString();
+      // The version the persisted row will hold, so the placeholder
+      // and the cached plaintext are keyed on it from the first paint.
+      const versionId = mintVersionId();
+      const hasAttachments = !!(options?.attachments && options.attachments.length > 0);
+      // Mirror sendTextMessage's default exactly (FILE when attachment-only) so
+      // the placeholder's content_type matches the persisted row — no flicker.
+      const contentType = (options?.contentType ??
+        (hasAttachments ? "FILE" : "TEXT")) as DecryptedMessage["content_type"];
+      const mentionedUserIds = options?.metadata?.mentioned_user_ids as string[] | undefined;
 
-          // Build metadata EXACTLY as sendTextMessage will, so the placeholder's
-          // parsed attachments/reply match the persisted row — no content "pop-in".
-          const metaObj: Record<string, unknown> = {};
-          if (options?.replyTo) metaObj.replyTo = options.replyTo;
-          if (mentionedUserIds && mentionedUserIds.length > 0) {
-            metaObj.mentioned_user_ids = mentionedUserIds;
-          }
-          if (options?.attachments && options.attachments.length > 0) {
-            metaObj.attachments = options.attachments;
-          }
-          const metadata = Object.keys(metaObj).length > 0 ? JSON.stringify(metaObj) : undefined;
+      // Build metadata EXACTLY as sendTextMessage will, so the placeholder's
+      // parsed attachments/reply match the persisted row — no content "pop-in".
+      const metaObj: Record<string, unknown> = {};
+      if (options?.replyTo) metaObj.replyTo = options.replyTo;
+      if (mentionedUserIds && mentionedUserIds.length > 0) {
+        metaObj.mentioned_user_ids = mentionedUserIds;
+      }
+      if (options?.attachments && options.attachments.length > 0) {
+        metaObj.attachments = options.attachments;
+      }
+      const metadata = Object.keys(metaObj).length > 0 ? JSON.stringify(metaObj) : undefined;
 
-          // The preview of the text's first link, made by this phone
-          // while the text was composed (no server of ours sees the
-          // URL). Taken if READY, never waited for: the local
-          // write below is immediate, and a preview still on its way is not sent
-          // (`preview-not-ready`, logged by the take). The sender's own bubble
-          // carries the card from its first paint. No preview for attachment messages.
-          const readyPreview = hasAttachments
-            ? null
-            : takeReadyLinkPreview(userId, content, options?.withoutLinkPreview === true);
+      // The preview of the text's first link, made by this phone
+      // while the text was composed (no server of ours sees the
+      // URL). Taken if READY, never waited for: the local
+      // write below is immediate, and a preview still on its way is not sent
+      // (`preview-not-ready`, logged by the take). The sender's own bubble
+      // carries the card from its first paint. No preview for attachment messages.
+      const readyPreview = hasAttachments
+        ? null
+        : takeReadyLinkPreview(userId, content, options?.withoutLinkPreview === true);
 
-          // 1) Paint INSTANTLY — before encrypt/DB/network. We already hold the
-          //    plaintext, so zero decrypt. Clock (PENDING) until the outbox acks.
-          const placeholder = {
-            message_id: messageId,
-            conversation_id: conversationId,
-            sender_id: userId,
-            encrypted_content: "",
-            content_type: contentType,
-            decrypted_content: content,
-            client_status: "PENDING",
-            encryption_version: 3,
-            sent_at: sentAt,
-            version_id: versionId,
-            is_edited: false,
-            is_forwarded: false,
-            metadata,
-            reply_to_message_id: options?.replyTo,
-            attachments: parseAttachmentsFromMetadata(metadata),
-            rawReactions: [],
-            ...(readyPreview ? { linkPreview: readyPreview } : {}),
-          } as DecryptedMessage;
-          setOptimistic(prev => new Map(prev).set(messageId, placeholder));
-          rememberDecrypted(messageId, versionId, content);
+      // 1) Paint INSTANTLY — before encrypt/DB/network. We already hold the
+      //    plaintext, so zero decrypt. Clock (PENDING) until the outbox acks.
+      const placeholder = {
+        message_id: messageId,
+        conversation_id: conversationId,
+        sender_id: userId,
+        encrypted_content: "",
+        content_type: contentType,
+        decrypted_content: content,
+        client_status: "PENDING",
+        encryption_version: 3,
+        sent_at: sentAt,
+        version_id: versionId,
+        is_edited: false,
+        is_forwarded: false,
+        metadata,
+        reply_to_message_id: options?.replyTo,
+        attachments: parseAttachmentsFromMetadata(metadata),
+        rawReactions: [],
+        ...(readyPreview ? { linkPreview: readyPreview } : {}),
+      } as DecryptedMessage;
+      setOptimistic(prev => new Map(prev).set(messageId, placeholder));
+      rememberDecrypted(messageId, versionId, content);
 
-          // 2) Persist (encrypt + insert + outbox enqueue) — AWAITED. The optimistic
-          //    paint above ALREADY happened synchronously, so awaiting this does NOT
-          //    delay the visible message. Awaiting restores the ordering invariant
-          //    callers depend on: after `await sendMessage`, message.create IS
-          //    enqueued. A caller that has the message id (useSendWithAttachments)
-          //    needs to know the message and its upload job exist before it goes on.
-          //    The work here is LOCAL (encrypt + SQLite tx, ~tens of ms); the network
-          //    round-trip — an attachment's upload as well as the send — is the
-          //    OutboxFlusher's job, not awaited here. On failure → placeholder FAILED.
-          const persisted = await persistOptimisticSend({
-            write: async () => {
-              const conv = await infra.conversationRepo.findById(conversationId);
-              const conversationType =
-                (conv?.conversation_type as "DIRECT" | "GROUP" | "CHANNEL" | undefined) ?? "GROUP";
-              const recipientUserId =
-                conversationType === "DIRECT"
-                  ? await getOtherParticipantId(conversationId, userId)
-                  : undefined;
+      // 2) Persist (encrypt + insert + outbox enqueue) — AWAITED. The optimistic
+      //    paint above ALREADY happened synchronously, so awaiting this does NOT
+      //    delay the visible message. Awaiting restores the ordering invariant
+      //    callers depend on: after `await sendMessage`, message.create IS
+      //    enqueued. A caller that has the message id (useSendWithAttachments)
+      //    needs to know the message and its upload job exist before it goes on.
+      //    The work here is LOCAL (encrypt + SQLite tx, ~tens of ms); the network
+      //    round-trip — an attachment's upload as well as the send — is the
+      //    OutboxFlusher's job, not awaited here. On failure → placeholder FAILED.
+      const persisted = await persistOptimisticSend({
+        write: async () => {
+          const conv = await infra.conversationRepo.findById(conversationId);
+          const conversationType =
+            (conv?.conversation_type as "DIRECT" | "GROUP" | "CHANNEL" | undefined) ?? "GROUP";
+          const recipientUserId =
+            conversationType === "DIRECT"
+              ? await getOtherParticipantId(conversationId, userId)
+              : undefined;
 
-              const linkPreview = readyPreview as unknown as Record<string, unknown> | null;
+          const linkPreview = readyPreview as unknown as Record<string, unknown> | null;
 
-              await sendTextMessage(
-                {
-                  conversationId,
-                  conversationType,
-                  userId,
-                  text: content,
-                  recipientUserId,
-                  replyToMessageId: options?.replyTo,
-                  mentionedUserIds,
-                  attachments: options?.attachments,
-                  linkPreview,
-                  contentType: options?.contentType as
-                    "TEXT" | "IMAGE" | "VIDEO" | "AUDIO" | "FILE" | undefined,
-                  messageId,
-                  sentAt,
-                  versionId,
-                  replacesMessageId: options?.replaces,
-                },
-                {
-                  db: infra.db,
-                  encryption: infra.encryption,
-                  directCrypto: infra.directCrypto,
-                  groupCrypto: infra.groupCrypto,
-                  messageRepo: infra.messageRepo,
-                  receiptRepo: infra.receiptRepo,
-                  outbox: infra.outboxRepo,
-                  // Insert the attachment row atomically with the message so the bubble
-                  // never flashes the emoji placeholder between message-row and
-                  // attachment-row commits.
-                  attachmentRepo: infra.attachmentRepo,
-                },
-              );
+          await sendTextMessage(
+            {
+              conversationId,
+              conversationType,
+              userId,
+              text: content,
+              recipientUserId,
+              replyToMessageId: options?.replyTo,
+              mentionedUserIds,
+              attachments: options?.attachments,
+              linkPreview,
+              contentType: options?.contentType as
+                "TEXT" | "IMAGE" | "VIDEO" | "AUDIO" | "FILE" | undefined,
+              messageId,
+              sentAt,
+              versionId,
+              replacesMessageId: options?.replaces,
             },
-            markFailed: () =>
-              setOptimistic(prev => {
-                const cur = prev.get(messageId);
-                if (!cur) return prev;
-                return new Map(prev).set(messageId, { ...cur, client_status: "FAILED" });
-              }),
-            attachments: options?.attachments ?? [],
-            accountId: userId,
-            discardUnsent: discardUnsentAttachments,
-          });
-          // A write that failed is told to the caller (the placeholder is red and what
-          // was sealed is gone): handing it a message would have it spend the picked
-          // copies of one that never persisted.
-          if (!persisted) return undefined;
+            {
+              db: infra.db,
+              encryption: infra.encryption,
+              directCrypto: infra.directCrypto,
+              groupCrypto: infra.groupCrypto,
+              messageRepo: infra.messageRepo,
+              receiptRepo: infra.receiptRepo,
+              outbox: infra.outboxRepo,
+              // Insert the attachment row atomically with the message so the bubble
+              // never flashes the emoji placeholder between message-row and
+              // attachment-row commits.
+              attachmentRepo: infra.attachmentRepo,
+            },
+          );
+        },
+        markFailed: () =>
+          setOptimistic(prev => {
+            const cur = prev.get(messageId);
+            if (!cur) return prev;
+            return new Map(prev).set(messageId, { ...cur, client_status: "FAILED" });
+          }),
+        attachments: options?.attachments ?? [],
+        accountId: userId,
+        discardUnsent: discardUnsentAttachments,
+      });
+      // A write that failed is told to the caller (the placeholder is red and what
+      // was sealed is gone): handing it a message would have it spend the picked
+      // copies of one that never persisted.
+      if (!persisted) return undefined;
 
-          // 3) Return AFTER local persistence (not after the network — the outbox
-          //    flushes that). The bubble already painted in step 1; this return just
-          //    hands callers a message whose message.create is now durably enqueued.
-          return {
-            message_id: messageId,
-            conversation_id: conversationId,
-            sender_id: userId,
-            encrypted_content: "",
-            content_type: options?.contentType ?? "TEXT",
-            sent_at: sentAt,
-            encryption_version: 3,
-            is_edited: false,
-            is_forwarded: false,
-            metadata,
-            reply_to_message_id: options?.replyTo,
-          } as Message;
-        })(),
-      ),
+      // 3) Return AFTER local persistence (not after the network — the outbox
+      //    flushes that). The bubble already painted in step 1; this return just
+      //    hands callers a message whose message.create is now durably enqueued.
+      return {
+        message_id: messageId,
+        conversation_id: conversationId,
+        sender_id: userId,
+        encrypted_content: "",
+        content_type: options?.contentType ?? "TEXT",
+        sent_at: sentAt,
+        encryption_version: 3,
+        is_edited: false,
+        is_forwarded: false,
+        metadata,
+        reply_to_message_id: options?.replyTo,
+      } as Message;
+    },
     [conversationId, userId],
   );
 

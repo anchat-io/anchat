@@ -1,12 +1,14 @@
 /**
- * A send the user started is not stopped by the screen going off right after the tap.
+ * A send the user started is not stopped by the screen going off right after the tap, and the
+ * lock never waits for it.
  *
- * Every step of a send needs the account's history: the message written from its attachments'
- * keys, the outbox row's planned event, its ratchet state. A screen turned off in the same tick
+ * Every step of a send opens what it sealed a moment before: the message written from its
+ * attachments' keys, its own copy for each recipient device. A screen turned off in the same tick
  * as the tap closed the vault under the send: a text waited for the unlock, and photos were not
- * sent at all ("the message was not written"). Now the device lock waits for the sends in flight
- * (`userSends.ts`), holding the vault open in the background time the OS grants and no longer,
- * and closes it at once when they are done; nothing in flight, it closes at once.
+ * sent at all ("the message was not written"). Now the lock closes the vault at once, its keys
+ * zeroed, whatever is in flight; the send carries the plaintext it handed on
+ * (`sendCapsules.ts`) and goes on for as long as the OS lets the process run. Past that, what is
+ * left waits for the unlock and goes then, nothing lost.
  *
  * The REAL vault (over the native stub), its wiring and the device's lock events, the REAL outbox
  * guard and the REAL outbox flusher (over a table in memory that keeps next attempts, parents and
@@ -218,9 +220,9 @@ import { adoptRecordedVoiceMemo, dropMediaKey, holdDerivedMediaKey } from "@/sha
 import { claimPresealedUploads, erasePresealedUploads } from "@/shared/presealedMemos";
 import {
   forgetAllSendCapsules,
-  keepSendCapsule,
+  forgetSendCapsulesOnRow,
   releaseTapCapsules,
-  sendCapsuleOf,
+  sendCapsulesHeld,
 } from "@/shared/sendCapsules";
 import { nativeHistoryKeySource } from "@/infrastructure/keychain/historyKeyNative";
 import {
@@ -232,29 +234,12 @@ import {
 } from "@/data/crypto/v2/historyVault";
 import { wireHistoryVault } from "@/infrastructure/db/historyDrain";
 import { clearReopenWork } from "@/infrastructure/db/historyReopenWork";
-import {
-  historyHeldThroughLock,
-  holdHistoryOpen,
-  holdHistoryThroughLock,
-  onHistoryHeld,
-} from "@/infrastructure/db/historyBackgroundHold";
 import { historyClosed } from "@/infrastructure/db/historyClosed";
 import {
   forgetHistoryKeySettleRoot,
   stopHistoryKeySettle,
 } from "@/infrastructure/keychain/historyKeySettle";
-import {
-  OutboxLifecycleGuard,
-  BACKGROUND_EXPIRY_MARGIN_MS,
-} from "@/infrastructure/lifecycle/OutboxLifecycleGuard";
-import {
-  onUserSendsPrepared,
-  resetUserSends,
-  trackUserSend,
-  userSendsDelivered,
-  userSendsInFlight,
-  userSendsPreparing,
-} from "@/infrastructure/lifecycle/userSends";
+import { OutboxLifecycleGuard } from "@/infrastructure/lifecycle/OutboxLifecycleGuard";
 import {
   DirectMessageCryptoAdapter,
   type DirectMessageCryptoConfig,
@@ -328,6 +313,8 @@ const isDue = (r: OutboxRow) =>
 const unsettled = () => table.filter(r => r.status === "PENDING" || r.status === "INFLIGHT");
 function synced(id: string): void {
   const row = rowOf(id)!;
+  // As the repository's settle: what the send kept of the row goes with it.
+  forgetSendCapsulesOnRow(row.payload);
   row.status = "SYNCED";
   row.next_attempt_at = null;
   emit("outbox_settled");
@@ -353,15 +340,8 @@ let adapter: DirectMessageCryptoAdapter;
 let unwire: (() => void) | null = null;
 let unregisterOwed: (() => void) | null = null;
 let offUnlocked: (() => void) | null = null;
-let offPrepared: (() => void) | null = null;
-let offSettled: (() => void) | null = null;
 let guard: OutboxLifecycleGuard;
 let flusher: OutboxFlusher;
-
-/** The composition root's rule: delivered when no row is left to send (`CompositionRoot.ts`). */
-function checkSendsDelivered(): void {
-  if (unsettled().length === 0 && !userSendsPreparing()) userSendsDelivered();
-}
 
 function buildFlusher(): OutboxFlusher {
   const outbox = makeOutbox(table);
@@ -403,19 +383,12 @@ function buildFlusher(): OutboxFlusher {
         countDueOrInflight: async () =>
           table.filter(r => r.status === "INFLIGHT" || isDue(r)).length,
         countUnsettled: async () => unsettled().length,
-        msUntilNextRetry: async () => {
-          const now = Date.now();
-          const next = table
-            .filter(r => r.status === "PENDING" && r.next_attempt_at)
-            .map(r => Date.parse(r.next_attempt_at!) - now)
-            .filter(ms => ms > 0);
-          return next.length > 0 ? Math.min(...next) : null;
-        },
         findById: async (id: string) => rowOf(id) ?? null,
         findByIdIn: async (id: string) => rowOf(id) ?? null,
       },
       // The delivery plane: a DM is sealed for each of the peer's devices, a private group's
-      // message for each member's, each from the message's own copy, opened from the history.
+      // message for each member's, each from the message's own copy, opened as the real one
+      // opens it (`openOwn`: the send's capsule first, then the history).
       deliveries: {
         run: async (row: OutboxRow) => {
           const payload = JSON.parse(row.payload) as { message_id: string; self_sealed: string };
@@ -430,7 +403,7 @@ function buildFlusher(): OutboxFlusher {
           try {
             for (const to of devices) {
               await Promise.resolve();
-              vault.openText(payload.self_sealed, "kept delivery");
+              await adapter.openOwn(payload.self_sealed);
               sent.push({
                 message: payload.message_id,
                 to,
@@ -540,8 +513,8 @@ const MIME = { image: "image/jpeg", video: "video/mp4", audio: "audio/m4a" } as 
 
 /**
  * The tap, as the hooks do it (`useSendWithAttachments.sendItems`, `useMessages.sendMessage`):
- * tracked before anything is awaited; each file sealed, its key sealed for its descriptor and
- * held raw; the message written by the real use case, which opens those keys again.
+ * each file sealed, its key sealed for the send (kept in memory by the tap); the message written
+ * by the real use case, which opens those keys again and keeps its own copy for the send.
  */
 function tap(conversationId: string, text: string, files: File[] = []): Promise<string> {
   const claimed = claimPresealedUploads(
@@ -550,61 +523,59 @@ function tap(conversationId: string, text: string, files: File[] = []): Promise<
   );
   const held: string[] = [];
   let written = false;
-  return trackUserSend(
-    (async () => {
-      try {
-        const attachments: Record<string, unknown>[] = [];
-        for (const f of files) {
-          const sealed = (await manager.sealForUpload({
-            accountId: ACCOUNT,
-            uri: f.uri,
-            type: f.type,
-            filename: f.filename,
-            tier: "FREE",
-            maxFileBytes: MAX_FILE_BYTES.FREE,
-            presealed: f.type === "audio" ? (claimed.get(f.uri) ?? null) : undefined,
-          }))!;
-          claimed.delete(f.uri);
-          const forSend = { tag: sealed.id, tap: true };
-          const key = await adapter.sealAttachmentKey(sealed.encryptionKey, forSend);
-          held.push(key);
-          let thumb: string | undefined;
-          if (sealed.thumbnailEncryptionKey) {
-            thumb = await adapter.sealAttachmentKey(sealed.thumbnailEncryptionKey, forSend);
-            held.push(thumb);
-          }
-          expect(disk(outgoingFilePathFor(ACCOUNT, sealed.id)).length).toBeGreaterThan(0);
-          sealedKeysOf.set(sealed.id, { key, thumb });
-          attachments.push({
-            attachment_id: sealed.id,
-            attachment_type: f.type.toUpperCase(),
-            encryption_key: key,
-            ...(thumb ? { thumbnail_encryption_key: thumb, has_thumbnail: true } : {}),
-            mime_type: MIME[f.type],
-            file_size: 1,
-            metadata: { filename: f.filename },
-            local_uri: f.uri,
-          });
+  return (async () => {
+    try {
+      const attachments: Record<string, unknown>[] = [];
+      for (const f of files) {
+        const sealed = (await manager.sealForUpload({
+          accountId: ACCOUNT,
+          uri: f.uri,
+          type: f.type,
+          filename: f.filename,
+          tier: "FREE",
+          maxFileBytes: MAX_FILE_BYTES.FREE,
+          presealed: f.type === "audio" ? (claimed.get(f.uri) ?? null) : undefined,
+        }))!;
+        claimed.delete(f.uri);
+        const forSend = { tag: sealed.id, tap: true };
+        const key = await adapter.sealAttachmentKey(sealed.encryptionKey, forSend);
+        held.push(key);
+        let thumb: string | undefined;
+        if (sealed.thumbnailEncryptionKey) {
+          thumb = await adapter.sealAttachmentKey(sealed.thumbnailEncryptionKey, forSend);
+          held.push(thumb);
         }
-        const conv = conversations[conversationId];
-        const { messageId } = await sendTextMessage(
-          {
-            conversationId,
-            conversationType: conv.type,
-            userId: ACCOUNT,
-            text,
-            recipientUserId: conv.type === "DIRECT" ? "bob" : undefined,
-            attachments: attachments.length > 0 ? attachments : undefined,
-          },
-          writeDeps() as never,
-        );
-        written = true;
-        return messageId;
-      } finally {
-        releaseTapCapsules(held, written);
+        expect(disk(outgoingFilePathFor(ACCOUNT, sealed.id)).length).toBeGreaterThan(0);
+        sealedKeysOf.set(sealed.id, { key, thumb });
+        attachments.push({
+          attachment_id: sealed.id,
+          attachment_type: f.type.toUpperCase(),
+          encryption_key: key,
+          ...(thumb ? { thumbnail_encryption_key: thumb, has_thumbnail: true } : {}),
+          mime_type: MIME[f.type],
+          file_size: 1,
+          metadata: { filename: f.filename },
+          local_uri: f.uri,
+        });
       }
-    })(),
-  );
+      const conv = conversations[conversationId];
+      const { messageId } = await sendTextMessage(
+        {
+          conversationId,
+          conversationType: conv.type,
+          userId: ACCOUNT,
+          text,
+          recipientUserId: conv.type === "DIRECT" ? "bob" : undefined,
+          attachments: attachments.length > 0 ? attachments : undefined,
+        },
+        writeDeps() as never,
+      );
+      written = true;
+      return messageId;
+    } finally {
+      releaseTapCapsules(held, written);
+    }
+  })();
 }
 
 const photo = (n: number): File => {
@@ -654,7 +625,7 @@ beforeEach(async () => {
   sealedKeysOf.clear();
   failNextMs = null;
   gate = null;
-  resetUserSends();
+  forgetAllSendCapsules();
   for (const level of ["info", "warn", "error"] as const) jest.mocked(logger[level]).mockClear();
   setMediaAccount(ACCOUNT);
   const key = new Uint8Array(randomBytes(32));
@@ -683,13 +654,6 @@ beforeEach(async () => {
   offUnlocked = vault.onUnlocked(() =>
     flusher.releaseOnNextPass({ reason: HISTORY_LOCKED_REASON }),
   );
-  offSettled = (() => {
-    const set = topics.get("outbox_settled") ?? new Set();
-    set.add(checkSendsDelivered);
-    topics.set("outbox_settled", set);
-    return () => set.delete(checkSendsDelivered);
-  })();
-  offPrepared = onUserSendsPrepared(checkSendsDelivered);
   guard = new OutboxLifecycleGuard(flusher, { backgroundTimeoutMs: WINDOW_MS });
   guard.start();
 });
@@ -700,8 +664,6 @@ afterEach(async () => {
   guard.stop();
   await flusher.stop();
   offUnlocked?.();
-  offSettled?.();
-  offPrepared?.();
   stub.__screen(true);
   stub.__keyguard(false);
   stub.__userPresent();
@@ -716,15 +678,15 @@ afterEach(async () => {
   dropMediaKey(ACCOUNT);
 });
 
-describe("the phone locked in the tick of the tap: the send reaches every recipient before any unlock", () => {
+/** The keys the vault holds, read through its own state: zeroed and gone, or not. */
+const vaultKeys = () => (vault as unknown as { keys: { historyKey: Uint8Array } | null }).keys;
+
+describe("the lock closes at once, and the send started before it goes on", () => {
   /**
    * The tap, then the lock with the app going behind — before the lock event (Home, then the
    * power button) or after it (the power button with the app in front, as iOS orders it).
    */
-  async function sendThenLock(
-    sending: Promise<string>,
-    order: "behind-first" | "lock-first",
-  ): Promise<string> {
+  function lockWithTheAppBehind(order: "behind-first" | "lock-first"): void {
     if (order === "behind-first") {
       mockAppState.set("inactive");
       mockAppState.set("background");
@@ -734,406 +696,198 @@ describe("the phone locked in the tick of the tap: the send reaches every recipi
       mockAppState.set("inactive");
       mockAppState.set("background");
     }
-    // Held for the send: the vault is open while it runs.
-    expect(vault.isOpen()).toBe(true);
-    const id = await sending;
-    await until(() => !vault.isOpen());
-    return id;
   }
 
-  function expectSentBehindThenClosed(id: string, devices: string[]): void {
-    // MUTATION: the lock closed the vault at once — the row waits for the unlock (a text), or the
-    // message is never written (files).
+  function expectSentBehind(id: string, devices: string[]): void {
+    // MUTATION: `openOwn` not answered from the send's capsule — the row waits for the unlock.
     expect(copiesOf(id)).toEqual(devices);
-    for (const copy of sent) {
-      expect(copy.appState).toBe("background");
-      expect(copy.backgroundTime).toBe(true);
-    }
+    for (const copy of sent) expect(copy.appState).toBe("background");
     expect(vault.isOpen()).toBe(false);
-    expect(said("atrest.device_lock_held")).toBe(1);
-    expect(said("atrest.device_locked")).toBe(1);
-    // Delivered: the next lock holds nothing.
-    expect(userSendsInFlight()).toBe(false);
+    expect(table.every(r => r.failed_reason !== HISTORY_LOCKED_REASON)).toBe(true);
   }
 
   for (const order of ["behind-first", "lock-first"] as const) {
     describe(`the app behind ${order === "behind-first" ? "before" : "after"} the lock event`, () => {
-      it("a text to a contact with three devices: a copy for each", async () => {
-        const id = await sendThenLock(tap(DM, "hello"), order);
-        expectSentBehindThenClosed(id, PEER_DEVICES);
+      it("a text to a contact with three devices: closed in the lock's tick, a copy for each", async () => {
+        const sending = tap(DM, "hello");
+        const keys = vaultKeys()!;
+        lockWithTheAppBehind(order);
+        // MUTATION: the lock deferred while a send runs — the key stays in memory, screen off.
+        expect(vault.isOpen()).toBe(false);
+        expect(keys.historyKey.every(b => b === 0)).toBe(true);
+        const id = await sending;
+        await until(() => copiesOf(id).length === PEER_DEVICES.length);
+        expectSentBehind(id, PEER_DEVICES);
       });
 
       it("three photos", async () => {
-        const id = await sendThenLock(tap(DM, "photos", [photo(1), photo(2), photo(3)]), order);
+        const sending = tap(DM, "photos", [photo(1), photo(2), photo(3)]);
+        lockWithTheAppBehind(order);
+        expect(vault.isOpen()).toBe(false);
+        // MUTATION: the message written from the vault — "not written" with the vault closed.
+        const id = await sending;
+        await until(() => copiesOf(id).length === PEER_DEVICES.length);
         expect(uploaded).toHaveLength(3);
-        expectSentBehindThenClosed(id, PEER_DEVICES);
+        expectSentBehind(id, PEER_DEVICES);
       });
 
       it("a video", async () => {
         const uri = `${CACHE}ImagePicker/v.mp4`;
         put(uri, "video-bytes");
-        const id = await sendThenLock(
-          tap(DM, "video", [{ uri, type: "video", filename: "v.mp4" }]),
-          order,
-        );
+        const sending = tap(DM, "video", [{ uri, type: "video", filename: "v.mp4" }]);
+        lockWithTheAppBehind(order);
+        const id = await sending;
+        await until(() => copiesOf(id).length === PEER_DEVICES.length);
         expect(uploaded).toHaveLength(1);
-        expectSentBehindThenClosed(id, PEER_DEVICES);
+        expectSentBehind(id, PEER_DEVICES);
       });
 
       it("a voice note", async () => {
         const recorded = `${CACHE}rec/m.m4a`;
         put(recorded, "a voice memo");
         const memo = await adoptRecordedVoiceMemo(recorded);
-        const id = await sendThenLock(
-          tap(DM, "", [{ uri: memo, type: "audio", filename: "m.m4a" }]),
-          order,
-        );
+        const sending = tap(DM, "", [{ uri: memo, type: "audio", filename: "m.m4a" }]);
+        lockWithTheAppBehind(order);
+        const id = await sending;
+        await until(() => copiesOf(id).length === PEER_DEVICES.length);
         expect(uploaded).toHaveLength(1);
-        expectSentBehindThenClosed(id, PEER_DEVICES);
+        expectSentBehind(id, PEER_DEVICES);
       });
 
       it("a private group's message with photos: its upload first, then a copy per member", async () => {
-        const id = await sendThenLock(
-          tap(PRIVATE_GROUP, "to the group", [photo(4), photo(5)]),
-          order,
-        );
+        const sending = tap(PRIVATE_GROUP, "to the group", [photo(4), photo(5)]);
+        lockWithTheAppBehind(order);
+        const id = await sending;
+        await until(() => copiesOf(id).length === MEMBER_DEVICES.length);
         expect(table.map(r => r.op)).toEqual(["attachment.upload", GRP_SEND_OP]);
         expect(uploaded).toHaveLength(2);
-        expectSentBehindThenClosed(id, MEMBER_DEVICES);
+        expectSentBehind(id, MEMBER_DEVICES);
       });
     });
   }
-});
 
-describe("delivered means nothing left to send, not nothing due", () => {
-  it("a send that fails for a moment at the lock is sent again within the time held", async () => {
-    // The message is written; its first try fails, and it is due again in 300ms.
-    failNextMs = 300;
-    const sending = tap(DM, "flaky");
+  it("the send settled: nothing of it is kept in memory", async () => {
+    const sending = tap(DM, "photo", [photo(6)]);
     lockThePhone();
     mockAppState.set("background");
-    await until(() => !vault.isOpen());
-    // MUTATION: no recheck — the round ends at "nothing due", the vault closes with the row
-    // still owed, and it waits for the unlock.
-    expect(copiesOf(await sending)).toEqual(PEER_DEVICES);
-    expect(userSendsInFlight()).toBe(false);
-  });
-
-  it("a row backing off past the window is not waited for, and is still owed at the next lock", async () => {
-    failNextMs = 60_000;
-    const id = await tap(DM, "later");
-    // Written in front a moment before the lock; its first try fails and it backs off a minute.
-    await until(() => rowOf(table[0].outbox_id)?.failed_reason === "transient");
-    const started = Date.now();
-    lockThePhone();
-    await until(() => !vault.isOpen());
-    // Not held to the window for a row that cannot go in it.
-    expect(Date.now() - started).toBeLessThan(WINDOW_MS);
-    expect(copiesOf(id)).toEqual([]);
-    // MUTATION: drained taken for delivered — the next lock holds nothing for the row still owed.
-    expect(userSendsInFlight()).toBe(true);
-    unlockThePhone();
-    await until(() => vault.isOpen());
-    lockThePhone();
-    expect(said("atrest.device_lock_held")).toBe(2);
-  });
-
-  it("a stopped outbox's answer is not a delivery", async () => {
-    gate = new Promise(() => undefined);
-    await tap(DM, "stopped");
-    await flusher.stop();
-    lockThePhone();
-    await until(() => !vault.isOpen());
-    // MUTATION: a stopped drain's "drained" taken for delivered.
-    expect(userSendsInFlight()).toBe(true);
-  });
-
-  it("the last tap settling after its rows went says delivered", async () => {
-    let release!: () => void;
-    const slow = trackUserSend(new Promise<void>(r => (release = r)));
-    const id = await tap(DM, "first");
+    const id = await sending;
     await until(() => copiesOf(id).length === PEER_DEVICES.length);
-    // Its row settled while another tap still ran: not delivered yet.
-    expect(userSendsInFlight()).toBe(true);
-    release();
-    await slow;
-    await sleep(5);
-    // MUTATION: no check at the last settle — the next lock holds for rows long gone.
-    expect(userSendsInFlight()).toBe(false);
+    // MUTATION: a capsule not forgotten at its row's settle.
+    expect(sendCapsulesHeld()).toBe(0);
   });
 });
 
-describe("one lock, one round: the unlock ends it", () => {
-  it("unlocked during the round, then locked again: a fresh window, and the first round's time given back", async () => {
-    gate = new Promise(() => undefined);
-    await tap(DM, "stuck");
-    lockThePhone();
-    await sleep(20);
-    expect(mockBackground.held.size).toBe(1);
-    unlockThePhone();
-    await until(() => vault.isOpen());
-    // MUTATION: the round runs on past the unlock — its hold and its time with it.
-    expect(historyHeldThroughLock()).toBe(false);
-    await until(() => mockBackground.held.size === 0, 100);
-    gate = null;
-    const id = await tap(DM, "again");
-    lockThePhone();
-    // A round of its own, with its own time and window.
-    expect(said("atrest.device_lock_held")).toBe(2);
-    await until(() => mockBackground.begins === 2, 100);
-    await until(() => !vault.isOpen());
-    expect(copiesOf(id)).toEqual(PEER_DEVICES);
-  });
-
-  it("a round whose hold was let go holds no later lock", async () => {
-    gate = new Promise(() => undefined);
-    await tap(DM, "expiring");
-    lockThePhone();
-    await sleep(20);
-    mockBackground.expire("bg-1");
-    await until(() => !vault.isOpen());
-    // The round still waits on its drain; its hold is gone.
-    // MUTATION: true while the round runs — a lock heard then is never carried out.
-    expect(guard.holdThroughLock()).toBe(false);
-  });
-
-  it("the guard stopped mid-round: the hold goes and the lock is carried out", async () => {
-    gate = new Promise(() => undefined);
-    await tap(DM, "teardown");
-    lockThePhone();
-    await sleep(20);
-    expect(vault.isOpen()).toBe(true);
-    // MUTATION: stop leaves the round — the vault stays open through the lock.
-    guard.stop();
-    expect(vault.isOpen()).toBe(false);
-    // And the sends it waited for are not the next account's.
-    expect(userSendsInFlight()).toBe(false);
-  });
-});
-
-describe("bounded, and nothing held without a send", () => {
-  it("the screen off with nothing in flight closes at once", () => {
-    lockThePhone();
-    expect(vault.isOpen()).toBe(false);
-    expect(said("atrest.device_lock_held")).toBe(0);
-  });
-
-  it("a send already delivered holds nothing at the next lock", async () => {
-    const id = await tap(DM, "earlier");
-    await until(() => copiesOf(id).length === PEER_DEVICES.length);
-    expect(userSendsInFlight()).toBe(false);
-    lockThePhone();
-    expect(vault.isOpen()).toBe(false);
-  });
-
-  it("the bound hit mid-send: the vault closes, the row waits with no error, and goes after the unlock", async () => {
+describe("past the background time: the row waits for the unlock, nothing lost", () => {
+  it("the window ends mid-send: what the send kept goes, and the row goes at the opening", async () => {
     let open!: () => void;
     gate = new Promise(r => (open = r));
-    const id = await tap(DM, "late");
+    const sending = tap(DM, "late");
     lockThePhone();
     mockAppState.set("background");
-    await sleep(WINDOW_MS - 300);
-    expect(vault.isOpen()).toBe(true);
-    // The hold never outlives its bound.
-    await until(() => !vault.isOpen(), 600);
+    const id = await sending;
+    await until(() => mockBackground.held.size === 0 && unsettled().length === 1, WINDOW_MS + 500);
+    // MUTATION: capsules kept past the background time — the plaintext outlives the process's time.
+    expect(sendCapsulesHeld()).toBe(0);
     // The delivery still running meets the closed vault: the row waits for the history.
     open();
     await until(() => rowOf(table[0].outbox_id)?.failed_reason === HISTORY_LOCKED_REASON);
     expect(copiesOf(id)).toEqual([]);
     expect(jest.mocked(logger.error)).not.toHaveBeenCalled();
+    gate = null;
     unlockThePhone();
     await until(() => copiesOf(id).length === PEER_DEVICES.length);
   });
 
-  it("the OS's answer never comes: the hold still ends at its bound", async () => {
-    mockBackground.silent = true;
-    await tap(DM, "silent");
-    lockThePhone();
-    expect(vault.isOpen()).toBe(true);
-    // MUTATION: the bound armed after the OS answers — the vault stays open through the lock.
-    await until(() => !vault.isOpen(), WINDOW_MS + 500);
-  });
-
-  it("a send whose preparation outlives the bound is still written: its keys are its own", async () => {
-    const uri = `${CACHE}ImagePicker/slow.jpg`;
-    put(uri, "slow photo");
-    let release!: () => void;
-    const slowGate = new Promise<void>(r => (release = r));
-    const sending = trackUserSend(
-      (async () => {
-        const sealed = (await manager.sealForUpload({
-          accountId: ACCOUNT,
-          uri,
-          type: "image",
-          filename: "slow.jpg",
-          tier: "FREE",
-          maxFileBytes: MAX_FILE_BYTES.FREE,
-        }))!;
-        const sealedKey = await adapter.sealAttachmentKey(sealed.encryptionKey, { tap: true });
-        try {
-          await slowGate;
-          // The vault closed meanwhile: the message is written from the held key.
-          // MUTATION: the key opened from the history — HISTORY_LOCKED, "not written".
-          expect(await adapter.openAttachmentKey(sealedKey)).toBe(sealed.encryptionKey);
-        } finally {
-          releaseTapCapsules([sealedKey], false);
-        }
-      })(),
-    );
-    await sleep(20);
-    lockThePhone();
-    await until(() => !vault.isOpen(), WINDOW_MS + 500);
-    release();
-    await expect(sending).resolves.toBeUndefined();
-  });
-
-  it("iOS: the hold ends a margin before the deadline", async () => {
-    mockBackground.seconds = 4;
+  it("the OS's expiry: what the send kept goes at once", async () => {
     gate = new Promise(() => undefined);
-    await tap(DM, "ios");
+    const sending = tap(DM, "expiring");
     lockThePhone();
-    const started = Date.now();
-    await until(() => !vault.isOpen(), 3_000);
-    const held = Date.now() - started;
-    expect(held).toBeGreaterThanOrEqual(4_000 - BACKGROUND_EXPIRY_MARGIN_MS - 50);
-    expect(held).toBeLessThan(4_000 - BACKGROUND_EXPIRY_MARGIN_MS + 300);
+    mockAppState.set("background");
+    await sending;
+    await until(() => mockBackground.held.size === 1);
+    expect(sendCapsulesHeld()).toBeGreaterThan(0);
+    mockBackground.expire([...mockBackground.held][0]);
+    expect(sendCapsulesHeld()).toBe(0);
   });
 
-  it("the OS's expiry ends the hold at once", async () => {
+  it("the process restarted with the row still to send: it goes at the next opening", async () => {
     gate = new Promise(() => undefined);
-    await tap(DM, "expiring");
-    lockThePhone();
-    await sleep(20);
-    expect(vault.isOpen()).toBe(true);
-    mockBackground.expire("bg-1");
-    expect(vault.isOpen()).toBe(false);
-  });
-
-  it("no background time from the OS: nothing is held, the vault closes", async () => {
-    mockBackground.refuse = true;
-    gate = new Promise(() => undefined);
-    await tap(DM, "no time");
-    lockThePhone();
-    await until(() => !vault.isOpen(), 200);
-  });
-});
-
-describe("the hold's own bookkeeping", () => {
-  it("a lock hold is the hold it took, whatever another taken in its opening", () => {
-    const inner: (() => void)[] = [];
-    // The first hold taken behind opens the vault; a listener that takes a hold of its own then.
-    const off = onHistoryHeld(() => inner.push(holdHistoryOpen("opening")));
-    const release = holdHistoryThroughLock("sends-at-lock");
-    off();
-    inner.forEach(r => r());
-    // MUTATION: the lock hold found as the last hold added — the opening's, let go just now.
-    expect(historyHeldThroughLock()).toBe(true);
-    release();
-    expect(historyHeldThroughLock()).toBe(false);
-  });
-
-  it("a tap forgotten (the stack went) counts no more when it settles", async () => {
-    let release!: () => void;
-    const work = trackUserSend(new Promise<void>(r => (release = r)));
-    resetUserSends();
-    expect(userSendsInFlight()).toBe(false);
-    release();
-    await work;
-    expect(userSendsInFlight()).toBe(false);
-  });
-
-  it("every raw key held goes at a teardown", () => {
-    keepSendCapsule("sealed-a", new TextEncoder().encode("raw-a"));
+    const id = await tap(DM, "restart");
+    // A new process: nothing of the send is in memory, its sealed copy is on its row.
     forgetAllSendCapsules();
-    expect(sendCapsuleOf("sealed-a")).toBeUndefined();
+    gate = null;
+    lockThePhone();
+    await until(() => rowOf(table[0].outbox_id)?.failed_reason === HISTORY_LOCKED_REASON);
+    // MUTATION: the row written without its sealed copy — nothing to send it from.
+    expect(copiesOf(id)).toEqual([]);
+    unlockThePhone();
+    await until(() => copiesOf(id).length === PEER_DEVICES.length);
   });
 });
 
-describe("every send the user starts is tracked from its tap (sources: hooks no renderer runs here)", () => {
+describe("nothing in flight, or nothing of the user's: the lock closes at once, and starts nothing", () => {
+  it("the screen off with nothing in flight", () => {
+    lockThePhone();
+    expect(vault.isOpen()).toBe(false);
+    expect(mockBackground.begins).toBe(0);
+  });
+
+  it("an unrelated row waiting for minutes: the lock still closes at once, no round for it", async () => {
+    table.push({
+      outbox_id: "ob-profile",
+      op: "profile.publish",
+      idempotency_key: "p",
+      payload: "{}",
+      status: "PENDING",
+      attempts: 3,
+      last_attempt_at: null,
+      next_attempt_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+      failed_reason: "transient",
+      conversation_id: null,
+      parent_outbox_id: null,
+      enqueued_at: new Date().toISOString(),
+      synced_at: null,
+      terminal: 0,
+      order_key: null,
+    } as OutboxRow);
+    const keys = vaultKeys()!;
+    lockThePhone();
+    // MUTATION: any count of unsettled rows gating the lock — the key held with the screen off.
+    expect(vault.isOpen()).toBe(false);
+    expect(keys.historyKey.every(b => b === 0)).toBe(true);
+    await sleep(20);
+    expect(mockBackground.begins).toBe(0);
+  });
+});
+
+describe("nothing of the hold is left (sources)", () => {
   const src = (p: string) =>
     require("node:fs").readFileSync(`${__dirname}/../../src/${p}`, "utf8") as string;
-  /** The body of `const name = useCallback(` up to the next one at its indent. */
-  const callback = (file: string, name: string) => {
-    const at = file.indexOf(`const ${name} = useCallback(`);
-    expect(at).toBeGreaterThan(-1);
-    const rest = file.slice(at + 1);
-    const end = rest.search(/\n {2}const \w+ = /);
-    return end === -1 ? rest : rest.slice(0, end);
-  };
-  /** Nothing is awaited in `body` before `call`: the tap's work is tracked in its own tick. */
-  const nothingAwaitedBefore = (body: string, call: string, otherBranch?: string) => {
-    const at = body.indexOf(call);
-    expect(at).toBeGreaterThan(-1);
-    // The other branch's own call is not a wait before this one.
-    const before = otherBranch ? body.slice(0, at).replace(otherBranch, "") : body.slice(0, at);
-    // MUTATION: an await before the call — a lock in that wait finds no send in flight.
-    expect(before).not.toMatch(/\bawait\b/);
-  };
 
-  it("the chat screen hands the tap on before it waits for anything", () => {
-    const screen = src("features/chats/screens/ChatScreen.tsx");
-    const text = callback(screen, "handleSendMessage");
-    nothingAwaitedBefore(text, "await sendMessage(");
-    nothingAwaitedBefore(text, "await sendMessageWithAttachment(", "await sendMessage(");
-    nothingAwaitedBefore(
-      callback(screen, "handleSendMultipleAttachments"),
-      "await sendMultipleAttachments(",
-    );
+  it("the lock event closes every vault, asking nothing", () => {
+    const drain = src("infrastructure/db/historyDrain.ts");
+    expect(drain).toMatch(/onDeviceLockEvents\(lockDeviceNow,/);
+    expect(drain).not.toMatch(/deviceLockDeferred|deviceLockPending/);
   });
 
-  it("the chat flow too", () => {
-    nothingAwaitedBefore(
-      callback(src("features/chats/hooks/useChatFlow.ts"), "sendMessage"),
-      "await sendOrchestratorMessage(",
-    );
+  it("no lock round in the guard, no tracking of taps", () => {
+    const guardSrc = src("infrastructure/lifecycle/OutboxLifecycleGuard.ts");
+    expect(guardSrc).not.toMatch(/holdThroughLock|runLockRound|userSends/);
+    for (const hook of [
+      "presentation/hooks/useMessages.ts",
+      "presentation/hooks/useMessages.sending.ts",
+      "features/chats/hooks/useSendWithAttachments.ts",
+    ]) {
+      expect(src(hook)).not.toMatch(/trackUserSend/);
+    }
   });
 
-  it("a text send", () => {
-    const hook = src("presentation/hooks/useMessages.ts");
-    expect(hook).toMatch(
-      /const sendMessage = useCallback\(\s*(\/\/[^\n]*\n\s*)*\(content: string, options\?: SendMessageOptions\): Promise<Message \| undefined> =>\s*trackUserSend\(/,
-    );
-  });
-
-  it("a send with files, its keys held raw for the message it writes and forgotten when it settles", () => {
+  it("a send with files keeps its keys for the send, and lets them go when its tap settles", () => {
     const hook = src("features/chats/hooks/useSendWithAttachments.ts");
-    nothingAwaitedBefore(callback(hook, "sendMessageWithAttachment"), "await sendItems(");
-    nothingAwaitedBefore(callback(hook, "sendMultipleAttachments"), "await sendItems(");
-    const items = callback(hook, "sendItems");
-    nothingAwaitedBefore(items, "return trackUserSend(");
     expect(hook).toMatch(/sealAttachmentKey\(sealed\.encryptionKey, forSend\);/);
-    // The last statement of the `finally` that closes the tracked work.
-    // MUTATION: forgotten outside it — a failed send keeps its raw keys.
-    expect(items).toMatch(
-      /\} finally \{(?:(?!\} finally \{)[^])*releaseTapCapsules\(heldKeys, written\);\s*\}\s*\}\)\(\),\s*\);/,
-    );
-  });
-
-  it("a payment's note", () => {
-    expect(src("presentation/hooks/useMessages.sending.ts")).toMatch(
-      /\): Promise<string> \{\s*(\/\/[^\n]*\n\s*)*return trackUserSend\(writeDirectTextMessage\(/,
-    );
-  });
-
-  it("delivered once the outbox has no row left to send, checked at each settle and the last tap's", () => {
-    const root = src("infrastructure/CompositionRoot.ts");
-    expect(root).toMatch(
-      /const checkSendsDelivered = \(\): void => \{\s*outboxRepo\.countUnsettled\(\)\.then\(\s*unsettled => \{\s*if \(unsettled === 0 && !userSendsPreparing\(\)\) userSendsDelivered\(\);/,
-    );
-    expect(root).toMatch(/emitter\.on\(OUTBOX_SETTLED_TOPIC, checkSendsDelivered\)/);
-    expect(root).toMatch(/onUserSendsPrepared\(checkSendsDelivered\)/);
-  });
-
-  it("a teardown forgets the sends in memory before anything in it waits", () => {
-    const teardown = src("features/settings/services/accountTeardown.ts");
-    expect(teardown).toMatch(
-      /function forgetSendsInMemory\(\): void \{\s*forgetAllSendCapsules\(\);\s*resetUserSends\(\);\s*\}/,
-    );
-    expect(teardown).toMatch(
-      /async function eraseWaitingForTheVault\(userId: string\): Promise<void> \{\s*(\/\/[^\n]*\n\s*)*forgetSendsInMemory\(\);/,
-    );
-    expect(teardown).toMatch(
-      /const \{ userId, lockWallet, navigate, onStatus, silent, beforeErase \} = opts;\s*forgetSendsInMemory\(\);/,
+    // MUTATION: released outside the tap's `finally` — a failed send keeps its raw keys.
+    expect(hook).toMatch(
+      /\} finally \{(?:(?!\} finally \{)[^])*releaseTapCapsules\(heldKeys, written\);\s*\}\s*\},/,
     );
   });
 });

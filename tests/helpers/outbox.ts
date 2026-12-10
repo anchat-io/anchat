@@ -152,7 +152,6 @@ export function makeOutbox(rows: OutboxRow[]) {
     countByStatus: async () => 0,
     countUnsettled: async () => 0,
     countDueOrInflight: async () => 0,
-    msUntilNextRetry: async (): Promise<number | null> => null,
     // Nothing is waiting on a row unless a test says so.
     messageIdsWaitingOn: async (): Promise<string[]> => [],
     // No conversation is parked unless a test says so.

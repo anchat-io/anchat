@@ -1159,33 +1159,6 @@ describe("a drain in the OS's time while an upload runs", () => {
   });
 });
 
-describe("two drains side by side (the drain at leaving and the lock's round)", () => {
-  it("share one poll: the same reads as one drain alone", async () => {
-    const reads = jest.spyOn(OutboxRepository.prototype, "countDueOrInflight");
-    const measure = async (drains: number) => {
-      await tap();
-      const flusher = startFlusher(makeRpc("disconnected"));
-      await flusher.start();
-      await new Promise(r => setTimeout(r, 50));
-      // A row in flight that no work of this flusher holds: every poll reads it as work going.
-      f.raw.prepare("UPDATE outbox SET status = 'INFLIGHT'").run();
-      reads.mockClear();
-      await Promise.all(Array.from({ length: drains }, () => flusher.drainDue(600)));
-      const n = reads.mock.calls.length;
-      await flusher.stop();
-      f.raw.prepare("DELETE FROM outbox").run();
-      f.raw.prepare("DELETE FROM message_attachments").run();
-      f.raw.prepare("DELETE FROM messages").run();
-      return n;
-    };
-    const alone = await measure(1);
-    const together = await measure(2);
-    reads.mockRestore();
-    expect(alone).toBeGreaterThan(0);
-    // MUTATION (each drain polling on its own): twice the reads on the write lane.
-    expect(together).toBeLessThanOrEqual(alone + 1);
-  });
-});
 
 // ── A long upload holds no later message of the conversation ───────────────
 

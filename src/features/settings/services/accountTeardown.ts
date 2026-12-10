@@ -27,7 +27,6 @@ import { dismissErasedAccountNotifications } from "@/services/erasedChatNotifica
 import { eraseAccountFiles } from "./eraseAccountFiles";
 import { eraseOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
 import { forgetAllSendCapsules } from "@/shared/sendCapsules";
-import { resetUserSends } from "@/infrastructure/lifecycle/userSends";
 import { erasePresealedUploads } from "@/shared/presealedMemos";
 import { armAccountErase, settleOwedAccountErase } from "./owedAccountErase";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
@@ -446,12 +445,11 @@ export async function logoutAndForget(opts: LogoutForgetOptions): Promise<Teardo
  */
 /**
  * The sends of the account in memory: what the sends on their way keep of their plaintext
- * (`sendCapsules.ts`), and the sends a device lock would wait for (`userSends.ts`). Gone at
- * the start of every teardown, before anything in it waits: none of it is the next account's.
+ * (`sendCapsules.ts`). Gone at the start of every teardown, before anything in it waits: none of
+ * it is the next account's.
  */
 function forgetSendsInMemory(): void {
   forgetAllSendCapsules();
-  resetUserSends();
 }
 
 /** An owed own copy's kept upload and memos' sealed uploads, with their keys. Never throws. */

@@ -184,12 +184,6 @@ export interface IOutboxRepository {
    */
   countDueOrInflight(): Promise<number>;
   /**
-   * How long until the soonest row of the current user backing off comes due again, in ms; null
-   * when none is. What a drain bounded by the OS's time decides on: wait for a row on a short
-   * recheck, not for one backing off past the time it holds.
-   */
-  msUntilNextRetry(): Promise<number | null>;
-  /**
    * The messages (`message.create`, still PENDING) that cannot be sent before
    * `row` has been: its descendants through the parent link, and — when `row`
    * creates a conversation — every message written into that conversation behind
@@ -2529,18 +2523,6 @@ export class OutboxRepository implements IOutboxRepository {
       [this.currentUserId, now, awaitsDoorCutoff(), now],
     );
     return row?.c ?? 0;
-  }
-
-  async msUntilNextRetry(): Promise<number | null> {
-    if (this.currentUserId === null) return null;
-    const now = new Date();
-    const row = await this.db.getFresh<{ at: string | null }>(
-      `SELECT MIN(next_attempt_at) AS at FROM outbox
-        WHERE user_id = ? AND status = 'PENDING' AND next_attempt_at > ?`,
-      [this.currentUserId, now.toISOString()],
-    );
-    if (!row?.at) return null;
-    return Math.max(0, Date.parse(row.at) - now.getTime());
   }
 
   async messageIdsWaitingOn(row: OutboxRow): Promise<string[]> {

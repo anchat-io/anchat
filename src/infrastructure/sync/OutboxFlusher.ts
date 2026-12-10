@@ -1117,9 +1117,6 @@ export class OutboxFlusher {
   kick(): void {
     if (!this.running) return;
     this.kicks += 1;
-    // A drain's shared answer was read before this: the next poll asks again. Not for the poll's
-    // own kick, which is part of that answer.
-    if (!this.pollKicking) this.duePoll = null;
     if (this.scanInFlight || this.laneWork.size > 0) {
       this.scanSoon();
       return;
@@ -1213,8 +1210,7 @@ export class OutboxFlusher {
     if (!this.running) return { drained: true, due: 0, waiting: 0, stopped: true };
     this.kick();
     const deadline = Date.now() + Math.max(0, timeoutMs);
-    const stillGoing = () => this.pollDue(askStillGoing);
-    const askStillGoing = async () => {
+    const stillGoing = async () => {
       // A lane counts until its end: after a row's SYNCED come the message's `markSent`, a
       // hand-over's release and the emits, and iOS would suspend the app in that tail.
       // MUTATION: lanes not counted — drained while a lane is still settling what it sent.
@@ -1246,14 +1242,7 @@ export class OutboxFlusher {
       // hand-over whose short backoff ran out — has no flush coming until the
       // idle timer, long after iOS has suspended the app. Started here, or the
       // drain watched it sit for its whole window.
-      if (due > 0) {
-        this.pollKicking = true;
-        try {
-          this.kick();
-        } finally {
-          this.pollKicking = false;
-        }
-      }
+      if (due > 0) this.kick();
       return due;
     };
     let due = await stillGoing();
@@ -1268,43 +1257,6 @@ export class OutboxFlusher {
       due = await stillGoing();
     }
     return { drained: due === 0, due, waiting: await this.deps.outbox.countUnsettled() };
-  }
-
-  /** The last answer of a drain's poll, shared (`pollDue`). */
-  private duePoll: { at: number; answer: Promise<number> } | null = null;
-  /** A drain's poll is kicking: its own kick keeps its answer. */
-  private pollKicking = false;
-
-  /**
-   * One poll for every drain running: the drain at leaving and the lock's round run side by side,
-   * and each polling on its own put two reads on the write lane every 100 ms, and two kicks. An
-   * answer in flight, or one younger than the poll's interval, is every drain's answer.
-   */
-  private pollDue(ask: () => Promise<number>): Promise<number> {
-    const now = Date.now();
-    const last = this.duePoll;
-    if (last && now - last.at < OutboxFlusher.DRAIN_POLL_MS) return last.answer;
-    const answer = ask();
-    this.duePoll = { at: now, answer };
-    // Its age counts from when it answered: a slow read is not followed by another at once.
-    void answer.then(
-      () => {
-        if (this.duePoll?.answer === answer) this.duePoll = { at: Date.now(), answer };
-      },
-      () => {
-        if (this.duePoll?.answer === answer) this.duePoll = null;
-      },
-    );
-    return answer;
-  }
-
-  /**
-   * How long until the soonest row backing off comes due again (ms), or null: none, or this
-   * flusher stopped. A drain in the OS's time waits for a row on a short recheck, and only for it.
-   */
-  async msUntilNextRetry(): Promise<number | null> {
-    if (!this.running) return null;
-    return this.deps.outbox.msUntilNextRetry();
   }
 
   /**

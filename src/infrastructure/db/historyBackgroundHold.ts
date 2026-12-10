@@ -8,7 +8,8 @@
  * (iOS) nor frozen (Android: the time is a running service), and each hold ends with the time it
  * stands for. A hold taken while the app is behind opens the vault again (the read is the fact: it
  * opens only with the screen on and the device unlocked); the last hold let go closes it. The
- * device's lock closes it whatever is held.
+ * device's lock closes it at once, whatever is held: a send on its way carries what it needs
+ * (`sendCapsules.ts`).
  */
 
 import { AppState } from "react-native";
@@ -16,87 +17,17 @@ import { AppState } from "react-native";
 const holds = new Set<symbol>();
 const releasedListeners = new Set<() => void>();
 const heldListeners = new Set<() => void>();
-/** Holds that a device lock waits for too (`holdHistoryThroughLock`): a subset of `holds`. */
-const lockHolds = new Set<symbol>();
-const lockReleasedListeners = new Set<() => void>();
-/** Asked at a device lock whether a send the user started is in flight, and if so held for it. */
-let deviceLockDeferrer: (() => boolean) | null = null;
 
 /** Hold the vault open for `name`'s work. Returns the release (idempotent). */
 export function holdHistoryOpen(name: string): () => void {
-  return takeHold(Symbol(name));
-}
-
-/** Take `hold`: the vault is held open until the release returned (idempotent) is called. */
-function takeHold(hold: symbol): () => void {
+  const hold = Symbol(name);
   const first = holds.size === 0;
   holds.add(hold);
   if (first) for (const cb of [...heldListeners]) cb();
   return () => {
     if (!holds.delete(hold)) return;
-    // A lock that waited for this hold is carried out first, then the background's rule.
-    if (lockHolds.delete(hold) && lockHolds.size === 0) {
-      for (const cb of [...lockReleasedListeners]) cb();
-    }
     if (holds.size === 0) for (const cb of [...releasedListeners]) cb();
   };
-}
-
-/**
- * Hold the vault open through a device lock (the screen off, a screensaver, the keyguard) for
- * `name`'s work: the sends the user started before it, which every step of needs the history (a
- * row's ratchet state, its planned event, an attachment's key). Taken only in background time
- * the OS grants, and bounded by it; the lock is carried out when the last one is let go
- * (`onLockHoldsReleased`). Also a hold behind (`holdHistoryOpen`). Returns the release.
- */
-export function holdHistoryThroughLock(name: string): () => void {
-  const hold = Symbol(name);
-  // A lock hold before it is a hold: the first one taken behind opens the vault, and a lock heard
-  // in that opening already finds it.
-  lockHolds.add(hold);
-  return takeHold(hold);
-}
-
-/** Whether a device lock waits now (`holdHistoryThroughLock`). */
-export function historyHeldThroughLock(): boolean {
-  return lockHolds.size > 0;
-}
-
-/** Hear the last hold a device lock waits for being let go. Returns the unsubscribe. */
-export function onLockHoldsReleased(cb: () => void): () => void {
-  lockReleasedListeners.add(cb);
-  return () => {
-    lockReleasedListeners.delete(cb);
-  };
-}
-
-/**
- * Who is asked at a device lock (the outbox guard): true when it holds the vault through the
- * lock for sends in flight, false when nothing is in flight and the lock goes at once.
- */
-export function setDeviceLockDeferrer(deferrer: (() => boolean) | null): void {
-  deviceLockDeferrer = deferrer;
-}
-
-/** Asked by the lock (`historyDrain.ts`): whether it waits for sends in flight. */
-export function deviceLockDeferred(): boolean {
-  if (lockHolds.size > 0) return true;
-  return deviceLockDeferrer?.() === true;
-}
-
-const deviceUnlockedListeners = new Set<() => void>();
-
-/** Hear the device unlocked (`historyDrain.ts`): a lock waiting for sends is moot. */
-export function onDeviceUnlockedForHolds(cb: () => void): () => void {
-  deviceUnlockedListeners.add(cb);
-  return () => {
-    deviceUnlockedListeners.delete(cb);
-  };
-}
-
-/** Said by the device's unlock (`historyDrain.ts`), after the lock waiting for sends is dropped. */
-export function noteDeviceUnlocked(): void {
-  for (const cb of [...deviceUnlockedListeners]) cb();
 }
 
 /** Whether any work holds the vault open now. */

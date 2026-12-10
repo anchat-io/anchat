@@ -13,22 +13,8 @@ import { generateUUID } from "@/shared/uuid";
 import { now } from "@/shared/database/timestamps";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { sendTextMessage } from "@/core/use-cases/messages";
-import { trackUserSend } from "@/infrastructure/lifecycle/userSends";
 
-/**
- * A send the user started (a payment's note): tracked from the call, before anything is awaited,
- * so a screen turned off right after it holds the vault for it as for any send (`userSends.ts`).
- */
-export function sendDirectTextMessage(
-  conversationId: string,
-  userId: string,
-  content: string,
-): Promise<string> {
-  // MUTATION: not tracked — a payment's note sent as the screen goes off waits for the unlock.
-  return trackUserSend(writeDirectTextMessage(conversationId, userId, content));
-}
-
-async function writeDirectTextMessage(
+export async function sendDirectTextMessage(
   conversationId: string,
   userId: string,
   content: string,

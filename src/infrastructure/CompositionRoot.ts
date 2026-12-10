@@ -11,12 +11,6 @@
  * bottom of this file for the recommended bootstrap sequence.
  */
 
-import {
-  onUserSendsPrepared,
-  userSendsDelivered,
-  userSendsPreparing,
-} from "@/infrastructure/lifecycle/userSends";
-import { OUTBOX_SETTLED_TOPIC } from "@/infrastructure/db/changeEmitter";
 import { historyClosed } from "@/infrastructure/db/historyClosed";
 import { registerOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
 import type { IntroToken } from "@/data/crypto/v2/introToken";
@@ -8249,24 +8243,6 @@ export async function createLocalFirstInfra(
   const { OutboxLifecycleGuard } = await import("@/infrastructure/lifecycle/OutboxLifecycleGuard");
   const outboxLifecycleGuard = new OutboxLifecycleGuard(outboxFlusher);
   outboxLifecycleGuard.start();
-  // The sends the user started are delivered once the outbox has no row left to send, none due,
-  // in flight or backing off: a device lock then has nothing to wait for (`userSends.ts`). Asked
-  // when a row settles, and when the last tap's work does (its rows may all have gone before).
-  // MUTATION: nothing due taken for delivered — a row on its recheck is held for by no lock.
-  const checkSendsDelivered = (): void => {
-    outboxRepo.countUnsettled().then(
-      unsettled => {
-        if (unsettled === 0 && !userSendsPreparing()) userSendsDelivered();
-      },
-      err => logStepFailure("outbox.sends_delivered_check_failed", err),
-    );
-  };
-  const offSettledCheck = emitter.on(OUTBOX_SETTLED_TOPIC, checkSendsDelivered);
-  const offPreparedCheck = onUserSendsPrepared(checkSendsDelivered);
-  const offSendsDelivered = (): void => {
-    offSettledCheck();
-    offPreparedCheck();
-  };
   holdWhilePreparing = (name, work) => outboxLifecycleGuard.holdWhilePreparing(name, work);
 
   // ── The account goes live ──────────────────────────────────────────────
@@ -8877,10 +8853,7 @@ export async function createLocalFirstInfra(
         // The wake set for the next departure debt that falls due.
         departureDrainWake: () => departureDrain.stop(),
         // No foreground/background transition re-kicks the flusher from here.
-        outboxLifecycleGuard: () => {
-          offSendsDelivered();
-          outboxLifecycleGuard.stop();
-        },
+        outboxLifecycleGuard: () => outboxLifecycleGuard.stop(),
         accountRecords: () => accountRecords.dispose(),
         mailboxServing: unwireMailboxServing,
         doorPassOnLostDevice: unwireDoorPassOnLostDevice,

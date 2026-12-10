@@ -242,7 +242,6 @@ describe("a capsule goes when the background time the process runs on ends", () 
       kick: () => undefined,
       checkConnection: () => undefined,
       drainDue,
-      msUntilNextRetry: async () => null,
     }) as unknown as OutboxFlusher;
   const leave = () => mockAppState.set("background");
   const settle = () => new Promise(r => setTimeout(r, 20));
