@@ -20,6 +20,8 @@ function setup() {
   const infos: Array<{ event: string; fields: unknown }> = [];
   const warns: Array<{ event: string; fields: unknown }> = [];
   const loads: string[] = [];
+  // The identity opens; a later step (the wrap key) meets the lock instead.
+  const later = { locked: false };
   const stack = {
     current: null as { emitter: { on: (topic: string, cb: () => void) => () => void } } | null,
   };
@@ -64,7 +66,10 @@ function setup() {
   }));
   jest.doMock("@/data/crypto/mnemonic/SeedStorage", () => ({ SeedStorage: {} }));
   jest.doMock("@/data/crypto/v2/secretStore", () => ({
-    getWrapKey: async () => new Uint8Array(32),
+    // A key under the history key, held back by the lock (`HistoryLockedError`'s code).
+    getWrapKey: async () => {
+      throw Object.assign(new Error("HISTORY_LOCKED: the key waits"), { code: "HISTORY_LOCKED" });
+    },
     keychainDeliveryKeyStore: () => ({}),
   }));
   jest.doMock("@/data/crypto/v2/deviceLabel", () => ({ thisDeviceLabel: () => "Pixel" }));
@@ -86,6 +91,7 @@ function setup() {
       ...actual,
       loadAccountIdentity: async (rootId: string) => {
         loads.push(rootId);
+        if (later.locked) return { publicKey: new Uint8Array(32), secretKey: new Uint8Array(64) };
         throw new actual.AccountIdentityLockedError();
       },
     };
@@ -95,7 +101,7 @@ function setup() {
   jest.isolateModules(() => {
     mod = require("@/data/crypto/v2/bootstrapDeviceIdentity");
   });
-  return { mod, state, infos, warns, loads, stack, makeStack };
+  return { mod, state, infos, warns, loads, stack, makeStack, later };
 }
 
 const settle = async () => {
@@ -149,8 +155,29 @@ describe("the bootstrap's rerun at the unlock", () => {
     await t.mod.bootstrapDeviceIdentityV2("u2", "r2");
     expect(c.listeners()).toBe(1);
     expect(b.listeners()).toBe(0);
+    // The old account's stack firing late reruns nothing for it.
+    b.fire();
+    await settle();
+    expect(t.loads).toEqual(["r1", "r1", "r2"]);
+    c.fire();
     c.fire();
     await settle();
+    // One rerun for the new account, however many signals.
     expect(t.loads).toEqual(["r1", "r1", "r2", "r2"]);
+  });
+
+  it("5.11 a later step that meets the lock (a key under the history key): a wait at info, rerun at the unlock", async () => {
+    const t = setup();
+    t.later.locked = true;
+    const a = t.makeStack();
+    t.stack.current = a;
+    await t.mod.bootstrapDeviceIdentityV2("u1", "r1");
+    // MUTATION: the later lock said as a failure — `bootstrap_threw`, and no rerun.
+    expect(t.warns).toEqual([]);
+    expect(t.infos.map(i => i.event)).toContain("cryptoV2.bootstrap_waits_unlock");
+    expect(a.listeners()).toBe(1);
+    a.fire();
+    await settle();
+    expect(t.loads).toEqual(["r1", "r1"]);
   });
 });

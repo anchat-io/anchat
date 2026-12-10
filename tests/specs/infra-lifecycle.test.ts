@@ -41,6 +41,7 @@ function setup() {
   let onPromote: ((id: number) => void) | null = null;
   // Builds still to be refused for the lock (a new database's layout needs the history key).
   let lockedBuilds = 0;
+  let lockedPending = true;
 
   jest.doMock("@/config/env", () => ({
     ENV: {
@@ -60,6 +61,7 @@ function setup() {
         lockedBuilds -= 1;
         throw Object.assign(new Error("HISTORY_LOCKED: the history key waits"), {
           code: "HISTORY_LOCKED",
+          pending: lockedPending,
         });
       }
       if (holdBuild) await new Promise<void>(r => (releaseBuild = r));
@@ -111,7 +113,21 @@ function setup() {
   let lifecycle!: typeof import("@/infrastructure/infraLifecycle");
   let store!: typeof import("@/state/stores/authStore");
   let unlockSignal!: typeof import("@/data/crypto/v2/historyUnlockSignal");
+  let deviceKey!: {
+    __setLocked: (locked: boolean) => void;
+    __historyKeys: () => Map<string, string>;
+    __resetHistory: () => void;
+  };
+  // The app's foreground, as the settle loop hears it.
+  const foregroundHandlers = new Set<(s: string) => void>();
   jest.isolateModules(() => {
+    const rn = require("react-native");
+    rn.AppState.addEventListener = (_: string, h: (s: string) => void) => {
+      foregroundHandlers.add(h);
+      return { remove: () => foregroundHandlers.delete(h) };
+    };
+    deviceKey = require("anchat-device-key");
+    deviceKey.__resetHistory();
     lifecycle = require("@/infrastructure/infraLifecycle");
     store = require("@/state/stores/authStore");
     unlockSignal = require("@/data/crypto/v2/historyUnlockSignal");
@@ -149,8 +165,16 @@ function setup() {
     lifecycle,
     signIn,
     signOut,
-    lockBuilds: (n: number) => (lockedBuilds = n),
+    lockBuilds: (n: number, opts: { pending?: boolean } = {}) => {
+      lockedBuilds = n;
+      lockedPending = opts.pending ?? true;
+    },
+    deviceKey,
+    toFront: () => {
+      for (const h of [...foregroundHandlers]) h("active");
+    },
     historyKeyReadable: (rootId: string) => unlockSignal.emitHistoryVaultUnlocked(rootId),
+    signalListeners: () => unlockSignal.historyVaultUnlockListenerCount(),
     promoted: () => promoted,
     builds: () => builds,
     holdShutdowns: () => (holdShutdown = true),
@@ -218,6 +242,50 @@ describe("infraLifecycle", () => {
     t.historyKeyReadable("u1");
     await settle();
     expect(t.builds()).toBe(2);
+  });
+
+  it("a build refused for a plain lock: nothing built while locked; built once, live, after the unlock at the front", async () => {
+    const t = setup();
+    t.deviceKey.__historyKeys().set("u1", Buffer.alloc(32, 1).toString("base64"));
+    t.deviceKey.__setLocked(true);
+    t.lifecycle.startInfraLifecycle();
+    t.lockBuilds(1, { pending: false });
+    t.signIn("u1");
+    await settle();
+    expect(t.builds()).toBe(1);
+    // Brought to the front while still locked: the probe finds the lock, nothing is built.
+    t.toFront();
+    await new Promise(r => setTimeout(r, 300));
+    await settle();
+    expect(t.builds()).toBe(1);
+    expect(t.promoted()).toBeNull();
+    t.deviceKey.__setLocked(false);
+    t.toFront();
+    await new Promise(r => setTimeout(r, 300));
+    await settle();
+    // MUTATION: the plain lock not held for the unlock — nothing signals, no rebuild.
+    expect(t.events).toEqual(["build#1:u1", "build#2:u1", "promote#2"]);
+    expect(t.lives).toEqual(["live#2:u1"]);
+  });
+
+  it("a rebuild armed for an account that went asks nothing: the next account builds once", async () => {
+    const t = setup();
+    t.lifecycle.startInfraLifecycle();
+    t.lockBuilds(1);
+    t.signIn("u1");
+    await settle();
+    expect(t.signalListeners()).toBe(1);
+    t.signIn("u2");
+    await settle();
+    expect(t.events).toEqual(["build#1:u1", "build#2:u2", "promote#2"]);
+    // MUTATION: not released when the account goes — its listener lingers for the process.
+    expect(t.signalListeners()).toBe(0);
+    t.historyKeyReadable("u1");
+    await settle();
+    expect(t.builds()).toBe(2);
+    t.signIn("u1");
+    await settle();
+    expect(t.builds()).toBe(3);
   });
 
   it("shuts the previous user's infra down completely before building the next", async () => {

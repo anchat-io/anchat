@@ -25,3 +25,8 @@ export function onHistoryVaultUnlocked(cb: (rootId: string) => void): () => void
 export function emitHistoryVaultUnlocked(rootId: string): void {
   for (const cb of [...listeners]) cb(rootId);
 }
+
+/** How many listeners are held: for the specs, which assert none is left behind. */
+export function historyVaultUnlockListenerCount(): number {
+  return listeners.size;
+}

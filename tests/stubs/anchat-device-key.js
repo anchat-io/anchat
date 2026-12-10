@@ -59,6 +59,10 @@ const coded = (code, message) => Object.assign(new Error(message), { code });
 const historyKeys = new Map();
 let deviceLocked = false;
 let unlockPending = false;
+let probeFailure = null;
+let readFailure = null;
+let probeHold = null;
+const historyCalls = { reads: 0, probes: 0 };
 const lockListeners = { deviceLocked: new Set(), deviceUnlocked: new Set() };
 
 module.exports = {
@@ -72,12 +76,24 @@ module.exports = {
     historyKeys.set(id, key);
   },
   historyKeyRead: async id => {
+    historyCalls.reads += 1;
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
     if (unlockPending) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
+    if (readFailure) throw coded(readFailure, `stub: ${readFailure}`);
     return historyKeys.has(id) ? historyKeys.get(id) : null;
   },
   historyKeyDelete: async id => {
     historyKeys.delete(id);
+  },
+  historyKeyProbe: async id => {
+    historyCalls.probes += 1;
+    if (probeHold) await probeHold;
+    if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
+    if (unlockPending) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
+    if (probeFailure) throw coded(probeFailure, `stub: ${probeFailure}`);
+    if (historyKeys.has(id)) return true;
+    // As the Android module: another history key answers for a root with none.
+    return historyKeys.size > 0 ? true : null;
   },
   historyKeyLevel: async () => "strongbox",
   isDeviceLocked: async () => deviceLocked,
@@ -99,12 +115,36 @@ module.exports = {
   __setUnlockPending: pending => {
     unlockPending = pending;
   },
+  /** Test-only: the probe refuses with this code (null: as the key's state says). */
+  __failHistoryProbe: code => {
+    probeFailure = code;
+  },
+  /** Test-only: a read refuses with this code once the lock and the lag let it through. */
+  __failHistoryRead: code => {
+    readFailure = code;
+  },
+  /** Test-only: hold every probe until the returned release is called. */
+  __holdHistoryProbes: () => {
+    let release;
+    probeHold = new Promise(r => (release = r));
+    return () => {
+      probeHold = null;
+      release();
+    };
+  },
+  /** Test-only: how many reads and probes reached the "module". */
+  __historyCalls: () => ({ ...historyCalls }),
   /** Test-only: the stored history keys, and a reset between specs. */
   __historyKeys: () => historyKeys,
   __resetHistory: () => {
     historyKeys.clear();
     deviceLocked = false;
     unlockPending = false;
+    probeFailure = null;
+    readFailure = null;
+    probeHold = null;
+    historyCalls.reads = 0;
+    historyCalls.probes = 0;
   },
   createPinKey: async alias => {
     pinCalls.push({ op: "create", alias });

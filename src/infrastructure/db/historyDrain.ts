@@ -48,6 +48,7 @@ import {
 } from "@/data/crypto/v2/historyVault";
 import { onDeviceLockEvents } from "@/infrastructure/keychain/historyKeyNative";
 import {
+  forgetHistoryKeySettleRoot,
   onHistoryKeyReadable,
   restartHistoryKeySettle,
   stopHistoryKeySettle,
@@ -256,6 +257,8 @@ export function wireHistoryVault(vault: HistoryVault, wiring: HistoryVaultWiring
     offEvents();
     appState.remove();
     keyRefusals.delete(vault);
+    // Its own root is asked no more; another reader's (the picker's, the wallet's) still is.
+    forgetHistoryKeySettleRoot(vault.rootId);
     forgetHistoryVault(vault.rootId);
   };
 }
@@ -297,7 +300,6 @@ function startDeviceLockEvents(): () => void {
     if (lockEventUsers === 0 && stopLockEvents) {
       stopLockEvents();
       stopLockEvents = null;
-      stopHistoryKeySettle();
     }
   };
 }

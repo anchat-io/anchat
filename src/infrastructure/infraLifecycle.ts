@@ -49,6 +49,7 @@ import { endCallsForAccountTeardown, endLiveCallKeepManager } from "@/calling/ma
 import { headlessCallJudgeFor } from "@/calling/delivery/headlessRingWiring";
 import { wakeMark } from "@/infrastructure/notify/wakeMark";
 import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
+import { noteHistoryKeyAwaitingUnlock } from "@/infrastructure/keychain/historyKeySettle";
 import { isDeviceLockWait } from "@/shared/keychain/keychainLock";
 
 export interface InfraReadiness {
@@ -154,6 +155,7 @@ async function resetCallsFor(userId: string): Promise<void> {
 const appWantWaiters = new Set<() => void>();
 
 function follow(userId: string | null): void {
+  releaseRebuild(userId);
   // The app asks for an infra of its own: a headless run holding the chain stops
   // waiting on the network and lets go (`runWithTemporaryInfra`).
   if (userId) for (const resolve of Array.from(appWantWaiters)) resolve();
@@ -239,7 +241,7 @@ function follow(userId: string | null): void {
         notify();
         // A new database's layout needs the history key: refused for the lock (or in the
         // moment the Keystore lags the unlock), the build is asked again when it is readable.
-        if (isDeviceLockWait(err)) rebuildAtUnlock(userIdToBuild);
+        if (isDeviceLockWait(err)) rebuildAtUnlock(userIdToBuild, err);
       }
       return;
     }
@@ -264,19 +266,31 @@ function follow(userId: string | null): void {
  * Keystore's catching up too: `historyKeySettle.ts`), for a build that met the lock. One-shot,
  * one listener; a build for another account, or one that went through, asks nothing.
  */
-let rebuildArmed: (() => void) | null = null;
+let rebuildArmed: { userId: string; off: () => void } | null = null;
 
-function rebuildAtUnlock(userId: string): void {
-  rebuildArmed?.();
+function rebuildAtUnlock(userId: string, err: unknown): void {
+  rebuildArmed?.off();
   const off = onHistoryVaultUnlocked(() => {
     off();
-    if (rebuildArmed === off) rebuildArmed = null;
+    if (rebuildArmed?.off === off) rebuildArmed = null;
     if (wanted !== userId || lastError?.userId !== userId) return;
     // As an auth change does: the build, then the live start queued behind it.
     follow(userId);
     followLive();
   });
-  rebuildArmed = off;
+  rebuildArmed = { userId, off };
+  // The signal must come: a refusal in the Keystore's lag is asked again already (where it was
+  // mapped); a plain lock is held for the unlock, which no stack of this account hears.
+  const pending = (err as { pending?: unknown } | null)?.pending === true;
+  const { userId: signedIn, rootId } = authStore.getState();
+  if (!pending && signedIn === userId && rootId) noteHistoryKeyAwaitingUnlock(rootId);
+}
+
+/** The account went: a rebuild armed for it asks nothing any more. */
+function releaseRebuild(userId: string | null): void {
+  if (!rebuildArmed || rebuildArmed.userId === userId) return;
+  rebuildArmed.off();
+  rebuildArmed = null;
 }
 
 /**

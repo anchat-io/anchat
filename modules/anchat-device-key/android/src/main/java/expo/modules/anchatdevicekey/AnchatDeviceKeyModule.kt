@@ -290,37 +290,35 @@ class AnchatDeviceKeyModule : Module() {
     // whose Keystore key is gone is HISTORY_KEY_LOST (the key cannot come back).
     AsyncFunction("historyKeyRead") { id: String ->
       requireHistoryId(id)
-      val file = historyFile(id)
-      if (!file.exists()) return@AsyncFunction null
-      val held: SecretKey? =
-        try {
-          keyStore().getKey(historyEntry(id), null) as SecretKey?
-        } catch (e: Exception) {
-          throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
-        }
-      val wrapping =
-        held ?: throw DeviceKeyException("HISTORY_KEY_LOST", "the wrapped history key is here and its Keystore key is not")
-      val sealed =
-        try {
-          file.readBytes()
-        } catch (e: Exception) {
-          throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", e.message ?: e.javaClass.simpleName, e)
-        }
-      if (sealed.size <= GCM_IV_BYTES) throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", "the wrapped history key is truncated")
-      val opened =
-        try {
-          val cipher = Cipher.getInstance(HISTORY_CIPHER)
-          cipher.init(Cipher.DECRYPT_MODE, wrapping, GCMParameterSpec(128, sealed.copyOfRange(0, GCM_IV_BYTES)))
-          cipher.doFinal(sealed, GCM_IV_BYTES, sealed.size - GCM_IV_BYTES)
-        } catch (e: Exception) {
-          throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
-        }
+      val opened = openHistoryKey(id) ?: return@AsyncFunction null
       try {
-        if (opened.size != 32) throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", "the history key opened to ${opened.size} bytes")
         Base64.encodeToString(opened, Base64.NO_WRAP)
       } finally {
         opened.fill(0)
       }
+    }
+
+    // Whether the Keystore hands the key under `id` over now, without its bytes leaving the
+    // module: true, or null when no history key is stored on this device at all; refusals as
+    // `historyKeyRead`. With none under `id` (a store refused before it landed), another history
+    // key on the device answers for it: the unlocked-device state is the device's, not a key's.
+    AsyncFunction("historyKeyProbe") { id: String ->
+      requireHistoryId(id)
+      val probed =
+        if (historyFile(id).exists()) {
+          id
+        } else {
+          File(context().noBackupFilesDir, "history")
+            .listFiles()
+            ?.map { it.name }
+            ?.filter { it.endsWith(".bin") }
+            ?.map { it.removeSuffix(".bin") }
+            ?.firstOrNull { HISTORY_ID.matches(it) }
+        }
+      if (probed == null) return@AsyncFunction null
+      val opened = openHistoryKey(probed) ?: return@AsyncFunction null
+      opened.fill(0)
+      true
     }
 
     // Removes the wrap and its Keystore key; what is not there is already removed.
@@ -462,6 +460,43 @@ class AnchatDeviceKeyModule : Module() {
     }
     lockContext = null
     lockedSent = null
+  }
+
+  /**
+   * The key under `id` opened from its wrap (the caller zeroes it), or null when none is stored.
+   * A wrap whose Keystore key is gone is HISTORY_KEY_LOST (the key cannot come back).
+   */
+  private fun openHistoryKey(id: String): ByteArray? {
+    val file = historyFile(id)
+    if (!file.exists()) return null
+    val held: SecretKey? =
+      try {
+        keyStore().getKey(historyEntry(id), null) as SecretKey?
+      } catch (e: Exception) {
+        throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
+      }
+    val wrapping =
+      held ?: throw DeviceKeyException("HISTORY_KEY_LOST", "the wrapped history key is here and its Keystore key is not")
+    val sealed =
+      try {
+        file.readBytes()
+      } catch (e: Exception) {
+        throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", e.message ?: e.javaClass.simpleName, e)
+      }
+    if (sealed.size <= GCM_IV_BYTES) throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", "the wrapped history key is truncated")
+    val opened =
+      try {
+        val cipher = Cipher.getInstance(HISTORY_CIPHER)
+        cipher.init(Cipher.DECRYPT_MODE, wrapping, GCMParameterSpec(128, sealed.copyOfRange(0, GCM_IV_BYTES)))
+        cipher.doFinal(sealed, GCM_IV_BYTES, sealed.size - GCM_IV_BYTES)
+      } catch (e: Exception) {
+        throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
+      }
+    if (opened.size != 32) {
+      opened.fill(0)
+      throw DeviceKeyException("HISTORY_KEY_UNAVAILABLE", "the history key opened to ${opened.size} bytes")
+    }
+    return opened
   }
 
   private fun requireHistoryId(id: String) {

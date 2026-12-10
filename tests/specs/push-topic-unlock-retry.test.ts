@@ -81,6 +81,27 @@ describe("a pass that met the lock", () => {
     expect(h.steps.filter(s => s.startsWith("register"))).toEqual(["register:01:fcm:tok-1"]);
   });
 
+  it("5.10 two signals for one unlock: one pass", async () => {
+    const { h, fireUnlock } = lockedHarness(1);
+    await serve(h, h.account("acct-a", MAILBOX_A));
+    fireUnlock();
+    fireUnlock();
+    await flush();
+    expect(h.steps.filter(s => s.startsWith("register"))).toEqual(["register:01:fcm:tok-1"]);
+  });
+
+  it("4.4 the account leaving mid-retry: its unlock listener and timer go, nothing runs", async () => {
+    const { h, unlock, fireUnlock } = lockedHarness(1);
+    const attached = await serve(h, h.account("acct-a", MAILBOX_A));
+    attached.detach();
+    // MUTATION: the listener kept — the gone account's pass runs at the next unlock.
+    expect(unlock.listeners.size).toBe(0);
+    expect(h.timers[0].cancelled).toBe(true);
+    fireUnlock();
+    await flush();
+    expect(h.steps.filter(s => s.startsWith("register"))).toEqual([]);
+  });
+
   it("a failure that is not the lock keeps its WARN", async () => {
     const h = harness({ failRegister: { times: 1 } });
     await serve(h, h.account("acct-a", MAILBOX_A));

@@ -36,6 +36,7 @@ interface NativeAnchatDeviceKey {
   listPinKeys(): Promise<string[]>;
   historyKeyStore(id: string, key: string): Promise<void>;
   historyKeyRead(id: string): Promise<string | null>;
+  historyKeyProbe(id: string): Promise<boolean | null>;
   historyKeyDelete(id: string): Promise<void>;
   historyKeyLevel(id: string): Promise<HistoryKeyHolder>;
   isDeviceLocked(): Promise<boolean>;
@@ -178,6 +179,16 @@ export function historyKeyStore(id: string, key: string): Promise<void> {
  */
 export function historyKeyRead(id: string): Promise<string | null> {
   return native().historyKeyRead(id);
+}
+
+/**
+ * Whether the key under `id` is readable now, its bytes kept in the module: true, or null when
+ * none can be probed (Android: no history key on the device at all; iOS: none under `id`).
+ * Refusals as `historyKeyRead`. With none under `id`, Android answers with another history key:
+ * the unlocked-device state is the device's.
+ */
+export function historyKeyProbe(id: string): Promise<boolean | null> {
+  return native().historyKeyProbe(id);
 }
 
 /** Removes the key under `id`; works while locked; one that is not there is already removed. */

@@ -8,24 +8,33 @@
  * pending refusal is reported here with its root, whoever read: a registered vault, a new
  * database's layout, the login picker's avatar, the session's wallet password.
  *
- * Each ask probes the roots still pending. A root the Keystore now hands over is the signal:
+ * Each ask probes the roots still pending (`historyKeyProbe`: no key bytes leave the module).
+ * A root the probe answers is the signal, whatever the answer:
  *  - with a registered vault, the vault wiring is told (`onHistoryKeyReadable`), which opens the
  *    vault, and the vault's opening is the signal everything else hears (`HISTORY_UNLOCKED`,
- *    `onHistoryVaultUnlocked`), its refusals routed as at any unlock;
- *  - with none (no stack is up for it), the registry's signal is fired for it here.
- * A root the probe finds locked or refused for another reason is dropped: the lock and its
- * unlock, or the reader's own next attempt, say what follows.
+ *    `onHistoryVaultUnlocked`); a key the probe found gone or refused is read by the vault, whose
+ *    refusal is routed as at any unlock;
+ *  - with none (no stack is up for it), the registry's signal is fired for it here, and the
+ *    reader's own read says what it finds.
+ * A probe still pending keeps the root; so does one with no key on the device to probe (a store
+ * refused before it landed is not a readable key). A probe that finds the device locked drops
+ * the root: the lock and its unlock say what follows.
+ *
+ * A root whose reader must wait for an unlock no stack hears (a new database's layout refused for
+ * the lock, `infraLifecycle.ts`) is held apart (`noteHistoryKeyAwaitingUnlock`) and probed again
+ * when the app comes to the front, or at the next trigger.
  *
  * The asks come on `UNLOCK_SETTLE_WAITS_MS`, about a minute in all. Past it the Keystore still
  * refusing while the OS says unlocked is not the lag any more (a weak biometric or a trust agent
  * that never unlocks the Keystore): said once as an ERROR, and asked again every
  * `UNLOCK_SETTLE_SLOW_MS` while the app stays in the foreground, so a person who stays in the app
- * is not left with a closed history. A lock, a new trigger (`restartHistoryKeySettle`) and the
- * last stack going (`stopHistoryKeySettle`) end or restart it. One timer for all roots.
+ * is not left with a closed history. Once nothing is pending the count starts again. A lock, a
+ * new trigger (`restartHistoryKeySettle`) and a stack going (`forgetHistoryKeySettleRoot`) end or
+ * restart it. One timer for all roots, one ask at a time.
  */
 
-import { AppState } from "react-native";
-import { historyKeyRead } from "anchat-device-key";
+import { AppState, type NativeEventSubscription } from "react-native";
+import { historyKeyProbe } from "anchat-device-key";
 
 import { logger } from "@/infrastructure/logger";
 import { emitHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
@@ -40,10 +49,14 @@ export const UNLOCK_SETTLE_WAITS_MS: readonly number[] = [
 export const UNLOCK_SETTLE_SLOW_MS = 30_000;
 
 const pendingRoots = new Set<string>();
+/** Roots whose reader waits for an unlock no stack may hear: probed at the foreground. */
+const awaitingUnlock = new Set<string>();
 const readableListeners = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let asks = 0;
 let gaveUp = false;
+let asking = false;
+let foregroundSub: NativeEventSubscription | null = null;
 
 /** A read of `rootId` was refused HISTORY_UNLOCK_PENDING: it is asked again shortly. */
 export function noteHistoryKeyPending(rootId: string): void {
@@ -52,7 +65,19 @@ export function noteHistoryKeyPending(rootId: string): void {
 }
 
 /**
- * Hear a root with a registered vault become readable (the vault wiring: it opens the vaults).
+ * A reader of `rootId` was refused for the lock and nothing it has hears the unlock (no stack):
+ * the root is probed when the app comes to the front (or at the next trigger), and its answer
+ * fires the signal.
+ */
+export function noteHistoryKeyAwaitingUnlock(rootId: string): void {
+  awaitingUnlock.add(rootId);
+  foregroundSub ??= AppState.addEventListener("change", state => {
+    if (state === "active") restartHistoryKeySettle();
+  });
+}
+
+/**
+ * Hear a root with a registered vault answer (the vault wiring: it opens the vaults).
  * Returns the unsubscribe.
  */
 export function onHistoryKeyReadable(cb: () => void): () => void {
@@ -62,18 +87,40 @@ export function onHistoryKeyReadable(cb: () => void): () => void {
   };
 }
 
-/** A new trigger asks now: the waits start again from the shortest, for the roots still pending. */
+/**
+ * A new trigger asks now: the waits start again from the shortest, for the roots still pending
+ * and those waiting for the unlock.
+ */
 export function restartHistoryKeySettle(): void {
   clearTimer();
-  asks = 0;
-  gaveUp = false;
+  // Held until a probe answers: one that finds the device still locked keeps it held.
+  for (const rootId of awaitingUnlock) pendingRoots.add(rootId);
+  resetCount();
   scheduleAsk();
 }
 
-/** The device locked, or no stack listens any more: nothing is asked again. */
+/**
+ * The device locked: nothing pending is asked again (every reader meets the lock now, and the
+ * unlock asks). Roots waiting for the unlock stay.
+ */
 export function stopHistoryKeySettle(): void {
   clearTimer();
   pendingRoots.clear();
+  resetCount();
+}
+
+/** A stack went: its own root is asked no more; the others' (the picker's, the wallet's) are. */
+export function forgetHistoryKeySettleRoot(rootId: string): void {
+  pendingRoots.delete(rootId);
+  awaitingUnlock.delete(rootId);
+  if (awaitingUnlock.size === 0) releaseForeground();
+  if (pendingRoots.size === 0) {
+    clearTimer();
+    resetCount();
+  }
+}
+
+function resetCount(): void {
   asks = 0;
   gaveUp = false;
 }
@@ -83,12 +130,17 @@ function clearTimer(): void {
   timer = null;
 }
 
+function releaseForeground(): void {
+  foregroundSub?.remove();
+  foregroundSub = null;
+}
+
 function foreground(): boolean {
   return AppState.currentState === "active";
 }
 
 function scheduleAsk(): void {
-  if (timer !== null || pendingRoots.size === 0) return;
+  if (asking || timer !== null || pendingRoots.size === 0) return;
   if (!gaveUp && asks >= UNLOCK_SETTLE_WAITS_MS.length) {
     gaveUp = true;
     logger.error("atrest.vault_unlock_still_pending", { asks, roots: pendingRoots.size });
@@ -114,31 +166,57 @@ function codeOf(err: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
+type ProbeAnswer = "answered" | "pending" | "locked";
+
+async function probe(rootId: string): Promise<ProbeAnswer> {
+  try {
+    // No key on the device to probe is not a readable key: still pending.
+    return (await historyKeyProbe(rootId)) === true ? "answered" : "pending";
+  } catch (err) {
+    const code = codeOf(err);
+    if (code === "HISTORY_UNLOCK_PENDING") return "pending";
+    if (code === "HISTORY_LOCKED") return "locked";
+    // The Keystore answered, with something the reader must see: its own read says it.
+    logger.warn("atrest.history_key_settle_answered", { code });
+    return "answered";
+  }
+}
+
 async function askAgain(): Promise<void> {
-  const roots = [...pendingRoots];
-  let vaultReadable = false;
-  await Promise.all(
-    roots.map(async rootId => {
-      try {
-        // The probe's bytes are not kept: the reader reads the key itself.
-        await historyKeyRead(rootId);
-      } catch (err) {
-        if (codeOf(err) === "HISTORY_UNLOCK_PENDING") return;
+  if (asking) return;
+  asking = true;
+  const answered: string[] = [];
+  try {
+    const roots = [...pendingRoots];
+    await Promise.all(
+      roots.map(async rootId => {
+        const answer = await probe(rootId);
+        if (answer === "pending") return;
         pendingRoots.delete(rootId);
-        logger.info("atrest.history_key_settle_dropped", { code: codeOf(err) });
-        return;
-      }
-      pendingRoots.delete(rootId);
-      if (findHistoryVault(rootId)) vaultReadable = true;
-      else emitHistoryVaultUnlocked(rootId);
-    }),
-  );
-  if (vaultReadable) {
+        if (answer === "answered") {
+          answered.push(rootId);
+          awaitingUnlock.delete(rootId);
+        }
+      }),
+    );
+  } finally {
+    asking = false;
+  }
+  if (awaitingUnlock.size === 0) releaseForeground();
+  if (pendingRoots.size === 0) {
+    // Nothing left: a later, ordinary lag starts from the shortest wait and is no failure.
+    resetCount();
+  }
+  const vaultRoots = answered.filter(rootId => findHistoryVault(rootId) !== null);
+  for (const rootId of answered) {
+    if (!vaultRoots.includes(rootId)) emitHistoryVaultUnlocked(rootId);
+  }
+  if (vaultRoots.length > 0) {
     if (readableListeners.size > 0) {
       for (const cb of [...readableListeners]) cb();
     } else {
       // A vault registered with no wiring on it: asked to open here, its refusal said by name.
-      for (const rootId of roots) {
+      for (const rootId of vaultRoots) {
         findHistoryVault(rootId)
           ?.unlock()
           .catch(err =>
