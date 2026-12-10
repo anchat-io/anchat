@@ -32,9 +32,9 @@
  *   - "not there" said before the rings the pull brought were judged    → "an answer's pull that came back without its ring fails by name, after the rings it brought were judged"
  *   - no pull when a group ring is seated from its push                 → "a group ring seated from its push asks for its deposit at once"
  *   - a decline tapped while its ring is judged not asked for again     → "a decline tapped while its ring is judged is sent as the judgement ends, never rung again"
- *   - the leave frame sent beside the leave, or not sent                → "a hang-up here leaves the seat first, then tells each joined party"
+ *   - the leave frame sent behind the leave, or not sent                → "a hang-up tells each joined party first, whatever the leave does"
  *   - no beat at a party's leave frame                                  → "a party's leave is read at once: its pair goes, and the server's state takes it out"
- *   - a party removed on the leave frame's word                         → "a leave frame alone removes nobody"
+ *   - the leave frame read as a wake only                               → "a party that said it left is out while its seat shows that join; a new join brings it back"
  *   - a leave of a join not held here acted on                          → "a leave of a join this phone does not hold is dropped"
  *   - a removed device's pair left open                → "a party whose device left its roster is dropped now: its pair, its tile, its seat"
  *   - its seat reconciled again                                        → "a party whose device left its roster is dropped now: its pair, its tile, its seat"
@@ -1057,24 +1057,14 @@ describe("in the call", () => {
     expect(s.kit.seats.leave).not.toHaveBeenCalled();
   });
 
-  it("a hang-up here leaves the seat first, then tells each joined party", async () => {
+  it("a hang-up tells each joined party first, whatever the leave does", async () => {
     const t = await inCall();
-    t.answers.leave = [wire(3, [seat(seatOfUser("a"), "joined", 1)])];
-    const leave = t.kit.seats.leave.getMockImplementation()!;
-    let answer!: () => void;
-    t.kit.seats.leave.mockImplementationOnce(async (...args: unknown[]) => {
-      await new Promise<void>(resolve => {
-        answer = resolve;
-      });
-      return leave(...args);
-    });
-    const ending = t.calls.ended(t.current()!, {});
+    // A leave that never answers (the network went with the hang-up).
+    t.kit.seats.leave.mockImplementationOnce(() => new Promise<never>(() => undefined));
+    void t.calls.ended(t.current()!, {});
     await flush();
-    // Nothing told while the server has not answered the leave.
     expect(t.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("b"));
-    expect(t.sealed.filter(s => s.data.type === "group.leave")).toEqual([]);
-    answer();
-    await ending;
+    // MUTATION: the frame behind the leave — nobody hears it.
     // To the joined party under this phone's join; the one still ringing is no party.
     expect(t.sealed.filter(s => s.data.type === "group.leave")).toEqual([
       { to: "a", data: { type: "group.leave", joinSeq: 2 } },
@@ -1083,6 +1073,62 @@ describe("in the call", () => {
     const s = await inCall();
     await s.calls.ended(s.current()!, { fromServer: true });
     expect(s.sealed.filter(x => x.data.type === "group.leave")).toEqual([]);
+  });
+
+  it("a leave that did not reach the server is sent again; a refused or stale one is not", async () => {
+    const t = await inCall();
+    t.answers.leave = [new DoorSocketError("unopened", "the socket failed"), wire(4, [])];
+    await t.calls.ended(t.current()!, {});
+    expect(t.kit.seats.leave).toHaveBeenCalledTimes(1);
+    // MUTATION: one try — the others wait for the server's silence window.
+    await t.calls.retryOwedLeaves();
+    expect(t.kit.seats.leave).toHaveBeenCalledTimes(2);
+    // Answered: nothing owed any more.
+    await t.calls.retryOwedLeaves();
+    expect(t.kit.seats.leave).toHaveBeenCalledTimes(2);
+
+    const r = await inCall();
+    r.answers.leave = [
+      new RpcError({ code: "SEAT_REFUSED" as never, message: "seat", retryable: false }),
+    ];
+    await r.calls.ended(r.current()!, {});
+    await r.calls.retryOwedLeaves();
+    // MUTATION: retried always — a refusal is the server's answer.
+    expect(r.kit.seats.leave).toHaveBeenCalledTimes(1);
+
+    const o = await inCall();
+    o.answers.leave = [new DoorSocketError("unopened", "the socket failed")];
+    await o.calls.ended(o.current()!, {});
+    // Past the silence window and a reaper period: the seat is out anyway.
+    o.advance(90_000 + 30_000 + 1);
+    await o.calls.retryOwedLeaves();
+    expect(o.kit.seats.leave).toHaveBeenCalledTimes(1);
+  });
+
+  it("a join answered after the call ended here leaves the seat it took", async () => {
+    const t = await inCall();
+    // A re-bind on its way while the call ends here.
+    let answer!: () => void;
+    t.kit.seats.join.mockImplementationOnce(async () => {
+      await new Promise<void>(r => (answer = r));
+      const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+      return parseGroupCallState(
+        wire(5, [seat(seatOfUser("a"), "joined", 1), seat(seatOfUser("b"), "joined", 4)]),
+        "join",
+      );
+    });
+    t.answers.heartbeat = [
+      wire(4, [seat(seatOfUser("a"), "joined", 1), seat(seatOfUser("b"), "gone", 2, "SILENT")]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    t.answers.leave = [wire(6, []), wire(6, [])];
+    const host = (t.calls as unknown as { host: MeshCallsHost }).host;
+    await host.endCallInternal(CallEndReason.REMOTE_HANGUP, { fromServer: true });
+    answer();
+    await flush();
+    // MUTATION: returned as before — a joined seat nobody beats for 90 s.
+    expect(t.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("b"));
   });
 
   it("a party's leave is read at once: its pair goes, and the server's state takes it out", async () => {
@@ -1120,23 +1166,70 @@ describe("in the call", () => {
     expect(u.ended).toEqual([{ reason: CallEndReason.REMOTE_HANGUP, fromServer: true }]);
   });
 
-  it("a leave frame alone removes nobody", async () => {
+  it("a party that said it left is out while its seat shows that join; a new join brings it back", async () => {
     const t = await inCall();
-    // The server still holds the seat joined (the leave did not reach it): the party stays.
+    // The server still holds the seat joined (the leave did not reach it yet).
+    const stillJoined = wire(3, [
+      seat(seatOfUser("a"), "joined", 1),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "ringing", 0),
+    ]);
+    t.answers.heartbeat = [stillJoined, stillJoined];
+    t.calls.onPartyLeaving(CALL, "a", 1);
+    await flush();
+    // MUTATION: the frame read as a wake only — a's tile says "Reconnecting…" for minutes.
+    expect(t.calls.handler.heldParties().has("a")).toBe(false);
+    expect(t.current()?.participants.has("a")).toBe(false);
+    // c still rings: this phone stays.
+    expect(t.ended).toEqual([]);
+    // The next beat, still under join 1: a is not joined again.
+    t.ticks[0]!.onTick();
+    await flush();
+    expect(t.calls.handler.heldParties().has("a")).toBe(false);
+    // a joins again (a new join): a new stay, held again.
     t.answers.heartbeat = [
-      wire(3, [
-        seat(seatOfUser("a"), "joined", 1),
+      wire(4, [
+        seat(seatOfUser("a"), "joined", 5),
         seat(seatOfUser("b"), "joined", 2),
         seat(seatOfUser("c"), "ringing", 0),
       ]),
     ];
+    t.ticks[0]!.onTick();
+    await flush();
+    // MUTATION: the entry kept — a's new join is never taken.
+    expect(t.calls.handler.heldParties().get("a")).toMatchObject({ joinSeq: 5 });
+  });
+
+  it("left alone once the last other party said it left, this phone ends and leaves; not while someone rings", async () => {
+    const t = await inCall();
+    const ringing = wire(3, [
+      seat(seatOfUser("a"), "joined", 1),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "ringing", 0),
+    ]);
+    t.answers.heartbeat = [ringing];
+    t.ticks[0]!.onTick();
+    await flush();
     t.calls.onPartyLeaving(CALL, "a", 1);
     await flush();
-    expect(t.kit.seats.heartbeat).toHaveBeenCalledTimes(1);
-    expect(t.calls.handler.heldParties().get("a")).toMatchObject({ joinSeq: 1 });
-    // Its tile stays, its pair gone: never taken out and put back as a new join.
-    expect(t.current()?.participants.get("a")?.meshStatus).toBe("reconnecting");
+    // MUTATION: someone ringing ignored — the call ends while c's ring is up.
     expect(t.ended).toEqual([]);
+
+    const u = await inCall();
+    const alone = wire(3, [
+      seat(seatOfUser("a"), "joined", 1),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "gone", 0, "MISSED"),
+    ]);
+    u.answers.heartbeat = [alone, alone];
+    u.ticks[0]!.onTick();
+    await flush();
+    u.answers.leave = [wire(4, [])];
+    u.calls.onPartyLeaving(CALL, "a", 1);
+    await flush();
+    // MUTATION: no local end — this phone sits alone until the server's silence window.
+    expect(u.ended).toEqual([{ reason: CallEndReason.REMOTE_HANGUP, fromServer: undefined }]);
+    expect(u.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("b"));
   });
 
   it("a party whose device left its roster is dropped now: its pair, its tile, its seat", async () => {

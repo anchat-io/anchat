@@ -32,8 +32,10 @@
  * gone SILENT (its beats did not reach the server) is taken again with its
  * secret (a re-bind); so is a seat whose cap cannot be presented any
  * more, on a fresh cap. A party that hangs up tells each joined party
- * (`group.leave`), and each beats at once (`onPartyLeaving`): the server's
- * answer, not the frame, says who is still in.
+ * (`group.leave`) first, then leaves its seat. A party that said it left under a
+ * join is out on every phone while its seat shows that join (`saidLeft`); the
+ * server's answer decides everything else. A leave that did not reach the server
+ * is owed, and tried again when the app is active or the network is back.
  *
  * The call's history is this device's own: `GroupCallRepository`, written
  * from the roster and the states.
@@ -150,6 +152,8 @@ export const HEARTBEAT_MS = 15_000;
 export const SERVER_SILENCE_MS = 90_000;
 /** How long an escalation waits for the 1:1 peer's seat to be joined. */
 export const ESCALATION_JOIN_WAIT_MS = 10_000;
+/** The server's reaper period: a seat past the silence window is out within this much more. */
+export const SERVER_REAP_MS = 30_000;
 /** At most this many pair repairs per (person, join): then the server's silence rule decides. */
 export const MAX_PAIR_REPAIRS = 2;
 /** How often the adder reads the call while it waits for the peer's seat. */
@@ -189,6 +193,8 @@ interface Session {
    * in a row, and how many repairs that join has had (`repairPairs`).
    */
   unpaired: Map<string, { joinSeq: number; beats: number; attempts: number }>;
+  /** The parties that said they left (`group.leave`), under the join they said it of. */
+  saidLeft: Map<string, number>;
   /**
    * The seats out of this phone's call, and why: the device on them was removed from its
    * roster, or this phone refused the person a roster named on it (`admitSeats`). Never
@@ -251,6 +257,11 @@ export class MeshCalls {
     string,
     (seat: { from: string; body: Record<string, unknown> }) => void
   >();
+  /**
+   * Leaves that did not reach the server, by call: the seat, and until when one is worth
+   * sending (past the silence window and a reaper period, the seat is out anyway).
+   */
+  private readonly owedLeaves = new Map<string, { seatId: string; until: number }>();
   /** The session's turn (`inTurn`): states, rosters and removals, one at a time. */
   private turn: Promise<unknown> = Promise.resolve();
   /** A refresh of the call's state already on its way (an unannounced join's). */
@@ -399,6 +410,7 @@ export class MeshCalls {
       showing: new Map(),
       unnamedBeats: 0,
       unpaired: new Map(),
+      saidLeft: new Map(),
       out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
@@ -521,6 +533,7 @@ export class MeshCalls {
       showing: new Map(),
       unnamedBeats: 0,
       unpaired: new Map(),
+      saidLeft: new Map(),
       out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
@@ -928,7 +941,15 @@ export class MeshCalls {
       await this.host.endCallInternal(ended, { fromServer: true });
       return;
     }
-    if (!this.host.isLive(call)) return;
+    if (!this.host.isLive(call)) {
+      // The call ended here while the join was on its way: the seat it took is left, or it
+      // beats for nobody until the server's silence window.
+      // MUTATION: returned as before — a joined seat nobody beats keeps the others waiting.
+      if (seatOf(state, ring.seat.seatId)?.state === "joined") {
+        await this.leaveQuietly(call.callId, ring.seat.seatId);
+      }
+      return;
+    }
     const mine = seatOf(state, ring.seat.seatId);
     if (mine?.state !== "joined")
       throw new Error("[MeshCalls] the join's answer shows the seat not joined");
@@ -943,6 +964,7 @@ export class MeshCalls {
       showing: new Map(),
       unnamedBeats: 0,
       unpaired: new Map(),
+      saidLeft: new Map(),
       out: new Map(),
       conversationId: ring.conversationId,
       startedAtIso: new Date(ring.startedAtMs).toISOString(),
@@ -1048,6 +1070,10 @@ export class MeshCalls {
         : Promise.resolve();
     // The parties to tell of a leave made here, held before the pairs go (`leaveAndTell`).
     const mesh = this.host.getSignaling()?.meshOf(call.callId) ?? null;
+    const lastOkAt =
+      this.heartbeat?.callId === call.callId
+        ? this.heartbeat.lastOkAt
+        : this.host.groupCalls().now();
     this.stopHeartbeat(call.callId);
     this.handler.end();
     const kit = this.host.groupCalls();
@@ -1063,7 +1089,9 @@ export class MeshCalls {
       return;
     }
     this.session = null;
-    const leaving = opts.fromServer ? Promise.resolve() : this.leaveAndTell(session, mesh);
+    const leaving = opts.fromServer
+      ? Promise.resolve()
+      : this.leaveAndTell(session, mesh, lastOkAt + SERVER_SILENCE_MS + SERVER_REAP_MS);
     const recording = kit.history
       .endOwnPart(call.callId, opts.fromServer ? "ENDED" : "LEFT")
       .catch((err: unknown) => logger.warn("call.mesh.history_failed", { error: String(err) }));
@@ -1071,26 +1099,77 @@ export class MeshCalls {
   }
 
   /**
-   * This phone hung up: its seat leaves, and only once the server answered (or
-   * failed) is each joined party sent `group.leave` — a wake to read the call now,
-   * which then shows the seat gone (without it, the others
-   * learned the leave at their next beat, or when their pair to this phone died of
-   * `reconnect_timeout`). Sent after the leave, never beside it: a party woken
-   * before the server's commit reads the seat still joined and learns nothing.
-   * MUTATION: the frame sent beside the leave — "a hang-up here leaves the seat
-   * first, then tells each joined party" fails; not sent — the same case fails.
+   * This phone hung up: each joined party is sent `group.leave` first, then the seat
+   * leaves. The frame never waits for the leave: a seat op can take its full round trip,
+   * and the call's sessions go a few seconds after the end, so a frame sent behind a slow
+   * leave was sent to nobody. A party that hears it takes this phone out at once
+   * (`saidLeft`), whatever the server has heard yet. Both are this end's signals: the
+   * sessions stay until they are out, or the end's wait is over.
+   * MUTATION: the frame behind the leave — with a leave that never answers, nobody hears it.
    */
-  private async leaveAndTell(session: Session, mesh: MeshSignaling | null): Promise<void> {
-    await this.leaveQuietly(session.callId, session.seat.seatId);
-    if (!mesh) return;
+  private async leaveAndTell(
+    session: Session,
+    mesh: MeshSignaling | null,
+    owedUntil: number,
+  ): Promise<void> {
+    const parties = mesh ? mesh.partyIds().filter(u => mesh.party(u)?.joinSeq != null).length : 0;
+    const telling = mesh
+      ? mesh.broadcast({ type: "group.leave", joinSeq: session.joinSeq }).then(
+          () => logger.info("call.mesh.leave_frame_sent", { parties }),
+          (err: unknown) =>
+            // The others learn it at their next beat, as before the frame.
+            logger.warn("call.mesh.leave_frame_unsent", {
+              error: err instanceof Error ? err.name : "unknown",
+            }),
+        )
+      : Promise.resolve();
+    const leaving = this.leaveOwed(session.callId, session.seat.seatId, owedUntil);
+    await Promise.all([telling, leaving]);
+  }
+
+  /**
+   * The seat leaves; one that did not reach the server is owed (`retryOwedLeaves`) until
+   * `until`. Any answer of the server settles it, a refusal too.
+   */
+  private async leaveOwed(callId: string, seatId: string, until: number): Promise<void> {
     try {
-      await mesh.broadcast({ type: "group.leave", joinSeq: session.joinSeq });
+      await this.host.groupCalls().seats.leave(callId, seatId);
+      this.owedLeaves.delete(callId);
     } catch (err) {
-      // The others learn it at their next beat (15 s), as before the frame.
-      logger.warn("call.mesh.leave_frame_unsent", {
-        error: err instanceof Error ? err.name : "unknown",
+      const unreached =
+        !(err instanceof NoCallCapError) &&
+        (err instanceof DoorSocketError || !(err instanceof RpcError));
+      logger.warn("call.mesh.leave_failed", {
+        error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
+        owed: unreached,
       });
+      // MUTATION: one try — a leave lost to the network leaves the others waiting for the
+      // server's silence window.
+      if (unreached && this.host.groupCalls().now() < until) {
+        this.owedLeaves.set(callId, { seatId, until });
+      } else {
+        this.owedLeaves.delete(callId);
+      }
     }
+  }
+
+  /**
+   * Send again every leave still owed: the app is active again, or the network is back. One
+   * past its window is dropped (the server's silence rule has taken the seat out).
+   */
+  async retryOwedLeaves(): Promise<void> {
+    const now = this.host.groupCalls().now();
+    await Promise.all(
+      [...this.owedLeaves].map(([callId, owed]) => {
+        if (now >= owed.until) {
+          this.owedLeaves.delete(callId);
+          logger.info("call.mesh.leave_owed_dropped", {});
+          return Promise.resolve();
+        }
+        logger.info("call.mesh.leave_owed_retried", {});
+        return this.leaveOwed(callId, owed.seatId, owed.until);
+      }),
+    );
   }
 
   /** The seat leaves; a failure is said (the server's SILENT is its backstop). */
@@ -1303,14 +1382,12 @@ export class MeshCalls {
 
   /**
    * A party said it left (`group.leave`, sealed from the device that joined under
-   * `joinSeq`, sent once the server answered its leave): its pair goes now and the
-   * call is read now — a beat out of turn, whose state is reconciled as every
-   * beat's is. The frame is a wake, never a verdict: the party leaves the call
-   * here only if the server's state says its seat is gone, and a phone left alone
-   * ends only if the server ended the call (its end rule). A leave of a join this
+   * `joinSeq`): its pair goes, and it is out here while its seat still shows that join —
+   * the leave the server has not heard yet does not keep its tile (`saidLeft`). A phone
+   * left with nobody else joined or ringing ends its own part, and its leave tells the
+   * server. The call is read at once as well (a beat out of turn). A leave of a join this
    * phone does not hold is dropped by name.
-   * MUTATION: no beat at the frame — "a party's leave is read at once" fails; the
-   * party removed on the frame's word — "a leave frame alone removes nobody" fails.
+   * MUTATION: no beat at the frame — "a party's leave is read at once" fails.
    */
   onPartyLeaving(callId: string, userId: string, joinSeq: number): void {
     const call = this.host.getCurrentCall();
@@ -1321,11 +1398,17 @@ export class MeshCalls {
       return;
     }
     logger.info("call.mesh.party_leaving", {});
-    this.beat(call).catch((err: unknown) =>
-      logger.warn("call.mesh.leave_read_failed", {
-        error: err instanceof Error ? err.name : "unknown",
-      }),
-    );
+    session.saidLeft.set(userId, joinSeq);
+    void this.inTurn(async () =>
+      this.session === session && session.last ? this.reconcile(call, session, session.last) : null,
+    )
+      .then(follow => follow?.())
+      .then(() => this.beat(call))
+      .catch((err: unknown) =>
+        logger.warn("call.mesh.leave_read_failed", {
+          error: err instanceof Error ? err.name : "unknown",
+        }),
+      );
   }
 
   // ── State ─────────────────────────────────────────────────────────────────
@@ -1378,8 +1461,15 @@ export class MeshCalls {
       state,
       out: session.out,
       showing: session.showing,
+      saidLeft: session.saidLeft,
     });
+    this.pruneSaidLeft(session, state);
     for (const action of actions) {
+      if (action.kind === "end" && action.local) {
+        // The last other party said it left: this phone's own leave tells the server.
+        logger.info("call.mesh.ended_alone", {});
+        return () => this.host.endCallInternal(action.reason);
+      }
       if (action.kind === "end") {
         const own = seatOf(state, session.seat.seatId);
         // The server says the call is over: nothing of it is kept for a next stay.
@@ -1397,6 +1487,19 @@ export class MeshCalls {
     }
     session.showing = showing;
     return null;
+  }
+
+  /** A party's "I left" holds while its seat shows that join; gone or joined again, it goes. */
+  private pruneSaidLeft(session: Session, state: GroupCallState): void {
+    for (const [userId, joinSeq] of session.saidLeft) {
+      const still = state.seats.some(
+        s =>
+          s.state === "joined" &&
+          s.joinSeq === joinSeq &&
+          session.roster.get(s.seatId)?.userId === userId,
+      );
+      if (!still) session.saidLeft.delete(userId);
+    }
   }
 
   private async act(
@@ -1467,6 +1570,11 @@ export class MeshCalls {
         ? await seats.joinOnFreshCap(call.callId, session.seat)
         : await seats.join(call.callId, session.seat);
       const mine = seatOf(state, session.seat.seatId);
+      if (mine?.state === "joined" && !this.host.isLive(call)) {
+        // The call ended here during the re-bind: the seat it took again is left.
+        await this.leaveQuietly(call.callId, session.seat.seatId);
+        return;
+      }
       if (mine?.state !== "joined" || !this.host.isLive(call)) return;
       logger.info("call.mesh.rebound", { fresh_cap: freshCap });
       session.joinSeq = mine.joinSeq;

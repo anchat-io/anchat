@@ -235,6 +235,37 @@ describe("the server's state against what this phone holds", () => {
     });
   });
 
+  it("a party that said it left under its join is out; under a newer join it is joined", () => {
+    const said = (joinSeq: number) =>
+      reconcileMesh({
+        selfSeatId: SEAT("a"),
+        roster: roster("a", "b", "c"),
+        held: held([
+          ["b", "b-dev", 1],
+          ["c", null, null],
+        ]),
+        state: state([seat("a"), seat("b", { joinSeq }), ringing("c")]),
+        saidLeft: new Map([["b", 1]]),
+      }).actions;
+    // MUTATION: the frame a wake only — b stays held on a join it said it left.
+    expect(said(1)).toEqual([{ kind: "left", userId: "b", answered: true, reason: "LEFT" }]);
+    expect(said(4)).toEqual([{ kind: "joined", userId: "b", joinSeq: 4, seatId: SEAT("b") }]);
+  });
+
+  it("left alone by a party's own word, with nobody ringing, this phone ends its part", () => {
+    const actions = reconcileMesh({
+      selfSeatId: SEAT("a"),
+      roster: roster("a", "b"),
+      held: held([["b", "b-dev", 1]]),
+      state: state([seat("a"), seat("b")]),
+      saidLeft: new Map([["b", 1]]),
+    }).actions;
+    expect(actions).toEqual([
+      { kind: "left", userId: "b", answered: true, reason: "LEFT" },
+      { kind: "end", reason: CallEndReason.REMOTE_HANGUP, local: true },
+    ]);
+  });
+
   it("this device's seat out of the call ends it here, by its own reason", () => {
     const out = (leftReason: SeatState["leftReason"]) =>
       run({ held: held([]), state: state([seat("a", { state: "gone", leftReason }), seat("b")]) });

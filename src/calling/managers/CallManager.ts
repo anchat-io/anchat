@@ -515,15 +515,25 @@ export class CallManager extends EventEmitter {
       // fast instead of paying the ~1s TURN RPC on the call path. Gated on
       // !hasValidCredentials() so background↔active flaps don't spam the RPC.
       this.warmTurnCredentials();
-      this.appStateSub = AppState.addEventListener("change", (next: AppStateStatus) => {
+      const appState = AppState.addEventListener("change", (next: AppStateStatus) => {
         if (next === "active") {
           this.warmTurnCredentials();
           void this.resumeDeferredVideo();
           this.resumeVideoAfterBackground();
+          // A group call's leave that did not reach the server goes again.
+          void this.mesh.retryOwedLeaves();
         } else if (next === "background") {
           this.pauseVideoForBackground();
         }
       });
+      // The network back (the socket connected again), as the outbox reads it.
+      const offRpc = this.onNetworkBack(() => void this.mesh.retryOwedLeaves());
+      this.appStateSub = {
+        remove: () => {
+          appState.remove();
+          offRpc();
+        },
+      };
     } catch (err) {
       undo();
       throw err;
@@ -716,6 +726,26 @@ export class CallManager extends EventEmitter {
 
   getRpc(): RpcClient {
     return this.config.rpc();
+  }
+
+  /**
+   * `run` each time the account socket connects again (the network is back). A client that
+   * cannot say so (none yet) is said, and nothing is run: the app's next active edge retries.
+   */
+  private onNetworkBack(run: () => void): () => void {
+    let rpc: RpcClient | null = null;
+    try {
+      rpc = this.getRpc();
+    } catch {
+      rpc = null;
+    }
+    if (typeof rpc?.onStateChange !== "function") {
+      logger.warn("call.network_back_unwatched", {});
+      return () => undefined;
+    }
+    return rpc.onStateChange(state => {
+      if (state === "connected") run();
+    });
   }
 
   /**
