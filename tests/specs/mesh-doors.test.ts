@@ -88,6 +88,8 @@ class Doors {
   /** Doors this device recorded closed, and how often each person's link was read. */
   readonly markedClosed: string[] = [];
   readonly reads = new Map<string, number>();
+  /** A door recorded closed hands out this one next (the keeper's renewal), by closed door. */
+  readonly renewOnClose = new Map<string, string>();
 
   linkOf(
     self: { userId: string; deviceId: string },
@@ -116,6 +118,8 @@ class Doors {
       },
       doorClosed: async (link: CallLink) => {
         this.markedClosed.push(link.door.doorId);
+        const renewed = this.renewOnClose.get(link.door.doorId);
+        if (renewed) this.doorOf.set(link.userId, renewed);
       },
       newDepositId: () => Math.random().toString(16).slice(2).padEnd(32, "0").slice(0, 32),
       sealRingFor: async (
@@ -291,6 +295,38 @@ describe("a group call over doors", () => {
     expect(starts.map(c => c.door)).toEqual([renewed, renewed]);
     expect(t.doors.markedClosed[0]).toBe(first);
     expect(t.doors.reads.get(BOB)).toBe(2);
+  });
+
+  it("a group ring's end through a door closed since the ring goes through the door read again", async () => {
+    const t = await setup();
+    const first = "d".repeat(32);
+    const renewed = "e".repeat(32);
+    await ringBob(t.adder);
+    t.doors.serverClosed.add(first);
+    t.doors.renewOnClose.set(first, renewed);
+    // MUTATION: the end outside the rule — Bob's phones ring on for 30 s after the add ended.
+    await t.adder.cancelMeshRings(CALL, [BOB]);
+    const ends = t.doors.carried.filter(c => c.ring?.phase === "end");
+    expect(ends.map(c => c.door)).toEqual([renewed, renewed]);
+    expect(t.doors.markedClosed[0]).toBe(first);
+  });
+
+  it("a sibling's call.taken through an own door closed since goes through the own door read again", async () => {
+    const t = await setup();
+    const first = "d".repeat(32);
+    const renewed = "e".repeat(32);
+    t.doors.serverClosed.add(first);
+    t.doors.renewOnClose.set(first, renewed);
+    // MUTATION: the own-door send outside the rule — the sibling rings on after this phone took it.
+    await t.onPhone.tellOwnDevicesMeshTaken(CALL, {
+      seatId: SEAT_B,
+      media: "AUDIO",
+      startedAtMs: Date.now(),
+      partyUserIds: [],
+    });
+    const taken = t.doors.carried.filter(c => c.ring?.phase === "end");
+    expect(taken.map(c => [c.to, c.door])).toEqual([[tablet.deviceId, renewed]]);
+    expect(t.doors.markedClosed).toEqual([first]);
   });
 
   it("a device whose ring is refused logs the server's code and reason", async () => {

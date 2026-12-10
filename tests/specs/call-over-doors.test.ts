@@ -105,6 +105,8 @@ class Doors {
   holdRing: Promise<void> | null = null;
   /** A device's ring seal `r` waits here before it is made (a slow seal), by device. */
   readonly holdSeal = new Map<string, Promise<void>>();
+  /** A device's next ring END refused with this error (a lost socket), once. */
+  readonly refuseEnd = new Map<string, Error>();
   /** When set, the next ring END waits here before it lands (a slow deposit). */
   holdEnd: Promise<void> | null = null;
   /** The door each person's link is read through now (a default one when unset). */
@@ -188,6 +190,11 @@ class Doors {
         const ring = route.kind === "stored" ? route.ring : undefined;
         const refusal = ring?.phase === "start" ? net.refuseRing.get(device.deviceId) : undefined;
         if (refusal) throw refusal;
+        const endRefusal = ring?.phase === "end" ? net.refuseEnd.get(device.deviceId) : undefined;
+        if (endRefusal) {
+          net.refuseEnd.delete(device.deviceId);
+          throw endRefusal;
+        }
         if (ring?.phase === "start" && net.holdRing) {
           const hold = net.holdRing;
           net.holdRing = null;
@@ -811,6 +818,36 @@ describe("a 1:1 call over doors", () => {
     await until(() => !t.caller.hasCallContext(CALL), "the sessions released");
   });
 
+  it("a ring's end that failed is owed again: the next end sends it", async () => {
+    const t = await setup();
+    t.caller.setPeer(CALL, BOB);
+    await t.caller.sendInviteToUser(BOB, invite);
+    t.doors.refuseEnd.set(
+      phone.deviceId,
+      new RpcError({ code: "SERVER_ERROR" as never, message: "socket lost", retryable: true }),
+    );
+    await t.caller.sendCancel(CALL, DM);
+    expect(t.doors.carried.filter(c => c.ring?.phase === "end").map(c => c.to)).toEqual([
+      tablet.deviceId,
+    ]);
+    // The hang-up's end: the phone, whose end did not go, is ended now; the tablet not again.
+    // MUTATION: marked ended before the send — the phone's failed end is never owed again.
+    await t.caller.sendEnd({
+      callId: CALL,
+      conversationId: DM,
+      enderId: ALICE,
+      reason: CallEndReason.LOCAL_HANGUP,
+      duration: 0,
+      timestamp: 2,
+    });
+    expect(
+      t.doors.carried
+        .filter(c => c.ring?.phase === "end")
+        .map(c => c.to)
+        .sort(),
+    ).toEqual([phone.deviceId, tablet.deviceId].sort());
+  });
+
   it("a ring's end to a device with no session is refused by name, never sent as a handshake", async () => {
     const t = await setup();
     const atPhone = record(t.onPhone);
@@ -1065,6 +1102,19 @@ describe("a 1:1 call over doors", () => {
         ["relayed", renewed],
       ]);
       expect(t.doors.linkReads).toEqual([BOB, BOB]);
+    });
+
+    it("a ring's end through a door closed since the ring goes through the door read again", async () => {
+      const t = await setup();
+      t.caller.setPeer(CALL, BOB);
+      await t.caller.sendInviteToUser(BOB, invite);
+      t.doors.serverClosed.add(first);
+      t.doors.doorOf.set(BOB, renewed);
+      // MUTATION: the end outside the rule — the callee's phones ring on after the cancel.
+      await t.caller.sendCancel(CALL, DM);
+      const ends = t.doors.carried.filter(c => c.ring?.phase === "end");
+      expect(ends.map(c => c.door)).toEqual([renewed, renewed]);
+      expect(t.doors.markedClosed).toEqual([first]);
     });
 
     it("a ring that meets DOOR_CLOSED reads the door once more and rings through it", async () => {

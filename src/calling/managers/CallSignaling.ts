@@ -252,6 +252,11 @@ interface CallContext {
    * the ring loop ends the rest itself, and none is ended twice.
    */
   ringEndedFor: Set<string>;
+  /**
+   * The rung devices whose ring's end is on its way now: not sent again meanwhile, and owed again
+   * if it fails (`ringEndedFor` holds only the ends that went).
+   */
+  ringEnding: Set<string>;
   /** `sendInviteToUser` is waiting on `ringing`: the context is dropped by it, not by a clear. */
   ringInFlight: boolean;
   /** The ring's fields as sealed in `r` (the caller's), for the end's `r`. */
@@ -1002,6 +1007,30 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     };
   }
 
+  /**
+   * This account's own door to its other devices, as `throughDoor` reads and drops it: read once
+   * for the sends it is made for, and read again after a DOOR_CLOSED.
+   */
+  private ownDoorOf() {
+    let held: Promise<CallLink> | null = null;
+    return {
+      read: () => {
+        const reading = held ?? this.doors().openLink(this.userId, { own: true });
+        held = reading;
+        reading.catch(() => {
+          if (held === reading) held = null;
+        });
+        return reading;
+      },
+      drop: async (closed: CallLink) => {
+        const cached = held;
+        const now = cached ? await cached.catch(() => null) : null;
+        if (held !== cached) return;
+        if (!now || now.door.doorId === closed.door.doorId) held = null;
+      },
+    };
+  }
+
   /** A 1:1 call's door to its peer, as `throughDoor` reads and drops it (`linkOf`). */
   private callDoorOf(ctx: CallContext, peer: string) {
     return {
@@ -1187,11 +1216,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
           const frame = await mesh.sealEvent([target], "call.cancel", {});
           const envelope = parseCallFrame(frame).envelopes.get(device.deviceId)?.envelope;
           if (!envelope) continue;
-          await doors.send(link, device, envelope, {
-            kind: "stored",
-            depositId,
-            ring: { r, phase: "end" },
-          });
+          // Sealed once; the same deposit through the door read again, should this one have closed.
+          await this.throughDoor("call.cancel", this.meshDoorOf(invitee), via =>
+            doors.send(via, deviceBehind(via, device.deviceId), envelope, {
+              kind: "stored",
+              depositId,
+              ring: { r, phase: "end" },
+            }),
+          );
         }
       } catch (err) {
         logger.warn("call.mesh.ring_end_failed", {
@@ -1806,6 +1838,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
         link: null,
         rung: [],
         ringEndedFor: new Set(),
+        ringEnding: new Set(),
         ringInFlight: false,
         ringFields: null,
         rHash: null,
@@ -1976,10 +2009,29 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   ): Promise<void> {
     const peer = ctx.peerUserId;
     const fields = ctx.ringFields;
-    // Each rung device's ring is ended once.
-    const owed = devices.filter(d => !ctx.ringEndedFor.has(d));
+    // Each rung device's ring is ended once: not while its end is on its way, and not after it
+    // went. An end that failed is owed again (a later end, the hang-up's or the ring's, sends it).
+    // MUTATION: marked ended before the send — a failed end is never owed again, and the device
+    // rings on.
+    const owed = devices.filter(d => !ctx.ringEndedFor.has(d) && !ctx.ringEnding.has(d));
     if (!peer || !fields || owed.length === 0) return;
-    for (const d of owed) ctx.ringEndedFor.add(d);
+    for (const d of owed) ctx.ringEnding.add(d);
+    try {
+      await this.sendRingEnds(ctx, callId, type, body, peer, fields, owed);
+    } finally {
+      for (const d of owed) ctx.ringEnding.delete(d);
+    }
+  }
+
+  private async sendRingEnds(
+    ctx: CallContext,
+    callId: string,
+    type: "call.cancel" | "call.taken",
+    body: CallEventBodies["call.cancel"] | CallEventBodies["call.taken"],
+    peer: string,
+    fields: Omit<RingFields, "ringDepositId" | "phase">,
+    owed: readonly string[],
+  ): Promise<void> {
     const doors = this.doors();
     const key = await doors.requireRingKey(peer);
     const link = await this.linkOf(ctx, peer);
@@ -2003,11 +2055,15 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
         const envelope = (
           await this.sealEvent(ctx, callId, type, body as CallEventBodies[typeof type], [target])
         ).get(target.deviceId)!;
-        await doors.send(link, device, envelope, {
-          kind: "stored",
-          depositId,
-          ring: { r, phase: "end" },
-        });
+        // Sealed once; the same deposit through the door read again, should this one have closed.
+        await this.throughDoor(type, this.callDoorOf(ctx, peer), via =>
+          doors.send(via, deviceBehind(via, device.deviceId), envelope, {
+            kind: "stored",
+            depositId,
+            ring: { r, phase: "end" },
+          }),
+        );
+        ctx.ringEndedFor.add(device.deviceId);
       } catch (err) {
         logger.warn("call.ring_end_failed", {
           type,
@@ -2072,7 +2128,8 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   ): Promise<void> {
     try {
       const doors = this.doors();
-      const link = await doors.openLink(this.userId, { own: true });
+      const ownDoor = this.ownDoorOf();
+      const link = await ownDoor.read();
       if (link.devices.length === 0) return;
       const crypto = this.callCrypto();
       const self = await crypto.selfDeviceId();
@@ -2091,11 +2148,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
               target,
             ])
           ).get(target.deviceId)!;
-          await doors.send(link, device, envelope, {
-            kind: "stored",
-            depositId,
-            ring: { r, phase: "end" },
-          });
+          // Sealed once; the same deposit through the own door read again, should it have closed.
+          await this.throughDoor("call.taken", ownDoor, via =>
+            doors.send(via, deviceBehind(via, device.deviceId), envelope, {
+              kind: "stored",
+              depositId,
+              ring: { r, phase: "end" },
+            }),
+          );
         }
       } finally {
         store.clear();
