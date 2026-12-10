@@ -35,7 +35,9 @@
  * joined party, sent beside its seat's leave; the receiver takes the sender out while its seat shows
  * that join, and reads the call now (`MeshCalls.onPartyLeaving`). `group.changed {}`: the call's
  * state changed (the host removed someone) — to each joined party, a wake to read the call now,
- * never a change on its own word (`MeshCalls.onCallChanged`).
+ * never a change on its own word (`MeshCalls.onCallChanged`). `group.joined {call_id}`: on the 1:1
+ * call a group call grows from, the origin peer joined its seat in `call_id` — a wake for the adder
+ * to read the call now, never a join on its own word (`MeshCalls.onPeerJoinedHint`).
  *
  * Parsing is strict: an unknown type, a missing or extra body key, a key of the wrong type is refused
  * by name (`CallEventError`), never read as an empty frame.
@@ -67,7 +69,8 @@ export type CallEventType =
   | "group.renegotiate"
   | "group.media"
   | "group.leave"
-  | "group.changed";
+  | "group.changed"
+  | "group.joined";
 
 /** One seat of a group call as its parties know it: whose it is, and the device that joined it. */
 export interface GroupRosterSeat {
@@ -133,6 +136,7 @@ export interface CallEventBodies {
   "group.media": { audio: boolean; video: boolean };
   "group.leave": { join_seq: number };
   "group.changed": Record<string, never>;
+  "group.joined": { call_id: string };
 }
 
 export type CallEvent = {
@@ -307,6 +311,7 @@ const BODIES: {
   "group.media": { keys: ["audio", "video"], ok: b => isBool(b.audio) && isBool(b.video) },
   "group.leave": { keys: ["join_seq"], ok: b => isCount(b.join_seq, 1) },
   "group.changed": { keys: [], ok: () => true },
+  "group.joined": { keys: ["call_id"], ok: b => isHex(b.call_id, 32) },
 };
 
 export const CALL_EVENT_TYPES = Object.keys(BODIES) as CallEventType[];

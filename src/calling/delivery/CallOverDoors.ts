@@ -97,7 +97,8 @@ export interface CallLink {
 export type CallRoute =
   | { kind: "stored"; ring?: { r: Uint8Array; phase: RingPhase }; depositId?: string }
   | { kind: "relayed" }
-  | { kind: "both" };
+  /** Stored and relayed. `storedBeside`: the relay is waited for, the stored copy is not. */
+  | { kind: "both"; storedBeside?: boolean };
 
 export interface CallOverDoorsDeps {
   selfUserId: string;
@@ -238,18 +239,30 @@ export class CallOverDoors {
       logger.info("call.frame_stored_oversize", { classes: blob.length / DEPOSIT_CLASS_BYTES });
       kind = "stored";
     }
+    const relays = (kind === "relayed" || kind === "both") && blob.length <= RELAY_MAX_BYTES;
     if (kind === "stored" || kind === "both") {
       const ring = route.kind === "stored" ? route.ring : undefined;
       const depositId = (route.kind === "stored" && route.depositId) || hex16();
-      await sendCallFrame(this.deps.pool, link.door, "mailbox.deposit", {
+      const storing = sendCallFrame(this.deps.pool, link.door, "mailbox.deposit", {
         mailbox_id: t.mailboxId,
         deposit_id: depositId,
         blob: wire,
         urgent: false,
         ...(ring ? { ring: { r: ringToWire(ring.r), phase: ring.phase } } : {}),
       });
+      if (route.kind === "both" && route.storedBeside && relays) {
+        // Beside the relay, which is what is waited for: the same blob, kept for a socket that
+        // blinked. A failure is said; the relay stands.
+        storing.catch((err: unknown) =>
+          logger.warn("call.frame_stored_copy_failed", {
+            error: err instanceof Error ? err.name : "unknown",
+          }),
+        );
+      } else {
+        await storing;
+      }
     }
-    if ((kind === "relayed" || kind === "both") && blob.length <= RELAY_MAX_BYTES) {
+    if (relays) {
       await sendCallFrame(this.deps.pool, link.door, "mailbox.relay", {
         mailbox_id: t.mailboxId,
         relay_id: hex16(),

@@ -330,12 +330,16 @@ const MESH_PAIR_FRAMES = new Set([
   "call.mesh.renegotiate",
 ]);
 
-/** A group call's control frames: the veto round, the roster, a seat handed over. */
+/**
+ * A group call's control frames: the veto round, the roster, a seat handed over, and the origin
+ * peer's word that it joined its seat (a wake for the adder).
+ */
 const GROUP_CONTROL_TYPES: ReadonlySet<string> = new Set([
   "group.veto-ask",
   "group.veto-answer",
   "group.roster",
   "group.seat",
+  "group.joined",
 ]);
 
 /** A group call's control frame, to the call manager's `MeshCalls` (`group_event`). */
@@ -343,7 +347,7 @@ export interface GroupCallEvent {
   /** The call it rides: the group call's, or the 1:1 call's it grows from. */
   callId: string;
   from: string;
-  type: "group.veto-ask" | "group.veto-answer" | "group.roster" | "group.seat";
+  type: "group.veto-ask" | "group.veto-answer" | "group.roster" | "group.seat" | "group.joined";
   body: Record<string, unknown>;
 }
 
@@ -1012,22 +1016,22 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   }
 
   /**
-   * A group call's control event on the 1:1 call it grows from: the
-   * veto round's ask and answer, the origin peer's seat (`group.seat`, stored and
-   * relayed: the peer must have it to join, and a relay is dropped by a socket
-   * that blinked).
+   * A group call's control event on the 1:1 call it grows from: the veto round's ask and
+   * answer, the origin peer's word that it joined (`group.joined`, relayed), and its seat
+   * (`group.seat`, stored and relayed: the peer must have it to join, and a relay is dropped by a
+   * socket that blinked). The seat's relay is waited for; its stored copy, the same blob, goes
+   * beside it and is not (its failure is said): the peer joins on the relay a round trip sooner.
+   * MUTATION: the stored copy awaited first — the seat reaches the peer a round trip later.
    */
-  async sendOriginGroupEvent<T extends "group.veto-ask" | "group.veto-answer" | "group.seat">(
-    originCallId: string,
-    type: T,
-    body: CallEventBodies[T],
-  ): Promise<void> {
+  async sendOriginGroupEvent<
+    T extends "group.veto-ask" | "group.veto-answer" | "group.seat" | "group.joined",
+  >(originCallId: string, type: T, body: CallEventBodies[T]): Promise<void> {
     const ctx = this.calls.get(originCallId);
     if (!ctx?.peerUserId || !ctx.boundDeviceId) {
       throw new Error(`[CallSignaling] no live 1:1 call to carry ${type}`);
     }
     await this.sendEvent(ctx, originCallId, type, body, {
-      route: type === "group.seat" ? { kind: "both" } : { kind: "relayed" },
+      route: type === "group.seat" ? { kind: "both", storedBeside: true } : { kind: "relayed" },
     });
   }
 

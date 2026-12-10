@@ -59,6 +59,7 @@ jest.mock("@/calling/managers/WebRTCManager", () => ({
 jest.mock("@/infrastructure/turn", () => ({ TurnUnavailableError: class extends Error {} }));
 
 import {
+  ESCALATION_POLL_MS,
   HEARTBEAT_MS,
   MeshCalls,
   RingNeverOpenedError,
@@ -468,6 +469,154 @@ describe("the escalation of a 1:1 call", () => {
       userId: "c",
       deviceId: null,
       joinSeq: null,
+    });
+  });
+
+  describe("the peer's word that it joined", () => {
+    /**
+     * An escalation whose server answers the peer's seat by `peerJoinedAt` (the read number at
+     * which it shows joined); each read is timed, and `onRead` runs after it is answered.
+     */
+    function escalation(peerJoinedAt: number, onRead: (read: number, callId: string) => void) {
+      const t = setup();
+      peerAgrees(t);
+      t.kit.seats.create.mockImplementationOnce(async (...args: unknown[]) => {
+        const req = args[0] as {
+          callId: string;
+          mine: { seatId: string };
+          seats: Array<{ seatId: string }>;
+        };
+        t.ops.push({ op: "create", args: [req] });
+        const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+        return parseGroupCallState(
+          wire(
+            1,
+            [
+              seat(req.mine.seatId, "joined", 1),
+              ...req.seats.map(x => seat(x.seatId, "ringing", 0)),
+            ],
+            { call_id: req.callId },
+          ),
+          "create",
+        );
+      });
+      const readAt: number[] = [];
+      const adoptedAtRead: number[] = [];
+      t.kit.seats.heartbeat.mockImplementation(async (...args: unknown[]) => {
+        const callId = args[0] as string;
+        readAt.push(Date.now());
+        adoptedAtRead.push(t.signaling.handOverToMesh.mock.calls.length);
+        const n = readAt.length;
+        const d = drawnSeats(t);
+        const joined = n >= peerJoinedAt;
+        const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+        const state = parseGroupCallState(
+          wire(
+            joined ? 2 : 1,
+            [
+              seat(d.mine, "joined", 1),
+              seat(d.peer, joined ? "joined" : "ringing", joined ? 2 : 0),
+              ...(d.invitee ? [seat(d.invitee, "ringing", 0)] : []),
+            ],
+            { call_id: callId },
+          ),
+          "heartbeat",
+        );
+        setTimeout(() => onRead(n, callId), 0);
+        return state;
+      });
+      t.kit.seats.add.mockImplementationOnce(async (...args: unknown[]) => {
+        t.ops.push({ op: "add", args });
+        const [callId, , fresh] = args as [string, unknown, Array<{ seatId: string }>];
+        const d = drawnSeats(t);
+        const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+        return parseGroupCallState(
+          wire(
+            3,
+            [
+              seat(d.mine, "joined", 1),
+              seat(d.peer, "joined", 2),
+              ...fresh.map(x => seat(x.seatId, "ringing", 0)),
+            ],
+            { call_id: callId },
+          ),
+          "add",
+        );
+      });
+      const hint = (callId: string) =>
+        t.calls.onGroupEvent({
+          callId: "c1",
+          from: "b",
+          type: "group.joined",
+          body: { call_id: callId },
+        });
+      return { t, readAt, adoptedAtRead, hint };
+    }
+
+    it("the adder reads the server at the peer's hint, not at the next poll", async () => {
+      let hint: (callId: string) => Promise<void> = async () => {};
+      const e = escalation(2, (read, callId) => {
+        if (read === 1) void hint(callId);
+      });
+      hint = e.hint;
+      await e.t.calls.add(e.t.current()!, ["c"]);
+      expect(e.readAt.length).toBeGreaterThanOrEqual(2);
+      // MUTATION: the hint ignored — the second read waits for the 1 s poll.
+      expect(e.readAt[1]! - e.readAt[0]!).toBeLessThan(ESCALATION_POLL_MS / 2);
+    });
+
+    it("a hint with the server still showing the seat ringing adopts nothing", async () => {
+      let hint: (callId: string) => Promise<void> = async () => {};
+      const e = escalation(3, (read, callId) => {
+        if (read === 1) void hint(callId);
+      });
+      hint = e.hint;
+      await e.t.calls.add(e.t.current()!, ["c"]);
+      // The hint's read still said ringing: nothing was taken over at it.
+      // MUTATION: the hint trusted over the server — the 1:1 call taken over at the hint.
+      expect(e.adoptedAtRead.slice(0, 3)).toEqual([0, 0, 0]);
+      expect(e.t.signaling.handOverToMesh).toHaveBeenCalledTimes(1);
+      // The poll stays the fallback: the join the server showed later was read.
+      expect(e.readAt[2]! - e.readAt[1]!).toBeGreaterThanOrEqual(ESCALATION_POLL_MS - 50);
+    });
+
+    it("the peer tells the adder over the 1:1 call once it joined its seat", async () => {
+      const t = setup("b");
+      t.answers.join = [
+        wire(2, [
+          seat(seatOfUser("a"), "joined", 1),
+          seat(seatOfUser("b"), "joined", 2),
+          seat(seatOfUser("c"), "ringing", 0),
+        ]),
+      ];
+      await t.calls.onGroupEvent({
+        callId: "c1",
+        from: "a",
+        type: "group.seat",
+        body: {
+          call_id: CALL,
+          seat_id: seatOfUser("b"),
+          seat_secret: "2".repeat(64),
+          media: "VIDEO",
+          started_at_ms: 1_000,
+          origin_call_id: "c1",
+          r_hash: null,
+          roster: [
+            { seat_id: seatOfUser("a"), user_id: "a", device_id: "a-dev" },
+            { seat_id: seatOfUser("b"), user_id: "b", device_id: "b-dev" },
+            { seat_id: seatOfUser("c"), user_id: "c", device_id: null },
+          ],
+          adder_tier_cert: "cert-of-a",
+        },
+      });
+      // MUTATION: no hint sent — the adder learns of the join at its next poll.
+      expect(t.signaling.sendOriginGroupEvent).toHaveBeenCalledWith("c1", "group.joined", {
+        call_id: CALL,
+      });
+      // Before the 1:1 call was taken over: the hint rides it.
+      expect(t.signaling.sendOriginGroupEvent.mock.invocationCallOrder[0]!).toBeLessThan(
+        t.signaling.handOverToMesh.mock.invocationCallOrder[0]!,
+      );
     });
   });
 

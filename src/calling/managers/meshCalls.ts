@@ -257,8 +257,6 @@ const wireAsk = (a: VetoAsk) => ({
   adder_tier_cert: a.adderTierCert,
 });
 
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
-
 /** Why this phone does not take a person as a party, or null when it does. */
 type SeatVerdict = "not_contact" | "blocked" | null;
 
@@ -309,6 +307,15 @@ export class MeshCalls {
    * states and rings came, and nothing on the way to a ring or a reconcile waits for them.
    */
   private readonly historyLanes = new Map<string, Promise<void>>();
+  /**
+   * The escalations waiting for their origin peer's join, by group call id: whom the 1:1 call
+   * is with, and how its wait is woken (`onPeerJoinedHint`) — or that a hint came while the call
+   * was being read, so the next read goes at once.
+   */
+  private readonly joinWaits = new Map<
+    string,
+    { originCallId: string; peer: string; hinted: boolean; wake: (() => void) | null }
+  >();
   /** A refresh of the call's state already on its way (an unannounced join's). */
   private refreshing: Promise<void> | null = null;
 
@@ -480,7 +487,14 @@ export class MeshCalls {
       adder_tier_cert: cert,
     });
     timing.seat_sent_ms = watch.lap();
-    const state = await this.waitSeatJoined(origin, callId, mine.seatId, peerSeat.seatId, timing);
+    const state = await this.waitSeatJoined(
+      origin,
+      peer,
+      callId,
+      mine.seatId,
+      peerSeat.seatId,
+      timing,
+    );
     timing.peer_joined_ms = watch.lap();
     const peerSeatNow = state ? seatOf(state, peerSeat.seatId) : null;
     const mineNow = state ? seatOf(state, mine.seatId) : null;
@@ -553,11 +567,13 @@ export class MeshCalls {
 
   /**
    * Read the call until `peerSeatId` is joined, gone, or the wait is over: the
-   * server's word, never the peer's. The last state read, or null when none could
-   * be read.
+   * server's word, never the peer's. Read every ESCALATION_POLL_MS, and at once when the peer
+   * says it joined (`group.joined` over the 1:1 call): the hint only wakes the read.
+   * The last state read, or null when none could be read.
    */
   private async waitSeatJoined(
     origin: Call,
+    peer: string,
     callId: string,
     mySeatId: string,
     peerSeatId: string,
@@ -565,21 +581,63 @@ export class MeshCalls {
   ): Promise<GroupCallState | null> {
     const kit = this.host.groupCalls();
     const deadline = kit.now() + ESCALATION_JOIN_WAIT_MS;
+    const wait = {
+      originCallId: origin.callId,
+      peer,
+      hinted: false,
+      wake: null as (() => void) | null,
+    };
+    this.joinWaits.set(callId, wait);
     let last: GroupCallState | null = null;
-    for (;;) {
-      timing.polls++;
-      try {
-        last = await kit.seats.heartbeat(callId, mySeatId);
-      } catch (err) {
-        logger.warn("call.mesh.escalation_read_failed", {
-          error: err instanceof Error ? err.name : "unknown",
-        });
+    try {
+      for (;;) {
+        timing.polls++;
+        wait.hinted = false;
+        try {
+          last = await kit.seats.heartbeat(callId, mySeatId);
+        } catch (err) {
+          logger.warn("call.mesh.escalation_read_failed", {
+            error: err instanceof Error ? err.name : "unknown",
+          });
+        }
+        const seat = last ? seatOf(last, peerSeatId) : null;
+        if (seat && seat.state !== "ringing") return last;
+        if (last?.ended || !this.host.isLive(origin) || kit.now() >= deadline) return last;
+        await this.untilPollOrHint(wait);
       }
-      const seat = last ? seatOf(last, peerSeatId) : null;
-      if (seat && seat.state !== "ringing") return last;
-      if (last?.ended || !this.host.isLive(origin) || kit.now() >= deadline) return last;
-      await sleep(ESCALATION_POLL_MS);
+    } finally {
+      if (this.joinWaits.get(callId) === wait) this.joinWaits.delete(callId);
     }
+  }
+
+  /** The next read's moment: the poll's, or the peer's hint, whichever comes first. */
+  private untilPollOrHint(wait: { hinted: boolean; wake: (() => void) | null }): Promise<void> {
+    // A hint that came while the call was being read: read again at once.
+    if (wait.hinted) return Promise.resolve();
+    return new Promise<void>(resolve => {
+      const timer = setTimeout(() => {
+        wait.wake = null;
+        resolve();
+      }, ESCALATION_POLL_MS);
+      wait.wake = () => {
+        clearTimeout(timer);
+        wait.wake = null;
+        resolve();
+      };
+    });
+  }
+
+  /**
+   * The origin peer says it joined its seat in the group call this phone is escalating to
+   * (`group.joined`, over the 1:1 call): the wait for its join reads the call now, not at the
+   * next poll. Nothing is taken on the peer's word: the server's state still decides.
+   * MUTATION: ignored — the adder learns of the join only at its next poll.
+   */
+  private onPeerJoinedHint(evt: GroupCallEvent): void {
+    const wait = this.joinWaits.get(String(evt.body.call_id));
+    if (!wait || wait.peer !== evt.from || wait.originCallId !== evt.callId) return;
+    if (wait.wake) wait.wake();
+    else wait.hinted = true;
   }
 
   /**
@@ -692,6 +750,15 @@ export class MeshCalls {
       await this.leaveQuietly(callId, seat.seatId);
       return;
     }
+    // Joined: the adder is told at once (relayed over the 1:1 call, before it is taken over), so
+    // it reads the call now rather than at its next poll. A wake, not a word it acts on.
+    void this.requireSignaling()
+      .sendOriginGroupEvent(origin.callId, "group.joined", { call_id: callId })
+      .catch((err: unknown) =>
+        logger.info("call.mesh.joined_hint_not_sent", {
+          error: err instanceof Error ? err.name : "unknown",
+        }),
+      );
     session.joinSeq = mine.joinSeq;
     this.session = session;
     const rung = [...roster]
@@ -1503,6 +1570,9 @@ export class MeshCalls {
         return this.onRoster(evt);
       case "group.seat":
         return this.onOriginSeat(evt);
+      case "group.joined":
+        this.onPeerJoinedHint(evt);
+        return;
     }
   }
 

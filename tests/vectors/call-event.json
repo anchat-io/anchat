@@ -92,6 +92,10 @@
     {
       "name": "group.changed",
       "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":10,\"type\":\"group.changed\",\"body\":{}}"
+    },
+    {
+      "name": "group.joined",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":11,\"type\":\"group.joined\",\"body\":{\"call_id\":\"0f1e2d3c4b5a69788796a5b4c3d2e1f0\"}}"
     }
   ],
   "refused": [
@@ -173,6 +177,11 @@
     {
       "name": "group.veto-ask of four invitees",
       "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.veto-ask\",\"body\":{\"ask_id\":\"0123456789abcdef0123456789abcdef\",\"origin_call_id\":\"c\",\"invitees\":[\"a\",\"b\",\"c\",\"d\"],\"adder_tier_cert\":\"x\"}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "group.joined naming no group call",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.joined\",\"body\":{\"call_id\":\"c1\"}}",
       "reason": "call-event-body-malformed"
     },
     {
