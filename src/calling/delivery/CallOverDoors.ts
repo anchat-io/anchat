@@ -102,7 +102,10 @@ export type CallRoute =
 export interface CallOverDoorsDeps {
   selfUserId: string;
   selfDeviceId(): Promise<string>;
-  doors: Pick<DoorSource, "openDoorFor" | "ownDoor">;
+  doors: Pick<DoorSource, "openDoorFor" | "ownDoor"> & {
+    /** Record `doorId` of `peerUserId` closed (the keeper's one rule for a DOOR_CLOSED answer). */
+    markClosedNow(peerUserId: string, doorId: string): Promise<void>;
+  };
   targets: Pick<DeliveryTargets, "devicesOf" | "targetOf">;
   pool: Pick<DoorCaller, "call">;
   /** The ring key `peerUserId` handed us (`peerRingKey`), or null. */
@@ -166,6 +169,14 @@ export class CallOverDoors {
     }
     if (unreached > 0) logger.info("call.doors.devices_unreached", { unreached, own: !!opts.own });
     return { userId, door, devices };
+  }
+
+  /**
+   * The server answered DOOR_CLOSED through `link`'s door: recorded closed, as a deposit's
+   * answer is, so the next read of the person's door hands out another one, or none.
+   */
+  async doorClosed(link: CallLink): Promise<void> {
+    await this.deps.doors.markClosedNow(link.userId, link.door.doorId);
   }
 
   /** `r` for one device: the ring's fields sealed under `key` and bound to that device's mailbox. */

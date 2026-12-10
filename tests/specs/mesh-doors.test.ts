@@ -66,6 +66,7 @@ interface Carried {
   from: string;
   to: string;
   route: CallRoute;
+  door: string;
   handshake: boolean;
   ring?: Omit<RingFields, "ringDepositId"> & { ringDepositId: string };
   r?: Uint8Array;
@@ -80,20 +81,42 @@ class Doors {
   holdEnd: Promise<void> | null = null;
   /** A ring START to one of these devices is refused with its error. */
   readonly refuseRing = new Map<string, Error>();
+  /** The door each person's link is read through now (a default one when unset). */
+  readonly doorOf = new Map<string, string>();
+  /** Doors the server answers DOOR_CLOSED on. */
+  readonly serverClosed = new Set<string>();
+  /** Doors this device recorded closed, and how often each person's link was read. */
+  readonly markedClosed: string[] = [];
+  readonly reads = new Map<string, number>();
+
+  linkOf(
+    self: { userId: string; deviceId: string },
+    userId: string,
+    opts: { own?: boolean },
+  ): CallLink {
+    const doorId = this.doorOf.get(userId) ?? "d".repeat(32);
+    return {
+      userId,
+      door: { doorId, token: "t", expiresMin: 1, handshake: null } as CallLink["door"],
+      devices: (this.devicesOf.get(userId) ?? [])
+        .filter(d => !(opts.own && d === self.deviceId))
+        .map(deviceId => ({
+          deviceId,
+          target: { mailboxId: `m-${deviceId}` } as CallDevice["target"],
+        })),
+    };
+  }
 
   as(self: { userId: string; deviceId: string }) {
     return {
       requireRingKey: async () => "A".repeat(43) + "=",
-      openLink: async (userId: string, opts: { own?: boolean } = {}): Promise<CallLink> => ({
-        userId,
-        door: { doorId: "d".repeat(32), token: "t", expiresMin: 1, handshake: null },
-        devices: (this.devicesOf.get(userId) ?? [])
-          .filter(d => !(opts.own && d === self.deviceId))
-          .map(deviceId => ({
-            deviceId,
-            target: { mailboxId: `m-${deviceId}` } as CallDevice["target"],
-          })),
-      }),
+      openLink: async (userId: string, opts: { own?: boolean } = {}): Promise<CallLink> => {
+        this.reads.set(userId, (this.reads.get(userId) ?? 0) + 1);
+        return this.linkOf(self, userId, opts);
+      },
+      doorClosed: async (link: CallLink) => {
+        this.markedClosed.push(link.door.doorId);
+      },
       newDepositId: () => Math.random().toString(16).slice(2).padEnd(32, "0").slice(0, 32),
       sealRingFor: async (
         device: CallDevice,
@@ -107,7 +130,14 @@ class Doors {
         return r;
       },
       ownRingKey: async () => "B".repeat(43) + "=",
-      send: async (_link: CallLink, device: CallDevice, envelope: Uint8Array, route: CallRoute) => {
+      send: async (link: CallLink, device: CallDevice, envelope: Uint8Array, route: CallRoute) => {
+        if (this.serverClosed.has(link.door.doorId)) {
+          throw new RpcError({
+            code: "DOOR_CLOSED" as never,
+            message: "this door does not open",
+            retryable: false,
+          });
+        }
         const ring = route.kind === "stored" ? route.ring : undefined;
         const refused = ring?.phase === "start" ? this.refuseRing.get(device.deviceId) : undefined;
         if (refused) throw refused;
@@ -120,6 +150,7 @@ class Doors {
           from: self.deviceId,
           to: device.deviceId,
           route,
+          door: link.door.doorId,
           handshake: envelopeKind(envelope) === ENVELOPE_HANDSHAKE,
           ...(ring ? { r: ring.r, ring: this.lastRingFields.get(ring.r) } : {}),
         });
@@ -324,6 +355,54 @@ describe("a group call over doors", () => {
     });
     await until(() => leaving.length === 1, "the leave");
     expect(leaving).toEqual([{ callId: CALL, userId: BOB, joinSeq: 2 }]);
+  });
+
+  /** Bob's phone joined and its first frame to Alice went (through Alice's first door). */
+  async function bobJoined() {
+    const t = await setup();
+    const rang: GroupCallRing[] = [];
+    t.onPhone.on("mesh_ring", (r: GroupCallRing) => rang.push(r));
+    await ringBob(t.adder);
+    await until(() => rang.length === 1, "the ring");
+    const bobMesh = t.onPhone.startMesh(CALL);
+    await bobMesh.partyJoined({ userId: ALICE, deviceId: ALICE_DEVICE, joinSeq: 1 });
+    const offer = (offerSeq: number) =>
+      bobMesh.send(ALICE, {
+        type: "call.mesh.offer",
+        joinSeq: 2,
+        offerSeq,
+        sdp: JSON.stringify({ type: "offer", sdp: "v=0" }),
+      });
+    await offer(1);
+    return { ...t, offer, toAlice: () => t.doors.carried.filter(c => c.to === ALICE_DEVICE) };
+  }
+
+  it("a door closed mid-call is read again once, and the frame goes through the new one", async () => {
+    const t = await bobJoined();
+    const first = "d".repeat(32);
+    const renewed = "e".repeat(32);
+    expect(t.toAlice().map(c => c.door)).toEqual([first]);
+    expect(t.doors.reads.get(ALICE)).toBe(1);
+    // Alice's door renewed: the old one answers DOOR_CLOSED, the next read hands out the new.
+    t.doors.serverClosed.add(first);
+    t.doors.doorOf.set(ALICE, renewed);
+    // MUTATION: rethrown — every later frame of the call fails on the closed door.
+    await t.offer(2);
+    expect(t.doors.markedClosed).toEqual([first]);
+    expect(t.toAlice().map(c => c.door)).toEqual([first, renewed]);
+    // The new link is the call's now: the next frame reads nothing again.
+    await t.offer(3);
+    expect(t.toAlice().map(c => c.door)).toEqual([first, renewed, renewed]);
+    expect(t.doors.reads.get(ALICE)).toBe(2);
+  });
+
+  it("a door closed with no other to read fails the frame by its code, once", async () => {
+    const t = await bobJoined();
+    t.doors.serverClosed.add("d".repeat(32));
+    // The keeper hands out the same door again (nothing else held): no loop, the refusal.
+    await expect(t.offer(2)).rejects.toMatchObject({ code: "DOOR_CLOSED" });
+    expect(t.doors.markedClosed).toHaveLength(1);
+    expect(t.doors.reads.get(ALICE)).toBe(2);
   });
 
   it("the adder's end of a ring stops a device still ringing", async () => {

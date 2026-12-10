@@ -412,6 +412,11 @@ export function ringBudgetRefusal(err: unknown): { retryAfterSeconds: number | n
   return { retryAfterSeconds: typeof after === "number" && after >= 0 ? after : null };
 }
 
+/** The server's answer that a door opens nothing any more (revoked, expired, or renewed). */
+function isDoorClosed(err: unknown): boolean {
+  return err instanceof RpcError && (err.code as string) === "DOOR_CLOSED";
+}
+
 /** What a failed ring of one device logs: the server's code and reason, when it named them. */
 function ringFailureFields(err: unknown): Record<string, unknown> {
   if (err instanceof RpcError) {
@@ -848,16 +853,56 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     type: string,
     frame: Record<string, unknown>,
   ): Promise<void> {
-    const link = await this.meshLink(to);
     const doors = this.doors();
+    const envelopes = parseCallFrame(frame).envelopes;
+    const sent = new Set<string>();
     // One device's envelope through its door: the frame's declaration stays here.
-    for (const [deviceId, { envelope }] of parseCallFrame(frame).envelopes) {
-      const device = link.devices.find(d => d.deviceId === deviceId);
-      if (!device) {
-        logger.warn("call.signaling.device_not_behind_door", { type });
-        continue;
+    const sendThrough = async (link: CallLink) => {
+      for (const [deviceId, { envelope }] of envelopes) {
+        if (sent.has(deviceId)) continue;
+        const device = link.devices.find(d => d.deviceId === deviceId);
+        if (!device) {
+          logger.warn("call.signaling.device_not_behind_door", { type });
+          continue;
+        }
+        await doors.send(link, device, envelope, { kind: "relayed" });
+        sent.add(deviceId);
       }
-      await doors.send(link, device, envelope, { kind: "relayed" });
+    };
+    const link = await this.meshLink(to);
+    try {
+      await sendThrough(link);
+    } catch (err) {
+      if (!isDoorClosed(err)) throw err;
+      // The door held for the call closed under it (the person's door renewed or revoked
+      // mid-call): read the door again, once, and send the rest through it. Kept, every
+      // later frame of the call went to the closed door for good.
+      // MUTATION: rethrown — the pair's offers and candidates never arrive again.
+      const reopened = await this.meshLinkAfterClosed(to, link);
+      logger.info("call.mesh.door_closed", { type, reopened: reopened !== null });
+      if (!reopened) throw err;
+      await sendThrough(reopened);
+    }
+  }
+
+  /**
+   * `closed`'s door answered DOOR_CLOSED: recorded closed, the call's cached link to `to`
+   * dropped (unless another frame read a new one meanwhile), and the door read again.
+   * Null when the read hands out no other door.
+   */
+  private async meshLinkAfterClosed(to: string, closed: CallLink): Promise<CallLink | null> {
+    await this.doors().doorClosed(closed);
+    const cached = this.meshLinks.get(to);
+    const held = cached ? await cached.catch(() => null) : null;
+    if (!held || held.door.doorId === closed.door.doorId) this.meshLinks.delete(to);
+    try {
+      const next = await this.meshLink(to);
+      return next.door.doorId === closed.door.doorId ? null : next;
+    } catch (err) {
+      logger.info("call.mesh.door_reread_failed", {
+        error: err instanceof Error ? err.name : "unknown",
+      });
+      return null;
     }
   }
 

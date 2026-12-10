@@ -5158,6 +5158,8 @@ export async function createLocalFirstInfra(
     doors: {
       openDoorFor: (peer, o) => relationPorts().doors.openDoorFor(peer, o),
       ownDoor: () => relationPorts().doors.ownDoor(),
+      markClosedNow: (peer, doorId) =>
+        db.runInTransaction(tx => relationPorts().doors.markClosed(peer, doorId, tx)),
     },
     targets: {
       devicesOf: (userId, door, o) => relationPorts().targets.devicesOf(userId, door, o),
