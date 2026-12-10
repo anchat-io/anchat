@@ -1511,6 +1511,49 @@ describe("in the call", () => {
     expect(left).toHaveBeenCalledTimes(1);
   });
 
+  it("a joined party with no pair for two beats is repaired, twice at most", async () => {
+    const t = await inCall();
+    const joined3 = wire(3, [
+      seat(seatOfUser("a"), "joined", 1),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "joined", 3),
+    ]);
+    t.answers.heartbeat = Array.from({ length: 6 }, () => joined3);
+    const asks = () =>
+      t.sealed.filter(x => x.to === "c" && x.data.type === "call.mesh.renegotiate").length;
+    const counts: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      t.ticks[0]!.onTick();
+      await flush();
+      counts.push(asks());
+    }
+    // c joined after this phone: it is c's to offer; this phone asks at every second beat.
+    // MUTATION: no bound — a third ask at the sixth beat; no repair — none at all.
+    expect(counts).toEqual([0, 1, 1, 2, 2, 2]);
+  });
+
+  it("a later joiner repairs a lost pair by offering afresh", async () => {
+    const t = await inCall();
+    const state = wire(3, [
+      seat(seatOfUser("a"), "joined", 1),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "ringing", 0),
+    ]);
+    t.answers.heartbeat = [state, state];
+    // The 1:1 pair with a was lost; a joined before this phone.
+    (t.calls.handler as unknown as { onPairLost(u: string, why: string): void }).onPairLost(
+      "a",
+      "connect_timeout",
+    );
+    for (let i = 0; i < 2; i++) {
+      t.ticks[0]!.onTick();
+      await flush();
+    }
+    expect(t.sealed.filter(x => x.to === "a" && x.data.type === "call.mesh.offer")).toEqual([
+      { to: "a", data: expect.objectContaining({ type: "call.mesh.offer", joinSeq: 2 }) },
+    ]);
+  });
+
   it("a seat the roster does not name asks for the rosters; a roster that names it rings its tile", async () => {
     const t = await inCall();
     const unknown = "d".repeat(32);

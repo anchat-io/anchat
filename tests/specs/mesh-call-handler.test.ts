@@ -596,6 +596,138 @@ describe("frames and pairs", () => {
   });
 });
 
+describe("a pair repaired, and the offers that open a fresh connection", () => {
+  const offerOf = (from: string, joinSeq: number, offerSeq: number) => ({
+    from,
+    data: {
+      type: "call.mesh.offer",
+      callId: "g1",
+      senderId: from,
+      joinSeq,
+      offerSeq,
+      sdp: JSON.stringify({ type: "offer", sdp: "x" }),
+    },
+  });
+  const recoverAsk = (from: string, joinSeq: number) => ({
+    from,
+    data: {
+      type: "call.mesh.renegotiate",
+      callId: "g1",
+      senderId: from,
+      joinSeq,
+      kinds: [],
+      recover: true,
+    },
+  });
+  /** This phone (c) joined under 3; a joined under 1, d under 5. No pair yet with either. */
+  async function joinedAt3() {
+    const t = setup("c");
+    const ring = call({
+      callId: "g1",
+      direction: CallDirection.INCOMING,
+      participants: new Map(),
+      mesh: { originCallId: null, ringConversationId: "dm", ringId: "f".repeat(32) },
+    });
+    t.seat(ring);
+    const mesh = t.signaling.startMesh("g1");
+    await t.handler.startAsJoiner(ring, mesh, 3, []);
+    await t.handler.partyJoined({ userId: "a", deviceId: "a-dev", joinSeq: 1 });
+    await t.handler.partyJoined({ userId: "d", deviceId: "d-dev", joinSeq: 5 });
+    return t;
+  }
+
+  it("the later joiner repairs by offering; the earlier one asks", async () => {
+    const t = await joinedAt3();
+    expect(
+      t.handler
+        .unpaired()
+        .map(u => u.userId)
+        .sort(),
+    ).toEqual(["a", "d"]);
+    await t.handler.repair("a", "offer");
+    await t.handler.repair("d", "ask");
+    expect(t.sent.map(x => [x.to, x.data.type, x.data.recover ?? null])).toEqual([
+      ["a", "call.mesh.offer", null],
+      ["d", "call.mesh.renegotiate", true],
+    ]);
+    expect(t.handler.unpaired().map(u => u.userId)).toEqual(["d"]);
+    t.handler.end();
+  });
+
+  it("a recover ask reaching the later joiner with no pair makes it offer; the earlier, nothing", async () => {
+    const t = await joinedAt3();
+    // a joined earlier and asks: this phone (later) offers.
+    await t.handler.onFrame(recoverAsk("a", 1));
+    // MUTATION: returned as before — nothing is offered, the pair is never made again.
+    expect(t.sent.map(x => [x.to, x.data.type])).toEqual([["a", "call.mesh.offer"]]);
+    // d joined later and asks: it is d's turn to offer, not this phone's.
+    await t.handler.onFrame(recoverAsk("d", 5));
+    expect(t.sent).toHaveLength(1);
+    t.handler.end();
+  });
+
+  it("with no pair, a first offer from an earlier joiner opens nothing; from a later one it does", async () => {
+    const t = await joinedAt3();
+    // MUTATION: accepted — a replayed first-stay offer opens a pair that never connects.
+    await t.handler.onFrame(offerOf("a", 1, 1));
+    expect(t.webrtc.created).toEqual([]);
+    await t.handler.onFrame(offerOf("d", 5, 1));
+    expect(t.webrtc.created).toEqual(["d"]);
+    t.handler.end();
+  });
+
+  it("an answerer whose party's numbering starts again opens a fresh connection", async () => {
+    const t = await joinedAt3();
+    await t.handler.onFrame(offerOf("d", 5, 1));
+    await t.handler.onFrame(offerOf("d", 5, 2));
+    await t.handler.onFrame(offerOf("d", 5, 3));
+    expect(t.webrtc.created).toEqual(["d"]);
+    // d repaired: its new connection's first offer is number 1 again.
+    await t.handler.onFrame(offerOf("d", 5, 1));
+    // MUTATION: applied to the old connection — the repair never sets up.
+    expect(t.webrtc.closed).toEqual(["d"]);
+    expect(t.webrtc.created).toEqual(["d", "d"]);
+    t.handler.end();
+  });
+
+  it("an offerer gets an offer: a fresh connection once the pair connected, applied before", async () => {
+    const t = await joinedAt3();
+    await t.handler.repair("a", "offer");
+    // Not connected yet: the offer is a collision on this pair, applied as today.
+    await t.handler.onFrame(offerOf("a", 1, 1));
+    expect(t.webrtc.created).toEqual(["a"]);
+    t.webrtc.emit("connection:state_changed", { peerId: "a", state: "connected" });
+    // Connected once: an answerer never offers on it, so this is a new connection of a's.
+    // MUTATION: `connectedOnce` dropped — applied to the old connection.
+    await t.handler.onFrame(offerOf("a", 1, 1));
+    expect(t.webrtc.created).toEqual(["a", "a"]);
+    t.handler.end();
+  });
+
+  it("the first renegotiation offer on an adopted 1:1 pair is applied to the same connection", async () => {
+    const t = setup("b");
+    const origin = call({ direction: CallDirection.INCOMING, calleeId: "b", callerId: "a" });
+    t.seat(origin);
+    t.signaling.handOverToMesh.mockImplementationOnce(
+      (_o: string, id: string, peerJoin: number) => {
+        const m = t.signaling.startMesh(id);
+        void m.partyJoined({ userId: "a", deviceId: "a-dev", joinSeq: peerJoin });
+        return m;
+      },
+    );
+    await t.handler.adoptFromDirect({ releaseToMesh: () => undefined }, origin, "g1", [], {
+      self: 2,
+      peer: 1,
+    });
+    t.webrtc.pcs.set("a", { polite: true, signalingState: "stable", remoteDescription: {} });
+    // MUTATION: `offer_seq === 1` read as fresh — the live 1:1 connection is replaced.
+    await t.handler.onFrame(offerOf("a", 1, 1));
+    expect(t.webrtc.created).toEqual([]);
+    expect(t.webrtc.handleRemoteOffer).toHaveBeenCalledWith("a", expect.anything());
+    t.handler.end();
+  });
+});
+
 describe("a joiner whose first offer is still out", () => {
   it("a request that overtakes the answer to our offer is made after that answer", async () => {
     // The re-joined party offered; the answerer answered and at once asked for

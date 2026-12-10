@@ -262,6 +262,36 @@ export class MeshCallHandler {
     return true;
   }
 
+  /**
+   * The parties held joined (under the join given) with no pair at all: what the beat's
+   * repair looks at (`MeshCalls`).
+   */
+  unpaired(): Array<{ userId: string; joinSeq: number }> {
+    const out: Array<{ userId: string; joinSeq: number }> = [];
+    for (const [userId, party] of this.heldParties()) {
+      if (party.joinSeq !== null && !this.pairs.get(userId)) {
+        out.push({ userId, joinSeq: party.joinSeq });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * A joined party has had no pair for two beats: the later joiner of the two offers
+   * afresh on the pair's lane (`offer`); the earlier one asks it to (`ask`, a recover
+   * request). Nothing when the party is not held joined or a pair exists by now.
+   */
+  async repair(userId: string, role: "offer" | "ask"): Promise<void> {
+    const party = this.meshSignaling()?.party(userId);
+    if (!this.current() || !party || party.joinSeq === null || this.pairs.get(userId)) return;
+    const joinSeq = party.joinSeq;
+    if (role === "offer") {
+      await this.negotiation.run(userId, "repair", () => this.offerTo(userId, joinSeq));
+      return;
+    }
+    await this.sendPairFrame(userId, "call.mesh.renegotiate", { kinds: [], recover: true });
+  }
+
   /** This phone offers the pair with `userId`: it is the later joiner of the two. On its lane. */
   private async offerTo(userId: string, joinSeq: number | null): Promise<void> {
     const webrtc = this.host.getWebRTCManager();
@@ -391,20 +421,39 @@ export class MeshCallHandler {
       // a join this phone holds no pair for.
       return this.pairs.addIce(from, JSON.parse(String(data.candidate)));
     }
+    if (!pair && data.type === "call.mesh.renegotiate" && data.recover === true) {
+      // A repair's ask (the party is the earlier joiner, and holds no pair with this
+      // phone either): only under the join this phone holds for them.
+      if (this.meshSignaling()?.party(from)?.joinSeq !== joinSeq) {
+        logger.info("call.mesh.stale_join_frame", { callId: call.callId, type: String(data.type) });
+        return;
+      }
+      return this.onRenegotiateRequest(from, data.kinds, true);
+    }
+    if (!pair && data.type === "call.mesh.offer" && joinSeq < this.selfJoinSeq) {
+      // A first offer comes only from the later joiner (the server's order): one from a
+      // party that joined before this phone is no pair's — a frame of an earlier stay,
+      // delivered again, opens nothing.
+      // MUTATION: accepted — a replayed offer of a first stay opens a pair that never connects.
+      logger.info("call.mesh.frame_dropped", { reason: "a first offer from an earlier joiner" });
+      return;
+    }
     const epoch = judgeJoinEpoch(pair?.joinSeq ?? null, joinSeq);
     if (epoch === "stale" || (epoch === "newer" && data.type !== "call.mesh.offer")) {
       logger.info("call.mesh.stale_join_frame", { callId: call.callId, type: String(data.type) });
       return;
     }
     switch (data.type) {
-      case "call.mesh.offer":
+      case "call.mesh.offer": {
+        const offerSeq = typeof data.offerSeq === "number" ? data.offerSeq : null;
         return this.onOffer(
           from,
           joinSeq,
           String(data.sdp),
-          epoch === "newer",
-          typeof data.offerSeq === "number" ? data.offerSeq : null,
+          epoch === "newer" || (pair !== undefined && this.isFreshConnection(pair, offerSeq)),
+          offerSeq,
         );
+      }
       case "call.mesh.answer":
         return this.onAnswer(
           from,
@@ -416,6 +465,29 @@ export class MeshCallHandler {
       case "call.mesh.renegotiate":
         return this.onRenegotiateRequest(from, data.kinds, data.recover === true);
     }
+  }
+
+  /**
+   * Whether an offer under the join this pair runs on comes from a NEW connection of the
+   * party's (a repair), so it opens a fresh connection here rather than renegotiating the
+   * old one. Only on a frame admitted from the party's joined device (`MeshSignaling`):
+   * the new connection ends at the same device.
+   *   - this side answers, and the offer's number is not above the last one received:
+   *     their numbering started again, so their connection is new;
+   *   - this side offers, and the pair has connected: an answerer never offers on a pair
+   *     that connected (it asks), so this offer is of a new connection.
+   * MUTATION: applied to the old connection — a repair never sets up.
+   */
+  private isFreshConnection(pair: Pair, offerSeq: number | null): boolean {
+    if (pair.role === "answerer" && offerSeq !== null && offerSeq <= pair.remoteOfferSeq) {
+      logger.info("call.mesh.fresh_offer", { why: "numbering" });
+      return true;
+    }
+    if (pair.role === "offerer" && pair.connectedOnce) {
+      logger.info("call.mesh.fresh_offer", { why: "answerer_offered" });
+      return true;
+    }
+    return false;
   }
 
   /** Removes a "Didn't answer" tile once it was shown for NO_ANSWER_SHOWN_MS. */
@@ -465,6 +537,7 @@ export class MeshCallHandler {
     }
     const pair = this.pairs.get(from);
     if (!pair) return;
+    if (offerSeq !== null) pair.remoteOfferSeq = Math.max(pair.remoteOfferSeq, offerSeq);
     // This side's own offer is out: the two offers collided. Perfect
     // negotiation decides, by the pair's fixed roles: the polite side (the
     // answerer) rolls its offer back and answers theirs; the impolite side
@@ -539,6 +612,14 @@ export class MeshCallHandler {
   ): Promise<void> {
     const webrtc = this.host.getWebRTCManager();
     const pair = this.pairs.get(from);
+    if (webrtc && !pair && recover) {
+      // A repair's ask with no pair here: the later joiner of the two offers afresh; the
+      // earlier one has nothing to offer (the ask is the other side's turn).
+      // MUTATION: returned as before — a pair lost on both sides is never made again.
+      const theirs = this.meshSignaling()?.party(from)?.joinSeq ?? null;
+      if (theirs !== null && this.selfJoinSeq > theirs) await this.offerTo(from, theirs);
+      return;
+    }
     if (!webrtc || pair?.role !== "offerer") return;
     const wanted = (Array.isArray(kinds) ? kinds : []).filter(
       (k: unknown): k is "audio" | "video" => k === "audio" || k === "video",

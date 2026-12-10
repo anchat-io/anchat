@@ -74,6 +74,12 @@ export interface Pair {
   outstandingRestart: boolean;
   /** Recoveries since the pair's negotiation last succeeded (bounded). */
   recoveries: number;
+  /**
+   * The highest `offerSeq` received on this pair. A party numbers the offers of each
+   * connection from 1: an offer at or below this one comes from a connection of theirs
+   * that is new (a repair), not from the one this pair runs on.
+   */
+  remoteOfferSeq: number;
 }
 
 /** What the pairs tell their owner. */
@@ -274,6 +280,7 @@ export class MeshPairs {
       outstandingOffer: null,
       outstandingRestart: false,
       recoveries: 0,
+      remoteOfferSeq: 0,
     };
   }
 }

@@ -149,6 +149,8 @@ export const HEARTBEAT_MS = 15_000;
 export const SERVER_SILENCE_MS = 90_000;
 /** How long an escalation waits for the 1:1 peer's seat to be joined. */
 export const ESCALATION_JOIN_WAIT_MS = 10_000;
+/** At most this many pair repairs per (person, join): then the server's silence rule decides. */
+export const MAX_PAIR_REPAIRS = 2;
 /** How often the adder reads the call while it waits for the peer's seat. */
 export const ESCALATION_POLL_MS = 1_000;
 
@@ -181,6 +183,11 @@ interface Session {
   showing: Map<string, string>;
   /** Beats in a row whose state showed a live seat this phone's roster cannot name. */
   unnamedBeats: number;
+  /**
+   * The joined parties with no pair here, by person: under which join, for how many beats
+   * in a row, and how many repairs that join has had (`repairPairs`).
+   */
+  unpaired: Map<string, { joinSeq: number; beats: number; attempts: number }>;
   /**
    * The seats out of this phone's call, and why: the device on them was removed from its
    * roster, or this phone refused the person a roster named on it (`admitSeats`). Never
@@ -390,6 +397,7 @@ export class MeshCalls {
       last: null,
       showing: new Map(),
       unnamedBeats: 0,
+      unpaired: new Map(),
       out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
@@ -511,6 +519,7 @@ export class MeshCalls {
       last: null,
       showing: new Map(),
       unnamedBeats: 0,
+      unpaired: new Map(),
       out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
@@ -929,6 +938,7 @@ export class MeshCalls {
       last: null,
       showing: new Map(),
       unnamedBeats: 0,
+      unpaired: new Map(),
       out: new Map(),
       conversationId: ring.conversationId,
       startedAtIso: new Date(ring.startedAtMs).toISOString(),
@@ -1657,6 +1667,7 @@ export class MeshCalls {
       this.noteBeat(call.callId, "answered", sentAt);
       await this.applyState(call, state);
       await this.askForRoster(session);
+      this.repairPairs(session);
     } catch (err) {
       const state = stateOfRefusal(err);
       if (state) {
@@ -1705,6 +1716,47 @@ export class MeshCalls {
     session.unnamedBeats += 1;
     logger.info("call.mesh.seat_unnamed", { live, beats: session.unnamedBeats });
     await this.sendRoster(session, "ask");
+  }
+
+  /**
+   * A party the server shows joined under `j`, held here under `j`, with no pair at all for
+   * two beats in a row (15–30 s; a pair's connect window is 20 s) is repaired: this phone
+   * offers afresh when it joined later, and asks for an offer when it joined earlier. At
+   * most MAX_PAIR_REPAIRS per (person, join); then the tile stays "Reconnecting…" and the
+   * server's silence rule decides. No timer of its own: the beat is the clock, the state
+   * the bound. A pair that exists is left to its own timers.
+   * MUTATION: no bound — a party that never connects is offered to at every other beat.
+   */
+  private repairPairs(session: Session): void {
+    if (this.session !== session || !session.last) return;
+    const state = session.last;
+    const now = new Map<string, number>();
+    for (const { userId, joinSeq } of this.handler.unpaired()) {
+      const seatId = session.showing.get(userId);
+      const seat = seatId ? seatOf(state, seatId) : null;
+      if (seat?.state === "joined" && seat.joinSeq === joinSeq) now.set(userId, joinSeq);
+    }
+    for (const userId of [...session.unpaired.keys()]) {
+      if (!now.has(userId)) session.unpaired.delete(userId);
+    }
+    for (const [userId, joinSeq] of now) {
+      let entry = session.unpaired.get(userId);
+      if (!entry || entry.joinSeq !== joinSeq) {
+        entry = { joinSeq, beats: 0, attempts: 0 };
+        session.unpaired.set(userId, entry);
+      }
+      entry.beats += 1;
+      if (entry.beats < 2 || entry.attempts >= MAX_PAIR_REPAIRS) continue;
+      entry.beats = 0;
+      entry.attempts += 1;
+      const role = session.joinSeq > joinSeq ? "offer" : "ask";
+      logger.info("call.mesh.pair_repair", { role, attempt: entry.attempts });
+      void this.handler.repair(userId, role).catch((err: unknown) =>
+        logger.warn("call.mesh.pair_repair_failed", {
+          error: err instanceof Error ? err.name : "unknown",
+        }),
+      );
+    }
   }
 
   private noteBeat(
