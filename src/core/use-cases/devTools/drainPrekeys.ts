@@ -18,10 +18,11 @@
  *
  * One claim at a time, and the first refusal stops the run: it is shown, never
  * retried (a retry would hide the very limit the run may have found). The
- * door's own claim budget (`oh.DoorKeyClaimsPerHour`, per door, rolling hour)
- * is such a limit: a run longer than it stops at `RATE_LIMITED`
- * `door_key_claim_budget` with its `retry_after`, and the next run claims what
- * is left.
+ * door's claim budgets are such a limit: the message pool's per door
+ * (`oh.DoorKeyClaimsPerHour`), the call pool's per door into each device's
+ * mailbox (`oh.DoorCallKeyClaimsPerHour`), each a rolling hour. A run longer than
+ * one stops at `RATE_LIMITED` `door_key_claim_budget` with its `retry_after`, and
+ * the next run claims what is left.
  */
 
 import pools from "@/data/crypto/v2/prekeyPools.json";

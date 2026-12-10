@@ -46,6 +46,7 @@ import {
 } from "@/calling/managers/CallSignaling";
 import type { CallDevice, CallLink, CallRoute } from "@/calling/delivery/CallOverDoors";
 import { envelopeKind, ENVELOPE_HANDSHAKE } from "@/data/crypto/v2/directEnvelope";
+import { RpcError } from "@/infrastructure/sync/types";
 import { ringHash, type RingFields } from "@/data/crypto/v2/ringSeal";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import { __resetSendHighwaterCache } from "@/data/crypto/v2/sendHighwater";
@@ -77,6 +78,8 @@ class Doors {
   readonly lastRingFields = new Map<Uint8Array, Carried["ring"]>();
   /** When set, the next ring END waits here before it lands (a slow deposit). */
   holdEnd: Promise<void> | null = null;
+  /** A ring START to one of these devices is refused with its error. */
+  readonly refuseRing = new Map<string, Error>();
 
   as(self: { userId: string; deviceId: string }) {
     return {
@@ -106,6 +109,8 @@ class Doors {
       ownRingKey: async () => "B".repeat(43) + "=",
       send: async (_link: CallLink, device: CallDevice, envelope: Uint8Array, route: CallRoute) => {
         const ring = route.kind === "stored" ? route.ring : undefined;
+        const refused = ring?.phase === "start" ? this.refuseRing.get(device.deviceId) : undefined;
+        if (refused) throw refused;
         if (ring?.phase === "end" && this.holdEnd) {
           const hold = this.holdEnd;
           this.holdEnd = null;
@@ -229,6 +234,31 @@ describe("a group call over doors", () => {
       conversationId: "dm-ab",
       body: { seat_id: SEAT_B, seat_secret: "5".repeat(64), origin_call_id: null },
     });
+  });
+
+  it("a device whose ring is refused logs the server's code and reason", async () => {
+    const t = await setup();
+    const { logger } = await import("@/infrastructure/logger");
+    const warn = jest.spyOn(logger, "warn");
+    t.doors.refuseRing.set(
+      phone.deviceId,
+      new RpcError({
+        code: "RATE_LIMITED",
+        message: "door_key_claim_budget",
+        retryable: true,
+        details: { reason: "door_key_claim_budget", retry_after: 60 },
+      }),
+    );
+    expect(await ringBob(t.adder)).toBe(1);
+    // MUTATION: the class name alone — a limit reads as an unknown failure.
+    expect(warn).toHaveBeenCalledWith(
+      "call.mesh.ring_device_failed",
+      expect.objectContaining({
+        code: "RATE_LIMITED",
+        reason: "door_key_claim_budget",
+      }),
+    );
+    warn.mockRestore();
   });
 
   it("the joiner's offer is relayed, held as unconfirmed, then handed on", async () => {

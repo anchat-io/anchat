@@ -305,6 +305,35 @@ describe("a 1:1 call over doors", () => {
       warn.mockRestore();
     });
 
+    it("the call key's claim budget is the same limit: every device refused ends the ring as it", async () => {
+      const t = await setup();
+      const claimSpent = (retryAfter: number) =>
+        new RpcError({
+          code: "RATE_LIMITED",
+          message: "door_key_claim_budget",
+          retryable: true,
+          details: { reason: "door_key_claim_budget", retry_after: retryAfter },
+        });
+      t.doors.refuseRing.set(phone.deviceId, claimSpent(300));
+      t.doors.refuseRing.set(tablet.deviceId, overBudget(60));
+      t.caller.setPeer(CALL, BOB);
+      // MUTATION: the ring budget alone — the claim limit says "no device could be rung".
+      await expect(t.caller.sendInviteToUser(BOB, invite)).rejects.toMatchObject({
+        code: "RING_BUDGET_SPENT",
+        retryAfterSeconds: 300,
+      });
+      const u = await setup();
+      u.doors.refuseRing.set(phone.deviceId, claimSpent(300));
+      u.doors.refuseRing.set(
+        tablet.deviceId,
+        new RpcError({ code: "SERVER_ERROR", message: "boom", retryable: true }),
+      );
+      u.caller.setPeer(CALL, BOB);
+      await expect(u.caller.sendInviteToUser(BOB, invite)).rejects.toMatchObject({
+        code: "NO_DEVICE_RUNG",
+      });
+    });
+
     it("a budget refusal beside another failure is not the limit: no device could be rung", async () => {
       const t = await setup();
       t.doors.refuseRing.set(phone.deviceId, overBudget(60));

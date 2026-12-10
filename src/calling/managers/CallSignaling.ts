@@ -378,6 +378,12 @@ const RING_LIMIT_WINDOW_MS = 60 * 60_000;
 
 /** The server's reason for a ring over its door's or mailbox's hour budget (`oh.ReasonDoorRingBudget`). */
 export const RING_BUDGET_REASON = "door_ring_budget";
+/**
+ * The server's reason for a call key's claim over its door's hour budget into the device
+ * (`oh.ReasonDoorKeyClaimBudget`): a ring's handshake claims its key before the ring is
+ * deposited, so this is the call limit a caller meets first. The same limit, the same text.
+ */
+export const CALL_KEY_CLAIM_BUDGET_REASON = "door_key_claim_budget";
 
 /**
  * No device of the person was rung, and the only refusals were the ring budget (`RATE_LIMITED`
@@ -393,10 +399,15 @@ export class RingBudgetSpentError extends Error {
   }
 }
 
-/** A ring's refusal as the ring budget, with the wait the server named; null for anything else. */
+/**
+ * A ring's refusal as the call limit — the ring budget, or the call key's claim budget —
+ * with the wait the server named; null for anything else.
+ * MUTATION: the ring budget alone — the claim limit ends the call as "no device rung".
+ */
 export function ringBudgetRefusal(err: unknown): { retryAfterSeconds: number | null } | null {
   if (!(err instanceof RpcError) || err.code !== "RATE_LIMITED") return null;
-  if (err.details?.reason !== RING_BUDGET_REASON) return null;
+  const reason = err.details?.reason;
+  if (reason !== RING_BUDGET_REASON && reason !== CALL_KEY_CLAIM_BUDGET_REASON) return null;
   const after = err.details?.retry_after;
   return { retryAfterSeconds: typeof after === "number" && after >= 0 ? after : null };
 }
@@ -926,9 +937,8 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       } catch (err) {
         // A refusal by name is the same for every device of the person: it ends the ring.
         if (err instanceof RpcError && !err.retryable) throw err;
-        logger.warn("call.mesh.ring_device_failed", {
-          error: err instanceof Error ? err.name : "unknown",
-        });
+        // The server's code and reason, as the 1:1 ring says them (a limit reads as one).
+        logger.warn("call.mesh.ring_device_failed", ringFailureFields(err));
       }
     }
     if (rung.length === 0) throw new NoDeviceRungError(link.devices.length);
@@ -2208,7 +2218,15 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     }
     if (await this.receiveMeshRingEnd(frame, callFrame)) return;
     // A frame of a call this device holds no session in: ended here, or never rung here.
-    logger.info("call.signaling.frame_no_call", { via: frame.via });
+    // What this device held when it came (states and counts only, no ids): the envelope's
+    // kind is all that can be read of a frame with no session.
+    logger.info("call.signaling.frame_no_call", {
+      via: frame.via,
+      handshake: frame.handshake,
+      in_group_call: this.mesh !== null,
+      rings_held: this.meshRings.size,
+      calls_held: this.calls.size,
+    });
   }
 
   /**
