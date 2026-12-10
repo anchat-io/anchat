@@ -200,6 +200,10 @@ type SeatCommit struct {
 	// Where the verdict, the call, its seats and (create) the escalation's
 	// winner are read.
 	verdict, call, seats, winner int
+	// ownSeat: the seat a heartbeat, a leave or a decline is about. Answered as
+	// it stands ('OK:') while that seat is not joined, the answer names that
+	// seat alone: a former party reads nothing more of the call.
+	ownSeat string
 }
 
 const seatMarkName = "group-call-seat"
@@ -429,6 +433,7 @@ func GroupCallDeclineOps(callID, seatID, secretHash, capID string, nowS int64) *
 	    ELSE '' END
 	  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat')`,
 		[]interface{}{secretHash, callID, seatID})
+	c.ownSeat = seatID
 	c.depart("DECLINED", "ringing", seatID)
 	return c
 }
@@ -444,6 +449,7 @@ func GroupCallLeaveOps(callID, seatID, capID string, nowS int64) *SeatCommit {
 	    ELSE '' END
 	  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat')`,
 		[]interface{}{capID, callID, seatID})
+	c.ownSeat = seatID
 	c.depart("LEFT", "joined", seatID)
 	return c
 }
@@ -479,6 +485,7 @@ func GroupCallHeartbeatOps(callID, seatID, capID string, nowS int64) *SeatCommit
 	    ELSE '' END
 	  FROM group_call_seats s WHERE s.call_id = ? AND s.seat_id = ?), 'SEAT_REFUSED:seat')`,
 		[]interface{}{capID, callID, seatID})
+	c.ownSeat = seatID
 	a := seatApplied(callID)
 	c.Ops = append(c.Ops, Exec(`UPDATE group_call_seats SET last_beat_s = ?
 	      WHERE call_id = ? AND seat_id = ? AND `+a.SQL,
@@ -531,6 +538,27 @@ type GroupCallState struct {
 	Ended     bool                 `json:"ended"`
 	EndReason string               `json:"end_reason,omitempty"`
 	Seats     []GroupCallSeatState `json:"seats"`
+}
+
+// onlyOwnUnlessJoined is the state as a seat that is not joined reads it: the
+// call (its id, version, end) and that seat alone. A joined seat reads it all.
+// Every client reads its own seat first, and ends or re-binds from it.
+// MUTATION: the whole call answered — a former party keeps reading who joins
+// and leaves for as long as the call lives.
+func (st GroupCallState) onlyOwnUnlessJoined(seatID string) GroupCallState {
+	for _, s := range st.Seats {
+		if s.SeatID == seatID && s.State == "joined" {
+			return st
+		}
+	}
+	own := []GroupCallSeatState{}
+	for _, s := range st.Seats {
+		if s.SeatID == seatID {
+			own = append(own, s)
+		}
+	}
+	st.Seats = own
+	return st
 }
 
 func rowString(v interface{}) string {
@@ -587,6 +615,9 @@ func RunSeatCommit(fn string, c *SeatCommit) {
 			LogError(fn + ": step:state unread")
 			AckError("STORAGE_ERROR", "the call could not be read; try again", true)
 			return
+		}
+		if strings.HasPrefix(verdict, "OK:") && c.ownSeat != "" {
+			state = state.onlyOwnUnlessJoined(c.ownSeat)
 		}
 		AckOk(state)
 		return

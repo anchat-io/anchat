@@ -199,6 +199,41 @@ func TestRunSeatCommit_answersTheStateOnSuccessAndOnAnOKVerdict(t *testing.T) {
 	}
 }
 
+// A heartbeat, a leave or a decline answered as it stands for a seat that is not
+// joined names that seat alone; a joined seat, and every op's success, read it all.
+func TestRunSeatCommit_aSeatNotJoinedReadsOnlyItself(t *testing.T) {
+	rows := func(bState, bReason string) string {
+		return `[{"seat_id":"` + tSeatA + `","state":"joined","left_reason":null,"join_seq":1},` +
+			`{"seat_id":"` + tSeatB + `","state":"` + bState + `","left_reason":` + bReason + `,"join_seq":2},` +
+			`{"seat_id":"` + tSeatC + `","state":"ringing","left_reason":null,"join_seq":0}]`
+	}
+	seatsOf := func(ack map[string]interface{}) []string {
+		res, _ := ack["result"].(map[string]interface{})
+		var out []string
+		for _, x := range res["seats"].([]interface{}) {
+			out = append(out, x.(map[string]interface{})["seat_id"].(string))
+		}
+		return out
+	}
+	for name, c := range map[string]*SeatCommit{
+		"heartbeat": GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, testSeatNow),
+		"leave":     GroupCallLeaveOps(tCall1, tSeatB, tCapB, testSeatNow),
+		"decline":   GroupCallDeclineOps(tCall1, tSeatB, tHash(t, tSecB), tCapB, testSeatNow),
+	} {
+		// MUTATION: the whole call answered — a former party reads who joins and leaves.
+		got := seatsOf(runSeat(t, c, SeatTxResult(c, "OK:unchanged", tCallRow, rows("gone", `"LEFT"`), "")))
+		if len(got) != 1 || got[0] != tSeatB {
+			t.Fatalf("%s: a seat gone reads only itself: %v", name, got)
+		}
+		if got := seatsOf(runSeat(t, c, SeatTxResult(c, "OK:unchanged", tCallRow, rows("joined", "null"), ""))); len(got) != 3 {
+			t.Fatalf("%s: a joined seat reads the call: %v", name, got)
+		}
+		if got := seatsOf(runSeat(t, c, SeatTxResult(c, "", tCallRow, rows("gone", `"LEFT"`), ""))); len(got) != 3 {
+			t.Fatalf("%s: the op's own change reads the call: %v", name, got)
+		}
+	}
+}
+
 func seatRefusal(t *testing.T, ack map[string]interface{}) (string, map[string]interface{}) {
 	t.Helper()
 	e, _ := ack["error"].(map[string]interface{})
