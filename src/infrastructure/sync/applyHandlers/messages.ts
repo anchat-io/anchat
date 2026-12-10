@@ -1238,13 +1238,26 @@ export const applyAttachmentAdded =
     // has written its row by now; a stub for an id the message does not name
     // would let any member who can raise this event claim another message's
     // id on a device that pages history backwards.
-    const holder = await tx.get<{ conversation_id: string; metadata: string | null }>(
-      `SELECT conversation_id, metadata FROM messages WHERE message_id = ? LIMIT 1`,
-      [messageId],
-    );
+    const holder = await tx.get<{
+      conversation_id: string;
+      metadata: string | null;
+      deleted_at: string | null;
+    }>(`SELECT conversation_id, metadata, deleted_at FROM messages WHERE message_id = ? LIMIT 1`, [
+      messageId,
+    ]);
     const conversationId = data.conversation_id as string | undefined;
     if (!holder) {
       logger.info("attachments.stub_before_its_message", { messageId, attachmentId });
+      return;
+    }
+    // A deleted message keeps nothing of its files (`eraseDeletedMessage` erased
+    // its embed and its rows): a stub for it is moot, and said as such. Only in
+    // the message's own conversation; any other stub meets the check below.
+    if (
+      !!holder.deleted_at &&
+      (conversationId === undefined || conversationId === holder.conversation_id)
+    ) {
+      logger.info("attachments.stub_for_deleted_message", { messageId, attachmentId });
       return;
     }
     const named = parseEmbeddedAttachments(holder.metadata).some(
