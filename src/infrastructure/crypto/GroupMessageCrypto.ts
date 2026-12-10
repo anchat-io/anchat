@@ -118,6 +118,18 @@ export type GroupOpenResult =
   | { ok: false; reason: string; detail?: string; retryable: false };
 
 /**
+ * A seal asked to answer from local state only (`localOnly`, a seal at the tap) would have had
+ * to fetch the group's chain first: refused, never waited for. Not a refusal of the message: the
+ * outbox seals it, fetching what it needs.
+ */
+export class SealNeedsNetworkError extends Error {
+  constructor(readonly conversationId: string) {
+    super(`the seal of a message in ${conversationId} needs the group's chain fetched first`);
+    this.name = "SealNeedsNetworkError";
+  }
+}
+
+/**
  * This device's verdict on a group's membership chain forbids a send:
  * the chain is not one it can bind a key to. `kind` is the verdict's own name.
  *
@@ -189,6 +201,12 @@ export interface GroupMessageCrypto {
      * seal (`openAccountSigningKey`): the caller zeroes it. Absent: opened here, and zeroed here.
      */
     signingSecretKey?: Uint8Array;
+    /**
+     * Answered from what this device holds, or refused: a step that would wait on the network
+     * (the group's chain fetched because the copy held is behind or does not verify) rejects with
+     * `SealNeedsNetworkError` instead (a seal at the tap, which the outbox then makes).
+     */
+    localOnly?: boolean;
   }): Promise<GroupEncryptResult>;
 
   /**

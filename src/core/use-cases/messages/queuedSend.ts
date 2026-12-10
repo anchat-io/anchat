@@ -66,6 +66,7 @@ import type { LocalDb } from "@/infrastructure/db";
 import type { OutboxRepository } from "@/data/repositories/OutboxRepository";
 import type { MessageRepository } from "@/data/repositories/MessageRepository";
 import {
+  conversationLaneBusy,
   inConversationLane,
   retryOnConcurrentStateWrite,
 } from "@/data/repositories/ConcurrentStateWrite";
@@ -421,6 +422,14 @@ interface SealQueuedSendDeps {
   now?: () => Date;
 }
 
+/** A seal at the tap that would have waited (on the conversation's lane): left to the outbox. */
+class TapSealLeftToOutboxError extends Error {
+  constructor() {
+    super("a seal is already running in this conversation: the outbox seals this row");
+    this.name = "TapSealLeftToOutboxError";
+  }
+}
+
 /** Why a queued send needs no seal at all. */
 type MootReason = "message-gone" | "message-deleted";
 
@@ -584,6 +593,8 @@ async function sealOnce(
   deps: SealQueuedSendDeps,
   signingSecretKey?: Uint8Array,
 ): Promise<Record<string, unknown>> {
+  // A seal at the tap (it holds the signing key it opened) answers from local state or not at all.
+  const atTap = signingSecretKey !== undefined;
   const { seal, wire, purpose } = queued;
   const startedAt = Date.now();
   // The plaintext, from the copy sealed under this device's own key.
@@ -596,6 +607,11 @@ async function sealOnce(
   const raiseAnchors: Array<() => Promise<void>> = [];
   const sealed: Array<Record<string, unknown>> = [];
 
+  // At the tap, a seal already running in the conversation (the outbox's, which may be waiting
+  // on the network) is not waited for: the row is left to the outbox. Checked and entered in one
+  // turn, nothing awaited between.
+  // MUTATION: the lane waited for — the tap waits on another seal's network read.
+  if (atTap && conversationLaneBusy(conversationId)) throw new TapSealLeftToOutboxError();
   // One at a time per conversation, and again from the top when it
   // lost the race for the state it stepped (migration 0061): the attempt that
   // lost rolled back whole, row payload included, so nothing sealed under the
@@ -619,7 +635,7 @@ async function sealOnce(
           attachmentKeys: body.attachmentKeys,
           sentAtMs,
           ...clock,
-          ...(signingSecretKey ? { signingSecretKey } : {}),
+          ...(signingSecretKey ? { signingSecretKey, localOnly: true } : {}),
         });
         const ciphertext = groupSend.payload;
         // The tap stamped the row from `sendVersionFor`; the crypto states it

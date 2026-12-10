@@ -32,6 +32,8 @@ import { readQueuedSend, sealQueuedSend } from "@/core/use-cases/messages/queued
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import { HistoryLockedError, HistoryVault, mintInboxKey } from "@/data/crypto/v2/historyVault";
 import { GROUP_V2_ENCRYPTION_VERSION } from "@/data/crypto/v2/groupEnvelope";
+import { SealNeedsNetworkError } from "@/infrastructure/crypto/GroupMessageCrypto";
+import { inConversationLane } from "@/data/repositories/ConcurrentStateWrite";
 import { MessageRepository } from "@/data/repositories/MessageRepository";
 import { MessageReceiptRepository } from "@/data/repositories/MessageReceiptRepository";
 import { AttachmentRepository } from "@/data/repositories/AttachmentRepository";
@@ -75,6 +77,8 @@ beforeAll(() => {
 });
 
 beforeEach(async () => {
+  chain.behind = false;
+  chain.fetched = Promise.resolve();
   forgetAllSendCapsules();
   clearReopenWork();
   mockKept.length = 0;
@@ -107,6 +111,22 @@ afterEach(async () => {
   await f.close();
 });
 
+/** The group's chain as this device holds it: behind (a fetch needed) until the network answers. */
+const chain = {
+  behind: false,
+  fetched: Promise.resolve(),
+  answer: () => undefined as void,
+};
+function chainBehind(): void {
+  chain.behind = true;
+  chain.fetched = new Promise<void>(resolve => {
+    chain.answer = () => {
+      chain.behind = false;
+      resolve();
+    };
+  });
+}
+
 /** The archive crypto at its port, as the adapter behaves. */
 const group = {
   async sendVersionFor() {
@@ -117,7 +137,13 @@ const group = {
     // The account identity is history: refused while the vault is closed.
     return vault.open(signingSealed, "account identity");
   },
-  async encrypt(input: { messageId: string; signingSecretKey?: Uint8Array }) {
+  async encrypt(input: { messageId: string; signingSecretKey?: Uint8Array; localOnly?: boolean }) {
+    // The group's chain held here is behind: answered from local state, the adapter refuses;
+    // otherwise it fetches the chain, which waits on the network.
+    if (chain.behind) {
+      if (input.localOnly) throw new SealNeedsNetworkError(GROUP);
+      await chain.fetched;
+    }
     const handed = input.signingSecretKey !== undefined;
     const key = input.signingSecretKey ?? (await group.openAccountSigningKey());
     try {
@@ -374,5 +400,59 @@ describe("(d) the signing key is never carried in a capsule", () => {
         },
       ),
     ).rejects.toBeInstanceOf(HistoryLockedError);
+  });
+});
+
+describe("the tap's seal never waits on the network", () => {
+  /** Settles when `p` has, or throws after many turns: a tap that waits fails here. */
+  async function resolvesWithoutTheNetwork(p: Promise<unknown>): Promise<void> {
+    let done = false;
+    void p.then(() => (done = true));
+    await settle(() => done);
+  }
+
+  it("a chain held behind: the tap resolves at once, the outbox seals once the network answers", async () => {
+    chainBehind();
+    // MUTATION: the tap's seal not local-only — it waits for the chain's fetch, and so does the tap.
+    await resolvesWithoutTheNetwork(tap());
+    expect(readQueuedSend(JSON.parse(createRow().payload))).not.toBeNull();
+    // The key opened for it was zeroed when it gave up; nothing was signed.
+    expect(seals).toHaveLength(0);
+    const { flusher, sent } = startFlusher();
+    await flusher.start();
+    chain.answer();
+    await settle(() => createRow().status === "SYNCED");
+    await flusher.stop();
+    expect(creates(sent)).toHaveLength(1);
+  });
+
+  it("another seal running in the conversation: the tap does not wait for it", async () => {
+    let release!: () => void;
+    // The outbox's seal of an earlier message, waiting on the network.
+    const busy = inConversationLane(GROUP, () => new Promise<void>(r => (release = r)));
+    // MUTATION: the lane waited for — the tap waits on that seal's network read.
+    await resolvesWithoutTheNetwork(tap());
+    expect(readQueuedSend(JSON.parse(createRow().payload))).not.toBeNull();
+    expect(seals).toHaveLength(0);
+    release();
+    await busy;
+  });
+
+  it("the adapter refuses a local-only seal before its chain fetch (source)", () => {
+    const src = require("node:fs").readFileSync(
+      require("node:path").join(
+        __dirname,
+        "../../src/infrastructure/crypto/GroupMessageCryptoAdapter.ts",
+      ),
+      "utf8",
+    ) as string;
+    const chainFor = src.slice(src.indexOf("private async chainFor("));
+    const refusal = chainFor.indexOf("if (opts.localOnly) throw new SealNeedsNetworkError");
+    const fetch = chainFor.indexOf("const fetchChain = async");
+    expect(refusal).toBeGreaterThan(-1);
+    expect(refusal).toBeLessThan(fetch);
+    expect(src).toMatch(
+      /this\.chainFor\(input\.conversationId, config, \{\s*localOnly: input\.localOnly === true,/,
+    );
   });
 });

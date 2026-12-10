@@ -79,6 +79,11 @@ export async function retryOnConcurrentStateWrite<T>(
  */
 const lanes = new Map<string, Promise<void>>();
 
+/** Whether a seal or a write runs, or waits, in `conversationId`'s lane now. */
+export function conversationLaneBusy(conversationId: string): boolean {
+  return lanes.has(conversationId);
+}
+
 export async function inConversationLane<T>(
   conversationId: string,
   fn: () => Promise<T>,

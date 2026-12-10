@@ -178,6 +178,7 @@ import {
   type MemberCardOpened,
   type DistributionOutbox,
   GroupStateUnsendableError,
+  SealNeedsNetworkError,
   type GroupEncryptResult,
   type GroupMessageCrypto,
   type GroupOpenResult,
@@ -1217,11 +1218,14 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
     nowIso: string;
     nowMs: number;
     signingSecretKey?: Uint8Array;
+    localOnly?: boolean;
   }): Promise<GroupEncryptResult> {
     const config = await this.config();
     // Before a key is minted or a chain stepped for a message nobody will open.
     await refuseIfThisDeviceStopped(config.ownRoster, config.selfUserId, "fresh");
-    const chain = await this.chainFor(input.conversationId, config);
+    const chain = await this.chainFor(input.conversationId, config, {
+      localOnly: input.localOnly === true,
+    });
     if (chain.kind !== "verified") {
       // Fail closed and say which state we are in. A group with no verifiable
       // chain has nothing to bind a key to, and sending anyway would
@@ -3453,7 +3457,7 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
   private async chainFor(
     conversationId: string,
     config: GroupMessageCryptoConfig,
-    opts: { refresh?: boolean; timing?: ChainTiming } = {},
+    opts: { refresh?: boolean; timing?: ChainTiming; localOnly?: boolean } = {},
   ): Promise<ChainVerdict> {
     const timing = opts.timing;
     // A ROOM HAS NO CHAIN OF ITS OWN — it uses its parent group's.
@@ -3494,6 +3498,10 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
       const verdict = await this.verifyLocalChain(chainOwner, config, timing);
       if (verdict.kind === "verified") return verdict;
     }
+    // Asked to answer from what this device holds (a seal at the tap): the fetch below waits on
+    // the network, so it is refused, never waited for; the outbox seals the message instead.
+    // MUTATION: fetched anyway — the tap, and every pass that waits for its seal, waits on it.
+    if (opts.localOnly) throw new SealNeedsNetworkError(conversationId);
 
     // ONE FETCH OF A CHAIN AT A TIME, JOINED — and nothing kept once it lands.
     // Two key hand-overs released by the same link (a group and its room share
