@@ -406,7 +406,7 @@ describe("The new phone has no cancel", () => {
     const showCode = src.slice(src.indexOf('state.kind === "show-code"'));
     const branch = showCode.slice(0, showCode.indexOf("} else if"));
     expect(branch).toMatch(
-      /<TouchableOpacity onPress=\{back\} activeOpacity=\{0\.7\}>\s*<Text style=\{styles\.back\}>Back<\/Text>/,
+      /<TouchableOpacity\s+style=\{styles\.secondaryButton\}\s+onPress=\{back\}\s+activeOpacity=\{0\.8\}\s*>\s*<Text style=\{styles\.secondaryButtonText\}>Back<\/Text>/,
     );
     expect(src).toMatch(
       /const back = useCallback\(\(\) => \{\s*leaveLinkAccept\(\);\s*onBack\(\);/,
@@ -420,7 +420,7 @@ describe("The new phone has no cancel", () => {
     const connecting = src.slice(src.indexOf('state.kind === "connecting"'));
     const branch = connecting.slice(0, connecting.indexOf("} else if"));
     expect(branch).toMatch(
-      /<TouchableOpacity onPress=\{back\} activeOpacity=\{0\.7\}>\s*<Text style=\{styles\.back\}>Back<\/Text>/,
+      /<TouchableOpacity\s+style=\{styles\.secondaryButton\}\s+onPress=\{back\}\s+activeOpacity=\{0\.8\}\s*>\s*<Text style=\{styles\.secondaryButtonText\}>Back<\/Text>/,
     );
   });
 

@@ -129,8 +129,8 @@ export default function LinkAcceptStep({
     body = (
       <>
         <Working styles={styles} theme={theme} label="Connecting to your other phone…" />
-        <TouchableOpacity onPress={back} activeOpacity={0.7}>
-          <Text style={styles.back}>Back</Text>
+        <TouchableOpacity style={styles.secondaryButton} onPress={back} activeOpacity={0.8}>
+          <Text style={styles.secondaryButtonText}>Back</Text>
         </TouchableOpacity>
       </>
     );
@@ -141,8 +141,8 @@ export default function LinkAcceptStep({
           {`${state.code.slice(0, 3)} ${state.code.slice(3)}`}
         </Text>
         <Text style={styles.body}>Type this code on your other phone.</Text>
-        <TouchableOpacity onPress={back} activeOpacity={0.7}>
-          <Text style={styles.back}>Back</Text>
+        <TouchableOpacity style={styles.secondaryButton} onPress={back} activeOpacity={0.8}>
+          <Text style={styles.secondaryButtonText}>Back</Text>
         </TouchableOpacity>
       </>
     );
@@ -157,8 +157,8 @@ export default function LinkAcceptStep({
         <TouchableOpacity style={styles.button} onPress={retryLinkSignIn} activeOpacity={0.8}>
           <Text style={styles.buttonText}>Try again</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={onBack} activeOpacity={0.7}>
-          <Text style={styles.back}>Back</Text>
+        <TouchableOpacity style={styles.secondaryButton} onPress={onBack} activeOpacity={0.8}>
+          <Text style={styles.secondaryButtonText}>Back</Text>
         </TouchableOpacity>
       </>
     );
@@ -185,8 +185,8 @@ export default function LinkAcceptStep({
             <Text style={styles.buttonText}>Scan again</Text>
           </TouchableOpacity>
         )}
-        <TouchableOpacity onPress={onBack} activeOpacity={0.7}>
-          <Text style={styles.back}>Back</Text>
+        <TouchableOpacity style={styles.secondaryButton} onPress={onBack} activeOpacity={0.8}>
+          <Text style={styles.secondaryButtonText}>Back</Text>
         </TouchableOpacity>
       </>
     );
@@ -238,11 +238,15 @@ const makeStyles = (theme: AppTheme) =>
       justifyContent: "center",
     },
     buttonText: { fontSize: 16, fontWeight: "700", color: "#000" },
-    back: {
-      textAlign: "center",
-      color: theme.colors.textSecondary,
-      fontSize: 14,
-      paddingVertical: 12,
+    // Back is a button of its own, quieter than the step's main one: an outline, never a fill.
+    secondaryButton: {
+      height: 50,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      alignItems: "center",
+      justifyContent: "center",
     },
+    secondaryButtonText: { fontSize: 16, fontWeight: "600", color: theme.colors.text },
     working: { alignItems: "center", gap: 16 },
   });
