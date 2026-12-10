@@ -394,6 +394,11 @@ export class MeshCalls {
         : await this.escalate(call, invitees, mine.cert, timing);
       ok = true;
       return answer;
+    } catch (err) {
+      // An escalation refused or lapsed: the doors read for it are no group call's.
+      // MUTATION: kept — they wait for a hand-over that never comes, until the 1:1 call ends.
+      if (!call.mesh) this.host.getSignaling()?.forgetWarmedForAdd(call.callId);
+      throw err;
     } finally {
       timing.record_ms = this.recordedMs - recordedBefore;
       logger.info("call.mesh.add_timing", {

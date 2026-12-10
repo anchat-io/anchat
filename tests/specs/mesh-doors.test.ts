@@ -329,6 +329,18 @@ describe("a group call over doors", () => {
     expect(t.doors.markedClosed).toEqual([first]);
   });
 
+  it("the doors read for an add that did not become a group call are read again by the next", async () => {
+    const t = await setup();
+    const origin = "o".repeat(32);
+    t.adder.warmMeshLinks(origin, [BOB]);
+    t.adder.warmMeshLinks(origin, [BOB]);
+    expect(t.doors.reads.get(BOB)).toBe(1);
+    // MUTATION: not forgotten — the next add to the same 1:1 call reuses a read that may be stale.
+    t.adder.forgetWarmedForAdd(origin);
+    t.adder.warmMeshLinks(origin, [BOB]);
+    expect(t.doors.reads.get(BOB)).toBe(2);
+  });
+
   it("a device whose ring is refused logs the server's code and reason", async () => {
     const t = await setup();
     const { logger } = await import("@/infrastructure/logger");

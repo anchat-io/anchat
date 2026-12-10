@@ -906,6 +906,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   }
 
   /**
+   * The add to the 1:1 call `callId` did not become a group call (refused, lapsed, failed): the
+   * doors read for it go. Kept, they waited for a hand-over that never comes.
+   */
+  forgetWarmedForAdd(callId: string): void {
+    this.warmedForAdd.delete(callId);
+  }
+
+  /**
    * The callee's door of the 1:1 call `callId`, read now, not awaited (the call was tapped):
    * the ring finds it read, beside the camera and the connection. No key is claimed. A failed
    * read is not kept: the ring reads again (`linkOf`).

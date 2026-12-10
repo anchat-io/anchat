@@ -192,6 +192,7 @@ function setup(self = "a", opts: { peer?: string; origin?: Partial<Call>; idle?:
     ),
     ringIntoMesh: jest.fn(async () => 1),
     warmMeshLinks: jest.fn(),
+    forgetWarmedForAdd: jest.fn(),
     cancelMeshRings: jest.fn(async () => undefined),
     tellOwnDevicesMeshTaken: jest.fn(async () => undefined),
     forgetMeshRing: jest.fn(),
@@ -659,6 +660,8 @@ describe("the escalation of a 1:1 call", () => {
     const origin = t.current();
     await expect(t.calls.add(origin!, ["c"])).rejects.toBeInstanceOf(EscalationLapsedError);
     expect(t.current()).toBe(origin);
+    // Lapsed: the doors read for the add go with it.
+    expect(t.signaling.forgetWarmedForAdd).toHaveBeenCalledWith("c1");
     expect(t.signaling.handOverToMesh).not.toHaveBeenCalled();
     expect(t.signaling.ringIntoMesh).not.toHaveBeenCalled();
     expect(t.ops.map(o => o.op).filter(o => o !== "heartbeat")).toEqual(["create", "leave"]);
@@ -682,6 +685,9 @@ describe("the escalation of a 1:1 call", () => {
     // MUTATION: no warm — the door is read only after the veto, the create and the join.
     expect(t.signaling.warmMeshLinks).toHaveBeenCalledWith("c1", ["c"]);
     expect(framesAtWarm).toEqual([0]);
+    // Refused: the doors read for it go with it.
+    // MUTATION: kept — they wait for a hand-over that never comes.
+    expect(t.signaling.forgetWarmedForAdd).toHaveBeenCalledWith("c1");
   });
 
   it("an invitee this phone may not add gets no door read", async () => {
