@@ -599,6 +599,8 @@ async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntr
       entry.forgetSeed = true;
       entry.rootId = rootId;
       teardownLog.warn("logout.device_revoked_erasing", {});
+      // An erase now: what waits for the vault goes at once, as it does at the start of one.
+      await eraseWaitingForTheVault(userId);
       // The erase this became owes the app lock's clear too, like any other.
       await clearLockWithAccount(rootId);
     };
@@ -1282,9 +1284,6 @@ async function vanishAccountEverywhereNow(opts: VanishEverywhereOptions): Promis
   const { userId, lockWallet, navigate, onStatus, silent } = opts;
   const confirmTimeoutMs = opts.confirmTimeoutMs ?? 60_000;
   const infra = getLocalFirstInfra();
-  // First, before the vanish goes out and its confirmation is waited for: what waits for the
-  // vault, kept uploads and their keys (`eraseWaitingForTheVault`).
-  await eraseWaitingForTheVault(userId);
 
   // Duress: cover the screen IMMEDIATELY (blank) so the attacker never sees the
   // PIN pad linger during the confirm wait. Settings: raise the gate only AFTER
@@ -1304,6 +1303,9 @@ async function vanishAccountEverywhereNow(opts: VanishEverywhereOptions): Promis
     return raised;
   };
   let raisedCover = opts.coverAfterSigning ? false : raiseCover();
+  // Behind the cover, before the vanish is signed and goes out and its confirmation is waited
+  // for: what waits for the vault, kept uploads and their keys (`eraseWaitingForTheVault`).
+  await eraseWaitingForTheVault(userId);
   // A raised cover this vanish gives up on: lowered — or, for a destruct
   // (`onCoverAbandoned`), handed to a hold that keeps the screen blank, so a
   // coercer never sees a blank turn back into "Wrong PIN".

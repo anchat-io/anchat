@@ -59,6 +59,7 @@ function setup() {
   let indexFlush: "flushed" | "failed" | "throws" = "flushed";
   const statuses: string[] = [];
   const waitingErased: string[] = [];
+  const coverAtErase: boolean[] = [];
 
   const fakeInfra = {
     groupLog: {
@@ -213,8 +214,11 @@ function setup() {
   // What waits for the vault (an owed own copy's kept upload, memos' sealed uploads): when it is
   // erased, as the number of steps in `order` before it.
   jest.doMock("@/data/attachments/owedOwnCopies", () => ({
-    eraseOwedOwnCopies: async (userId: string) =>
-      void waitingErased.push(`owed:${userId}@${order.length}`),
+    eraseOwedOwnCopies: async (userId: string) => {
+      waitingErased.push(`owed:${userId}@${order.length}`);
+      // Whether the blank cover was up when it went (`store` is the REAL authStore, below).
+      coverAtErase.push(store.authStore.getIsLoggingOut());
+    },
   }));
   jest.doMock("@/shared/presealedMemos", () => ({
     erasePresealedUploads: async (userId: string) =>
@@ -394,6 +398,7 @@ function setup() {
     indexFlush: (v: typeof indexFlush) => (indexFlush = v),
     statuses,
     waitingErased,
+    coverAtErase,
   };
 }
 
@@ -566,11 +571,13 @@ describe("what waits for the vault is erased first by every teardown that takes 
     expect(t.waitingErased.slice(0, 2)).toEqual(["owed:u1@0", "presealed:u1@0"]);
   });
 
-  it("a vanish, before it is signed and sent", async () => {
+  it("a vanish, before it is signed and sent, and behind a duress vanish's blank cover", async () => {
     const t = setup();
     t.signing("signed");
     await expect(t.vanish()).rejects.toThrow("didn't confirm");
     expect(t.waitingErased.slice(0, 2)).toEqual(["owed:u1@0", "presealed:u1@0"]);
+    // MUTATION: erased before the cover is raised — the PIN pad stays on screen meanwhile.
+    expect(t.coverAtErase[0]).toBe(true);
   });
 
   it("a plain logout erases it too, at the wipe's place", async () => {

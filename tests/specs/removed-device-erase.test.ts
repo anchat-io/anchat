@@ -200,6 +200,11 @@ function setup() {
   jest.doMock("@/features/settings/services/eraseAccountFiles", () => ({
     eraseAccountFiles: async () => undefined,
   }));
+  // What waits for the vault (an owed own copy's kept upload, memos' sealed uploads): when it goes.
+  jest.doMock("@/data/attachments/owedOwnCopies", () => ({
+    eraseOwedOwnCopies: async () => void order.push("vault_waiting.erased"),
+  }));
+  jest.doMock("@/shared/presealedMemos", () => ({ erasePresealedUploads: async () => undefined }));
   // The erased account's posted notifications go with it: the OS is not here.
   jest.doMock("@/services/erasedChatNotifications", () => ({
     dismissErasedAccountNotifications: async () => void order.push("notifications.dismissed"),
@@ -558,7 +563,8 @@ describe("a removed device's teardown", () => {
 
     await t.removal();
 
-    expect(t.order[0]).toBe(`call.end:${USER}`);
+    // What waits for the vault goes first, before any leg (it holds no network), then the call.
+    expect(t.order.slice(0, 2)).toEqual(["vault_waiting.erased", `call.end:${USER}`]);
     const at = (s: string) => t.order.indexOf(s);
     expect(at("rpc.stop")).toBeGreaterThan(at(`call.end:${USER}`));
     expect(at("outbox.stop")).toBeGreaterThan(at("rpc.stop"));
@@ -854,6 +860,12 @@ describe("a plain logout that meets DEVICE_REVOKED ends as the removal erase", (
     t.refreshRefused(revoked());
 
     await t.plainLogout();
+    // An erase from the refusal on: what waits for the vault goes at once, before the legs left.
+    // MUTATION: not erased at the escalation — it waits for the wipe's place.
+    expect(t.order.indexOf("vault_waiting.erased")).toBeGreaterThan(-1);
+    expect(t.order.indexOf("vault_waiting.erased")).toBeLessThan(
+      t.order.indexOf("connection.logout:local"),
+    );
 
     // MUTATION: the escalation removed — the logout finishes and leaves the seed
     // and the picker entry on a device its account removed.

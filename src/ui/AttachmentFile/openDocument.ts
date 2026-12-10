@@ -14,6 +14,7 @@
  * not be off that long.
  */
 
+import type { ExcursionKind } from "@/infrastructure/lifecycle/appExcursion";
 import { isQuickLookAvailable, previewDocument } from "anchat-quick-look";
 import * as FileSystem from "expo-file-system/legacy";
 import * as IntentLauncher from "expo-intent-launcher";
@@ -23,7 +24,11 @@ import { Linking, Platform } from "react-native";
 import { showAlert } from "@/shared/alert";
 import { copyWithOriginalName } from "@/shared/mediaFilename";
 
-type SuppressWhile = <T>(handOff: () => Promise<T>) => Promise<T>;
+type SuppressWhile = <T>(
+  handOff: () => Promise<T>,
+  kind?: ExcursionKind,
+  opts?: { launch?: boolean },
+) => Promise<T>;
 
 /** What a failed open says, in the chat and in a profile's Files tab alike. */
 export function showDocumentOpenFailed(): void {
@@ -109,7 +114,8 @@ export async function openDocument(
   // Final fallback - try to open with Linking
   const canOpen = await Linking.canOpenURL(copy.uri);
   if (canOpen) {
-    await suppressWhile(() => Linking.openURL(copy.uri));
+    // A launch: it answers before the app has left, so the excursion is not ended by it.
+    await suppressWhile(() => Linking.openURL(copy.uri), "browser", { launch: true });
     copy.leaveToSweep();
   } else {
     await copy.discard();

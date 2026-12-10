@@ -1495,7 +1495,7 @@ export async function createLocalFirstInfra(
                 )) !== null,
             ),
         )
-        .catch(err => logger.warn("attachment.own_copies_pay_failed", { error: String(err) }));
+        .catch(err => logStepFailure("attachment.own_copies_pay_failed", err));
     };
     // The account's history keeps an owed copy's file key (`owedOwnCopies.ts`), and a payment
     // can be asked for when a message is written.
@@ -1506,6 +1506,14 @@ export async function createLocalFirstInfra(
       },
       pay: payOwedOwnCopies,
     });
+    // The plaintext scratch an earlier process's unfinished send left (a picker's copy, the
+    // compressors' output): once per account per process, only what predates it.
+    if (!sendScratchSwept.has(mediaAccount)) {
+      sendScratchSwept.add(mediaAccount);
+      void import("@/features/settings/services/eraseAccountFiles")
+        .then(m => m.sweepSendScratch(mediaAccount))
+        .catch(err => logStepFailure("attachment.send_scratch_sweep_failed", err));
+    }
     const offOwedOnUnlock = vault.onUnlocked(payOwedOwnCopies);
     const unwireOwedOwnCopies = () => {
       offOwedOnUnlock();
@@ -9003,6 +9011,9 @@ export async function createLocalFirstInfra(
   self = infra;
   return infra;
 }
+
+/** Accounts whose earlier sends' plaintext scratch this process swept (`sweepSendScratch`). */
+const sendScratchSwept = new Set<string>();
 
 // -----------------------------------------------------------------------------
 // Module-level singleton (initialized lazily by AuthProvider during bootstrap)

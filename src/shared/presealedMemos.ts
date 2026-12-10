@@ -40,6 +40,8 @@ const byMemo = new Map<string, PresealedUpload>();
 const writing = new Set<string>();
 /** Moves at each erase of an account's blobs: a write begun before one keeps nothing. */
 const eraseGeneration = new Map<string, number>();
+/** Moves at each device lock: a sealing still in flight at one keeps nothing. */
+let lockGeneration = 0;
 
 function blobPathFor(accountId: string, memoUri: string): string {
   const name = memoUri.split("/").pop() || `memo-${Date.now()}`;
@@ -58,6 +60,7 @@ export async function presealRecordedMemo(
 ): Promise<void> {
   const blobPath = blobPathFor(accountId, memoUri);
   const generation = eraseGeneration.get(accountId) ?? 0;
+  const lockedAt = lockGeneration;
   writing.add(blobPath);
   const key = generateFileKey();
   try {
@@ -67,6 +70,12 @@ export async function presealRecordedMemo(
     if ((eraseGeneration.get(accountId) ?? 0) !== generation) {
       key.fill(0);
       await FileSystem.deleteAsync(presealedUploadsDirFor(accountId), { idempotent: true });
+      return;
+    }
+    // A device lock that came meanwhile dropped what no send had taken: this goes the same way.
+    if (lockGeneration !== lockedAt) {
+      key.fill(0);
+      await FileSystem.deleteAsync(blobPath, { idempotent: true });
       return;
     }
     byMemo.set(memoUri, { accountId, blobPath, key, info });
@@ -102,6 +111,7 @@ export function takePresealedUpload(
  * the composer is sealed again by its send, the old way (the app is in front and open then).
  */
 export async function dropUntakenPresealedUploads(): Promise<void> {
+  lockGeneration += 1;
   const untaken = [...byMemo.values()];
   byMemo.clear();
   for (const pre of untaken) {
@@ -150,4 +160,29 @@ export async function sweepPresealedUploads(accountId: string): Promise<number> 
   }
   if (swept > 0) logger.info("voicememo.presealed_swept", { swept });
   return swept;
+}
+
+/**
+ * Claim, at the tap and before anything waits, the sealed uploads of the memos a send carries:
+ * a device lock that lands while the send prepares (its tier, its quota, its compression) then
+ * finds them taken and leaves them (`dropUntakenPresealedUploads`). The send hands each to its
+ * seal; one it does not reach is released (`releaseTakenPresealedUpload`).
+ */
+export function claimPresealedUploads(
+  accountId: string,
+  memoUris: readonly string[],
+): Map<string, TakenPresealedUpload> {
+  const claimed = new Map<string, TakenPresealedUpload>();
+  for (const uri of memoUris) {
+    const taken = takePresealedUpload(accountId, uri);
+    if (taken) claimed.set(uri, taken);
+  }
+  return claimed;
+}
+
+/** A claimed upload no seal took over: its blob and key go (a retry seals the memo again). */
+export async function releaseTakenPresealedUpload(taken: TakenPresealedUpload): Promise<void> {
+  taken.settled();
+  taken.key.fill(0);
+  await FileSystem.deleteAsync(taken.blobPath, { idempotent: true });
 }

@@ -23,6 +23,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import { SeedStorage } from "@/data/crypto/mnemonic/SeedStorage";
 import {
   libraryMediaDirs,
+  sentThumbnailsDirFor,
   mediaAccountsDir,
   mediaRootFor,
   outgoingAccountsDir,
@@ -127,6 +128,76 @@ async function eraseIosCompressorOutputs(): Promise<void> {
       await quietly(async () => entry.delete());
     }
   }
+}
+
+/** When this process started: a scratch file older than it belongs to a send no process runs. */
+const PROCESS_STARTED_AT = Date.now();
+
+/** A file's last write, in ms; 0 when it cannot be told (then it is old). */
+async function modifiedMs(uri: string): Promise<number> {
+  const info = await FileSystem.getInfoAsync(uri);
+  return info.exists && "modificationTime" in info && typeof info.modificationTime === "number"
+    ? info.modificationTime * 1000
+    : 0;
+}
+
+/**
+ * The plaintext scratch of sends an earlier process did not finish: a picker's copy, the
+ * compressors' output, a thumbnail made to be sealed. A send deletes its own when it settles;
+ * one killed mid-send (the phone locked and the app frozen, then stopped) left them, in the
+ * clear, until the account's erase. Swept once at the start of a process, only what was written
+ * before it started (a pick made now is this process's). The share inbox is not touched (a
+ * share may be arriving with the launch), nor anything a queued send still needs: its sealed
+ * upload and its owed copy are under `outgoing/`, so a written message still goes out.
+ */
+export async function sweepSendScratch(accountId: string): Promise<number> {
+  let swept = 0;
+  const sweepOld = async (uri: string) => {
+    if ((await modifiedMs(uri)) >= PROCESS_STARTED_AT) return;
+    await quietly(() => FileSystem.deleteAsync(uri, { idempotent: true }));
+    swept += 1;
+  };
+  const shareInbox = libraryMediaDirs().find(d => d.endsWith("ShareIntent/"));
+  for (const dir of libraryMediaDirs().filter(d => d !== shareInbox)) {
+    await quietly(async () => {
+      for (const name of await FileSystem.readDirectoryAsync(dir)) await sweepOld(`${dir}${name}`);
+    });
+  }
+  // The Android video compressor's output at the cache root.
+  await quietly(async () => {
+    const root = FileSystem.cacheDirectory;
+    if (!root) return;
+    for (const name of await FileSystem.readDirectoryAsync(root)) {
+      if (COMPRESSOR_OUTPUT.test(name)) await sweepOld(`${root}${name}`);
+    }
+  });
+  // The iOS one, in `tmp/`.
+  await quietly(async () => {
+    const tmp = iosTempDirectory(FileSystem.cacheDirectory);
+    if (!tmp) return;
+    const { Directory, File } = await import("expo-file-system");
+    const dir = new Directory(tmp);
+    if (!dir.exists) return;
+    for (const entry of dir.list()) {
+      const modified = (entry as { modificationTime?: number | null }).modificationTime ?? 0;
+      if (
+        entry instanceof File &&
+        IOS_COMPRESSOR_OUTPUT.test(entry.name) &&
+        modified < PROCESS_STARTED_AT
+      ) {
+        await quietly(async () => entry.delete());
+        swept += 1;
+      }
+    }
+  });
+  // A thumbnail made to be sealed (`adoptThumbnail`): plaintext beside the sealed own ones.
+  await quietly(async () => {
+    const dir = sentThumbnailsDirFor(accountId);
+    for (const name of await FileSystem.readDirectoryAsync(dir)) {
+      if (!name.startsWith("own-")) await sweepOld(`${dir}${name}`);
+    }
+  });
+  return swept;
 }
 
 /**

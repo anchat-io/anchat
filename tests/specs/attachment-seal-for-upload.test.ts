@@ -21,6 +21,7 @@ import {
   readFileSync,
   rmSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -225,6 +226,7 @@ import {
   sentAttachmentsDirFor,
   sentThumbnailPathFor,
   setMediaAccount,
+  sentThumbnailsDirFor,
   isErasablePath,
   mediaRootFor,
   owedOwnCopiesDirFor,
@@ -240,9 +242,12 @@ import {
   writeSealedMedia,
 } from "@/shared/plainMedia";
 import {
+  claimPresealedUploads,
   discardPresealedUpload,
+  dropUntakenPresealedUploads,
   erasePresealedUploads,
   presealRecordedMemo,
+  releaseTakenPresealedUpload,
   sweepPresealedUploads,
   takePresealedUpload,
 } from "@/shared/presealedMemos";
@@ -262,7 +267,10 @@ import { PlainMediaError } from "@/shared/plainMedia";
 import { HistoryVault, INBOX_PREFIX, mintInboxKey } from "@/data/crypto/v2/historyVault";
 import { historyClosed } from "@/infrastructure/db/historyClosed";
 import { discardUnsentAttachments } from "@/data/attachments/outgoingFiles";
-import { eraseAccountFiles } from "@/features/settings/services/eraseAccountFiles";
+import {
+  eraseAccountFiles,
+  sweepSendScratch,
+} from "@/features/settings/services/eraseAccountFiles";
 import persistentCache from "@/shared/persistentCache";
 
 const manager = AttachmentManager.getInstance();
@@ -873,6 +881,50 @@ describe("the sender's own copy never holds the send back: owed while the vault 
     expect(filesUnder(owedDir())).toEqual([]);
   });
 
+  it("a write that fails for its message gone or its record erased leaves nothing to rewrite", async () => {
+    lockPhone();
+    const sealed = (await seal())!;
+    await unlockPhone();
+    rmSync(realPath(sentAttachmentsDirFor("alice")), { recursive: true, force: true });
+    put(sentAttachmentsDirFor("alice").slice(0, -1), "not a directory");
+    // Held when the pass asks, gone when the failed write asks again.
+    let asks = 0;
+    await pay(async () => (asks += 1) === 1);
+    // MUTATION: the record rewritten with its failure, for a message that is gone.
+    expect(filesUnder(owedDir())).toEqual([]);
+    expect(isOwnCopyOwed(sealed.id)).toBe(false);
+    rmSync(realPath(sentAttachmentsDirFor("alice").slice(0, -1)), { force: true });
+  });
+
+  it("the sweep deletes at once any file in owed/ no valid record names, an earlier build's .src too", async () => {
+    lockPhone();
+    const sealed = (await seal())!;
+    put(`${owedDir()}earlier-build.src`, "a plaintext source an earlier build kept");
+    put(`${owedDir()}orphan.bin`, "ciphertext no record names");
+    put(`${owedDir()}broken.json`, "not a record");
+    expect(await pay()).toBe(0);
+    expect(
+      filesUnder(owedDir())
+        .map(f => f.split("/").pop())
+        .sort(),
+    ).toEqual([`${sealed.id}.bin`, `${sealed.id}.json`].sort());
+  });
+
+  it("an account switch, or a media key not held yet, is a wait and spends no attempt", async () => {
+    lockPhone();
+    const sealed = (await seal())!;
+    await historyVault.unlock();
+    // The open account is another (a switch): the write is refused for it.
+    setMediaAccount("bob");
+    expect(await pay()).toBe(0);
+    setMediaAccount("alice");
+    const record = JSON.parse(
+      readFileSync(realPath(owedOwnCopyPathsFor("alice", sealed.id)[1])).toString(),
+    );
+    // MUTATION: the switch counted as a failure.
+    expect(record.failures).toBeUndefined();
+  });
+
   it("a young record whose message row is not there yet waits for it", async () => {
     lockPhone();
     const sealed = (await seal())!;
@@ -1017,6 +1069,51 @@ describe("a recorded voice memo is sent with no media key", () => {
     expect(filesUnder(presealedDir())).toEqual([]);
   });
 
+  it("a lock right after the tap still sends: the send claimed the upload before it waited", async () => {
+    const memo = await record();
+    // `sendItems` claims at the tap, before its tier, quota and compression awaits.
+    const claimed = claimPresealedUploads("alice", [memo]);
+    // The lock lands while the send prepares: it drops only what nobody claimed.
+    lockPhone();
+    await historyClosed("alice", "device");
+    const sealed = (await seal({
+      uri: memo,
+      type: "audio",
+      filename: "memo.m4a",
+      presealed: claimed.get(memo) ?? null,
+    }))!;
+    const stream = disk(outgoingFilePathFor("alice", sealed.id));
+    expect(Buffer.from(decryptBytes(fromHex(sealed.encryptionKey), stream)).toString()).toBe(
+      "a voice memo, in the clear",
+    );
+    // The hook claims before its first await (a hook: read where it runs).
+    const hook = readFileSync(
+      `${__dirname}/../../src/features/chats/hooks/useSendWithAttachments.ts`,
+      "utf8",
+    );
+    const body = hook.slice(hook.indexOf("const sendItems = useCallback("));
+    expect(body.indexOf("claimPresealedUploads(")).toBeGreaterThan(-1);
+    expect(body.indexOf("claimPresealedUploads(")).toBeLessThan(body.indexOf("await "));
+  });
+
+  it("a claimed upload no seal took is released with its key", async () => {
+    const memo = await record();
+    const claimed = claimPresealedUploads("alice", [memo]);
+    await releaseTakenPresealedUpload(claimed.get(memo)!);
+    expect(filesUnder(presealedDir())).toEqual([]);
+  });
+
+  it("a sealing still in flight at a device lock is not kept after it", async () => {
+    put(RECORDED, "a voice memo, in the clear");
+    const memo = `${mediaRootFor("alice")}voice/late.m4a`;
+    const sealing = presealRecordedMemo("alice", RECORDED, memo);
+    await dropUntakenPresealedUploads();
+    await sealing;
+    // MUTATION: registered after the lock — its key in memory, its blob on disk.
+    expect(takePresealedUpload("alice", memo)).toBeNull();
+    expect(filesUnder(presealedDir())).toEqual([]);
+  });
+
   it("the vault closing during the own copy's seal: the memo's ciphertext is copied, it plays", async () => {
     const memo = await record();
     const realSeal = plainMediaModule.sealMediaFile;
@@ -1130,6 +1227,50 @@ describe("a recorded voice memo is sent with no media key", () => {
     const stream = disk(outgoingFilePathFor("alice", sealed.id));
     expect(Buffer.from(decryptBytes(fromHex(sealed.encryptionKey), stream)).toString()).toBe(
       "late memo",
+    );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe("the plaintext an unfinished send left is swept at the next start", () => {
+  const old = (uri: string) => {
+    const t = new Date(Date.now() - 60 * 60 * 1000);
+    utimesSync(realPath(uri), t, t);
+  };
+
+  it("picker, compressor and thumbnail scratch from before the process goes; this process's, the share inbox and the queue stay", async () => {
+    const picked = `${CACHE}ImagePicker/old.jpg`;
+    const docPicked = `${CACHE}DocumentPicker/old.pdf`;
+    const compressed = `${CACHE}0b6b5a2e-1c2d-4e5f-8a9b-0c1d2e3f4a5b.mp4`;
+    const thumbScratch = `${sentThumbnailsDirFor("alice")}6f1c-scratch.jpg`;
+    const ownThumb = sentThumbnailPathFor("alice", "kept");
+    const shared = `${CACHE}ShareIntent/arriving.jpg`;
+    const queued = outgoingFilePathFor("alice", "queued");
+    for (const uri of [picked, docPicked, compressed, thumbScratch, ownThumb, shared, queued]) {
+      put(uri, PLAIN);
+      old(uri);
+    }
+    // A pick made by this process (after it started).
+    const fresh = `${CACHE}ImagePicker/fresh.jpg`;
+    put(fresh, PLAIN);
+    utimesSync(realPath(fresh), new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
+
+    await sweepSendScratch("alice");
+
+    for (const uri of [picked, docPicked, compressed, thumbScratch]) {
+      // MUTATION: nothing swept at the start — a killed send's plaintext stays to the erase.
+      expect(existsSync(realPath(uri))).toBe(false);
+    }
+    // A written message still goes out: its sealed upload is not touched, nor the own thumbnail,
+    // nor a share arriving with the launch, nor this process's pick.
+    for (const uri of [ownThumb, shared, queued, fresh])
+      expect(existsSync(realPath(uri))).toBe(true);
+  });
+
+  it("runs once per account at the start of the stack (source: the composition root)", () => {
+    const root = readFileSync(`${__dirname}/../../src/infrastructure/CompositionRoot.ts`, "utf8");
+    expect(root).toMatch(
+      /if \(!sendScratchSwept\.has\(mediaAccount\)\) \{\s*sendScratchSwept\.add\(mediaAccount\);[\s\S]{0,200}sweepSendScratch\(mediaAccount\)/,
     );
   });
 });

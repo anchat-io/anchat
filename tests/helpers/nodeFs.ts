@@ -55,7 +55,14 @@ export function nodeFs() {
       }
       try {
         const st = fs.statSync(toPath(uri));
-        return { exists: true, isDirectory: st.isDirectory(), size: st.size, uri };
+        return {
+          exists: true,
+          isDirectory: st.isDirectory(),
+          size: st.size,
+          // Seconds, as the platform's.
+          modificationTime: st.mtimeMs / 1000,
+          uri,
+        };
       } catch {
         return { exists: false, isDirectory: false, uri };
       }

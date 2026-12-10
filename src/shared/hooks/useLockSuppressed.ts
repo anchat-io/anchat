@@ -20,15 +20,21 @@ import { runAppHandOff, type ExcursionKind } from "@/infrastructure/lifecycle/ap
 export function useLockSuppressed(): <T>(
   handOff: () => Promise<T>,
   kind?: ExcursionKind,
+  opts?: { launch?: boolean },
 ) => Promise<T> {
   const suppress = useContext(BiometricAuthContext)?.setBackgroundLockSuppressed;
   return useCallback(
-    async <T>(handOff: () => Promise<T>, kind: ExcursionKind = "picker"): Promise<T> => {
+    async <T>(
+      handOff: () => Promise<T>,
+      kind: ExcursionKind = "picker",
+      opts: { launch?: boolean } = {},
+    ): Promise<T> => {
       suppress?.(true);
       try {
         // The app's own excursion: the history vault stays open until the user is back
-        // (`appExcursion.ts`), so the return draws what it drew, never skeletons.
-        return await runAppHandOff(kind, handOff);
+        // (`appExcursion.ts`), so the return draws what it drew, never skeletons. A launch
+        // (`opts.launch`: a link opened in another app) answers before the app leaves.
+        return await runAppHandOff(kind, handOff, opts);
       } finally {
         if (suppress) setTimeout(() => suppress(false), 1000);
       }

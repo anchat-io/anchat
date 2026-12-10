@@ -93,6 +93,11 @@ export interface SealOptions {
   tier: Tier;
   maxFileBytes: number;
   abortSignal?: AbortSignal;
+  /**
+   * A recorded memo's sealed upload, claimed by the send at its tap (`claimPresealedUploads`):
+   * this seal owns it from here. Absent, it is taken here.
+   */
+  presealed?: TakenPresealedUpload | null;
 }
 
 // Image compression settings
@@ -259,7 +264,11 @@ export class AttachmentManager {
     // take it back. One this send does not move (it stopped first) goes, with its key: a
     // retry seals the memo again the old way.
     const presealed: (TakenPresealedUpload & { moved?: boolean }) | null =
-      options.type === "audio" ? takePresealedUpload(options.accountId, options.uri) : null;
+      options.presealed !== undefined
+        ? options.presealed
+        : options.type === "audio"
+          ? takePresealedUpload(options.accountId, options.uri)
+          : null;
     try {
       return await this.sealTaken(options, presealed);
     } finally {
@@ -356,7 +365,8 @@ export class AttachmentManager {
         // A video's bubble draws its thumbnail from the sender's own copy while
         // the upload waits, and after it: it was made here and then
         // only uploaded, so the sender's pending video showed a bare icon.
-        // With the vault closed it is made again when the own copy is paid.
+        // With the vault closed it is owed with the copy and made from the sealed thumbnail
+        // uploaded beside it when the copy is paid (`owedOwnCopies.ts`).
         if (options.type === "video" && mediaKeyHeldFor(accountId)) {
           await this.keepOwnThumbnail(accountId, attachmentId, thumbnailUri);
         }

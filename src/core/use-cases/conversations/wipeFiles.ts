@@ -87,8 +87,8 @@ export function filesOfAttachment(row: WipeAttachmentRow, accountId: string): At
       outgoingThumbnailPathFor(accountId, row.attachment_id),
       // The sender's own thumbnail of a video.
       sentThumbnailPathFor(accountId, row.attachment_id),
-      // An own copy still owed (the vault was closed at the send): its plaintext source and its
-      // record go with the message, not at the leftover sweep.
+      // An own copy still owed (the vault was closed at the send): its sealed source, its
+      // record and a video's sealed thumbnail go with the message, not at the leftover sweep.
       ...owedOwnCopyPathsFor(accountId, row.attachment_id),
     );
   }

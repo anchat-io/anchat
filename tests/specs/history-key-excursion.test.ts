@@ -249,6 +249,17 @@ describe("an excursion is the app's own, and ends with what ends it", () => {
     expect(inAppExcursion()).toBe(false);
   });
 
+  it("a launch (a link opened in another app) answers in front and is not ended by it", async () => {
+    const vault = await wiredOpenVault();
+    await runAppHandOff("browser", async () => true, { launch: true });
+    // MUTATION: ended at its answer — the app then leaves and the vault closes behind it.
+    expect(inAppExcursion()).toBe(true);
+    await appGoes("background");
+    expect(vault.isOpen()).toBe(true);
+    await appGoes("active");
+    expect(inAppExcursion()).toBe(false);
+  });
+
   it("past the grace, an excursion behind holds only with OS time", async () => {
     const vault = await wiredOpenVault();
     mockBackground.refuse = true;
@@ -310,6 +321,6 @@ describe("every hand-off the app makes marks its excursion (sources)", () => {
 
   it("a suppressed hand-off (pickers, camera, documents, share) marks its excursion", () => {
     const hook = readFileSync(join(SRC, "shared/hooks/useLockSuppressed.ts"), "utf8");
-    expect(hook).toMatch(/return await runAppHandOff\(kind, handOff\);/);
+    expect(hook).toMatch(/return await runAppHandOff\(kind, handOff, opts\);/);
   });
 });

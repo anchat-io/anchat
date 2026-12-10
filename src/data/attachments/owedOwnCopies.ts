@@ -148,6 +148,7 @@ export async function oweOwnCopy(
   const generation = eraseGeneration.get(accountId) ?? 0;
   const erased = () => (eraseGeneration.get(accountId) ?? 0) !== generation;
   const [src, record, thumb] = paths(accountId, copy.attachmentId);
+  for (const path of [src, record, thumb]) owing.add(path);
   await ensureDir(owedOwnCopiesDirFor(accountId));
   try {
     if (erased()) throw new OwedErasedError();
@@ -177,6 +178,8 @@ export async function oweOwnCopy(
       );
     }
     throw err;
+  } finally {
+    for (const path of [src, record, thumb]) owing.delete(path);
   }
   let ids = owedIds.get(accountId);
   if (!ids) owedIds.set(accountId, (ids = new Set()));
@@ -223,6 +226,26 @@ async function readRecord(path: string): Promise<OwedOwnCopy | null> {
   } catch {
     return null;
   }
+}
+
+function isWait(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  const name = (err as { name?: unknown } | null)?.name;
+  return (
+    code === "media.locked" ||
+    code === "media.key_unavailable" ||
+    name === "AttachmentAccountChangedError"
+  );
+}
+
+async function exists(path: string): Promise<boolean> {
+  return (await FileSystem.getInfoAsync(path)).exists;
+}
+
+/** The files of copies being owed right now: the sweep leaves them. */
+const owing = new Set<string>();
+function owingPaths(): Set<string> {
+  return owing;
 }
 
 const paying = new Map<string, Promise<number>>();
@@ -315,9 +338,15 @@ async function payAll(accountId: string, deps: PayDeps): Promise<number> {
     } catch (err) {
       fileKey.fill(0);
       thumbKey?.fill(0);
-      // The vault closed during the write: a wait, not a failure.
-      if ((err as { code?: unknown } | null)?.code === "media.locked") {
+      // A wait, not a failure: the vault closed during the write, or the account is not the
+      // open one (a switch), or its media key is not held yet.
+      if (isWait(err)) {
         ids.add(record.attachmentId);
+        continue;
+      }
+      // Gone meanwhile (its message deleted, its record erased): nothing to write back.
+      if (!(await deps.attachmentHeld(record.attachmentId)) || !(await exists(recordPath))) {
+        await discardOwedOwnCopy(accountId, record.attachmentId);
         continue;
       }
       const failures = (record.failures ?? 0) + 1;
@@ -352,15 +381,12 @@ async function payAll(accountId: string, deps: PayDeps): Promise<number> {
     }
     await discardOwedOwnCopy(accountId, record.attachmentId);
   }
-  // A kept file no record names (a crash between the copy and its record), past the bound.
-  for (const name of names.filter(n => n.endsWith(".bin"))) {
+  // Any file no valid record names (a crash between the copy and its record, an earlier build's
+  // `.src`) goes now; only a copy being owed right now is left to its owing.
+  for (const name of names.filter(n => !n.endsWith(".json"))) {
     const path = `${dir}${name}`;
-    if (named.has(path)) continue;
-    const info = await FileSystem.getInfoAsync(path);
-    const modified = info.exists && "modificationTime" in info ? info.modificationTime * 1000 : 0;
-    if (deps.now() - modified > OWED_MAX_AGE_MS) {
-      await FileSystem.deleteAsync(path, { idempotent: true });
-    }
+    if (named.has(path) || owingPaths().has(path)) continue;
+    await FileSystem.deleteAsync(path, { idempotent: true });
   }
   for (const id of knownBefore) if (!onDisk.has(id)) ids.delete(id);
   if (paid > 0) logger.info("attachment.own_copies_paid", { paid, still_owed: ids.size });

@@ -181,7 +181,11 @@ async function holdTime(excursion: Excursion): Promise<void> {
  * marked first, and ends when the hand-off fails, or answers with the app still in front (it
  * never left, or is already back).
  */
-export async function runAppHandOff<T>(kind: ExcursionKind, handOff: () => Promise<T>): Promise<T> {
+export async function runAppHandOff<T>(
+  kind: ExcursionKind,
+  handOff: () => Promise<T>,
+  opts: { launch?: boolean } = {},
+): Promise<T> {
   beginAppExcursion(kind);
   let result: T;
   try {
@@ -190,6 +194,8 @@ export async function runAppHandOff<T>(kind: ExcursionKind, handOff: () => Promi
     endAppExcursion("hand_off_failed");
     throw err;
   }
-  if (AppState.currentState === "active") endAppExcursion("returned");
+  // A launch (a link opened in another app) answers before the app has left: its return, or
+  // its grace, ends it. Anything else answers when the user is back.
+  if (!opts.launch && AppState.currentState === "active") endAppExcursion("returned");
   return result;
 }
