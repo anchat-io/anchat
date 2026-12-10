@@ -1486,6 +1486,8 @@ export class MeshCalls {
       await this.act(call, session, action);
     }
     session.showing = showing;
+    // Every live seat is drawn: the ones this phone shows nobody on, as tiles with no name.
+    this.handler.showUnnamed(actions.flatMap(a => (a.kind === "unnamed" ? [a.seatId] : [])));
     return null;
   }
 
@@ -1523,8 +1525,9 @@ export class MeshCalls {
       case "left":
         this.noteSeatChange(session, action.userId, "none", action.reason);
         return this.handler.partyLeft(action.userId, action.answered, action.reason);
-      case "roster_unknown":
-        // Asked for at the beat (`askForRoster`), never from a reconcile a roster started.
+      case "unnamed":
+        // Drawn once the actions are done (`showUnnamed`); its roster is asked for at the
+        // beat (`askForRoster`), never from a reconcile a roster started.
         return;
     }
   }

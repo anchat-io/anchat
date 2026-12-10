@@ -15,7 +15,7 @@
  *
  * MUTATIONS (each fails the named case):
  *   - onRemoteStream not telling the change (no participant_joined) → "a stream that arrives after the pair connected shows the camera on", "a video track added to the stream already held shows the camera on"
- *   - the tile born without the stream already held (no streamOf)    → "a newcomer whose stream came before its tile is born camera on"
+ *   - the tile born without the stream already held (no streamOf) → "a newcomer's tile is there before its stream, and its stream shows its camera on"
  *   - the held stream not dropped when its party leaves               → "a party that leaves takes its held stream with it"
  */
 jest.mock("@/infrastructure/logger", () => ({
@@ -255,7 +255,7 @@ describe("a remote video shows as soon as its track is live", () => {
     expect(tileOf(t.tiles, "c")?.isVideoEnabled).toBe(true);
   });
 
-  it("a newcomer whose stream came before its tile is born camera on", async () => {
+  it("a newcomer's tile is there before its stream, and its stream shows its camera on", async () => {
     const t = setup();
     await t.handler.adoptFromDirect({ releaseToMesh: () => undefined }, t.origin, "g1", [], {
       self: 1,
@@ -264,11 +264,15 @@ describe("a remote video shows as soon as its track is live", () => {
     let profile!: () => void;
     t.profileGates.set("d", new Promise<void>(r => (profile = r)));
     await t.handler.partyJoined({ userId: "d", deviceId: "d-dev", joinSeq: 3 });
-    // No media-state frame from d yet, and its tile not made: its stream first.
+    // No media-state frame from d yet, and its name not read: its tile is there already,
+    // with no name, before any pair of d's (a pair never exists without its tile).
+    expect(tileOf(t.tiles, "d")).toMatchObject({ userId: "d", displayName: undefined });
     t.webrtc.emit("track:added", { peerId: "d", track: {}, stream: remoteStream(true) });
-    expect(tileOf(t.tiles, "d")).toBeUndefined();
+    expect(tileOf(t.tiles, "d")).toMatchObject({ userId: "d", isVideoEnabled: true });
     profile();
     await flush();
+    // The name is filled in; the camera stays as its stream proved it.
+    expect(tileOf(t.tiles, "d")?.displayName).toBeDefined();
     expect(tileOf(t.tiles, "d")).toMatchObject({ userId: "d", isVideoEnabled: true });
   });
 

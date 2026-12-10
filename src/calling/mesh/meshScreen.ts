@@ -6,7 +6,12 @@
  * `updateCallState`); the names come from this phone's own `users` rows.
  */
 
-import { CallState, type Call, type MeshTileStatus } from "@/calling/types/CallTypes";
+import {
+  CallState,
+  type Call,
+  type MeshTileStatus,
+  unnamedTileKey,
+} from "@/calling/types/CallTypes";
 import { aggregateState, type PairState } from "./meshTopology";
 import { meshParticipant, withMeshStatus, type LocalProfile } from "./meshParticipants";
 
@@ -37,7 +42,12 @@ export class MeshScreen {
     private readonly held: (userId: string) => boolean,
   ) {}
 
-  /** `userId`'s tile says `status`; a party not shown yet gets a tile, named from the local db. */
+  /**
+   * `userId`'s tile says `status`. A party not shown yet gets its tile NOW, with no name,
+   * before anything else of it (a pair) can exist; its name is filled in from the local db
+   * when the read ends. So every pair this phone holds has a tile at every step.
+   * MUTATION: the tile born after the read — a pair, and its media, with no tile meanwhile.
+   */
   setStatus(userId: string, status: MeshTileStatus): void {
     const call = this.current();
     if (!call) return;
@@ -50,28 +60,55 @@ export class MeshScreen {
       });
       return;
     }
+    const born = meshParticipant(userId, {}, status, Date.now());
+    // A stream that came first is its proof of a camera on, as one that comes
+    // later is (MeshCallHandler.onRemoteStream). Without it the tile drew the
+    // person as camera off until some other change re-read them (the newcomer saw nobody until a camera was toggled).
+    const stream = this.streamOf(userId);
+    if (stream) {
+      born.videoStream = stream;
+      if (stream.getVideoTracks().length > 0) born.isVideoEnabled = true;
+    }
+    call.participants.set(userId, born);
+    this.host.emit("call:participant_joined", { call, participant: born });
     void this.host.resolveUserProfile(userId).then(profile => {
       const live = this.current();
-      if (!live || live.participants.has(userId)) return;
-      // The party left while its name was read: no tile is born for it.
+      const shown = live?.participants.get(userId);
+      // The party left while its name was read: its tile is gone, and none is born again.
       // MUTATION: not checked again — a `rung` then a `left` inside the read leaves a tile
       // nothing removes.
-      if (!this.held(userId)) return;
-      const born = meshParticipant(userId, profile, status, Date.now());
-      // A stream that came first is its proof of a camera on, as one that comes
-      // later is (MeshCallHandler.onRemoteStream). Without it the tile drew the
-      // person as camera off until some other change re-read them (the newcomer saw nobody until a camera was toggled).
-      const stream = this.streamOf(userId);
-      if (stream) {
-        born.videoStream = stream;
-        if (stream.getVideoTracks().length > 0) born.isVideoEnabled = true;
-      }
-      live.participants.set(userId, born);
-      this.host.emit("call:participant_joined", {
-        call: live,
-        participant: live.participants.get(userId),
-      });
+      if (!live || !shown || !this.held(userId)) return;
+      const named = {
+        ...shown,
+        displayName: profile.displayName,
+        avatarUrl: profile.avatarUrl,
+        avatarEncryptionKey: profile.avatarEncryptionKey,
+        isUserAvatar: profile.isUserAvatar,
+      };
+      live.participants.set(userId, named);
+      this.host.emit("call:participant_joined", { call: live, participant: named });
     });
+  }
+
+  /**
+   * The tiles of the seats this phone shows nobody on are exactly `seatIds`: one is born
+   * for each new one, and one whose seat is gone or named now goes.
+   */
+  setUnnamed(seatIds: readonly string[]): void {
+    const call = this.current();
+    if (!call) return;
+    const want = new Set(seatIds.map(unnamedTileKey));
+    for (const [key, p] of [...call.participants]) {
+      if (p.meshStatus !== "unnamed" || want.has(key)) continue;
+      call.participants.delete(key);
+      this.host.emit("call:participant_left", { call, userId: key });
+    }
+    for (const key of want) {
+      if (call.participants.has(key)) continue;
+      const born = meshParticipant(key, {}, "unnamed", Date.now());
+      call.participants.set(key, born);
+      this.host.emit("call:participant_joined", { call, participant: born });
+    }
   }
 
   /** The call's state from its pairs'; unchanged (or no pair left to say it), nothing is told. */

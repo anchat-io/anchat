@@ -20,6 +20,7 @@ import { useTheme } from "@/ui/theme";
 import type { MediaStream } from "react-native-webrtc";
 import { logger } from "@/infrastructure/logger";
 import { tileShowsVideo } from "@/calling/media/tileVideo";
+import { UNNAMED_TILE_ICON, UNNAMED_TILE_TEXT } from "@/calling/mesh/unnamedTile";
 
 // =============================================================================
 // Types
@@ -44,6 +45,11 @@ export interface VideoParticipant {
   statusText?: string;
   /** iOS picture-in-picture follows this tile: a mesh call's active speaker. */
   pip?: boolean;
+  /**
+   * Someone in the call this phone shows nobody on: no name, no picture, no media —
+   * an alert and "Not connected to you".
+   */
+  unnamed?: boolean;
 }
 
 interface VideoGridProps {
@@ -271,6 +277,10 @@ function ParticipantTile({
                 : undefined
             }
           />
+        ) : participant.unnamed ? (
+          <View style={styles.avatarContainer}>
+            <IconSymbol name={UNNAMED_TILE_ICON} size={40} color="#FF9500" />
+          </View>
         ) : (
           <View style={styles.avatarContainer}>
             <Animated.View style={[styles.avatarSpeakingWrapper, speakingStyle]}>
@@ -289,7 +299,14 @@ function ParticipantTile({
         {/* Overlay with name and status */}
         <View style={styles.overlay}>
           {/* Name */}
-          {showName && (
+          {showName && participant.unnamed && (
+            <View style={styles.nameBadge}>
+              <Text style={styles.status} numberOfLines={1}>
+                {UNNAMED_TILE_TEXT}
+              </Text>
+            </View>
+          )}
+          {showName && !participant.unnamed && (
             <View style={styles.nameBadge}>
               <Text style={styles.name} numberOfLines={1}>
                 {participant.isLocal ? "You" : participant.displayName}
@@ -303,7 +320,7 @@ function ParticipantTile({
           )}
 
           {/* Status icons */}
-          {(participant.isAudioMuted || !participant.isVideoEnabled) && (
+          {!participant.unnamed && (participant.isAudioMuted || !participant.isVideoEnabled) && (
             <View style={styles.statusIcons}>
               {participant.isAudioMuted && (
                 <View style={styles.statusIcon}>

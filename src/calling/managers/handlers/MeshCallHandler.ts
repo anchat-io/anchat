@@ -342,6 +342,16 @@ export class MeshCallHandler {
     return offer;
   }
 
+  /**
+   * The seats live in the call that this phone shows nobody on (`unnamed`): each a tile
+   * with no name and no picture, never a pair. Nobody in the call is hidden from it.
+   */
+  showUnnamed(seatIds: readonly string[]): void {
+    if (!this.current()) return;
+    this.screen.setUnnamed(seatIds);
+    this.publishState();
+  }
+
   /** `userId` is rung into this call (a seat ringing, whose the roster says). */
   async partyRung(mesh: MeshSignaling, userId: string): Promise<void> {
     await mesh.partyJoined({ userId, deviceId: null, joinSeq: null });

@@ -12,6 +12,8 @@ import React, { useEffect, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { RTCView, type MediaStream } from "react-native-webrtc";
 import { hasVideoTrack } from "@/calling/media/tileVideo";
+import { UNNAMED_TILE_ICON, UNNAMED_TILE_TEXT } from "@/calling/mesh/unnamedTile";
+import { IconSymbol } from "@/ui/IconSymbol";
 import { remotePipOptions } from "@/calling/media/pipAvatar";
 import { UserAvatar } from "@/ui";
 import { userAvatarFileOf, type AvatarOwner } from "@/ui/UserAvatar/avatarFile";
@@ -29,6 +31,11 @@ export interface RemoteFullScreenProps {
   isUserAvatar?: boolean;
   /** Said under the name when the video is not shown; "Camera Off" when unset. */
   subtext?: string;
+  /**
+   * A person this phone shows nobody on (`unnamed` tile): no name, no picture — the
+   * alert and "Not connected to you".
+   */
+  unnamed?: boolean;
   /** The remote view, for the call screen to stop iOS picture-in-picture at unmount. */
   rtcRef?: React.Ref<React.ComponentRef<typeof RTCView>>;
 }
@@ -71,6 +78,7 @@ export function RemoteFullScreen({
   encryptionKey,
   isUserAvatar,
   subtext,
+  unnamed,
   rtcRef,
 }: RemoteFullScreenProps) {
   const picture = usePipPicture(
@@ -110,7 +118,13 @@ export function RemoteFullScreen({
         // peer ends.
         iosPIP={remotePipOptions(displayName, picture)}
       />
-      {!showsVideo && (
+      {!showsVideo && unnamed && (
+        <View style={styles.avatarContainer}>
+          <IconSymbol name={UNNAMED_TILE_ICON} size={56} color="#FF9500" />
+          <Text style={styles.cameraOffSubtext}>{UNNAMED_TILE_TEXT}</Text>
+        </View>
+      )}
+      {!showsVideo && !unnamed && (
         <View style={styles.avatarContainer}>
           <UserAvatar
             displayName={displayName}

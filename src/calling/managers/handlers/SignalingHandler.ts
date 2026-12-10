@@ -25,6 +25,7 @@ import {
   ParticipantChangePayload,
   ReactionPayload,
   SPACE_REACTIONS,
+  callKind,
 } from "../../types/CallTypes";
 
 import type { CallManager } from "../CallManager";
@@ -599,12 +600,20 @@ export class SignalingHandler {
   }
 
   /**
-   * Handle participant leave
+   * A peer's own "I left". In a Space it removes nobody: who is shown there is the
+   * SFU's word (`participant-left`) and the server's seat feed, never a peer's frame —
+   * a member that said it left while the SFU still forwarded to it vanished from every
+   * screen and kept listening.
+   * MUTATION: deleted as before — a seated member hides from everyone by its own frame.
    */
   private handleParticipantLeave(payload: ParticipantChangePayload): void {
     const currentCall = this.manager.getCurrentCall();
     if (!currentCall || currentCall.callId !== payload.callId) return;
     if (payload.userId === this.manager.getUserId()) return;
+    if (callKind(currentCall) === "space") {
+      logger.info("call.space.peer_leave_ignored", {});
+      return;
+    }
 
     currentCall.participants.delete(payload.userId);
     this.manager.emit("call:participant_left", { call: currentCall, userId: payload.userId });

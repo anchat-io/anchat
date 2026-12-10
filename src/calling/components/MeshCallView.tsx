@@ -23,6 +23,7 @@ import { ownTileAvatar, type MeshTile } from "../mesh/meshParticipants";
 import { useProfile } from "@/presentation/hooks/useProfile";
 import { meshLayout } from "../mesh/meshLayout";
 import type { MeshTileStatus } from "../types/CallTypes";
+import { UNNAMED_TILE_TEXT } from "../mesh/unnamedTile";
 
 /** What a tile says under the name; nothing for a pair that is up. */
 export const MESH_STATUS_TEXT: Record<MeshTileStatus, string | null> = {
@@ -32,6 +33,7 @@ export const MESH_STATUS_TEXT: Record<MeshTileStatus, string | null> = {
   connecting: "Connecting…",
   reconnecting: "Reconnecting…",
   connected: null,
+  unnamed: UNNAMED_TILE_TEXT,
 };
 
 /**
@@ -43,6 +45,10 @@ export function meshOneToOneRemote(
   tile: MeshTile,
   stream: MediaStream | undefined,
 ): Omit<RemoteFullScreenProps, "rtcRef"> {
+  if (tile.status === "unnamed") {
+    // Nobody named, nothing drawn of them: the alert and the line alone.
+    return { stream: null, videoOn: false, displayName: "", unnamed: true };
+  }
   return {
     stream: stream ?? null,
     videoOn: tile.isVideoEnabled,
@@ -61,6 +67,18 @@ export function meshVideoParticipant(
   stream: MediaStream | undefined,
   speaking: boolean,
 ): VideoParticipant {
+  if (tile.status === "unnamed") {
+    return {
+      peerId: tile.userId,
+      userId: tile.userId,
+      displayName: "",
+      stream: null,
+      isAudioMuted: false,
+      isVideoEnabled: false,
+      isSpeaking: false,
+      unnamed: true,
+    };
+  }
   return {
     peerId: tile.userId,
     userId: tile.userId,

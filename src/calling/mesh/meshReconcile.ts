@@ -8,7 +8,7 @@
  * phone reads whose each seat is from the roster sealed among the parties
  * (`group.roster`), compares with the parties it holds and does the difference.
  * So a missed answer is healed by the next one (a heartbeat every 15 s), a seat
- * the roster does not name yet is said (`roster_unknown`), and states
+ * the roster does not name yet is drawn as a tile with no name (`unnamed`), and states
  * are taken in `version` order (`isNewer`) — a heartbeat does not move the
  * version, so an equal one is taken too.
  *
@@ -60,8 +60,12 @@ export type MeshAction =
   | { kind: "joined"; userId: string; joinSeq: number; seatId: string }
   /** A party is out: `answered` false for one rung who never came; `reason` the server's. */
   | { kind: "left"; userId: string; answered: boolean; reason: LeftReason }
-  /** A live seat in the call that the roster does not name. */
-  | { kind: "roster_unknown"; seatId: string };
+  /**
+   * A live seat this phone does not show anyone on: its roster cannot name it, or it
+   * refused the person a roster named on it. Drawn as a tile with no name and no
+   * picture, never paired: nobody in the call is hidden from this phone.
+   */
+  | { kind: "unnamed"; seatId: string; phase: "joined" | "ringing" };
 
 /** The actions, and the seat this phone shows for each person once they are done. */
 export interface MeshReconcile {
@@ -175,15 +179,21 @@ export function reconcileMesh(input: {
   }
   // Each person's seats, in the order they first appear in the state.
   const people = new Map<string, SeatState[]>();
-  const unnamed: string[] = [];
+  const unnamed: SeatState[] = [];
   for (const seat of state.seats) {
     if (seat.seatId === selfSeatId) continue;
+    // A seat this phone refused is still drawn, with no name: its person is in the call.
+    // MUTATION: shown nothing — the others talk with someone this phone cannot see.
+    if (out.get(seat.seatId) === "refused") {
+      if (seat.state !== "gone") unnamed.push(seat);
+      continue;
+    }
     // MUTATION: a seat out reconciled — the removed device's next beat puts its tile back.
     if (out.has(seat.seatId)) continue;
     const entry = roster.get(seat.seatId);
     if (!entry) {
       // A gone seat the roster does not name is nobody's to show.
-      if (seat.state !== "gone") unnamed.push(seat.seatId);
+      if (seat.state !== "gone") unnamed.push(seat);
       continue;
     }
     const seats = people.get(entry.userId) ?? [];
@@ -235,7 +245,13 @@ export function reconcileMesh(input: {
     }
     showing.set(userId, now.seatId);
   }
-  for (const seatId of unnamed) actions.push({ kind: "roster_unknown", seatId });
+  for (const seat of unnamed) {
+    actions.push({
+      kind: "unnamed",
+      seatId: seat.seatId,
+      phase: seat.state === "joined" ? "joined" : "ringing",
+    });
+  }
   // Nobody else left once a party's own word took it out: this phone's part ends, and its
   // own leave goes to the server (whose end rule then ends the call).
   // MUTATION: someone ringing ignored — a phone ends a call that still rings an invitee.

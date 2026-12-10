@@ -47,6 +47,7 @@ const CONNECTION_OF: Record<MeshTileStatus, ParticipantConnectionState> = {
   connecting: ParticipantConnectionState.CONNECTING,
   connected: ParticipantConnectionState.CONNECTED,
   reconnecting: ParticipantConnectionState.DISCONNECTED,
+  unnamed: ParticipantConnectionState.DISCONNECTED,
 };
 
 /**
@@ -106,8 +107,9 @@ export function meshCallTitle(
   selfUserId: string,
   unknown: string,
 ): string {
+  // A tile this phone shows nobody on has no name to call the call by.
   const others = [...call.participants.values()].filter(
-    p => p.userId !== selfUserId && !isDepartingTile(p.meshStatus),
+    p => p.userId !== selfUserId && !isDepartingTile(p.meshStatus) && p.meshStatus !== "unnamed",
   );
   const ringingHere = call.mesh?.originCallId === null && call.state === CallState.RINGING;
   if (!ringingHere)
@@ -129,7 +131,11 @@ export function meshRingWith(
   unknown: string,
 ): string | null {
   const rest = [...call.participants.values()].filter(
-    p => p.userId !== call.callerId && p.meshStatus !== undefined && !isDepartingTile(p.meshStatus),
+    p =>
+      p.userId !== call.callerId &&
+      p.meshStatus !== undefined &&
+      p.meshStatus !== "unnamed" &&
+      !isDepartingTile(p.meshStatus),
   );
   if (rest.length === 0) return null;
   const more = rest.length > 1 ? ` +${rest.length - 1}` : "";

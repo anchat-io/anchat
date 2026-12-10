@@ -307,7 +307,7 @@ describe("the server's state against what this phone holds", () => {
           seat("y", { state: "gone", leftReason: "LEFT" }),
         ]),
       }),
-    ).toEqual([{ kind: "roster_unknown", seatId: SEAT("x") }]);
+    ).toEqual([{ kind: "unnamed", seatId: SEAT("x"), phase: "ringing" }]);
     expect(
       run({
         held: held([["b", "b-dev", 1]]),

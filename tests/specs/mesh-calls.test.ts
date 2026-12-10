@@ -1382,6 +1382,10 @@ describe("in the call", () => {
       // MUTATION: the judge skipped — the blocked person is a party here.
       expect(t.calls.handler.heldParties().has("blocked")).toBe(false);
       expect(t.current()?.participants.has("blocked")).toBe(false);
+      // Not hidden either: its seat is a tile with no name and no pair.
+      // MUTATION: shown nothing — the others talk with someone this phone cannot see.
+      expect(t.current()?.participants.get(`unnamed:${x}`)?.meshStatus).toBe("unnamed");
+      expect(t.sealed.filter(s => s.to === "blocked")).toEqual([]);
       const before = t.sealed.filter(s => s.data.type === "group.roster").length;
       t.ticks[0]!.onTick();
       await flush();
@@ -1684,6 +1688,8 @@ describe("in the call", () => {
     await flush();
     const rosters = t.sealed.filter(s => s.data.type === "group.roster");
     expect(rosters.map(r => r.to)).toEqual(["a"]);
+    // Until it is named, someone is in the call on it: a tile with no name.
+    expect(t.current()?.participants.get(`unnamed:${unknown}`)?.meshStatus).toBe("unnamed");
     await t.calls.onGroupEvent({
       callId: CALL,
       from: "a",
@@ -1698,5 +1704,8 @@ describe("in the call", () => {
       deviceId: null,
       joinSeq: null,
     });
+    // Named now: the tile with no name goes, d's own is there.
+    expect(t.current()?.participants.has(`unnamed:${unknown}`)).toBe(false);
+    expect(t.current()?.participants.get("d")?.meshStatus).toBe("ringing");
   });
 });
