@@ -56,8 +56,17 @@ const coded = (code, message) => Object.assign(new Error(message), { code });
 // native module does; a delete still works (an erase can land locked).
 // While `__setUnlockPending(true)` (the device unlocked, the Keystore not counting it
 // yet), a read or a store refuses HISTORY_UNLOCK_PENDING as the Android module does.
+//
+// The screen (Android): `__screen(false)` / `__screen(true)` / `__userPresent()` deliver the
+// broadcasts as the module's receiver answers them (`AnchatDeviceKeyModule.kt`): SCREEN_OFF is
+// "deviceLocked" at once, SCREEN_ON is "deviceUnlocked" while the keyguard is not locked and
+// "deviceLocked" while it is, USER_PRESENT is "deviceUnlocked". `__keyguard(locked)` is the
+// keyguard locking at the end of its delay, which sends nothing. While the screen is off a read
+// or a probe refuses HISTORY_LOCKED, as the module's `requireScreenOn`.
 const historyKeys = new Map();
 let deviceLocked = false;
+let screenOff = false;
+let readHold = null;
 let unlockPending = false;
 let probeFailure = null;
 // "android" (the default) or "ios": iOS has no lag, so it never answers HISTORY_UNLOCK_PENDING.
@@ -84,6 +93,9 @@ module.exports = {
   },
   historyKeyRead: async id => {
     historyCalls.reads += 1;
+    if (screenOff) throw coded("HISTORY_LOCKED", "stub: the screen is off");
+    // Held after the module's checks: the answer lands later, whatever happened meanwhile.
+    if (readHold) await readHold;
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
     if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
     if (readFailure) throw coded(readFailure, `stub: ${readFailure}`);
@@ -95,6 +107,7 @@ module.exports = {
   historyKeyProbe: async id => {
     historyCalls.probes += 1;
     if (probeHold) await probeHold;
+    if (screenOff) throw coded("HISTORY_LOCKED", "stub: the screen is off");
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
     if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
     if (historyKeys.has(id)) {
@@ -138,6 +151,30 @@ module.exports = {
     deviceLocked = locked;
     for (const cb of lockListeners[locked ? "deviceLocked" : "deviceUnlocked"]) cb();
   },
+  /** Test-only: the screen goes off (false) or on (true), its broadcast answered as the module does. */
+  __screen: on => {
+    screenOff = !on;
+    const locked = !on || deviceLocked;
+    for (const cb of [...lockListeners[locked ? "deviceLocked" : "deviceUnlocked"]]) cb();
+  },
+  /** Test-only: the keyguard locks (or not) by itself, at the end of its delay: no broadcast. */
+  __keyguard: locked => {
+    deviceLocked = locked;
+  },
+  /** Test-only: the user unlocks the keyguard (USER_PRESENT): "deviceUnlocked". */
+  __userPresent: () => {
+    deviceLocked = false;
+    for (const cb of [...lockListeners.deviceUnlocked]) cb();
+  },
+  /** Test-only: hold every read (after its checks) until the returned release is called. */
+  __holdHistoryReads: () => {
+    let release;
+    readHold = new Promise(r => (release = r));
+    return () => {
+      readHold = null;
+      release();
+    };
+  },
   /** Test-only: the Keystore lags the unlock (reads refused HISTORY_UNLOCK_PENDING), or caught up. */
   __setUnlockPending: pending => {
     unlockPending = pending;
@@ -176,6 +213,8 @@ module.exports = {
   __resetHistory: () => {
     historyKeys.clear();
     deviceLocked = false;
+    screenOff = false;
+    readHold = null;
     unlockPending = false;
     probeFailure = null;
     platform = "android";

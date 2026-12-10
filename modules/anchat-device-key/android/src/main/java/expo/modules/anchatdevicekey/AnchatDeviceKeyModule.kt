@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
@@ -250,8 +251,9 @@ class AnchatDeviceKeyModule : Module() {
     // (setUnlockedDeviceRequired), held in StrongBox where the phone has one,
     // else the TEE, else secure hardware that does not say which kind; a key in
     // software is refused and removed. The wrap is a file in the no-backup dir.
-    // A read while locked is HISTORY_LOCKED, never "absent"; one in the moment
-    // between the keyguard's unlock and the Keystore's is HISTORY_UNLOCK_PENDING.
+    // A read while locked, or while the screen is off (`requireScreenOn`), is
+    // HISTORY_LOCKED, never "absent"; one in the moment between the keyguard's
+    // unlock and the Keystore's is HISTORY_UNLOCK_PENDING.
 
     AsyncFunction("historyKeyStore") { id: String, key: String ->
       requireHistoryId(id)
@@ -291,6 +293,7 @@ class AnchatDeviceKeyModule : Module() {
     // whose Keystore key is gone is HISTORY_KEY_LOST (the key cannot come back).
     AsyncFunction("historyKeyRead") { id: String ->
       requireHistoryId(id)
+      requireScreenOn()
       val opened = openHistoryKey(id) ?: return@AsyncFunction null
       try {
         Base64.encodeToString(opened, Base64.NO_WRAP)
@@ -306,6 +309,7 @@ class AnchatDeviceKeyModule : Module() {
     // Null: that question could not be asked (no Keystore answer either way).
     AsyncFunction("historyKeyProbe") { id: String ->
       requireHistoryId(id)
+      requireScreenOn()
       if (historyFile(id).exists()) {
         val opened = openHistoryKey(id) ?: return@AsyncFunction null
         opened.fill(0)
@@ -380,34 +384,31 @@ class AnchatDeviceKeyModule : Module() {
   // The lock events are TRIGGERS, the key read is the fact. Android's
   // own listener (`addKeyguardLockedStateListener`) needs
   // SUBSCRIBE_TO_KEYGUARD_LOCKED_STATE, a permission no ordinary app can hold
-  // (SecurityException at the first subscription). So the
-  // screen's own broadcasts drive it: the phone locks only after the screen goes
-  // off, at once or after its lock delay, so from SCREEN_OFF the keyguard is
-  // asked every second until it says locked (then "deviceLocked") or the screen
-  // comes back on unlocked. USER_PRESENT is the unlock ("deviceUnlocked"). The
-  // poll is bounded by a fact: it stops at the lock or at SCREEN_ON, and with
-  // the listener when JS stops observing or the module is destroyed.
+  // (SecurityException at the first subscription). So the screen's own
+  // broadcasts drive it, and the history key goes with the screen, not the
+  // keyguard: SCREEN_OFF is "deviceLocked" at once, sent from the receiver
+  // itself. Waiting for the keyguard to say locked (the lock delay) is not
+  // safe: a process backgrounded by the screen-off can be frozen by the
+  // cached-app freezer before it asks, and the key then stays in memory for
+  // the whole lock. SCREEN_ON is "deviceUnlocked" while the keyguard is not
+  // locked (back within the lock delay) and "deviceLocked" again while it is;
+  // USER_PRESENT is "deviceUnlocked". No state is kept between broadcasts:
+  // every screen-off sends a lock and every unlock a trigger, so a missed
+  // broadcast cannot hold a later one back. While the screen is off the key
+  // is not handed over at all (`requireScreenOn`), so nothing reopens the
+  // vault before the screen is back.
   @Volatile private var lockReceiver: BroadcastReceiver? = null
   // The context the receiver is registered on, kept so it can be unregistered
   // and asked after the React context is gone.
   @Volatile private var lockContext: Context? = null
   private val lockHandler = Handler(Looper.getMainLooper())
-  private var lockedSent: Boolean? = null
-  private val lockPoll =
-    object : Runnable {
-      override fun run() {
-        val c = lockContext ?: return
-        if ((c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked) {
-          emitLock(true)
-        } else {
-          lockHandler.postDelayed(this, LOCK_POLL_MS)
-        }
-      }
-    }
+  // A listener started with the screen already off, or the device locked: the
+  // broadcast that said so came before the receiver, so the lock is sent once,
+  // after the subscription that started it is in place.
+  private val lockAtStart = Runnable { emitLock(true) }
 
   private fun emitLock(locked: Boolean) {
-    if (lockReceiver == null || lockedSent == locked) return
-    lockedSent = locked
+    if (lockReceiver == null) return
     try {
       sendEvent(if (locked) "deviceLocked" else "deviceUnlocked", emptyMap<String, Any>())
     } catch (_: IllegalArgumentException) {
@@ -423,19 +424,12 @@ class AnchatDeviceKeyModule : Module() {
       object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
           when (intent.action) {
-            Intent.ACTION_SCREEN_OFF -> {
-              lockHandler.removeCallbacks(lockPoll)
-              lockHandler.post(lockPoll)
-            }
+            Intent.ACTION_SCREEN_OFF -> emitLock(true)
             Intent.ACTION_SCREEN_ON -> {
-              lockHandler.removeCallbacks(lockPoll)
               val keyguard = c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-              if (keyguard.isDeviceLocked) emitLock(true)
+              emitLock(keyguard.isDeviceLocked)
             }
-            Intent.ACTION_USER_PRESENT -> {
-              lockHandler.removeCallbacks(lockPoll)
-              emitLock(false)
-            }
+            Intent.ACTION_USER_PRESENT -> emitLock(false)
           }
         }
       }
@@ -449,20 +443,35 @@ class AnchatDeviceKeyModule : Module() {
     c.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
     lockContext = c
     lockReceiver = receiver
-    lockedSent = keyguard().isDeviceLocked
+    if (!screenOn(c) || keyguard().isDeviceLocked) lockHandler.post(lockAtStart)
   }
 
   private fun stopLockListener() {
     val receiver = lockReceiver ?: return
     lockReceiver = null
-    lockHandler.removeCallbacks(lockPoll)
+    lockHandler.removeCallbacks(lockAtStart)
     try {
       lockContext?.unregisterReceiver(receiver)
     } catch (_: IllegalArgumentException) {
       // Already unregistered.
     }
     lockContext = null
-    lockedSent = null
+  }
+
+  private fun screenOn(c: Context): Boolean =
+    (c.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+
+  /**
+   * The history key is handed over only while the screen is on: from SCREEN_OFF
+   * the vault is closed ("deviceLocked"), and a read in the lock delay (the
+   * keyguard not locked yet, the Keystore still usable) would open it again
+   * with nothing left to close it before the phone locks. HISTORY_LOCKED, as a
+   * locked device: it waits for the screen and the unlock, whose events ask
+   * again. A screen blanked by the proximity sensor in a call is still on here
+   * (the device stays interactive).
+   */
+  private fun requireScreenOn() {
+    if (!screenOn(context())) throw DeviceKeyException("HISTORY_LOCKED", "the screen is off")
   }
 
   /**
@@ -811,7 +820,6 @@ class AnchatDeviceKeyModule : Module() {
     // Its own name, under no prefix a sweep or a listing reads.
     const val UNLOCK_PROBE_ALIAS = "io.anchat.unlockprobe.v1"
     const val LOG_TAG = "AnchatDeviceKey"
-    const val LOCK_POLL_MS = 1000L
     const val HISTORY_CIPHER = "AES/GCM/NoPadding"
     const val GCM_IV_BYTES = 12
     val HISTORY_ID = Regex("^[A-Za-z0-9_-]{1,64}$")

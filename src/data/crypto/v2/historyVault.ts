@@ -242,6 +242,8 @@ export class HistoryVault {
   private readonly unlockedListeners = new Set<() => void>();
   private readonly lockedListeners = new Set<() => void>();
   private unlocking: Promise<UnlockOutcome> | null = null;
+  /** Counts the locks: a read begun before the latest one keeps nothing. */
+  private lockCount = 0;
 
   constructor(
     readonly rootId: string,
@@ -262,19 +264,28 @@ export class HistoryVault {
    */
   unlock(): Promise<UnlockOutcome> {
     if (this.keys) return Promise.resolve("open");
-    this.unlocking ??= this.readKeys().finally(() => {
-      this.unlocking = null;
-    });
+    if (this.unlocking === null) {
+      const run: Promise<UnlockOutcome> = this.readKeys(this.lockCount).finally(() => {
+        if (this.unlocking === run) this.unlocking = null;
+      });
+      this.unlocking = run;
+    }
     return this.unlocking;
   }
 
-  private async readKeys(): Promise<UnlockOutcome> {
+  private async readKeys(lockCount: number): Promise<UnlockOutcome> {
     let historyKey: Uint8Array | null;
     try {
       historyKey = await this.source.read(this.rootId);
     } catch (err) {
       if (err instanceof HistoryLockedError) return err.pending ? "pending" : "locked";
       throw err;
+    }
+    // The device locked while the key was read (the screen went off): the key read before
+    // it is not kept. An unlock after that lock reads again (`lock` lets this read go).
+    if (lockCount !== this.lockCount) {
+      historyKey?.fill(0);
+      return "locked";
     }
     if (historyKey === null) {
       throw new HistoryKeyError(
@@ -328,8 +339,13 @@ export class HistoryVault {
     return "open";
   }
 
-  /** The device locked: zero and drop every key this vault holds. */
+  /**
+   * The device locked: zero and drop every key this vault holds; a read in flight keeps
+   * nothing (`readKeys`).
+   */
   lock(): void {
+    this.lockCount += 1;
+    this.unlocking = null;
     const keys = this.keys;
     if (!keys) return;
     this.keys = null;
