@@ -159,7 +159,8 @@ describe("a sealed grant to a join admin", () => {
       .prepare(`UPDATE conversation_participants SET left_at = 't9' WHERE user_id = ?`)
       .run(SELF);
     await startFlusher();
-    await until(() => grantRows().length === 0);
+    // The row goes, then its record: wait for both, never for the first alone.
+    await until(() => grantRows().length === 0 && records() === 0);
     expect(invoked).toEqual([]);
     expect(records()).toBe(0);
   });

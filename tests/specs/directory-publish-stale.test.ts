@@ -79,9 +79,13 @@ it("a record refused stale is closed as refused, named in the log, and tells no 
     });
   });
   expect(row).toEqual({ status: "FAILED", terminal: 1 });
+  // The row is settled, then the refusal is named in the log: wait for the log as well,
+  // never assume it was written with the row (a loaded run saw it a beat later).
+  const named = () => info.mock.calls.some(c => c[0] === "directory.publish_stale");
+  for (let i = 0; i < 600 && !named(); i++) await new Promise(r => setTimeout(r, 5));
   // MUTATION (no branch for it): the generic refusal path tells `outbox_op_failed`, read as a
   // failure of the user's write, for what is another device's newer record.
   expect(failed).toEqual([]);
-  expect(info.mock.calls.some(c => c[0] === "directory.publish_stale")).toBe(true);
+  expect(named()).toBe(true);
   info.mockRestore();
 });
