@@ -272,7 +272,7 @@ describe("the server's state against what this phone holds", () => {
           ["c", null, null],
         ]),
         state: state([seat("a"), seat("b", { joinSeq }), ringing("c")]),
-        saidLeft: new Map([["b", 1]]),
+        saidLeft: new Map([["b", { joinSeq: 1, overdue: false }]]),
       }).actions;
     // MUTATION: the frame a wake only — b stays held on a join it said it left.
     expect(said(1)).toEqual([{ kind: "left", userId: "b", answered: true, reason: "LEFT" }]);
@@ -285,7 +285,7 @@ describe("the server's state against what this phone holds", () => {
       roster: roster("a", "b"),
       held: held([["b", "b-dev", 1]]),
       state: state([seat("a"), seat("b")]),
-      saidLeft: new Map([["b", 1]]),
+      saidLeft: new Map([["b", { joinSeq: 1, overdue: false }]]),
     }).actions;
     expect(actions).toEqual([
       { kind: "left", userId: "b", answered: true, reason: "LEFT" },

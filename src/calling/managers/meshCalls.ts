@@ -160,6 +160,12 @@ export const SERVER_REAP_MS = 30_000;
  * this phone's seat-op budget and make its seat go SILENT.
  */
 export const WAKE_BEATS_PER_HOUR = 60;
+/**
+ * Answered beats after a party said "I left" by which the server shows its seat LEFT (an
+ * honest leave reaches it with the frame) or SILENT. A seat still joined under that join is
+ * someone still in the call: drawn with no name, never paired.
+ */
+export const SAID_LEFT_BEATS = 2;
 /** At most this many pair repairs per (person, join): then the server's silence rule decides. */
 export const MAX_PAIR_REPAIRS = 2;
 /** How often the adder reads the call while it waits for the peer's seat. */
@@ -200,7 +206,7 @@ interface Session {
    */
   unpaired: Map<string, { joinSeq: number; beats: number; attempts: number }>;
   /** The parties that said they left (`group.leave`), under the join they said it of. */
-  saidLeft: Map<string, number>;
+  saidLeft: Map<string, { joinSeq: number; beats: number }>;
   /** When each wake of the last hour asked for a beat (`WAKE_BEATS_PER_HOUR`). */
   wakes: number[];
   /**
@@ -1414,7 +1420,7 @@ export class MeshCalls {
       return;
     }
     logger.info("call.mesh.party_leaving", {});
-    session.saidLeft.set(userId, joinSeq);
+    session.saidLeft.set(userId, { joinSeq, beats: 0 });
     void this.inTurn(async () =>
       this.session === session && session.last ? this.reconcile(call, session, session.last) : null,
     )
@@ -1567,13 +1573,18 @@ export class MeshCalls {
       state,
       out: session.out,
       showing: session.showing,
-      saidLeft: session.saidLeft,
+      saidLeft: new Map(
+        [...session.saidLeft].map(([u, e]) => [
+          u,
+          { joinSeq: e.joinSeq, overdue: e.beats >= SAID_LEFT_BEATS },
+        ]),
+      ),
     });
     this.pruneSaidLeft(session, state);
     for (const action of actions) {
       if (action.kind === "end" && action.local) {
-        // The last other party said it left: this phone's own leave tells the server.
-        logger.info("call.mesh.ended_alone", {});
+        // Nobody this phone can show is left: its own leave tells the server.
+        logger.info("call.mesh.ended_alone", { reason: action.reason });
         return () => this.host.endCallInternal(action.reason);
       }
       if (action.kind === "end") {
@@ -1605,7 +1616,7 @@ export class MeshCalls {
 
   /** A party's "I left" holds while its seat shows that join; gone or joined again, it goes. */
   private pruneSaidLeft(session: Session, state: GroupCallState): void {
-    for (const [userId, joinSeq] of session.saidLeft) {
+    for (const [userId, { joinSeq }] of session.saidLeft) {
       const still = state.seats.some(
         s =>
           s.state === "joined" &&
@@ -1915,6 +1926,9 @@ export class MeshCalls {
     try {
       const state = await kit.seats.heartbeat(call.callId, session.seat.seatId);
       this.noteBeat(call.callId, "answered", sentAt);
+      // Each answered beat is one more beat since a party said it left: past the bound,
+      // a seat still joined under that join is drawn with no name (`SaidLeft.overdue`).
+      for (const entry of session.saidLeft.values()) entry.beats += 1;
       await this.applyState(call, state);
       await this.askForRoster(session);
       this.repairPairs(session);

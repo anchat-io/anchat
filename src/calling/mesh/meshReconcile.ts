@@ -67,6 +67,16 @@ export type MeshAction =
    */
   | { kind: "unnamed"; seatId: string; phase: "joined" | "ringing" };
 
+/**
+ * A party's own "I left" under `joinSeq`. `overdue`: the server still shows its seat joined
+ * under that join after the bound (`SAID_LEFT_BEATS` beats) — an honest leave is LEFT, or
+ * SILENT, by then. Such a seat is still someone in the call: drawn with no name, never paired.
+ */
+export interface SaidLeft {
+  joinSeq: number;
+  overdue: boolean;
+}
+
 /** The actions, and the seat this phone shows for each person once they are done. */
 export interface MeshReconcile {
   actions: MeshAction[];
@@ -149,11 +159,11 @@ export function reconcileMesh(input: {
   state: GroupCallState;
   out?: ReadonlyMap<string, unknown>;
   showing?: ReadonlyMap<string, string>;
-  saidLeft?: ReadonlyMap<string, number>;
+  saidLeft?: ReadonlyMap<string, SaidLeft>;
 }): MeshReconcile {
   const { selfSeatId, roster, held, state } = input;
   const out = input.out ?? new Map<string, unknown>();
-  const saidLeft = input.saidLeft ?? new Map<string, number>();
+  const saidLeft = input.saidLeft ?? new Map<string, SaidLeft>();
   /** Seats out of the call on their person's own word. */
   const leftByWord = new Set<string>();
   const showing = new Map(input.showing ?? []);
@@ -187,9 +197,12 @@ export function reconcileMesh(input: {
   const unnamed: SeatState[] = [];
   for (const seat of state.seats) {
     if (seat.seatId === selfSeatId) continue;
-    // A seat this phone refused is still drawn, with no name: its person is in the call.
+    // A seat this phone refused, or whose device it took out (removed from its roster), is
+    // still drawn while the server shows it live, with no name and never paired: someone is
+    // in the call on it. Only a seat the host removed on the server is gone for good.
     // MUTATION: shown nothing — the others talk with someone this phone cannot see.
-    if (out.get(seat.seatId) === "refused") {
+    const why = out.get(seat.seatId);
+    if (why === "refused" || why === "device_removed") {
       if (seat.state !== "gone") unnamed.push(seat);
       continue;
     }
@@ -206,13 +219,20 @@ export function reconcileMesh(input: {
     people.set(entry.userId, seats);
   }
   const actions: MeshAction[] = [];
+  /** People this phone shows on a live seat once the actions are done. */
+  let namedLive = 0;
   for (const [userId, seats] of people) {
     // MUTATION: the last seat seen taken for the person — a gone seat later in the state
     // takes a joined one out.
     let now = seatNow(seats);
     // MUTATION: the frame read as a wake only — the tile waits for the server for minutes.
-    if (now?.state === "joined" && saidLeft.get(userId) === now.joinSeq) {
-      leftByWord.add(now.seatId);
+    const said = saidLeft.get(userId);
+    if (now?.state === "joined" && said?.joinSeq === now.joinSeq) {
+      // Past the bound, still joined: it said "I left" here and stays in the call. It is
+      // drawn with no name and never paired again.
+      // MUTATION: kept out of sight — a party says "I left" to one phone and listens on.
+      if (said.overdue) unnamed.push(now);
+      else leftByWord.add(now.seatId);
       now = null;
     }
     let mine = held.get(userId);
@@ -243,6 +263,7 @@ export function reconcileMesh(input: {
       showing.delete(userId);
       continue;
     }
+    namedLive += 1;
     if (now.state === "ringing") {
       if (!mine) actions.push({ kind: "rung", userId, seatId: now.seatId });
     } else if (mine?.joinSeq !== now.joinSeq) {
@@ -257,16 +278,18 @@ export function reconcileMesh(input: {
       phase: seat.state === "joined" ? "joined" : "ringing",
     });
   }
-  // Nobody else left once a party's own word took it out: this phone's part ends, and its
-  // own leave goes to the server (whose end rule then ends the call).
-  // MUTATION: someone ringing ignored — a phone ends a call that still rings an invitee.
-  if (leftByWord.size > 0) {
-    const anyoneElse = state.seats.some(
-      s => s.seatId !== selfSeatId && s.state !== "gone" && !leftByWord.has(s.seatId),
-    );
-    if (!anyoneElse) {
-      actions.push({ kind: "end", reason: CallEndReason.REMOTE_HANGUP, local: true });
-    }
+  // Nobody this phone can show is left — the others said they left, or are drawn with no
+  // name (a person refused, a device removed, a seat nobody named): this phone's part ends,
+  // and its own leave goes to the server. Nobody ringing for this phone either.
+  // MUTATION: someone ringing ignored — a phone ends a call that still rings an invitee; kept —
+  // a phone sits in a call with only people it cannot see.
+  if (namedLive === 0 && (leftByWord.size > 0 || unnamed.length > 0)) {
+    const deviceGone = unnamed.some(s => out.get(s.seatId) === "device_removed");
+    actions.push({
+      kind: "end",
+      reason: deviceGone ? CallEndReason.PEER_DEVICE_REMOVED : CallEndReason.REMOTE_HANGUP,
+      local: true,
+    });
   }
   return { actions, showing };
 }

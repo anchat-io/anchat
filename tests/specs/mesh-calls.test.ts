@@ -1207,6 +1207,79 @@ describe("in the call", () => {
     expect(t.calls.handler.heldParties().get("a")).toMatchObject({ joinSeq: 5 });
   });
 
+  it("a party that said it left but stays joined past the bound is drawn with no name, never paired", async () => {
+    const t = await inCall();
+    const stays = wire(3, [
+      seat(seatOfUser("a"), "joined", 1),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "ringing", 0),
+    ]);
+    t.answers.heartbeat = [stays, stays, stays, stays];
+    t.calls.onPartyLeaving(CALL, "a", 1);
+    await flush();
+    const tileA = `unnamed:${seatOfUser("a")}`;
+    // Within the bound: out, as an honest leave the server has not heard yet.
+    expect(t.current()?.participants.has(tileA)).toBe(false);
+    t.ticks[0]!.onTick();
+    await flush();
+    t.ticks[0]!.onTick();
+    await flush();
+    // Two beats on and still joined under the join it left: someone in the call.
+    // MUTATION: kept out of sight — a says "I left" to this phone alone and listens on.
+    expect(t.current()?.participants.get(tileA)?.meshStatus).toBe("unnamed");
+    expect(t.calls.handler.heldParties().has("a")).toBe(false);
+    t.ticks[0]!.onTick();
+    await flush();
+    // Never paired again, never named.
+    expect(t.sealed.filter(x => x.to === "a" && x.data.type !== "group.roster")).toEqual([]);
+    expect(t.calls.handler.heldParties().has("a")).toBe(false);
+  });
+
+  it("an honest leave reaches the server before the bound: no tile at all", async () => {
+    const t = await inCall();
+    const left = wire(4, [
+      seat(seatOfUser("a"), "gone", 1, "LEFT"),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "ringing", 0),
+    ]);
+    t.answers.heartbeat = [left, left, left];
+    t.calls.onPartyLeaving(CALL, "a", 1);
+    await flush();
+    t.ticks[0]!.onTick();
+    await flush();
+    t.ticks[0]!.onTick();
+    await flush();
+    expect([...t.current()!.participants.keys()].filter(k => k.startsWith("unnamed:"))).toEqual([]);
+  });
+
+  it("a call left with only people this phone cannot show ends here, and leaves", async () => {
+    const t = await inCall();
+    const x = "e".repeat(32);
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "gone", 0, "MISSED"),
+        seat(x, "joined", 3),
+      ]),
+      wire(4, [
+        seat(seatOfUser("a"), "gone", 1, "LEFT"),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "gone", 0, "MISSED"),
+        seat(x, "joined", 3),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    expect(t.ended).toEqual([]);
+    t.answers.leave = [wire(5, [])];
+    t.ticks[0]!.onTick();
+    await flush();
+    // MUTATION: kept — this phone sits in a call with someone it cannot see.
+    expect(t.ended).toEqual([{ reason: CallEndReason.REMOTE_HANGUP, fromServer: undefined }]);
+    expect(t.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("b"));
+  });
+
   it("left alone once the last other party said it left, this phone ends and leaves; not while someone rings", async () => {
     const t = await inCall();
     const ringing = wire(3, [
@@ -1265,6 +1338,9 @@ describe("in the call", () => {
     // MUTATION: the seat reconciled — the removed device is a party again on its next beat.
     expect(t.calls.handler.heldParties().has("a")).toBe(false);
     expect(t.sealed.filter(x => x.to === "a")).toEqual([]);
+    // Still live on the server: drawn with no name, never paired.
+    // MUTATION: skipped — the removed device beats on, unseen.
+    expect(t.current()?.participants.get(`unnamed:${seatOfUser("a")}`)?.meshStatus).toBe("unnamed");
     // Nothing is sealed to the removed device, even to a party of that person.
     expect(t.mesh()!.isRemoved("a", "a-dev")).toBe(true);
   });
