@@ -13,9 +13,13 @@ import { useAuthUser } from "@/shared/hooks";
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
 import { useCallStore, selectCallSurfaceCoversApp } from "@/calling/state/callStore";
 import { logger } from "@/infrastructure/logger";
-import { personGuard } from "../hooks/useChatScreenshotGuard";
 import { acquireScreenCaptureBlock, releaseScreenCaptureBlock } from "../ScreenCaptureBridge";
-import { callScreenshotOwner, callScreenshotPeople } from "../callScreenshotGuard";
+import {
+  callGuardActive,
+  callScreenshotOwner,
+  callScreenshotPeople,
+  publishCallScreenshotDecision,
+} from "../callScreenshotGuard";
 
 export function CallScreenshotGuard() {
   const { userId } = useAuthUser();
@@ -65,10 +69,10 @@ export function CallScreenshotGuard() {
   const active = useMemo(() => {
     if (people === null) return false;
     const byId = rows?.key === peopleKey ? rows.byId : new Map<string, User | null>();
-    return personGuard(
+    return callGuardActive(
       byId.get(self) ?? null,
       people.map(id => byId.get(id) ?? null),
-    ).active;
+    );
   }, [people, peopleKey, rows, self]);
 
   // MUTATION: held for the whole call — the mini player over another chat blocks it too.
@@ -78,6 +82,11 @@ export function CallScreenshotGuard() {
     const owner = callScreenshotOwner(callId);
     acquireScreenCaptureBlock(owner);
     return () => releaseScreenCaptureBlock(owner);
+  }, [hold, callId]);
+  // Said after the acquire above (effects run in order): the in-app ring opens only once the
+  // block it needs is no longer on its way (`ringModalMayShow`).
+  useEffect(() => {
+    publishCallScreenshotDecision(callId === null ? null : { callId, active: hold });
   }, [hold, callId]);
 
   return null;

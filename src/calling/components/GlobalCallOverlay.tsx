@@ -6,7 +6,23 @@
 
 import { isCalleeDeclined, isCallNotPlaceable } from "@/calling/calleeDeclined";
 import { alertRingLimited } from "@/calling/callNotStartedAlert";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  callScreenshotDecision,
+  ringModalMayShow,
+  subscribeCallScreenshotDecision,
+} from "@/features/screenshotBlock/callScreenshotGuard";
+import {
+  screenCaptureState,
+  subscribeScreenCapture,
+} from "@/features/screenshotBlock/ScreenCaptureBridge";
 import {
   View,
   Text,
@@ -200,6 +216,18 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
   const router = useGuardedRouter();
   const insets = useSafeAreaInsets();
   const { userId: authUserId } = useAuthUser();
+  // Screenshot Block's decision for the ringing call and the native block's state: the
+  // in-app ring's window opens only once the flag it needs has landed (`ringModalMayShow`).
+  const screenshotDecision = useSyncExternalStore(
+    subscribeCallScreenshotDecision,
+    callScreenshotDecision,
+    callScreenshotDecision,
+  );
+  const captureState = useSyncExternalStore(
+    subscribeScreenCapture,
+    screenCaptureState,
+    screenCaptureState,
+  );
   // Which accounts have an init in flight; one account's init never blocks, or
   // is ended by, another's (AccountInitGate).
   const initGate = useMemo(() => new AccountInitGate(), []);
@@ -1648,6 +1676,16 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
     // owner). The in-app modal is Android-only; rendering it on iOS would be a
     // second, conflicting incoming UI.
     if (Platform.OS === "ios") return null;
+    if (
+      !ringModalMayShow({
+        os: Platform.OS,
+        callId: currentCall.callId,
+        decision: screenshotDecision,
+        capture: captureState,
+      })
+    ) {
+      return null;
+    }
     const caller = getCaller(currentCall);
     const callerName = caller?.displayName || "Unknown";
     const isVideoIncoming =

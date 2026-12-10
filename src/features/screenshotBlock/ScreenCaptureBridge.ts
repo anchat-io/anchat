@@ -31,9 +31,41 @@ const activeOwners = new Set<string>();
  * idempotent on both platforms), so an Activity made again gets it too.
  */
 let applied = false;
+/** `prevent` calls on their way: a window made now may not carry the flag yet. */
+let inFlight = 0;
 let appStateSub: { remove(): void } | null = null;
 
+/** What the native block is doing, as a screen that must open after it reads it. */
+export interface ScreenCaptureState {
+  applied: boolean;
+  /** A `prevent` is on its way: a window (an Android dialog) created now may miss it. */
+  pending: boolean;
+}
+
+let snapshot: ScreenCaptureState = { applied: false, pending: false };
+const listeners = new Set<() => void>();
+
+function publish(): void {
+  const next = { applied, pending: inFlight > 0 };
+  if (next.applied === snapshot.applied && next.pending === snapshot.pending) return;
+  snapshot = next;
+  for (const l of listeners) l();
+}
+
+/** The native block's state now (stable between changes, for `useSyncExternalStore`). */
+export function screenCaptureState(): ScreenCaptureState {
+  return snapshot;
+}
+
+/** Hear every change of `screenCaptureState`. Returns the unsubscribe. */
+export function subscribeScreenCapture(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 async function applyPrevent(): Promise<void> {
+  inFlight += 1;
+  publish();
   try {
     await CaptureProtection.prevent({ screenshot: true, record: true });
     // A release that came while this was on its way already allowed.
@@ -41,11 +73,15 @@ async function applyPrevent(): Promise<void> {
   } catch (err) {
     applied = false;
     logger.warn("screenshot_block.prevent_failed", { error: String(err) });
+  } finally {
+    inFlight -= 1;
+    publish();
   }
 }
 
 async function applyAllow(): Promise<void> {
   applied = false;
+  publish();
   try {
     await CaptureProtection.allow({ screenshot: true, record: true });
   } catch (err) {

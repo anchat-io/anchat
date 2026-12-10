@@ -34,13 +34,16 @@ import {
   personGuard,
 } from "@/features/screenshotBlock/hooks/useChatScreenshotGuard";
 import {
+  callGuardActive,
   callScreenshotOwner,
   callScreenshotPeople,
+  ringModalMayShow,
 } from "@/features/screenshotBlock/callScreenshotGuard";
 import {
   acquireScreenCaptureBlock,
   releaseScreenCaptureBlock,
   screenCaptureBlockApplied,
+  screenCaptureState,
 } from "@/features/screenshotBlock/ScreenCaptureBridge";
 import { PROFILE_TIER_CARD, PROFILE_TIER_FULL } from "@/data/crypto/v2/profileKeys";
 
@@ -170,5 +173,67 @@ describe("the bridge applies what is held", () => {
     mockAppState.listener?.("active");
     await flush();
     expect(mockPrevent).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a call whose people are not known, and the in-app ring", () => {
+  it("a live call with nobody else named holds the block", () => {
+    // MUTATION: an empty list read as nobody with the flag.
+    expect(callGuardActive(me(), [])).toBe(true);
+    expect(callGuardActive(me(), [row("p", 0)])).toBe(false);
+  });
+
+  it("Android's ring window opens once the guard decided, and once the block it needs landed", () => {
+    const idle = { applied: false, pending: false };
+    const may = (over: Partial<Parameters<typeof ringModalMayShow>[0]>) =>
+      ringModalMayShow({
+        os: "android",
+        callId: "c1",
+        decision: { callId: "c1", active: true },
+        capture: idle,
+        ...over,
+      });
+    // MUTATION: opened at once — the dialog's window is made before FLAG_SECURE lands.
+    expect(may({ decision: null })).toBe(false);
+    expect(may({ decision: { callId: "other", active: false } })).toBe(false);
+    expect(may({ capture: { applied: false, pending: true } })).toBe(false);
+    expect(may({ capture: { applied: true, pending: false } })).toBe(true);
+    // Not needed for this call: at once. A prevent that failed: all the same (a ring seen).
+    expect(may({ decision: { callId: "c1", active: false } })).toBe(true);
+    expect(may({ capture: idle })).toBe(true);
+    expect(may({ os: "ios", decision: null })).toBe(true);
+  });
+
+  it("the bridge says a prevent is on its way until it lands", async () => {
+    let land!: () => void;
+    mockPrevent.mockImplementationOnce(
+      () => new Promise<undefined>(r => (land = () => r(undefined))),
+    );
+    acquireScreenCaptureBlock("call:z");
+    expect(screenCaptureState()).toEqual({ applied: false, pending: true });
+    land();
+    await new Promise(r => setImmediate(r));
+    expect(screenCaptureState()).toEqual({ applied: true, pending: false });
+    releaseScreenCaptureBlock("call:z");
+    await new Promise(r => setImmediate(r));
+    expect(screenCaptureState().applied).toBe(false);
+  });
+
+  it("the ring reads the gate, and the guard says its decision after its acquire", () => {
+    const overlay = readFileSync(
+      join(ROOT, "src/calling/components/GlobalCallOverlay.tsx"),
+      "utf8",
+    );
+    const ring = overlay.slice(overlay.indexOf("const renderIncomingCallModal"));
+    // MUTATION: the gate read and ignored — the window opens before the flag.
+    expect(ring).toMatch(/if \(\s*!ringModalMayShow\(\{[\s\S]*?\}\)\s*\)\s*\{\s*return null;/);
+    expect(ring.indexOf("ringModalMayShow(")).toBeLessThan(ring.indexOf("<Modal"));
+    const guard = readFileSync(
+      join(ROOT, "src/features/screenshotBlock/components/CallScreenshotGuard.tsx"),
+      "utf8",
+    );
+    expect(guard.indexOf("acquireScreenCaptureBlock(owner)")).toBeLessThan(
+      guard.indexOf("publishCallScreenshotDecision("),
+    );
   });
 });
