@@ -131,18 +131,18 @@ export async function addInBackground(input: {
   add: (invitees: readonly string[]) => Promise<AddAnswer>;
   nameOf: (userId: string) => string;
   close: () => void;
-  tell: (title: string, body?: string) => void;
+  notify: (title: string, body?: string) => void;
   failed: (failure: AddFailure, err: unknown) => void;
 }): Promise<void> {
   const invitees = [...input.invitees];
   input.close();
   try {
     const outcome = addOutcome(await input.add(invitees), input.nameOf);
-    if (outcome.notice) input.tell("Not everyone was added", outcome.notice);
+    if (outcome.notice) input.notify("Not everyone was added", outcome.notice);
   } catch (err) {
     const failure = addFailureOf(err);
     input.failed(failure, err);
-    input.tell(ADD_FAILURE_TEXT[failure].title, ADD_FAILURE_TEXT[failure].body);
+    input.notify(ADD_FAILURE_TEXT[failure].title, ADD_FAILURE_TEXT[failure].body);
   }
 }
 

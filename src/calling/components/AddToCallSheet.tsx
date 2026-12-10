@@ -97,7 +97,7 @@ export function AddToCallSheet({ visible, userId, manager, slots, onClose }: Add
       add: ids => manager.addToCall(ids),
       nameOf,
       close: onClose,
-      tell: (title, body) => showAlert(title, body),
+      notify: (title, body) => showAlert(title, body),
       failed: (failure, err) =>
         logger.warn("call.mesh.add_failed", { failure, error: String(err) }),
     });

@@ -611,7 +611,7 @@ describe("the Add sheet", () => {
       },
       nameOf: id => id,
       close: () => steps.push("close"),
-      tell: () => steps.push("tell"),
+      notify: () => steps.push("tell"),
       failed: () => steps.push("failed"),
     });
     // MUTATION: closed after the add — the screen stays dark until every ring went out.
@@ -628,7 +628,7 @@ describe("the Add sheet", () => {
       },
       nameOf: id => id,
       close: () => told.push("close"),
-      tell: (title, body) => told.push(`${title}. ${body}`),
+      notify: (title, body) => told.push(`${title}. ${body}`),
       failed: () => undefined,
     });
     expect(told).toEqual(["close", "Call is full. A call holds up to 4 people."]);
