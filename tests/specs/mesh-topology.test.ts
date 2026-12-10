@@ -105,7 +105,7 @@ describe("the server's state against what this phone holds", () => {
       roster: input.roster ?? roster("a", "b", "c", "d", "e"),
       held: input.held,
       state: input.state,
-    });
+    }).actions;
 
   it("takes states in version order, a heartbeat's equal one too", () => {
     expect(isNewer(undefined, { version: 1 })).toBe(true);
@@ -122,7 +122,7 @@ describe("the server's state against what this phone holds", () => {
       ]),
       state: state([seat("a"), seat("b"), seat("c", { joinSeq: 2 })]),
     });
-    expect(actions).toEqual([{ kind: "joined", userId: "c", joinSeq: 2 }]);
+    expect(actions).toEqual([{ kind: "joined", userId: "c", joinSeq: 2, seatId: SEAT("c") }]);
   });
 
   it("a party that joined again is a new join", () => {
@@ -130,7 +130,7 @@ describe("the server's state against what this phone holds", () => {
       held: held([["b", "b-dev", 1]]),
       state: state([seat("a"), seat("b", { joinSeq: 3 })]),
     });
-    expect(actions).toEqual([{ kind: "joined", userId: "b", joinSeq: 3 }]);
+    expect(actions).toEqual([{ kind: "joined", userId: "b", joinSeq: 3, seatId: SEAT("b") }]);
   });
 
   it("a party rung is rung once, and one gone is left with whether they ever answered", () => {
@@ -150,9 +150,89 @@ describe("the server's state against what this phone holds", () => {
     });
     expect(actions).toEqual([
       { kind: "left", userId: "b", answered: true, reason: "LEFT" },
-      { kind: "rung", userId: "e" },
+      { kind: "rung", userId: "e", seatId: SEAT("e") },
       { kind: "left", userId: "c", answered: false, reason: "MISSED" },
     ]);
+  });
+
+  describe("per person, never per seat", () => {
+    const B1 = "1".repeat(32);
+    const B2 = "2".repeat(32);
+    const twoSeats = new Map<string, RosterEntry>([
+      [SEAT("a"), { userId: "a", deviceId: null }],
+      [B1, { userId: "b", deviceId: null }],
+      [B2, { userId: "b", deviceId: null }],
+    ]);
+    const go = (
+      seats: SeatState[],
+      held: Map<string, { deviceId: string | null; joinSeq: number | null }>,
+      showing?: Map<string, string>,
+    ) =>
+      reconcileMesh({
+        selfSeatId: SEAT("a"),
+        roster: twoSeats,
+        held,
+        state: state(seats),
+        showing,
+      });
+
+    it("a person with one gone and one joined seat is joined, whatever the seats' order", () => {
+      const held = new Map([["b", { deviceId: "b-dev", joinSeq: 4 }]]);
+      const gone = { seatId: B1, state: "gone" as const, leftReason: "LEFT" as const, joinSeq: 2 };
+      const joined = { seatId: B2, state: "joined" as const, leftReason: null, joinSeq: 4 };
+      // MUTATION: the last seat seen taken for the person — the gone one takes b out.
+      for (const order of [
+        [seat("a"), gone, joined],
+        [seat("a"), joined, gone],
+      ]) {
+        const r = go(order, held, new Map([["b", B2]]));
+        expect(r.actions).toEqual([]);
+        expect(r.showing.get("b")).toBe(B2);
+      }
+    });
+
+    it("a person shown on a seat now gone, with a new seat ringing: left, then rung", () => {
+      const held = new Map([["b", { deviceId: "b-dev", joinSeq: 2 }]]);
+      const r = go(
+        [
+          seat("a"),
+          { seatId: B1, state: "gone", leftReason: "LEFT", joinSeq: 2 },
+          { seatId: B2, state: "ringing", leftReason: null, joinSeq: 0 },
+        ],
+        held,
+        new Map([["b", B1]]),
+      );
+      // MUTATION: `rung` alone — the first stay's sessions meet the new stay's frames.
+      expect(r.actions).toEqual([
+        { kind: "left", userId: "b", answered: true, reason: "LEFT" },
+        { kind: "rung", userId: "b", seatId: B2 },
+      ]);
+      expect(r.showing.get("b")).toBe(B2);
+    });
+
+    it("a new seat ringing while the old one still shows joined: left first, the same way", () => {
+      const held = new Map([["b", { deviceId: "b-dev", joinSeq: 2 }]]);
+      const r = go(
+        [seat("a"), { seatId: B2, state: "ringing", leftReason: null, joinSeq: 0 }],
+        held,
+      );
+      expect(r.actions.map(a => a.kind)).toEqual(["left", "rung"]);
+    });
+
+    it("a stale roster's gone seat never takes a ringing one out", () => {
+      // b rang on B2 here; a stale roster names B1 (gone) for b as well.
+      const held = new Map([["b", { deviceId: null, joinSeq: null }]]);
+      const r = go(
+        [
+          seat("a"),
+          { seatId: B1, state: "gone", leftReason: "LEFT", joinSeq: 2 },
+          { seatId: B2, state: "ringing", leftReason: null, joinSeq: 0 },
+        ],
+        held,
+        new Map([["b", B2]]),
+      );
+      expect(r.actions).toEqual([]);
+    });
   });
 
   it("this device's seat out of the call ends it here, by its own reason", () => {
@@ -196,7 +276,7 @@ describe("the server's state against what this phone holds", () => {
           seat("y", { state: "gone", leftReason: "LEFT" }),
         ]),
       }),
-    ).toEqual([{ kind: "roster_unknown" }]);
+    ).toEqual([{ kind: "roster_unknown", seatId: SEAT("x") }]);
     expect(
       run({
         held: held([["b", "b-dev", 1]]),

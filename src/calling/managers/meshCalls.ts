@@ -7,10 +7,13 @@
  * THE SERVER'S CALL NAMES NOBODY. It holds seats — an id, the hash of a secret,
  * the cap that joined it — and answers every seat op with the whole call. Whose
  * each seat is, is the roster the parties seal among themselves
- * (`group.roster`): the adder writes it, hands it in every ring and to the
- * origin peer with its seat, and any party re-sends its own when the server
- * shows a seat its roster does not name. Every seat op goes on the call's cap
- * (`GroupCallSeats`), never on the account's own socket.
+ * (`group.roster`): the adder writes it, sends it to the parties before it
+ * rings and hands it in every ring and to the origin peer with its seat. A party
+ * sends its own at every beat whose state shows a seat its roster does not name,
+ * and answers a roster that lacks a seat it can name, to its sender alone. Every
+ * device judges each seat it is given (`admitSeats`). The roster only grows; on
+ * the wire it carries the people in the call now, one seat each. Every seat op
+ * goes on the call's cap (`GroupCallSeats`), never on the account's own socket.
  *
  * THE ESCALATION. The adder asks the 1:1 peer's veto, creates the call
  * (its seat joined, the peer's and the invitees' ringing), hands the peer its
@@ -174,8 +177,10 @@ interface Session {
   roster: Map<string, RosterEntry>;
   /** The newest state applied. */
   last: GroupCallState | null;
-  /** The version this phone last re-sent its roster at. */
-  rosterSentAt: number;
+  /** The seat this phone shows for each person (`reconcileMesh`): the one they are on now. */
+  showing: Map<string, string>;
+  /** Beats in a row whose state showed a live seat this phone's roster cannot name. */
+  unnamedBeats: number;
   /**
    * The seats out of this phone's call, and why: the device on them was removed from its
    * roster, or this phone refused the person a roster named on it (`admitSeats`). Never
@@ -238,6 +243,8 @@ export class MeshCalls {
     string,
     (seat: { from: string; body: Record<string, unknown> }) => void
   >();
+  /** The session's turn (`inTurn`): states, rosters and removals, one at a time. */
+  private turn: Promise<unknown> = Promise.resolve();
   /** A refresh of the call's state already on its way (an unannounced join's). */
   private refreshing: Promise<void> | null = null;
 
@@ -381,7 +388,8 @@ export class MeshCalls {
       joinSeq: mineNow.joinSeq,
       roster: new Map(),
       last: null,
-      rosterSentAt: 0,
+      showing: new Map(),
+      unnamedBeats: 0,
       out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
@@ -408,8 +416,12 @@ export class MeshCalls {
       "add",
     );
     await this.applyState(call, added);
+    // The roster before the ring: every party can name the invitee's seat before its
+    // ring (seconds: a door read, a handshake, a deposit per device) lets it join.
+    // MUTATION: sent after the ring — a party's stale roster in the ring window and the
+    // invitee's join meet a seat nobody here can name.
+    await this.sendRoster(session, "forced");
     const rung = await this.ringAll(session, inviteeSeats, cert);
-    await this.sendRoster(session, true);
     return { callId, rung };
   }
 
@@ -497,7 +509,8 @@ export class MeshCalls {
       joinSeq: 0,
       roster: new Map(),
       last: null,
-      rosterSentAt: 0,
+      showing: new Map(),
+      unnamedBeats: 0,
       out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
@@ -578,8 +591,9 @@ export class MeshCalls {
       "add",
     );
     await this.applyState(call, state);
+    // The roster before the ring (as in the escalation's step 5).
+    await this.sendRoster(session, "forced");
     const rung = await this.ringAll(session, drawn, cert);
-    await this.sendRoster(session, true);
     return { callId: call.callId, rung };
   }
 
@@ -798,7 +812,11 @@ export class MeshCalls {
           continue;
         }
       }
-      setRoster(session.roster, s.seat_id, { userId: s.user_id, deviceId: s.device_id });
+      // The roster only grows: a seat belongs to one person for ever, and a person may
+      // have several (the gone ones are history). Nothing a roster says removes a seat.
+      // MUTATION: the person's other seats deleted — a stale roster naming a gone seat
+      // takes the person's live seat out.
+      session.roster.set(s.seat_id, { userId: s.user_id, deviceId: s.device_id });
     }
   }
 
@@ -909,7 +927,8 @@ export class MeshCalls {
       joinSeq: mine.joinSeq,
       roster: new Map(),
       last: null,
-      rosterSentAt: 0,
+      showing: new Map(),
+      unnamedBeats: 0,
       out: new Map(),
       conversationId: ring.conversationId,
       startedAtIso: new Date(ring.startedAtMs).toISOString(),
@@ -934,7 +953,7 @@ export class MeshCalls {
     this.startHeartbeat(call);
     await this.applyState(call, state);
     // Its own seat and device, to everyone joined: a party that never saw the add learns it.
-    await this.sendRoster(this.session, true);
+    if (this.session) await this.sendRoster(this.session, "forced");
   }
 
   /** The end a refused join means here, or null when it is no refusal of the seat. */
@@ -1126,21 +1145,59 @@ export class MeshCalls {
     }
   }
 
-  /** A party's roster: the seats this phone did not know, and the devices it learned. */
+  /**
+   * A party's roster: the seats this phone did not know, and the devices it learned. A
+   * roster that lacks a seat this phone can name now is answered to its sender alone, every
+   * time — never broadcast, and never asked again from here: the ask is the beat's alone,
+   * or two parties that both lack a seat would answer each other for ever.
+   */
   private async onRoster(evt: GroupCallEvent): Promise<void> {
-    const session = this.session;
-    const call = this.host.getCurrentCall();
-    if (!session || session.callId !== evt.callId || !call) return;
-    const theirs = new Set((evt.body.seats as GroupRosterSeat[]).map(s => s.seat_id));
-    // A roster that lacks a seat of the call this phone knows is answered with this phone's
-    // own, once per version: the exchange converges on what every party knows.
-    const lacking = (session.last?.seats ?? []).some(
-      s => s.state !== "gone" && session.roster.has(s.seatId) && !theirs.has(s.seatId),
+    const seats = (evt.body.seats as GroupRosterSeat[]) ?? [];
+    const follow = await this.inTurn(async () => {
+      const session = this.session;
+      const call = this.host.getCurrentCall();
+      if (!session || session.callId !== evt.callId || !call) return null;
+      const before = session.roster.size;
+      await this.admitSeats(session, seats, "roster");
+      if (this.session !== session) return null;
+      const lacking = this.rosterLacks(session, seats);
+      logger.info("call.mesh.roster_received", {
+        seats: seats.length,
+        added: session.roster.size - before,
+        lacking,
+      });
+      if (lacking) {
+        // Sealed only to a party joined here: one held as rung has no join to seal to.
+        // MUTATION: sent anyway — a roster from a party still ringing here throws.
+        if (this.requireSignaling().meshOf(session.callId)?.party(evt.from)?.joinSeq != null) {
+          void this.sendRoster(session, "answer", evt.from);
+        } else {
+          logger.info("call.mesh.roster_answer_skipped", {});
+        }
+      }
+      return session.last ? this.reconcile(call, session, session.last) : null;
+    });
+    if (follow) await follow();
+  }
+
+  /**
+   * Whether `theirs` lacks a seat this phone would send now: a person it does not name at
+   * all, or names only on seats gone in this phone's last state. A person it names on a
+   * seat this phone does not hold as gone is not lacking: the two states may differ for a
+   * beat, and answering that would have two parties answer each other until they agree.
+   */
+  private rosterLacks(session: Session, theirs: readonly GroupRosterSeat[]): boolean {
+    const named = new Map<string, string[]>();
+    for (const s of theirs) named.set(s.user_id, [...(named.get(s.user_id) ?? []), s.seat_id]);
+    const gone = new Set(
+      (session.last?.seats ?? []).filter(s => s.state === "gone").map(s => s.seatId),
     );
-    await this.admitSeats(session, evt.body.seats as GroupRosterSeat[], "roster");
-    if (this.session !== session) return;
-    if (lacking) await this.sendRoster(session, false);
-    if (session.last) await this.reconcile(call, session, session.last);
+    return this.rosterWire(session).some(w => {
+      const seatsOf = named.get(w.user_id);
+      if (!seatsOf) return true;
+      if (seatsOf.includes(w.seat_id)) return false;
+      return seatsOf.every(id => gone.has(id));
+    });
   }
 
   /** The seat the other origin party handed over the 1:1 call (it escalated). */
@@ -1203,10 +1260,18 @@ export class MeshCalls {
    * MUTATION: the seats not dropped — the removed device's next beat puts it back as a party.
    */
   async partyDeviceRemoved(callId: string, userId: string): Promise<void> {
+    const end = await this.inTurn(() => this.dropRemovedDevice(callId, userId));
+    if (end) await end();
+  }
+
+  private async dropRemovedDevice(
+    callId: string,
+    userId: string,
+  ): Promise<(() => Promise<void>) | null> {
     const call = this.host.getCurrentCall();
     const session = this.session;
-    if (!call || !session || session.callId !== callId) return;
-    if (!this.handler.heldParties().has(userId)) return;
+    if (!call || !session || session.callId !== callId) return null;
+    if (!this.handler.heldParties().has(userId)) return null;
     let dropped = 0;
     for (const [seatId, entry] of session.roster) {
       if (entry.userId !== userId) continue;
@@ -1214,10 +1279,12 @@ export class MeshCalls {
       dropped += 1;
     }
     logger.warn("call.mesh.party_device_removed", { dropped_seats: dropped });
+    session.showing.delete(userId);
     await this.handler.partyLeft(userId, true, null);
     if (this.handler.heldParties().size === 0 && this.host.isLive(call)) {
-      await this.host.endCallInternal(CallEndReason.PEER_DEVICE_REMOVED);
+      return () => this.host.endCallInternal(CallEndReason.PEER_DEVICE_REMOVED);
     }
+    return null;
   }
 
   /**
@@ -1249,56 +1316,114 @@ export class MeshCalls {
 
   // ── State ─────────────────────────────────────────────────────────────────
 
-  /** A state the server answered: recorded, then reconciled with what this phone holds. */
+  /**
+   * A state the server answered: recorded, then reconciled with what this phone holds — in
+   * the session's turn, so two states (a beat's and an add's) never interleave their
+   * actions. What must not hold the turn (a re-bind's join, an end) runs after it.
+   */
   private async applyState(call: Call, state: GroupCallState): Promise<void> {
-    const session = this.session;
-    if (!session || session.callId !== state.callId) return;
-    if (!isNewer(session.last?.version, state)) return;
-    session.last = state;
-    await this.recordSession(session, state);
-    await this.reconcile(call, session, state);
+    const follow = await this.inTurn(async () => {
+      const session = this.session;
+      if (!session || session.callId !== state.callId) return null;
+      if (!isNewer(session.last?.version, state)) return null;
+      session.last = state;
+      await this.recordSession(session, state);
+      return this.reconcile(call, session, state);
+    });
+    if (follow) await follow();
   }
 
-  private async reconcile(call: Call, session: Session, state: GroupCallState): Promise<void> {
-    const actions = reconcileMesh({
+  /**
+   * `work` after every state, roster and removal this session took before it: everything
+   * from "a state or a roster arrived" to "its actions are done". Network calls (the seat
+   * ops) stay outside. A failure does not stop the chain.
+   * MUTATION: no turn — two reconciles of the same state started together act twice.
+   */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.turn.then(work);
+    this.turn = turn.then(
+      () => undefined,
+      () => undefined,
+    );
+    return turn;
+  }
+
+  /**
+   * The actions for `state`, done here in the turn; an end or a re-bind is handed back to
+   * run after it (each makes seat ops, or enters the turn again).
+   */
+  private async reconcile(
+    call: Call,
+    session: Session,
+    state: GroupCallState,
+  ): Promise<(() => Promise<void>) | null> {
+    const { actions, showing } = reconcileMesh({
       selfSeatId: session.seat.seatId,
       roster: session.roster,
       held: this.handler.heldParties(),
       state,
       out: session.out,
+      showing: session.showing,
     });
     for (const action of actions) {
       if (action.kind === "end") {
-        await this.host.endCallInternal(action.reason, { fromServer: true });
-        return;
+        const own = seatOf(state, session.seat.seatId);
+        logger.info("call.mesh.ended_by_state", {
+          own_state: own?.state ?? null,
+          own_reason: own?.leftReason ?? null,
+          ended: state.ended,
+          end_reason: state.endReason,
+        });
+        return () => this.host.endCallInternal(action.reason, { fromServer: true });
       }
+      if (action.kind === "rebind") return () => this.rebind(call, session, false, "silent");
       await this.act(call, session, action);
     }
+    session.showing = showing;
+    return null;
   }
 
   private async act(
     call: Call,
     session: Session,
-    action: Exclude<MeshAction, { kind: "end" }>,
+    action: Exclude<MeshAction, { kind: "end" } | { kind: "rebind" }>,
   ): Promise<void> {
     const mesh = this.host.getSignaling()?.meshOf(call.callId);
     switch (action.kind) {
       case "rung":
+        this.noteSeatChange(session, action.userId, "ringing", null);
         if (mesh) await this.handler.partyRung(mesh, action.userId);
         return;
       case "joined":
+        this.noteSeatChange(session, action.userId, "joined", null);
         return this.handler.partyJoined({
           userId: action.userId,
           deviceId: null,
           joinSeq: action.joinSeq,
         });
       case "left":
+        this.noteSeatChange(session, action.userId, "none", action.reason);
         return this.handler.partyLeft(action.userId, action.answered, action.reason);
-      case "rebind":
-        return this.rebind(call, session, false);
       case "roster_unknown":
-        return this.sendRoster(session, false);
+        // Asked for at the beat (`askForRoster`), never from a reconcile a roster started.
+        return;
     }
+  }
+
+  /** `call.mesh.seat_changed`: what the person's seat was here, and what it is now. No ids. */
+  private noteSeatChange(
+    session: Session,
+    userId: string,
+    to: "joined" | "ringing" | "none",
+    leftReason: LeftReason | null,
+  ): void {
+    const held = this.handler.heldParties().get(userId);
+    logger.info("call.mesh.seat_changed", {
+      from: held ? (held.joinSeq === null ? "ringing" : "joined") : "none",
+      to,
+      left_reason: leftReason,
+      showing: session.showing.has(userId),
+    });
   }
 
   /**
@@ -1306,10 +1431,20 @@ export class MeshCalls {
    * can no longer be presented (`freshCap`). A new join: every pair is made again,
    * this phone offering.
    */
-  private async rebind(call: Call, session: Session, freshCap: boolean): Promise<void> {
+  private async rebind(
+    call: Call,
+    session: Session,
+    freshCap: boolean,
+    why: "silent" | "seat_refused" | "no_cap" | "unreached",
+  ): Promise<void> {
     const hb = this.heartbeat;
     if (hb?.rebinding) return;
     if (hb) hb.rebinding = true;
+    logger.info("call.mesh.rebind", {
+      why,
+      fresh_cap: freshCap,
+      quiet_ms: hb ? this.host.groupCalls().now() - hb.lastOkAt : null,
+    });
     try {
       const seats = this.host.groupCalls().seats;
       const state = freshCap
@@ -1340,18 +1475,24 @@ export class MeshCalls {
     }
   }
 
-  /** This phone's roster to every joined party: once per version, or now (`force`). */
-  private async sendRoster(session: Session, force: boolean): Promise<void> {
-    const version = session.last?.version ?? 0;
-    if (!force && session.rosterSentAt >= version) return;
-    session.rosterSentAt = version;
+  /**
+   * This phone's roster: to every joined party (`forced`: an add, a join; `ask`: a beat
+   * found a seat it cannot name), or to one party that lacked a seat (`answer`).
+   */
+  private async sendRoster(
+    session: Session,
+    why: "forced" | "ask" | "answer",
+    to?: string,
+  ): Promise<void> {
     const mesh = this.host.getSignaling()?.meshOf(session.callId);
     if (!mesh) return;
+    const version = Math.max(1, session.last?.version ?? 0);
+    const seats = this.rosterWire(session);
+    const data = { type: "group.roster", body: { version, seats } };
+    logger.info("call.mesh.roster_sent", { why, version, seats: seats.length });
     try {
-      await mesh.broadcast({
-        type: "group.roster",
-        body: { version: Math.max(1, version), seats: this.rosterWire(session) },
-      });
+      if (to) await mesh.send(to, data);
+      else await mesh.broadcast(data);
     } catch (err) {
       logger.warn("call.mesh.roster_unsent", {
         error: err instanceof Error ? err.name : "unknown",
@@ -1359,17 +1500,36 @@ export class MeshCalls {
     }
   }
 
-  /** The roster as sealed: whose each seat is, and the device this phone knows joined it. */
+  /**
+   * The roster as sealed: the people in the call now, one seat each — this device's own,
+   * and for each person the seat this phone shows them on, not gone in its last state and
+   * not out of its call — with the device this phone knows joined it. At most 4, one per
+   * person: what the wire takes. Departed people are history, never sent.
+   * MUTATION: every roster entry sent — a call that had five people cannot ring anyone.
+   */
   private rosterWire(session: Session): GroupRosterSeat[] {
     const held = this.handler.heldParties();
     const self = this.host.getUserId();
-    return [...session.roster]
-      .filter(([seatId]) => !session.out.has(seatId))
-      .map(([seatId, e]) => ({
-        seat_id: seatId,
-        user_id: e.userId,
-        device_id: e.userId === self ? e.deviceId : (held.get(e.userId)?.deviceId ?? e.deviceId),
-      }));
+    const gone = new Set(
+      (session.last?.seats ?? []).filter(s => s.state === "gone").map(s => s.seatId),
+    );
+    const seats: string[] = [session.seat.seatId];
+    for (const seatId of session.showing.values()) {
+      if (!gone.has(seatId) && !session.out.has(seatId) && session.roster.has(seatId)) {
+        seats.push(seatId);
+      }
+    }
+    return seats.flatMap(seatId => {
+      const e = session.roster.get(seatId);
+      if (!e) return [];
+      return [
+        {
+          seat_id: seatId,
+          user_id: e.userId,
+          device_id: e.userId === self ? e.deviceId : (held.get(e.userId)?.deviceId ?? e.deviceId),
+        },
+      ];
+    });
   }
 
   /** The parties joined in `state`, with the device the roster names (or none yet). */
@@ -1496,6 +1656,7 @@ export class MeshCalls {
       const state = await kit.seats.heartbeat(call.callId, session.seat.seatId);
       this.noteBeat(call.callId, "answered", sentAt);
       await this.applyState(call, state);
+      await this.askForRoster(session);
     } catch (err) {
       const state = stateOfRefusal(err);
       if (state) {
@@ -1512,12 +1673,38 @@ export class MeshCalls {
       const quiet = hb ? sentAt - hb.lastOkAt : 0;
       // MUTATION: the seat never taken again — a phone whose cap the gateway stopped
       // opening sockets for, or whose seat a sibling holds, beats into nothing.
-      if (err instanceof NoCallCapError || isRefusal(err, GROUP_CALL_REFUSALS.seatRefused)) {
-        await this.rebind(call, session, true);
+      if (err instanceof NoCallCapError) {
+        await this.rebind(call, session, true, "no_cap");
+      } else if (isRefusal(err, GROUP_CALL_REFUSALS.seatRefused)) {
+        await this.rebind(call, session, true, "seat_refused");
       } else if (unreached && quiet > GROUP_CALL_REBIND_MS) {
-        await this.rebind(call, session, true);
+        await this.rebind(call, session, true, "unreached");
       }
     }
+  }
+
+  /**
+   * The ask, once per beat and from the beat alone: a state that still shows a live seat
+   * this phone's roster cannot name sends its roster to every joined party, and whoever can
+   * name it answers. Asked again at the next beat while it stays unnamed.
+   * MUTATION: asked once per version — a party whose ask went unanswered never asks again.
+   */
+  private async askForRoster(session: Session): Promise<void> {
+    if (this.session !== session || !session.last) return;
+    const live = session.last.seats.filter(
+      s =>
+        s.state !== "gone" &&
+        s.seatId !== session.seat.seatId &&
+        !session.out.has(s.seatId) &&
+        !session.roster.has(s.seatId),
+    ).length;
+    if (live === 0) {
+      session.unnamedBeats = 0;
+      return;
+    }
+    session.unnamedBeats += 1;
+    logger.info("call.mesh.seat_unnamed", { live, beats: session.unnamedBeats });
+    await this.sendRoster(session, "ask");
   }
 
   private noteBeat(
@@ -1563,10 +1750,4 @@ export class MeshCalls {
     if (!signaling) throw new Error("[MeshCalls] no signaling");
     return signaling;
   }
-}
-
-/** Put `entry` on `seatId`; a person added again leaves the seat they had. */
-function setRoster(roster: Map<string, RosterEntry>, seatId: string, entry: RosterEntry): void {
-  for (const [id, e] of roster) if (e.userId === entry.userId && id !== seatId) roster.delete(id);
-  roster.set(seatId, entry);
 }

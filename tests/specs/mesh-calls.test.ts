@@ -1335,6 +1335,165 @@ describe("in the call", () => {
     });
   });
 
+  describe("the roster: grown, sent before the ring, asked and answered by fact", () => {
+    const D1 = "d".repeat(32);
+    const D2 = "e".repeat(32);
+    const base = [
+      seat(seatOfUser("a"), "joined", 1),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "ringing", 0),
+    ];
+    const rosterOf = (from: string, seats: Array<[string, string]>): GroupCallEvent => ({
+      callId: CALL,
+      from,
+      type: "group.roster",
+      body: {
+        version: 3,
+        seats: seats.map(([seat_id, user_id]) => ({ seat_id, user_id, device_id: null })),
+      },
+    });
+    /** a answers every veto ask b sends it. */
+    function aAgrees(t: Awaited<ReturnType<typeof inCall>>) {
+      const answered = new Set<unknown>();
+      return setInterval(() => {
+        for (const x of t.sealed) {
+          if (x.data.type !== "group.veto-ask" || answered.has(x)) continue;
+          answered.add(x);
+          void t.calls.onGroupEvent({
+            callId: CALL,
+            from: "a",
+            type: "group.veto-answer",
+            body: { ask_id: (x.data.body as { ask_id: string }).ask_id, ok: true },
+          });
+        }
+      }, 1);
+    }
+    const rosterSeats = (x: { data: Record<string, unknown> }) =>
+      (x.data.body as { seats: Array<{ seat_id: string; user_id: string }> }).seats;
+
+    /** d was in the call on D1 and left; b holds that history. */
+    async function dLeft(t: Awaited<ReturnType<typeof inCall>>) {
+      t.answers.heartbeat = [wire(3, [...base, seat(D1, "joined", 3)])];
+      await t.calls.onGroupEvent(rosterOf("a", [[D1, "d"]]));
+      t.ticks[0]!.onTick();
+      await flush();
+      t.answers.heartbeat = [wire(4, [...base, seat(D1, "gone", 3, "LEFT")])];
+      t.ticks[0]!.onTick();
+      await flush();
+      expect(t.calls.handler.heldParties().has("d")).toBe(false);
+    }
+
+    it("a person added again: a stale roster in the ring window never takes the new seat out", async () => {
+      const t = await inCall();
+      await dLeft(t);
+      // b adds d again; its new seat is D2. Inside the ring, a's stale roster names D1 for d.
+      t.kit.seats.add.mockImplementationOnce(async (...args: unknown[]) => {
+        t.ops.push({ op: "add", args });
+        const fresh = args[2] as Array<{ seatId: string }>;
+        const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+        return parseGroupCallState(
+          wire(5, [...base, seat(D1, "gone", 3, "LEFT"), seat(fresh[0]!.seatId, "ringing", 0)]),
+          "add",
+        );
+      });
+      let rosterBeforeRing = false;
+      t.signaling.ringIntoMesh.mockImplementationOnce(async () => {
+        rosterBeforeRing = t.sealed.some(x => x.data.type === "group.roster" && x.to === "a");
+        await t.calls.onGroupEvent(rosterOf("a", [[D1, "d"]]));
+        return 1;
+      });
+      const agree = aAgrees(t);
+      const answer = await t.calls.add(t.current()!, ["d"]);
+      clearInterval(agree);
+      const d2 = (t.ops.find(o => o.op === "add")!.args[2] as Array<{ seatId: string }>)[0]!.seatId;
+      expect(answer.rung).toEqual(["d"]);
+      // MUTATION: the roster sent after the ring — no party could name the seat in the window.
+      expect(rosterBeforeRing).toBe(true);
+      // MUTATION: the delete loop back in the roster's merge — D1 takes D2 out, d is left.
+      expect(t.calls.handler.heldParties().get("d")).toMatchObject({ joinSeq: null });
+      // d joins on D2: held under that join, and every roster sent names D2, never D1.
+      t.answers.heartbeat = [
+        wire(6, [...base, seat(D1, "gone", 3, "LEFT"), seat(d2, "joined", 5)]),
+      ];
+      t.ticks[0]!.onTick();
+      await flush();
+      expect(t.calls.handler.heldParties().get("d")).toMatchObject({ joinSeq: 5 });
+      for (const r of t.sealed.filter(x => x.data.type === "group.roster")) {
+        expect(rosterSeats(r).map(x => x.seat_id)).not.toContain(D1);
+      }
+    });
+
+    it("the wire roster holds the people in the call now: one seat each, none gone", async () => {
+      const t = await inCall();
+      await dLeft(t);
+      const forced = t.sealed.filter(x => x.data.type === "group.roster");
+      await t.calls.onGroupEvent(rosterOf("a", [[seatOfUser("a"), "a"]]));
+      const sent = t.sealed.filter(x => x.data.type === "group.roster").slice(forced.length);
+      expect(sent.length).toBe(1);
+      // MUTATION: every roster entry sent — d's gone seat goes on the wire for ever.
+      expect(
+        rosterSeats(sent[0]!)
+          .map(x => x.user_id)
+          .sort(),
+      ).toEqual(["a", "b", "c"]);
+    });
+
+    it("a party that asked and got no answer asks again at the next beat, never from a roster", async () => {
+      const t = await inCall();
+      const unknown = "f".repeat(32);
+      t.answers.heartbeat = [
+        wire(3, [...base, seat(unknown, "ringing", 0)]),
+        wire(3, [...base, seat(unknown, "ringing", 0)]),
+      ];
+      const asks = () => t.sealed.filter(x => x.data.type === "group.roster").length;
+      t.ticks[0]!.onTick();
+      await flush();
+      expect(asks()).toBe(1);
+      // MUTATION: once per version — the second beat at the same version asks nothing.
+      t.ticks[0]!.onTick();
+      await flush();
+      expect(asks()).toBe(2);
+      // A roster that does not name the seat either, and lacks nothing of b's: no send.
+      await t.calls.onGroupEvent(
+        rosterOf("a", [
+          [seatOfUser("a"), "a"],
+          [seatOfUser("b"), "b"],
+          [seatOfUser("c"), "c"],
+        ]),
+      );
+      await flush();
+      expect(asks()).toBe(2);
+    });
+
+    it("a roster that lacks a seat this phone can name is answered to its sender alone, each time", async () => {
+      const t = await inCall();
+      t.answers.heartbeat = [wire(3, base)];
+      t.ticks[0]!.onTick();
+      await flush();
+      const before = t.sealed.length;
+      // a's roster lacks c (ringing): answered to a, every time it comes.
+      for (let i = 0; i < 2; i++) {
+        await t.calls.onGroupEvent(rosterOf("a", [[seatOfUser("a"), "a"]]));
+        await flush();
+      }
+      const answers = t.sealed.slice(before).filter(x => x.data.type === "group.roster");
+      // MUTATION: the version guard — the second is not answered; broadcast — c is sent one.
+      expect(answers.map(x => x.to)).toEqual(["a", "a"]);
+    });
+
+    it("a roster from a sender held as rung is not answered, and nothing throws", async () => {
+      const t = await inCall();
+      t.answers.heartbeat = [wire(3, base)];
+      t.ticks[0]!.onTick();
+      await flush();
+      const before = t.sealed.length;
+      // c rings here: it has no join to seal an answer to.
+      await t.calls.onGroupEvent(rosterOf("c", [[seatOfUser("c"), "c"]]));
+      await flush();
+      expect(t.sealed.slice(before).filter(x => x.data.type === "group.roster")).toEqual([]);
+    });
+  });
+
   it("a seat the roster does not name asks for the rosters; a roster that names it rings its tile", async () => {
     const t = await inCall();
     const unknown = "d".repeat(32);
