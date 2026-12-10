@@ -28,6 +28,7 @@ jest.mock("@/data/crypto/mnemonic/MnemonicManager", () => ({ MnemonicManager: {}
 jest.mock("@/shared/keychain/keychainLock", () => ({
   KeychainLockedError: class extends Error {},
   isKeychainLockError: () => false,
+  isDeviceLockWait: () => false,
 }));
 jest.mock("@/shared/purgeLedger", () => ({ cancelPendingPurge: async () => undefined }));
 

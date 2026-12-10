@@ -163,7 +163,7 @@ import { writesPairCode } from "@/infrastructure/sync/pairCodeAck";
 import { PROFILE_PUBLISH_OP } from "@/core/use-cases/profile/publishProfile";
 import type { PublishEnd } from "@/core/use-cases/profile/settleEndedPublish";
 import { KEYRING_PUBLISH_OP } from "@/infrastructure/profile/ProfileKeyring";
-import { GROUP_CARD_PUBLISH_OP } from "@/infrastructure/profile/GroupCards";
+import { GROUP_CARD_PUBLISH_OP, GroupCardWaitingError } from "@/infrastructure/profile/GroupCards";
 import { ARCHIVE_KEY_LINK_OP } from "@/core/use-cases/archive/archiveKeyLinks";
 import {
   ProfileEscrowKeyUnverifiedError,
@@ -2454,6 +2454,16 @@ export class OutboxFlusher {
         // is closed). A failure line ahead of it made the two facts one.
       } else if (isRecordTooLarge(row, err)) {
         // Closed by a name of its own in settleFailure (`outbox.record_too_large`).
+      } else if (err instanceof GroupCardWaitingError) {
+        // The card waits for a fact on its way (a membership the server has not caught up
+        // with, a profile publish not landed): the row backs off and is tried again, which
+        // is how it ends. A wait, said with its reason, never `outbox.failed`.
+        logger.info("outbox.group_card_waiting", {
+          op: row.op,
+          outbox_id: row.outbox_id,
+          attempts: row.attempts,
+          why: err.why,
+        });
       } else if (
         err instanceof ProfileRotationSupersededError ||
         (err instanceof ProfileOwnerKeyLostError && err.outcome === "lost")

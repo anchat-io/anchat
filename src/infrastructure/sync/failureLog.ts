@@ -42,7 +42,7 @@ export const STEP_INTERRUPTED_EVENT = "step.interrupted";
  * Why this device or this stack is not acting, when that is why `err` happened
  * (a state, not a failure), or null for any other error:
  *   - a refusal that ends when the standing changes: the session not bound to
- *     the device, waiting for approval, denied, lapsed (the refusal's code);
+ *     the device, waiting for approval, denied, lapsed, revoked (the refusal's code);
  *   - this device was stopped by its account (`device_<kind>`, which includes
  *     the connection ended for a removal);
  *   - the stack is stopping under the call (`stack_stopped`). A request that
@@ -60,6 +60,11 @@ export function notActingWhy(err: unknown): string | null {
   }
   const stop = deviceStopOfError(err);
   if (stop !== null) return `device_${stop}`;
+  // The gateway refuses this device as revoked: its standing, not the step's failure. Whether
+  // it holds is judged where the refusal is acted on (`gatewayRevocation`); every step that
+  // meets it meanwhile is the same state. Asked after the settled stop, which carries the
+  // same code (`ConnectionEndedForRemovalError`).
+  if (err instanceof RpcError && err.code === "DEVICE_REVOKED") return err.code;
   const lost =
     err instanceof RpcError && (err.details as { answerLost?: unknown } | undefined)?.answerLost;
   return isStopError(err) && lost !== true ? "stack_stopped" : null;

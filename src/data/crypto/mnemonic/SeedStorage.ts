@@ -47,7 +47,11 @@ import * as SecureStore from "expo-secure-store";
 import { secureStoreSetItem } from "@/infrastructure/keychain/secureStoreWrite";
 import type { Tier } from "@/features/subscription/types";
 import { MnemonicManager } from "./MnemonicManager";
-import { KeychainLockedError, isKeychainLockError } from "@/shared/keychain/keychainLock";
+import {
+  KeychainLockedError,
+  isDeviceLockWait,
+  isKeychainLockError,
+} from "@/shared/keychain/keychainLock";
 import { cancelPendingPurge } from "@/shared/purgeLedger";
 import { ensureHistoryKey, HistoryLockedError } from "@/data/crypto/v2/historyVault";
 import { openSealed, sealBytes } from "@/data/crypto/v2/secretStore";
@@ -760,6 +764,12 @@ export class SeedStorage {
     } catch (error) {
       // The locked refusal is the caller's to wait on: it goes up by name.
       if (error instanceof DeviceAccountNamesLockedError) throw error;
+      // The names are sealed under the history key, which the device hands over only
+      // unlocked: a state, said with its reason. The next write after the unlock stores them.
+      if (isDeviceLockWait(error)) {
+        logger.info("device_account.add_waits_unlock", { reason: "device_locked" });
+        return;
+      }
       console.error(`[SeedStorage] Failed to add device account:`, error);
     }
   }
@@ -896,5 +906,4 @@ export interface DeviceAccount {
  * from the recovery's start) — null when the start's answer did not say.
  */
 export type DeviceAccountWaiting =
-  | { kind: "join" }
-  | { kind: "recovery"; executeAfterMs: number | null };
+  { kind: "join" } | { kind: "recovery"; executeAfterMs: number | null };

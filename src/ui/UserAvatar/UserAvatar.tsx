@@ -57,6 +57,8 @@ import {
 } from "./avatarFetch";
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
 import { IconSymbol } from "@/ui";
+import { logger } from "@/infrastructure/logger";
+import { PlainMediaError } from "@/shared/plainMedia";
 
 interface UserAvatarProps {
   /**
@@ -684,7 +686,13 @@ function UserAvatarInner({
         sessionAvatarUriCache.setIn(account, avatarUrl, externalLocalUri);
         showFile(avatarUrl, externalLocalUri);
       } catch (error) {
-        console.error("[UserAvatar] Failed to load avatar:", avatarUrl, error);
+        // The media cache opens only while the device is unlocked: a locked phone shows the
+        // fallback, said as the state it is.
+        if (error instanceof PlainMediaError && error.code === "media.locked") {
+          logger.info("avatar.load_waits_unlock", { reason: error.code });
+        } else {
+          console.error("[UserAvatar] Failed to load avatar:", avatarUrl, error);
+        }
         if (!cancelled) {
           setImageError(true);
           setImageLoading(false);
