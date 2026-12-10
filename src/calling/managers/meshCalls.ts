@@ -278,7 +278,7 @@ export class MeshCalls {
     rebinding: boolean;
   } | null = null;
   private session: Session | null = null;
-  /** Milliseconds the call's turn has waited on history writes, all told (`call.mesh.add_timing`). */
+  /** Milliseconds of history writes done, all told (`call.mesh.add_timing`). */
   private recordedMs = 0;
   /**
    * Each person's judgement (`seatAcceptable`) per call, made once: the ring's judgement is the
@@ -304,6 +304,11 @@ export class MeshCalls {
   private readonly owedLeaves = new Map<string, { seatId: string; until: number }>();
   /** The session's turn (`inTurn`): states, rosters and removals, one at a time. */
   private turn: Promise<unknown> = Promise.resolve();
+  /**
+   * Each call's history writes, by call id: one chain, so the rows land in the order the
+   * states and rings came, and nothing on the way to a ring or a reconcile waits for them.
+   */
+  private readonly historyLanes = new Map<string, Promise<void>>();
   /** A refresh of the call's state already on its way (an unannounced join's). */
   private refreshing: Promise<void> | null = null;
 
@@ -892,7 +897,10 @@ export class MeshCalls {
     }
     this.rings.set(ring.callId, held);
     for (const waiter of this.ringWaiters.get(ring.callId) ?? []) waiter(held);
-    await this.recordRing(held, "ringing");
+    // Queued, not waited for: the ring is seated whatever the database does. Queued here, before
+    // anything the seated ring can lead to (an answer's state, a decline) writes its own row.
+    // MUTATION: awaited — a slow write holds the ring off the screen.
+    void this.inHistory(ring.callId, () => this.recordRing(held, "ringing"));
     const people: RingPerson[] = body.roster
       .filter(s => s.user_id !== self)
       .map(s => ({ userId: s.user_id, phase: s.device_id === null ? "ringing" : "joined" }));
@@ -1170,8 +1178,11 @@ export class MeshCalls {
       this.forgetRing(call.callId);
       const history = this.host.groupCalls().history;
       // Answered on another device: the call was there, nothing of it here.
-      if (ended === CallEndReason.ANSWERED_ELSEWHERE) await history.forget(call.callId);
-      else await history.endOwnPart(call.callId, "MISSED");
+      await this.inHistory(call.callId, () =>
+        ended === CallEndReason.ANSWERED_ELSEWHERE
+          ? history.forget(call.callId)
+          : history.endOwnPart(call.callId, "MISSED"),
+      );
       await this.host.endCallInternal(ended, { fromServer: true });
       return;
     }
@@ -1277,7 +1288,7 @@ export class MeshCalls {
         error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
       });
     }
-    await this.recordRing(ring, "gone", "DECLINED");
+    await this.inHistory(ring.callId, () => this.recordRing(ring, "gone", "DECLINED"));
   }
 
   /**
@@ -1288,7 +1299,7 @@ export class MeshCalls {
     const held = this.rings.get(call.callId);
     this.rings.delete(call.callId);
     this.forgetRing(call.callId);
-    if (held) await this.recordRing(held, "gone", "MISSED");
+    if (held) await this.inHistory(call.callId, () => this.recordRing(held, "gone", "MISSED"));
     await this.host.endCallInternal(CallEndReason.NO_ANSWER, { fromServer: true });
   }
 
@@ -1325,7 +1336,7 @@ export class MeshCalls {
       this.forgetRing(call.callId);
       if (held && call.endReason === CallEndReason.ANSWERED_ELSEWHERE) {
         // The call was on another device of this account: nothing of it here.
-        await kit.history.forget(call.callId);
+        await this.inHistory(call.callId, () => kit.history.forget(call.callId));
       }
       await cancelling;
       return;
@@ -1334,9 +1345,9 @@ export class MeshCalls {
     const leaving = opts.fromServer
       ? Promise.resolve()
       : this.leaveAndTell(session, mesh, lastOkAt + SERVER_SILENCE_MS + SERVER_REAP_MS);
-    const recording = kit.history
-      .endOwnPart(call.callId, opts.fromServer ? "ENDED" : "LEFT")
-      .catch((err: unknown) => logger.warn("call.mesh.history_failed", { error: String(err) }));
+    const recording = this.inHistory(call.callId, () =>
+      kit.history.endOwnPart(call.callId, opts.fromServer ? "ENDED" : "LEFT"),
+    ).catch((err: unknown) => logger.warn("call.mesh.history_failed", { error: String(err) }));
     await Promise.all([cancelling, leaving, recording]);
   }
 
@@ -1789,9 +1800,15 @@ export class MeshCalls {
       // A new version may name what a party lacks anew: answers are owed again.
       if (session.last && state.version !== session.last.version) session.rosterSent.clear();
       session.last = state;
-      const recording = Date.now();
-      await this.recordSession(session, state);
-      this.recordedMs += Date.now() - recording;
+      // The state's row, as the state and the roster read now, queued behind the rows before
+      // it: the reconcile (and the ring behind it) never waits on the database.
+      // MUTATION: awaited here — a slow write holds every state, and the ring, behind it.
+      const view = this.sessionView(session, state);
+      void this.inHistory(session.callId, async () => {
+        const recording = Date.now();
+        await this.writeHistory(view);
+        this.recordedMs += Date.now() - recording;
+      });
       return this.reconcile(call, session, state);
     });
     if (follow) await follow();
@@ -2138,9 +2155,28 @@ export class MeshCalls {
 
   // ── The history (this device's own) ───────────────────────────────────
 
-  private async recordSession(session: Session, state: GroupCallState): Promise<void> {
+  /**
+   * `write`, a history write of `callId`, once every write of it queued before has settled.
+   * Answers the write's own outcome; a failure does not stop the chain.
+   */
+  private inHistory(callId: string, write: () => Promise<void>): Promise<void> {
+    const before = this.historyLanes.get(callId) ?? Promise.resolve();
+    const run = before.then(write);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.historyLanes.set(callId, settled);
+    void settled.then(() => {
+      if (this.historyLanes.get(callId) === settled) this.historyLanes.delete(callId);
+    });
+    return run;
+  }
+
+  /** The history row of `state`, as the session names its people now. */
+  private sessionView(session: Session, state: GroupCallState): LocalCallView {
     const self = this.host.getUserId();
-    const view: LocalCallView = {
+    return {
       callId: session.callId,
       media: session.media,
       conversationId: session.conversationId,
@@ -2162,6 +2198,9 @@ export class MeshCalls {
         ];
       }),
     };
+  }
+
+  private async writeHistory(view: LocalCallView): Promise<void> {
     try {
       await this.host.groupCalls().history.record(view);
     } catch (err) {

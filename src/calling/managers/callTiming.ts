@@ -59,7 +59,7 @@ export interface AddTiming {
   polls: number;
   /** From the peer's join to the add: its seats admitted, the connection adopted, the state applied. */
   adopt_ms: number | null;
-  /** The call history writes the call's turn waited for while the add ran (any state applied). */
+  /** The call's history writes done while the add ran: queued, off its path (any state applied). */
   record_ms: number;
   add_ms: number | null;
   invitees: RingTiming[];

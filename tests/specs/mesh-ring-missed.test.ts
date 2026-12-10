@@ -85,6 +85,8 @@ it("missRing records MISSED locally and sends nothing", async () => {
     rings: new Map([["g1", held]]),
     forgetRing: jest.fn(),
     recordRing,
+    // The call's history lane, as MeshCalls queues its writes: here the write at once.
+    inHistory: (_callId: string, write: () => Promise<void>) => write(),
     host: {
       endCallInternal,
       groupCalls: () => ({ seats: { decline, leave: decline, join: decline } }),

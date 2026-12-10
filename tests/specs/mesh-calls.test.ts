@@ -1045,6 +1045,66 @@ describe("in the call", () => {
     return t;
   }
 
+  it("a state is reconciled while its history write hangs", async () => {
+    const t = await inCall();
+    // The database holds the next write for good.
+    t.history.record.mockImplementation(() => new Promise<undefined>(() => {}));
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "joined", 3),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    expect(t.history.record).toHaveBeenCalledWith(expect.objectContaining({ version: 3 }));
+    // MUTATION: the history write awaited in the turn — c's join is never reconciled.
+    expect(t.calls.handler.heldParties().get("c")).toEqual({
+      userId: "c",
+      deviceId: null,
+      joinSeq: 3,
+    });
+  });
+
+  it("history rows land in state order when writes finish out of order", async () => {
+    const t = await inCall();
+    const landed: number[] = [];
+    let releaseFirst: () => void = () => {};
+    const firstHeld = new Promise<void>(r => (releaseFirst = r));
+    t.history.record.mockImplementation(async (...args: unknown[]) => {
+      const view = args[0] as { version: number };
+      // The first write is slow; any later one would finish at once.
+      if (view.version === 3) await firstHeld;
+      landed.push(view.version);
+      return undefined;
+    });
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+      wire(4, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "joined", 3),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    t.ticks[0]!.onTick();
+    await flush();
+    // Both states applied; the second's row waits for the first's.
+    expect(t.calls.handler.heldParties().get("c")?.joinSeq).toBe(3);
+    expect(landed).toEqual([]);
+    releaseFirst();
+    await flush();
+    // MUTATION: each write started on its own (`void`) — the newer row lands first, and the
+    // older one overwrites it.
+    expect(landed).toEqual([3, 4]);
+  });
+
   it("beats every 15 s on the call's tick, and reconciles every answer", async () => {
     const t = await inCall();
     expect(t.ticks).toHaveLength(1);
