@@ -3,7 +3,7 @@
  * Downloads, decrypts, and plays audio attachments from IPFS
  */
 
-import { HISTORY_UNLOCKED_TOPIC } from "@/presentation/hooks/historyLocked";
+import { useOnHistoryOpened } from "@/presentation/hooks/historyOpenings";
 import { downloadAttachmentInto, type AttachmentMetadata } from "@/services/AttachmentService";
 import {
   assertMediaAccountStill,
@@ -593,15 +593,13 @@ export function useMemoAudioPlayer(
     });
   }, [infra, memoAttachmentId, loadAudio]);
 
-  // A memo the lock held loads again when the account's history opens.
-  useEffect(() => {
-    if (!infra) return;
-    return infra.emitter.on(HISTORY_UNLOCKED_TOPIC, () => {
-      if (!failureKind.current || !rearms(failureKind.current, "history_unlocked")) return;
-      failureKind.current = null;
-      void loadAudio();
-    });
-  }, [infra, loadAudio]);
+  // A memo the lock held loads again when the account's history opens, heard through the list
+  // that owns its row (`historyOpenings.ts`).
+  useOnHistoryOpened(() => {
+    if (!failureKind.current || !rearms(failureKind.current, "history_unlocked")) return;
+    failureKind.current = null;
+    void loadAudio();
+  });
 
   // Load audio when message/attachment changes (only when key is ready)
   // Deferred to prevent blocking UI when entering a chat with many voice memos

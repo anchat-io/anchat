@@ -4,7 +4,7 @@
  * Supports 1-5 attachments with responsive layout
  */
 
-import { HISTORY_UNLOCKED_TOPIC } from "@/presentation/hooks/historyLocked";
+import { useOnHistoryOpened } from "@/presentation/hooks/historyOpenings";
 import type { AttachmentMetadata } from "@/services/AttachmentService";
 import { useTheme } from "@/ui/theme";
 import { IconSymbol } from "@/ui/IconSymbol";
@@ -132,11 +132,9 @@ export function AttachmentGrid({
     if (!infra) return;
     return onConnectionRestored(infra.rpc, () => tiles.connectionRestored());
   }, [infra, tiles]);
-  // A tile the lock held loads again when the account's history opens.
-  useEffect(() => {
-    if (!infra) return;
-    return infra.emitter.on(HISTORY_UNLOCKED_TOPIC, () => tiles.historyUnlocked());
-  }, [infra, tiles]);
+  // A tile the lock held loads again when the account's history opens, heard through the list
+  // that owns this row (`historyOpenings.ts`).
+  useOnHistoryOpened(() => tiles.historyUnlocked());
 
   // Fresh fetch caps kept on a tile's row (the author's answer, or the server's for a
   // public group) re-arm the tile that waited for them, as the single image's bubble does.

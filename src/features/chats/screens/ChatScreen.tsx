@@ -102,6 +102,10 @@ import {
 } from "@/shared/errorMessages";
 import * as Haptics from "expo-haptics";
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
+import {
+  HistoryOpeningsContext,
+  useHistoryOpeningsOfList,
+} from "@/presentation/hooks/historyOpenings";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { sendParkedNow } from "@/core/use-cases/messages/sendParkedNow";
 import { topicSyncedEvent } from "@/infrastructure/sync/SyncEngine";
@@ -719,6 +723,8 @@ export default function ChatScreen() {
   // guess about how long a network takes, and a guess is what was wrong here.
   const [topicSynced, setTopicSynced] = useState(false);
   const topicInfra = useInfra();
+  // The history's openings, heard once by the list and handed to its attachment rows.
+  const historyOpenings = useHistoryOpeningsOfList();
   useEffect(() => {
     if (!effectiveConversationId) return;
     // No infra (not built yet, or torn down): leaving this false keeps the
@@ -3072,7 +3078,9 @@ export default function ChatScreen() {
               onResponderTerminationRequest={() => true}
               onResponderRelease={() => Keyboard.dismiss()}
             >
-              {renderMessageContent()}
+              <HistoryOpeningsContext.Provider value={historyOpenings}>
+                {renderMessageContent()}
+              </HistoryOpeningsContext.Provider>
             </Animated.View>
 
             {searchState.phase !== "idle" && (

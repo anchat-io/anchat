@@ -3,7 +3,7 @@
  * Displays image/file attachments in chat messages
  */
 
-import { HISTORY_UNLOCKED_TOPIC } from "@/presentation/hooks/historyLocked";
+import { useOnHistoryOpened } from "@/presentation/hooks/historyOpenings";
 import { AttachmentMetadata, downloadAttachmentInto } from "@/services/AttachmentService";
 import { sentThumbnailPath } from "@/shared/mediaPaths";
 import { useTheme } from "@/ui/theme";
@@ -208,16 +208,14 @@ export function AttachmentBubble({
 
   // A load the lock refused (the media key, or the history value that
   // holds the file's key, opens only unlocked) waits, drawn as the plain placeholder
-  // (never "failed"), and loads again when the account's history opens.
-  useEffect(() => {
-    if (!infra) return;
-    return infra.emitter.on(HISTORY_UNLOCKED_TOPIC, () => {
-      if (errorRef.current && rearms(errorRef.current.kind, "history_unlocked")) {
-        setError(null);
-        setRetryCount(0);
-      }
-    });
-  }, [infra]);
+  // (never "failed"), and loads again when the account's history opens: heard through the
+  // list that owns this row (`historyOpenings.ts`).
+  useOnHistoryOpened(() => {
+    if (errorRef.current && rearms(errorRef.current.kind, "history_unlocked")) {
+      setError(null);
+      setRetryCount(0);
+    }
+  });
 
   // The JWT sibling of the readyEpoch self-heal. A storage read requires
   // the resident user's real JWT; a download issued in a pre-JWT window (mid
