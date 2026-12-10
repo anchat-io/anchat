@@ -127,6 +127,20 @@ describe("the wiring", () => {
     expect(src).toContain(`"users_changed"`);
   });
 
+  it("reads the rows on the read connection, and only a changed person's again", () => {
+    // The first read never queues behind the call's own writes on the write connection.
+    // MUTATION: every row read fresh — the call's first seconds wait on the write queue.
+    expect(src).toMatch(/ids\.map\(id => readOne\(id, false\)\)/);
+    expect(src).toMatch(
+      /fresh\s*\?\s*await infra\.userRepo\.findByIdFresh\(id\)\s*:\s*await infra\.userRepo\.findById\(id\)/,
+    );
+    // A change reads that person's row again, fresh; nobody else's, and nothing on a change
+    // that names no one in the call.
+    // MUTATION: every row read again on any change.
+    expect(src).toMatch(/if \(changed && ids\.includes\(changed\)\) void readOne\(changed, true\)/);
+    expect(src).not.toMatch(/!p\?\.userId \|\|/);
+  });
+
   it("is mounted beside the call overlay", () => {
     const layout = readFileSync(join(ROOT, "src/app/_layout.tsx"), "utf8");
     expect(layout).toMatch(/<GlobalCallOverlay \/>\s*<CallScreenshotGuard \/>/);
