@@ -31,6 +31,7 @@ import {
   sweepPlainMediaForBackground,
 } from "@/shared/plainMedia";
 import { usePlainMedia } from "@/presentation/hooks/usePlainMedia";
+import { appStanding } from "@/infrastructure/lifecycle/appExcursion";
 import {
   AttachmentGoneError,
   keepOnlyIfStillNamed,
@@ -51,7 +52,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useEventListener } from "expo";
 import * as FileSystem from "expo-file-system/legacy";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, DeviceEventEmitter, InteractionManager } from "react-native";
+import { DeviceEventEmitter, InteractionManager } from "react-native";
 
 /** The keep-awake tag of one memo's playback. */
 export function memoKeepAwakeTag(messageId: string): string {
@@ -251,14 +252,15 @@ export function useMemoAudioPlayer(
 
   // The decrypted copy stays on disk while the memo PLAYS, so locking the phone does
   // not delete it under the player (the at-rest sweep removed it
-  // and the memo stopped on unlock). Only while it plays: when it stops in the
-  // background, the sweep runs again and the file goes at once.
+  // and the memo stopped on unlock). Only while it plays: when it stops with the
+  // user away, the sweep runs again and the file goes at once. Not during a held
+  // excursion (a photo picker): the vault is open and the chat is still on screen.
   useEffect(() => {
     if (!localUri || !isPlaying) return;
     const release = keepPlainMediaWhilePlaying(localUri);
     return () => {
       release();
-      if (AppState.currentState !== "active") {
+      if (appStanding() === "away") {
         sweepPlainMediaForBackground().catch(err =>
           logger.warn("memo.plain_sweep_failed", { error: String(err) }),
         );

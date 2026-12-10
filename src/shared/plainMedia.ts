@@ -24,8 +24,12 @@
  *      `release`, or the `usePlainMedia` hook for the life of a mounted
  *      component), and no longer: the last release deletes the file;
  *   3. never past the process: `sweepPlainMedia` empties the directory at launch
- *      and whenever the app returns from the background, sparing only the files
- *      a mounted consumer still holds.
+ *      and whenever the user returns to the app, sparing only the files a mounted
+ *      consumer still holds;
+ *   4. never past the vault (Android): when the history vaults close (the screen
+ *      off, a lock, the user leaving) every copy goes with them
+ *      (`plainMediaVaultsClosed`), and a held excursion, which keeps the vault
+ *      open, keeps them too.
  *
  * Every consumer goes through here. `tests/specs/plain-media-gate.test.ts` scans
  * the source for one that reads a media path directly.
@@ -62,6 +66,7 @@
 
 import * as FileSystem from "expo-file-system/legacy";
 import { Buffer } from "buffer";
+import { Platform } from "react-native";
 import { protectPath, whenProtectedDataAvailable } from "anchat-quick-look";
 
 import {
@@ -1106,7 +1111,8 @@ export interface BackgroundSweepResult {
 }
 
 /**
- * The app went to the background: empty `plain/` of everything that is not shown there.
+ * The vaults closed (`plainMediaVaultsClosed`), or a memo stopped playing behind: empty
+ * `plain/` of everything that is not shown there.
  *
  * On Android `plain/` has no protection class: a decrypted picture left on disk is
  * readable from a copy of the app's data while the phone is locked.
@@ -1183,6 +1189,26 @@ export async function sweepPlainMediaForBackground(): Promise<BackgroundSweepRes
   }
   if (failed !== null) throw failed;
   return result;
+}
+
+/**
+ * The history vaults closed (the screen off, a lock, the user leaving; `historyDrain.ts`): the
+ * decrypted copies go with them, at once, so a copy lives exactly as long as the key that opened
+ * it is held. On Android `plain/` has no protection class: a picture left on disk is readable from
+ * a copy of the app's data while the phone is locked. A held excursion (a photo picker) keeps the
+ * vault open, and with it the copies on screen: nothing to open again on the way back. Spared,
+ * as in `sweepPlainMediaForBackground`: a picture shown in the background and a memo playing.
+ *
+ * iOS keeps them: every file there is `NSFileProtectionComplete`, unreadable once the phone is
+ * locked, and the background is where an iPhone rings and plays.
+ * MUTATION: swept on every move to the background — the picker's return finds every picture gone.
+ */
+export function plainMediaVaultsClosed(reason: "device" | "background"): void {
+  if (Platform.OS !== "android") return;
+  sweepPlainMediaForBackground().then(
+    result => logger.info("media.plain_background_sweep", { ...result, reason }),
+    err => logger.warn("media.plain_sweep_failed", { when: "vault_closed", error: String(err) }),
+  );
 }
 
 /** The registry's refusal by the name a `media.unseal_failed` carries (`UnsealReason`). */

@@ -72,6 +72,7 @@ import {
   onHistoryHoldsReleased,
 } from "./historyBackgroundHold";
 import { endAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
+import { plainMediaVaultsClosed } from "@/shared/plainMedia";
 import { registerReopenJob, runArmedReopenJobs } from "./historyReopenWork";
 import type { SqlArg } from "./types";
 
@@ -390,7 +391,7 @@ function startDeviceLockEvents(): () => void {
 /** The device locked: every vault closes, its keys zeroed and its text dropped. */
 function lockDeviceNow(): void {
   stopHistoryKeySettle();
-  lockAllHistoryVaults("device");
+  closeAllVaults("device");
   // An excursion the app started ends with the lock: an unlock heard while the user is still in
   // the picker opens nothing behind (`appExcursion.ts`).
   endAppExcursion("device_locked");
@@ -415,8 +416,20 @@ function closeForBackground(): void {
 
 function closeNowForBackground(): void {
   stopHistoryKeySettle();
-  lockAllHistoryVaults("background");
+  closeAllVaults("background");
   logger.info("atrest.background_locked", {});
+}
+
+/**
+ * Close every vault, and when one was open, tell the decrypted media they closed
+ * (`plainMediaVaultsClosed`): the copies go with the key, within the close. A close of vaults
+ * already closed (the lock's, then the excursion's end it causes) sweeps nothing again.
+ * MUTATION: no sweep at the close — a picture on screen stays on disk with the screen off.
+ */
+function closeAllVaults(reason: "device" | "background"): void {
+  const wasOpen = registeredHistoryVaults().some(vault => vault.isOpen());
+  lockAllHistoryVaults(reason);
+  if (wasOpen) plainMediaVaultsClosed(reason);
 }
 
 const UNLOCK_SETTLE_TRIGGER = "unlock_settling";

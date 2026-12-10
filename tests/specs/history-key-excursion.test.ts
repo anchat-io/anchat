@@ -70,7 +70,9 @@ import {
   beginAppExcursion,
   endAppExcursion,
   inAppExcursion,
+  onAppStanding,
   runAppHandOff,
+  type AppStandingEdge,
 } from "@/infrastructure/lifecycle/appExcursion";
 
 const ROOT = "root-excursion";
@@ -189,6 +191,28 @@ describe("an excursion the app starts keeps the vault open until the user is bac
     // Held in OS time all along, and none of it kept after.
     expect(mockBackground.begins).toBeGreaterThan(1);
     expect(mockBackground.held.size).toBe(0);
+  });
+
+  it("the vault's close behind is the user's leave, heard once, and the return after it", async () => {
+    // MUTATION: the excursion's end behind says nothing — the leave it withheld never happens.
+    const vault = await wiredOpenVault();
+    const edges: AppStandingEdge[] = [];
+    const off = onAppStanding(edge => edges.push(edge));
+    try {
+      beginAppExcursion("picker");
+      await appGoes("background");
+      expect(edges).toEqual([]);
+      for (let ms = 0; ms <= EXCURSION_MAX_MS; ms += 5_000) {
+        jest.advanceTimersByTime(5_000);
+        await flush();
+      }
+      expect(vault.isOpen()).toBe(false);
+      expect(edges).toEqual(["leave"]);
+      await appGoes("active");
+      expect(edges).toEqual(["leave", "return"]);
+    } finally {
+      off();
+    }
   });
 
   it("no background time from the OS: nothing holds it, the vault closes at once", async () => {
