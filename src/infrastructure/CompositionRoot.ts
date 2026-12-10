@@ -1478,9 +1478,10 @@ export async function createLocalFirstInfra(
     const unwireUnlockEvent = vault.onUnlocked(() =>
       emitter.emit(HISTORY_UNLOCKED, { rootId: vault.rootId }),
     );
-    // And its lock (`HISTORY_LOCKED`): a render that listed history says "locked". Not for the app
-    // leaving the foreground: what was shown stays until the return opens the vault again, and a
-    // vault that then turns out locked says so (`onLocked` with "device").
+    // And its lock (`HISTORY_LOCKED`): a render that listed history reads again and says "locked".
+    // Only for a device lock (or a read that answered locked): when the background time ends, or
+    // a closed vault is about to be read again, the screens drop their text and draw as waiting
+    // (`historyClosed.ts`, `decryptedText.ts`), never "locked".
     const unwireLockEvent = vault.onLocked(reason => {
       if (reason === "device") emitter.emit(HISTORY_LOCKED, { rootId: vault.rootId });
     });

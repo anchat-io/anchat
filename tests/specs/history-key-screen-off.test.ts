@@ -102,8 +102,9 @@ async function wiredOpenVault(): Promise<Wired> {
     holdMediaKey: () => {
       media.held += 1;
     },
-    mediaLocked: () => {
-      media.locked += 1;
+    // Counted at the closes that lock (a vault about to be read again says "background").
+    mediaLocked: reason => {
+      if (reason === "device") media.locked += 1;
     },
     drain: async () => {
       drains += 1;

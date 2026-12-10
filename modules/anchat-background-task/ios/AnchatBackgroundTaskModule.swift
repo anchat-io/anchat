@@ -38,9 +38,13 @@ public final class AnchatBackgroundTaskModule: Module {
             if taskId != .invalid { UIApplication.shared.endBackgroundTask(taskId) }
             return
           }
-          if self.finish(id) {
+          // Reported BEFORE the task ends, while it still keeps the app running: the report
+          // then has its best chance to reach JavaScript (which lets the history vault go)
+          // before the suspension. Only for a task still open (not already ended by `end`).
+          if self.isOpen(id) {
             self.sendEvent("onExpire", ["id": id, "name": name])
           }
+          _ = self.finish(id)
         }
         if taskId == .invalid {
           // iOS declined (no background time left at all). Said, not hidden:
@@ -67,6 +71,13 @@ public final class AnchatBackgroundTaskModule: Module {
         promise.resolve(UIApplication.shared.backgroundTimeRemaining)
       }
     }
+  }
+
+  /// Whether the task is still open (not ended by `end` or by expiry).
+  private func isOpen(_ id: String) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return tasks[id] != nil
   }
 
   /// Ends the task once; false when it was already ended (by `end` or by expiry).

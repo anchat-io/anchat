@@ -9,6 +9,7 @@
  * this device does not hold is a stub that still jumps — never a missing quote.
  */
 
+import { decryptedTextGeneration, onDecryptedTextDropped } from "./decryptedText";
 import { useEffect, useMemo, useReducer } from "react";
 
 import type { Message } from "@/db/types";
@@ -44,13 +45,14 @@ export function useQuotedMessages(input: {
         open: async (messageId, row) => {
           const cached = decryptedFromCache(messageId, row.version_id);
           if (cached !== undefined) return cached;
+          const began = decryptedTextGeneration();
           const text = await infra.encryption.decryptMessage(row.encrypted_content, {
             conversationId,
             conversationType: await conversationType(),
             senderUserId: row.sender_id,
             viewerUserId,
           });
-          rememberDecrypted(messageId, row.version_id, text);
+          rememberDecrypted(messageId, row.version_id, text, began);
           return text;
         },
         isLocked: isHistoryLocked,
@@ -78,9 +80,12 @@ export function useQuotedMessages(input: {
     );
     // The history vault opened: every quote is read again, the locked ones open.
     const offUnlocked = infra.emitter.on(HISTORY_UNLOCKED_TOPIC, () => reader.changed());
+    // The history vault closed and the decrypted text goes (`decryptedText.ts`).
+    const offDropped = onDecryptedTextDropped(() => reader.dropText());
     return () => {
       offChanged();
       offUnlocked();
+      offDropped();
     };
   }, [reader, infra, conversationId]);
 

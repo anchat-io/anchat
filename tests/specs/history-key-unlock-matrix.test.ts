@@ -367,7 +367,8 @@ describe("2. every native outcome in every phase", () => {
           lost ? 1 : 1 + UNAVAILABLE_RETRY_MS.length,
         );
         expect(said("error", "atrest.vault_reopen_failed")).toHaveLength(lost ? 0 : 1);
-        expect(jest.getTimerCount()).toBe(0);
+        // Past the retries, asked again every 30 s while the app is in front (a warning each).
+        expect(jest.getTimerCount()).toBe(lost ? 0 : 1);
       },
     );
 
@@ -432,7 +433,8 @@ describe("2. every native outcome in every phase", () => {
           lost ? 1 : 1 + UNAVAILABLE_RETRY_MS.length,
         );
         expect(said("error", "atrest.vault_reopen_failed")).toHaveLength(lost ? 0 : 1);
-        expect(jest.getTimerCount()).toBe(0);
+        // Past the retries, asked again every 30 s while the app is in front (a warning each).
+        expect(jest.getTimerCount()).toBe(lost ? 0 : 1);
       },
     );
 

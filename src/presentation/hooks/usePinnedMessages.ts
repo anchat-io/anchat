@@ -13,6 +13,12 @@
  * an empty preview rather than throwing.
  */
 
+import {
+  decryptedTextGeneration,
+  onDecryptedTextDropped,
+  pinsWithoutText,
+  textDroppedSince,
+} from "./decryptedText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { keepIfSame } from "@/shared/sameList";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
@@ -117,11 +123,15 @@ export function usePinnedMessages({
     const offUsers = infra.emitter.on("users_changed", () => triggerRefetch());
     // A preview drawn while the history was locked opens when the vault does.
     const offUnlocked = infra.emitter.on(HISTORY_UNLOCKED_TOPIC, () => triggerRefetch());
+    // The history vault closed and the decrypted text goes (`decryptedText.ts`): the banner's
+    // previews now; the vault's opening fetches them again (above).
+    const offDropped = onDecryptedTextDropped(() => setPins(prev => pinsWithoutText(prev)));
     return () => {
       offPins();
       offMsgs();
       offUsers();
       offUnlocked();
+      offDropped();
     };
   }, [conversationId, triggerRefetch]);
 
@@ -139,6 +149,8 @@ export function usePinnedMessages({
     }
 
     const fetch = async (): Promise<void> => {
+      // A drop of the decrypted text during this fetch keeps none of what it opened.
+      const began = decryptedTextGeneration();
       try {
         // Only the first read is "loading" (the toggle was two chat renders per event).
         if (!loadedOnce.current) setLoading(true);
@@ -166,7 +178,7 @@ export function usePinnedMessages({
                     senderUserId: msg.sender_id,
                     viewerUserId: currentUserId,
                   });
-                  rememberDecrypted(msg.message_id, msg.version_id, preview);
+                  rememberDecrypted(msg.message_id, msg.version_id, preview, began);
                 } catch (err) {
                   // Locked: no text until the unlock, which fetches again.
                   if (isHistoryLocked(err)) {
@@ -200,7 +212,7 @@ export function usePinnedMessages({
         //
         // message_id breaks ties so two messages sharing a timestamp cannot
         // swap places between refetches and renumber themselves.
-        const next = views
+        const ordered = views
           .filter((v): v is PinnedMessageView => v !== null)
           .sort((a, b) =>
             a.sentAt === b.sentAt
@@ -209,6 +221,7 @@ export function usePinnedMessages({
                 ? -1
                 : 1,
           );
+        const next = textDroppedSince(began) ? pinsWithoutText(ordered) : ordered;
         setPinnedViewCache(conversationId, next);
         setPins(prev => keepIfSame(prev, next, pinKey));
         loadedOnce.current = true;

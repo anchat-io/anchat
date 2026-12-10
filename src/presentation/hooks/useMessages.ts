@@ -84,7 +84,12 @@ import {
 } from "./messageListState";
 import { createReadCoalescer } from "./readCoalescer";
 import { HISTORY_UNLOCKED_TOPIC, isHistoryLocked } from "./historyLocked";
-import { messagesWithoutText, onDecryptedTextDropped } from "./decryptedText";
+import {
+  decryptedTextGeneration,
+  messagesWithoutText,
+  onDecryptedTextDropped,
+  textDroppedSince,
+} from "./decryptedText";
 import {
   ABOVE_ALL,
   JUMP_CONTEXT_ABOVE,
@@ -140,7 +145,13 @@ export function rememberDecrypted(
   messageId: string,
   versionId: string | null | undefined,
   plaintext: string,
+  /**
+   * The `decryptedTextGeneration` the read that opened it began at: a drop since then is final
+   * and nothing is kept. Absent for text the user wrote just now (a send, an edit).
+   */
+  began?: number,
 ): void {
+  if (began !== undefined && textDroppedSince(began)) return;
   if (decryptCache.size >= DECRYPT_CACHE_MAX) {
     // Drop oldest by iterating; Map preserves insertion order
     const firstKey = decryptCache.keys().next().value;
@@ -599,6 +610,7 @@ export function useMessages({
       const judged = judgedShut(row);
       if (judged) return judged;
       let plaintext: string;
+      const began = decryptedTextGeneration();
       try {
         plaintext = await infra.encryption.decryptMessage(row.encrypted_content, {
           conversationId: row.conversation_id,
@@ -606,7 +618,10 @@ export function useMessages({
           senderUserId: row.sender_id,
           viewerUserId: userId ?? row.sender_id,
         });
-        rememberDecrypted(row.message_id, row.version_id, plaintext);
+        // The text was dropped while this opened: it is drawn as waiting, never kept.
+        if (textDroppedSince(began))
+          return messagesWithoutText([rowToDecryptedMessage(row, "")])[0];
+        rememberDecrypted(row.message_id, row.version_id, plaintext, began);
       } catch (err) {
         const failed = rowToDecryptedMessage(row, "");
         // LOCKED, A FACT OF ITS OWN. The history opens only while
@@ -789,6 +804,8 @@ export function useMessages({
     };
 
     const fetchAndDecrypt = async () => {
+      // A drop of the decrypted text during this read keeps none of what it opened.
+      const began = decryptedTextGeneration();
       try {
         // Enriched read: atomic fetch of messages + their reactions + sender
         // rows. Eliminates the "messages render, then reactions pop in"
@@ -871,7 +888,7 @@ export function useMessages({
         planRef.current = planned;
         setPlan(planned);
         setHeldRanges(readRanges);
-        setDbMessages(decoded);
+        setDbMessages(textDroppedSince(began) ? messagesWithoutText(decoded) : decoded);
         // Reconcile: any optimistic placeholder now persisted (its id is in the
         // DB rows) is dropped — the merge already hides it; this keeps the map
         // from growing. Belt-and-suspenders to the id-keyed merge filter.
@@ -936,6 +953,7 @@ export function useMessages({
         return;
       }
       patchInFlight.add(messageId);
+      const began = decryptedTextGeneration();
       try {
         const row = await infra.messageRepo.findByIdEnriched(messageId);
         if (cancelled) return;
@@ -982,7 +1000,8 @@ export function useMessages({
         const conversationType = await resolveConvType();
         const decoded = await decodeRow(row, conversationType);
         if (cancelled) return;
-        setDbMessages(prev => spliceById(prev, decoded));
+        const kept = textDroppedSince(began) ? messagesWithoutText([decoded])[0] : decoded;
+        setDbMessages(prev => spliceById(prev, kept));
         coalescer.patchLanded();
         // Prune any optimistic placeholder now backed by a real row (the merge
         // already hides it; this bounds the Map as fetchAndDecrypt does).

@@ -14,5 +14,5 @@ import { holdMediaKeyLocked } from "@/shared/plainMedia";
 
 export function historyClosed(mediaAccount: string, reason: HistoryLockReason): void {
   holdMediaKeyLocked(mediaAccount, reason === "background" ? "reopening" : "locked");
-  if (closeDropsDecryptedText(reason)) dropDecryptedText();
+  if (closeDropsDecryptedText(reason)) dropDecryptedText(reason);
 }

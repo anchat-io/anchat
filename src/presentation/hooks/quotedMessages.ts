@@ -73,6 +73,25 @@ export class QuotedMessageReader {
   }
 
   /**
+   * The decrypted text was dropped (the history vault closed, `decryptedText.ts`): every quote
+   * that holds text is drawn as locked, its sender kept, and a read still in flight keeps nothing
+   * (a later read answers). The vault's opening reads every quote again (`changed`).
+   */
+  dropText(): void {
+    for (const id of Array.from(this.generation.keys())) {
+      this.generation.set(id, (this.generation.get(id) ?? 0) + 1);
+    }
+    let dropped = false;
+    for (const [id, state] of this.states) {
+      if (state.kind !== "held" || state.message.content_type !== "TEXT") continue;
+      const { decrypted_content: _text, ...row } = state.message as QuotedRow;
+      this.states.set(id, { kind: "locked", message: row as Message });
+      dropped = true;
+    }
+    if (dropped) this.onChange();
+  }
+
+  /**
    * A message of the conversation changed (`messages_changed:<conv>`). With its
    * id: read that one again if it is quoted. Without (a synthetic emit): read
    * every quoted one again.

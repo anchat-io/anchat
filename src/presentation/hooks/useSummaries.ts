@@ -25,7 +25,12 @@ import {
 } from "@/infrastructure/delivery/mailboxCatchUp";
 import { isSealedMessageContent } from "@/data/crypto/v2/secretStore";
 import { HISTORY_LOCKED_TOPIC, HISTORY_UNLOCKED_TOPIC, isHistoryLocked } from "./historyLocked";
-import { onDecryptedTextDropped, summariesWithoutText } from "./decryptedText";
+import {
+  decryptedTextGeneration,
+  onDecryptedTextDropped,
+  summariesWithoutText,
+  textDroppedSince,
+} from "./decryptedText";
 
 export interface ConversationSummary {
   conversation: Conversation;
@@ -98,6 +103,19 @@ export const PREVIEW_REOPENING = Symbol("preview-reopening");
 
 // The previews are decrypted text: dropped with the rest when the vault closes (`decryptedText.ts`).
 onDecryptedTextDropped(() => decryptCache.clear());
+
+/**
+ * Keep an opened preview, unless the decrypted text was dropped since the read that opened it
+ * began (`began`, its `decryptedTextGeneration`): a drop is final.
+ */
+export function rememberSummaryPreview(key: string, preview: string, began: number): void {
+  if (textDroppedSince(began)) return;
+  if (decryptCache.size >= DECRYPT_CACHE_MAX) {
+    const firstKey = decryptCache.keys().next().value;
+    if (firstKey !== undefined) decryptCache.delete(firstKey);
+  }
+  decryptCache.set(key, preview);
+}
 
 const DECRYPT_CACHE_MAX = 500;
 
@@ -272,6 +290,8 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
         else pendingFullRef.current = true;
         return;
       }
+      // The drop the read began after: one that happens during it keeps none of its text.
+      const began = decryptedTextGeneration();
       let infra;
       try {
         infra = getLocalFirstInfra();
@@ -673,13 +693,10 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
               // available locally. Re-attempting on every refresh is cheap
               // for missed cache entries.
               if (decrypted !== null && s.lastMessage.message_id) {
-                if (decryptCache.size >= DECRYPT_CACHE_MAX) {
-                  const firstKey = decryptCache.keys().next().value;
-                  if (firstKey !== undefined) decryptCache.delete(firstKey);
-                }
-                decryptCache.set(
+                rememberSummaryPreview(
                   messageVersionKey(s.lastMessage.message_id, s.lastMessage.version_id),
                   decrypted,
+                  began,
                 );
               }
             }),
@@ -690,9 +707,13 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
         // unscoped read replaces it. Either way the totals come from the list
         // that is about to render, by one function, so the two paths cannot
         // disagree.
-        const nextList = onlyConversationId
+        const readList = onlyConversationId
           ? spliceSummaryRow(summariesRef.current, onlyConversationId, summariesData[0])
           : summariesData;
+        // The text was dropped while this read ran: what it opened is not shown.
+        const nextList = textDroppedSince(began)
+          ? summariesWithoutText(readList, "background")
+          : readList;
         const totals = totalsOf(nextList);
         summariesRef.current = nextList;
         setSummaries(nextList);
@@ -871,8 +892,8 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
     const offLocked = infra.emitter.on(HISTORY_LOCKED_TOPIC, debouncedReload);
     // The vault closed and the decrypted text goes (`decryptedText.ts`): the rows shown lose
     // their previews now, not at the next read.
-    const offDropped = onDecryptedTextDropped(() => {
-      const blanked = summariesWithoutText(summariesRef.current);
+    const offDropped = onDecryptedTextDropped(reason => {
+      const blanked = summariesWithoutText(summariesRef.current, reason);
       summariesRef.current = blanked;
       setSummaries(blanked);
     });

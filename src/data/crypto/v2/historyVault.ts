@@ -392,6 +392,16 @@ export class HistoryVault {
   }
 
   /**
+   * A closed vault is about to be read again because the device is believed unlocked (the app is
+   * back, an unlock was heard): until the read answers it is only reopening, so a render shows
+   * what it shows before anything opens, never "locked". The read is the fact: "locked" flips it
+   * back (`readKeys`). What waits for the reopening hears it (`onLocked` with "background").
+   */
+  markReopening(): void {
+    if (this.keys === null && !this.reopening) this.closedFor("background");
+  }
+
+  /**
    * The vault could not be read again (the OS refused for a reason that is not the lock, past
    * its retries): a vault that was only reopening is said locked, so what waited for it ends and
    * the screens say locked. The next trigger reads again.

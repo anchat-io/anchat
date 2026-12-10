@@ -8,6 +8,7 @@
  * nothing without one.
  */
 
+import { onDecryptedTextDropped } from "@/presentation/hooks/decryptedText";
 import { HISTORY_UNLOCKED_TOPIC, isHistoryLocked } from "@/presentation/hooks/historyLocked";
 import { useEffect, useState } from "react";
 import { logger } from "@/infrastructure/logger";
@@ -205,11 +206,26 @@ export function useConversationSearch(args: {
         }
       })();
     }, SEARCH_DEBOUNCE_MS);
+    // The history vault closed and the decrypted text goes (`decryptedText.ts`): the hits (their
+    // snippets are text) are dropped, the scan stops, and it runs again when the vault opens.
+    const offDropped = onDecryptedTextDropped(() => {
+      handle?.cancel();
+      handle = null;
+      if (!live) return;
+      setRunning({ phase: "searching", ...EMPTY });
+      stopWaiting?.();
+      const off = infra.emitter.on(HISTORY_UNLOCKED_TOPIC, () => {
+        off();
+        if (live) setUnlockRuns(n => n + 1);
+      });
+      stopWaiting = off;
+    });
     return () => {
       live = false;
       clearTimeout(timer);
       stopWaiting?.();
       handle?.cancel();
+      offDropped();
     };
   }, [infra, conversationId, folded, viewerUserId, unlockRuns]);
 

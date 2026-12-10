@@ -361,14 +361,18 @@ function closeNowForBackground(): void {
 
 const UNLOCK_SETTLE_TRIGGER = "unlock_settling";
 const UNAVAILABLE_RETRY_TRIGGER = "unavailable_retry";
+const UNAVAILABLE_SLOW_TRIGGER = "unavailable_slow";
 
 /**
  * A read the OS refused for a reason that is neither the lock nor a gone or wrong key
  * (`atrest.history_key_unavailable`) is asked again after these waits; past them the vault is
  * said locked (`confirmLocked`: what waited for it ends, and the screens say locked) and the
- * failure is an ERROR with its cause. The next trigger asks again from the first wait.
+ * failure is an ERROR with its cause. The next trigger asks again from the first wait; until one
+ * comes, the vault is asked again every `UNAVAILABLE_SLOW_MS` while the app is in front, so a
+ * person who stays in the app is not left with a closed history.
  */
 export const UNAVAILABLE_RETRY_MS: readonly number[] = [500, 2_000, 5_000];
+export const UNAVAILABLE_SLOW_MS = 30_000;
 const unavailableRetries = new WeakMap<HistoryVault, number>();
 const retryTimers = new WeakMap<HistoryVault, ReturnType<typeof setTimeout>>();
 
@@ -385,6 +389,9 @@ export function unlockRegisteredVaults(trigger: string): void {
   // Behind, nothing is opened unless work holds the vault open in granted time: the app's return
   // reads the key (`app_active`). A device unlocked while the app is not in front, or a settle
   // answer that lands then, leaves the vaults closed.
+  // Every trigger believes the device unlocked: a closed vault is only reopening until its read
+  // answers, so the return never shows "locked" for the moment of the read.
+  for (const vault of registeredHistoryVaults()) vault.markReopening();
   if (!historyMayOpenNow()) {
     logger.info("atrest.vault_unlock_deferred", { trigger });
     return;
@@ -398,7 +405,7 @@ export function unlockRegisteredVaults(trigger: string): void {
 
 function unlockVault(vault: HistoryVault, trigger: string): Promise<unknown> {
   if (vault.isOpen()) return Promise.resolve();
-  if (trigger !== UNAVAILABLE_RETRY_TRIGGER) {
+  if (trigger !== UNAVAILABLE_RETRY_TRIGGER && trigger !== UNAVAILABLE_SLOW_TRIGGER) {
     // A new trigger starts the retries again.
     unavailableRetries.delete(vault);
     clearTimeout(retryTimers.get(vault));
@@ -410,14 +417,17 @@ function unlockVault(vault: HistoryVault, trigger: string): Promise<unknown> {
       logger.info("atrest.vault_unlock", { trigger, outcome });
     },
     err => {
-      logger.error("atrest.vault_unlock_failed", {
+      // The slow repeat already said its ERROR once (`atrest.vault_reopen_failed`).
+      const level = trigger === UNAVAILABLE_SLOW_TRIGGER ? "warn" : "error";
+      logger[level]("atrest.vault_unlock_failed", {
         trigger,
         code: err instanceof HistoryKeyError ? err.code : null,
         message: (err as Error)?.message ?? String(err),
       });
       if (!(err instanceof HistoryKeyError)) return;
       if (err.code === "atrest.history_key_unavailable") {
-        retryUnavailable(vault, err);
+        if (trigger === UNAVAILABLE_SLOW_TRIGGER) askSlowly(vault);
+        else retryUnavailable(vault, err);
         return;
       }
       const refuse = keyRefusals.get(vault);
@@ -434,6 +444,7 @@ function retryUnavailable(vault: HistoryVault, err: HistoryKeyError): void {
     unavailableRetries.delete(vault);
     logger.error("atrest.vault_reopen_failed", { tries, message: err.message });
     vault.confirmLocked();
+    askSlowly(vault);
     return;
   }
   unavailableRetries.set(vault, tries + 1);
@@ -444,5 +455,19 @@ function retryUnavailable(vault: HistoryVault, err: HistoryKeyError): void {
       if (findHistoryVault(vault.rootId) !== vault || !historyMayOpenNow()) return;
       unlockVault(vault, UNAVAILABLE_RETRY_TRIGGER);
     }, UNAVAILABLE_RETRY_MS[tries]),
+  );
+}
+
+/** Past the retries: asked again every `UNAVAILABLE_SLOW_MS`, only while the app is in front. */
+function askSlowly(vault: HistoryVault): void {
+  retryTimers.set(
+    vault,
+    setTimeout(() => {
+      retryTimers.delete(vault);
+      if (findHistoryVault(vault.rootId) !== vault || vault.isOpen()) return;
+      // Behind, the return's own trigger asks again.
+      if (AppState.currentState !== "active") return;
+      unlockVault(vault, UNAVAILABLE_SLOW_TRIGGER);
+    }, UNAVAILABLE_SLOW_MS),
   );
 }
