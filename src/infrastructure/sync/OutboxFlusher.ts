@@ -911,6 +911,8 @@ export class OutboxFlusher {
     string,
     { abort: AbortController; done: Promise<void> }
   >();
+  /** How often a drain asks whether work is still going (`drainDue`). */
+  private static readonly DRAIN_POLL_MS = 100;
   /** Two at once: enough that a second chat's file is not held behind the first's. */
   private static readonly MAX_UPLOADS_IN_FLIGHT = 2;
   /** Group-log rows running beside the pass; `stop()` waits for them. */
@@ -1115,6 +1117,9 @@ export class OutboxFlusher {
   kick(): void {
     if (!this.running) return;
     this.kicks += 1;
+    // A drain's shared answer was read before this: the next poll asks again. Not for the poll's
+    // own kick, which is part of that answer.
+    if (!this.pollKicking) this.duePoll = null;
     if (this.scanInFlight || this.laneWork.size > 0) {
       this.scanSoon();
       return;
@@ -1208,15 +1213,25 @@ export class OutboxFlusher {
     if (!this.running) return { drained: true, due: 0, waiting: 0, stopped: true };
     this.kick();
     const deadline = Date.now() + Math.max(0, timeoutMs);
-    const stillGoing = async () => {
+    const stillGoing = () => this.pollDue(askStillGoing);
+    const askStillGoing = async () => {
       // A lane counts until its end: after a row's SYNCED come the message's `markSent`, a
       // hand-over's release and the emits, and iOS would suspend the app in that tail.
       // MUTATION: lanes not counted — drained while a lane is still settling what it sent.
+      //
+      // So does work running beside the pass (an upload, a group-log row): its row is INFLIGHT,
+      // and its end kicks the next scan itself. Counted below as due with nobody sending it, it
+      // was kicked again at every poll: a full scan ten times a second for the whole upload, the
+      // message waiting on it held by its parent at each, and every statement of the account
+      // queued behind them on the write lane (a voice memo's upload outlasted the lock's window).
+      // MUTATION: work beside the pass not counted — a scan per poll while an upload runs.
       if (
         this.scanInFlight ||
         this.scanQueued ||
         this.kickTimer !== null ||
-        this.laneWork.size > 0
+        this.laneWork.size > 0 ||
+        this.uploadsInFlight.size > 0 ||
+        this.groupLogInFlight.size > 0
       ) {
         return 1;
       }
@@ -1231,7 +1246,14 @@ export class OutboxFlusher {
       // hand-over whose short backoff ran out — has no flush coming until the
       // idle timer, long after iOS has suspended the app. Started here, or the
       // drain watched it sit for its whole window.
-      if (due > 0) this.kick();
+      if (due > 0) {
+        this.pollKicking = true;
+        try {
+          this.kick();
+        } finally {
+          this.pollKicking = false;
+        }
+      }
       return due;
     };
     let due = await stillGoing();
@@ -1242,10 +1264,38 @@ export class OutboxFlusher {
       due > 0 &&
       Date.now() < deadline
     ) {
-      await new Promise<void>(r => setTimeout(r, 100));
+      await new Promise<void>(r => setTimeout(r, OutboxFlusher.DRAIN_POLL_MS));
       due = await stillGoing();
     }
     return { drained: due === 0, due, waiting: await this.deps.outbox.countUnsettled() };
+  }
+
+  /** The last answer of a drain's poll, shared (`pollDue`). */
+  private duePoll: { at: number; answer: Promise<number> } | null = null;
+  /** A drain's poll is kicking: its own kick keeps its answer. */
+  private pollKicking = false;
+
+  /**
+   * One poll for every drain running: the drain at leaving and the lock's round run side by side,
+   * and each polling on its own put two reads on the write lane every 100 ms, and two kicks. An
+   * answer in flight, or one younger than the poll's interval, is every drain's answer.
+   */
+  private pollDue(ask: () => Promise<number>): Promise<number> {
+    const now = Date.now();
+    const last = this.duePoll;
+    if (last && now - last.at < OutboxFlusher.DRAIN_POLL_MS) return last.answer;
+    const answer = ask();
+    this.duePoll = { at: now, answer };
+    // Its age counts from when it answered: a slow read is not followed by another at once.
+    void answer.then(
+      () => {
+        if (this.duePoll?.answer === answer) this.duePoll = { at: Date.now(), answer };
+      },
+      () => {
+        if (this.duePoll?.answer === answer) this.duePoll = null;
+      },
+    );
+    return answer;
   }
 
   /**

@@ -361,8 +361,7 @@ const count = (table: string, where = "1=1") =>
   (f.raw.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get() as { n: number }).n;
 const messageRow = () =>
   f.raw.prepare(`SELECT * FROM messages WHERE message_id = ?`).get(MESSAGE) as
-    | { client_status: string; client_failed_reason: string | null; metadata: string }
-    | undefined;
+    { client_status: string; client_failed_reason: string | null; metadata: string } | undefined;
 const attachmentRow = (id = "att-1") =>
   f.raw.prepare(`SELECT * FROM message_attachments WHERE attachment_id = ?`).get(id) as
     | {
@@ -1128,6 +1127,63 @@ describe("an upload is bound to the account that owns it", () => {
     expect(accounts).toEqual([ME]);
     expect(onDisk("att-1", "someone-else")).toBe(true); // untouched
     expect(onDisk("att-1")).toBe(false);
+  });
+});
+
+// ── A drain waits on a running upload without scanning again ───────────────
+
+describe("a drain in the OS's time while an upload runs", () => {
+  it("counts the upload as work going and scans no more until it ends", async () => {
+    const rpc = makeRpc("connected");
+    await tap();
+    let release!: () => void;
+    const held = new Promise<void>(r => (release = r));
+    uploadScript.push(async id => {
+      await held;
+      return { fileId: cidOf(id), thumbnailFileId: null };
+    });
+    const flusher = startFlusher(rpc);
+    await flusher.start();
+    await settle(() => attachmentRow()!.client_upload_status === "UPLOADING");
+    const scans = jest.spyOn(OutboxRepository.prototype, "peekDue");
+    const drained = await flusher.drainDue(1_000);
+    const scanned = scans.mock.calls.length;
+    scans.mockRestore();
+    release();
+    await settle(() => job("attachment.upload-meta")?.status === "SYNCED");
+    await flusher.stop();
+    // The upload is work still going: not drained, and nothing due was kicked meanwhile.
+    expect(drained.drained).toBe(false);
+    // MUTATION (an upload not counted as work going): a full scan at every 100 ms poll.
+    expect(scanned).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("two drains side by side (the drain at leaving and the lock's round)", () => {
+  it("share one poll: the same reads as one drain alone", async () => {
+    const reads = jest.spyOn(OutboxRepository.prototype, "countDueOrInflight");
+    const measure = async (drains: number) => {
+      await tap();
+      const flusher = startFlusher(makeRpc("disconnected"));
+      await flusher.start();
+      await new Promise(r => setTimeout(r, 50));
+      // A row in flight that no work of this flusher holds: every poll reads it as work going.
+      f.raw.prepare("UPDATE outbox SET status = 'INFLIGHT'").run();
+      reads.mockClear();
+      await Promise.all(Array.from({ length: drains }, () => flusher.drainDue(600)));
+      const n = reads.mock.calls.length;
+      await flusher.stop();
+      f.raw.prepare("DELETE FROM outbox").run();
+      f.raw.prepare("DELETE FROM message_attachments").run();
+      f.raw.prepare("DELETE FROM messages").run();
+      return n;
+    };
+    const alone = await measure(1);
+    const together = await measure(2);
+    reads.mockRestore();
+    expect(alone).toBeGreaterThan(0);
+    // MUTATION (each drain polling on its own): twice the reads on the write lane.
+    expect(together).toBeLessThanOrEqual(alone + 1);
   });
 });
 
