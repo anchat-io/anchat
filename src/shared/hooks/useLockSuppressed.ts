@@ -1,6 +1,6 @@
 import { useCallback, useContext } from "react";
 import { BiometricAuthContext } from "@/providers/BiometricAuthContext";
-import { beginAppExcursion, type ExcursionKind } from "@/infrastructure/lifecycle/appExcursion";
+import { runAppHandOff, type ExcursionKind } from "@/infrastructure/lifecycle/appExcursion";
 
 /**
  * Run something that hands the screen to another app the user just asked for —
@@ -24,12 +24,11 @@ export function useLockSuppressed(): <T>(
   const suppress = useContext(BiometricAuthContext)?.setBackgroundLockSuppressed;
   return useCallback(
     async <T>(handOff: () => Promise<T>, kind: ExcursionKind = "picker"): Promise<T> => {
-      // The app's own excursion: the history vault stays open until the user is back
-      // (`appExcursion.ts`), so the return draws what it drew, never skeletons.
-      beginAppExcursion(kind);
       suppress?.(true);
       try {
-        return await handOff();
+        // The app's own excursion: the history vault stays open until the user is back
+        // (`appExcursion.ts`), so the return draws what it drew, never skeletons.
+        return await runAppHandOff(kind, handOff);
       } finally {
         if (suppress) setTimeout(() => suppress(false), 1000);
       }

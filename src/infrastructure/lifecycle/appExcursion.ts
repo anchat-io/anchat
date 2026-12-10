@@ -51,6 +51,8 @@ interface Excursion {
   startedAt: number;
   release: () => void;
   taskId: string | null;
+  /** A renewal is being asked for: never two chains of tasks. */
+  starting: boolean;
   timers: Set<ReturnType<typeof setTimeout>>;
   offAppState: () => void;
   offExpired: () => void;
@@ -70,24 +72,33 @@ export function inAppExcursion(): boolean {
  */
 export function beginAppExcursion(kind: ExcursionKind): void {
   if (current) return;
+  // Only from the foreground: a hand-off made while the app is behind (answered from a
+  // notification) is no excursion of the app's, and holds nothing.
+  if (AppState.currentState !== "active") return;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const sub = AppState.addEventListener("change", state => {
     if (state === "active") endAppExcursion("returned");
-    else if (state === "background" && excursion.taskId === null) void holdTime(excursion);
+    else if (state === "background" && excursion.taskId === null && !excursion.starting) {
+      void holdTime(excursion);
+    }
   });
   const excursion: Excursion = {
     kind,
     startedAt: Date.now(),
     release: holdHistoryOpen(`excursion:${kind}`),
     taskId: null,
+    starting: false,
     timers,
     offAppState: () => sub.remove(),
     // Heard once the excursion holds OS time (`holdTime`).
     offExpired: () => undefined,
   };
   current = excursion;
+  // Past the grace, only an excursion behind with OS time held goes on.
   after(excursion, EXCURSION_LEAVE_GRACE_MS, () => {
-    if (AppState.currentState === "active") endAppExcursion("not_left");
+    if (AppState.currentState !== "background" || excursion.taskId === null) {
+      endAppExcursion("not_left");
+    }
   });
   logger.info("excursion.begin", { kind });
 }
@@ -122,12 +133,16 @@ function after(excursion: Excursion, ms: number, run: () => void): void {
  * given back), up to `EXCURSION_MAX_MS` in all. No time, no hold.
  */
 async function holdTime(excursion: Excursion): Promise<void> {
+  if (excursion.starting) return;
+  excursion.starting = true;
   const { backgroundSecondsRemaining, beginBackgroundTime, endBackgroundTime } = backgroundTask();
   let id: string | null = null;
   try {
     id = await beginBackgroundTime("app-excursion");
   } catch {
     id = null;
+  } finally {
+    excursion.starting = false;
   }
   if (current !== excursion) {
     if (id) endBackgroundTime(id);
@@ -159,4 +174,22 @@ async function holdTime(excursion: Excursion): Promise<void> {
     if (Date.now() - excursion.startedAt >= EXCURSION_MAX_MS - 1) endAppExcursion("max");
     else void holdTime(excursion);
   });
+}
+
+/**
+ * Hand the screen to the system for `kind` (a picker, a sheet, a viewer): the excursion is
+ * marked first, and ends when the hand-off fails, or answers with the app still in front (it
+ * never left, or is already back).
+ */
+export async function runAppHandOff<T>(kind: ExcursionKind, handOff: () => Promise<T>): Promise<T> {
+  beginAppExcursion(kind);
+  let result: T;
+  try {
+    result = await handOff();
+  } catch (err) {
+    endAppExcursion("hand_off_failed");
+    throw err;
+  }
+  if (AppState.currentState === "active") endAppExcursion("returned");
+  return result;
 }

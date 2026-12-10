@@ -242,14 +242,25 @@ import {
 import {
   discardPresealedUpload,
   erasePresealedUploads,
+  presealRecordedMemo,
   sweepPresealedUploads,
   takePresealedUpload,
 } from "@/shared/presealedMemos";
 import {
   OWED_MAX_AGE_MS,
+  OWED_MAX_FAILURES,
+  OwedErasedError,
   eraseOwedOwnCopies,
   isOwnCopyOwed,
+  oweOwnCopy,
+  registerOwedOwnCopies,
+  requestOwedPay,
 } from "@/data/attachments/owedOwnCopies";
+import { randomBytes } from "node:crypto";
+import * as plainMediaModule from "@/shared/plainMedia";
+import { PlainMediaError } from "@/shared/plainMedia";
+import { HistoryVault, INBOX_PREFIX, mintInboxKey } from "@/data/crypto/v2/historyVault";
+import { historyClosed } from "@/infrastructure/db/historyClosed";
 import { discardUnsentAttachments } from "@/data/attachments/outgoingFiles";
 import { eraseAccountFiles } from "@/features/settings/services/eraseAccountFiles";
 import persistentCache from "@/shared/persistentCache";
@@ -635,31 +646,82 @@ describe("uploadSealed sends each sealed file as a stored file, in parts", () =>
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+/**
+ * The account's history as the composition root registers it for owed copies: a REAL vault,
+ * closed with the media key (a lock) and opened with it.
+ */
+let historyVault: HistoryVault;
+let payRequests = 0;
+let unregisterOwed: (() => void) | null = null;
+
+async function openAccountHistory(): Promise<void> {
+  // A source that hands out a copy each read: the vault zeroes what it held at every lock.
+  const historyKey = new Uint8Array(randomBytes(32));
+  const inbox = mintInboxKey(historyKey);
+  historyVault = new HistoryVault("root-alice", inbox.publicKey, inbox.secretSealed, {
+    read: async () => historyKey.slice(),
+    store: async () => undefined,
+    delete: async () => undefined,
+  });
+  await historyVault.unlock();
+  unregisterOwed = registerOwedOwnCopies("alice", {
+    vault: { seal: b => historyVault.seal(b), open: v => historyVault.open(v, "owed key") },
+    pay: () => {
+      payRequests += 1;
+    },
+  });
+}
+/** The phone locks: the vault closes and the media key goes. */
+function lockPhone(): void {
+  historyVault.lock();
+  holdMediaKeyLocked("alice", "locked");
+}
+async function unlockPhone(): Promise<void> {
+  await historyVault.unlock();
+  holdMediaKey("alice", WRAP_KEY);
+}
+/** Every file in the app's own folders that holds `plain` in the clear (the picked copy aside). */
+function plaintextFiles(plain: string): string[] {
+  return [...filesUnder(FileSystem.documentDirectory as string), ...filesUnder(CACHE)].filter(
+    f => !f.endsWith("/ImagePicker/p.jpg") && readFileSync(f).includes(Buffer.from(plain)),
+  );
+}
+
 describe("the sender's own copy never holds the send back: owed while the vault is closed", () => {
   const owedDir = () => owedOwnCopiesDirFor("alice");
   const pay = (held: (id: string) => Promise<boolean> = async () => true) =>
     manager.payOwedOwnCopies("alice", held);
 
+  beforeEach(async () => {
+    payRequests = 0;
+    await openAccountHistory();
+  });
   afterEach(async () => {
+    unregisterOwed?.();
     await eraseOwedOwnCopies("alice");
   });
 
-  it("the phone locked during the send: the upload is sealed and goes, the own copy is owed", async () => {
-    holdMediaKeyLocked("alice", "locked");
+  it("the phone locked during the send: the upload goes, the copy is owed, and no plaintext is kept", async () => {
+    lockPhone();
     const sealed = (await seal())!;
     // The recipients' file: sealed under the file's own key alone, no vault needed.
     const stream = disk(outgoingFilePathFor("alice", sealed.id));
     expect(Buffer.from(decryptBytes(fromHex(sealed.encryptionKey), stream)).toString()).toBe(PLAIN);
-    // The own copy: not written, owed, its source kept in the account's own documents.
     expect(existsSync(realPath(sealed.localUri))).toBe(false);
     expect(isOwnCopyOwed(sealed.id)).toBe(true);
-    expect(readFileSync(realPath(`${owedDir()}${sealed.id}.src`)).toString()).toBe(PLAIN);
-    expect(isErasablePath(`${owedDir()}${sealed.id}.src`, "alice")).toBe(true);
+    // A locked phone holds nothing it can read: the kept source is ciphertext, its key sealed to
+    // the history's inbox form.
+    // MUTATION: the plaintext kept as the owed source.
+    expect(plaintextFiles(PLAIN)).toEqual([]);
+    const record = JSON.parse(
+      readFileSync(realPath(owedOwnCopyPathsFor("alice", sealed.id)[1])).toString(),
+    );
+    expect(record.sealedKey.startsWith(INBOX_PREFIX)).toBe(true);
+    expect(record.sealedKey).not.toContain(sealed.encryptionKey);
   });
 
   it("the vault closed for the background: owed at once, never a wait for the return", async () => {
     holdMediaKeyLocked("alice", "reopening");
-    // MUTATION: the own copy waits for the vault's reopening — the send waits with it.
     const answer = await Promise.race([
       seal(),
       new Promise<"waited">(r => setTimeout(() => r("waited"), 2_000)),
@@ -668,10 +730,10 @@ describe("the sender's own copy never holds the send back: owed while the vault 
     expect(isOwnCopyOwed((answer as { id: string }).id)).toBe(true);
   });
 
-  it("the next opening writes it from the kept source, then deletes both", async () => {
-    holdMediaKeyLocked("alice", "locked");
+  it("the next opening re-seals the kept ciphertext under the media key, then deletes it", async () => {
+    lockPhone();
     const sealed = (await seal())!;
-    holdMediaKey("alice", WRAP_KEY);
+    await unlockPhone();
     expect(await pay()).toBe(1);
     expect(
       Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), disk(sealed.localUri))).toString(),
@@ -680,68 +742,163 @@ describe("the sender's own copy never holds the send back: owed while the vault 
     expect(isOwnCopyOwed(sealed.id)).toBe(false);
   });
 
-  it("an opening that cannot write it yet leaves it owed for the next", async () => {
-    holdMediaKeyLocked("alice", "locked");
+  it("an opening that cannot open the key yet leaves it owed, and spends no attempt", async () => {
+    lockPhone();
     const sealed = (await seal())!;
     expect(await pay()).toBe(0);
-    expect(isOwnCopyOwed(sealed.id)).toBe(true);
-    holdMediaKey("alice", WRAP_KEY);
+    const record = JSON.parse(
+      readFileSync(realPath(owedOwnCopyPathsFor("alice", sealed.id)[1])).toString(),
+    );
+    expect(record.failures).toBeUndefined();
+    await unlockPhone();
     expect(await pay()).toBe(1);
   });
 
   it("survives a restart: what is on disk is paid, whatever this process remembers", async () => {
-    // As a previous process left it: a source and its record, nothing in memory.
-    const id = "restart-1";
-    const localUri = `${sentAttachmentsDirFor("alice")}${id}_photo.jpg`;
-    put(`${owedDir()}${id}.src`, PLAIN);
-    put(
-      `${owedDir()}${id}.json`,
-      JSON.stringify({ attachmentId: id, localUri, kind: "image", owedAt: Date.now() }),
-    );
+    lockPhone();
+    const sealed = (await seal())!;
+    // A new process: what this one remembers is gone, the files are as the old one left them.
+    const kept = owedOwnCopyPathsFor("alice", sealed.id).filter(p => existsSync(realPath(p)));
+    const saved = kept.map(p => [p, readFileSync(realPath(p))] as const);
+    await eraseOwedOwnCopies("alice");
+    for (const [p, bytes] of saved) put(p, bytes);
+    expect(isOwnCopyOwed(sealed.id)).toBe(false);
+    await unlockPhone();
     expect(await pay()).toBe(1);
-    expect(Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), disk(localUri))).toString()).toBe(
-      PLAIN,
-    );
+    expect(existsSync(realPath(sealed.localUri))).toBe(true);
   });
 
-  it("a video's own thumbnail is made when its copy is paid", async () => {
+  it("a video's own thumbnail is made from its sealed thumbnail when its copy is paid", async () => {
     put(PICKED, "video-bytes");
-    holdMediaKeyLocked("alice", "locked");
+    lockPhone();
     const sealed = (await seal({ type: "video", filename: "clip.mp4" }))!;
     expect(existsSync(realPath(sentThumbnailPathFor("alice", sealed.id)))).toBe(false);
-    holdMediaKey("alice", WRAP_KEY);
+    expect(plaintextFiles("frame-bytes")).toEqual([]);
+    await unlockPhone();
     await pay();
     const own = disk(sentThumbnailPathFor("alice", sealed.id));
     expect(Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), own)).toString()).toBe("frame-bytes");
   });
 
   it("a file (a document) is owed and paid the same way", async () => {
-    holdMediaKeyLocked("alice", "locked");
+    lockPhone();
     const sealed = (await seal({ type: "file", filename: "doc.pdf" }))!;
     expect(isOwnCopyOwed(sealed.id)).toBe(true);
-    holdMediaKey("alice", WRAP_KEY);
+    await unlockPhone();
     expect(await pay()).toBe(1);
     expect(existsSync(realPath(sealed.localUri))).toBe(true);
   });
 
-  it("a leftover whose message is gone goes after the bound; a young one waits for its row", async () => {
-    holdMediaKeyLocked("alice", "locked");
+  it("its message deleted while the copy is written: the copy goes again", async () => {
+    lockPhone();
+    const sealed = (await seal({ type: "video", filename: "clip.mp4" }))!;
+    await unlockPhone();
+    // Held when the pass asks, gone by the time the copy is written.
+    let asks = 0;
+    expect(await pay(async () => (asks += 1) === 1)).toBe(0);
+    expect(existsSync(realPath(sealed.localUri))).toBe(false);
+    expect(existsSync(realPath(sentThumbnailPathFor("alice", sealed.id)))).toBe(false);
+    expect(filesUnder(owedDir())).toEqual([]);
+  });
+
+  it("a written message asks for a payment, and a copy owed during a payment is paid by it", async () => {
+    requestOwedPay("alice");
+    expect(payRequests).toBe(1);
+    // The send asks once its message row is written (a hook: read where it runs).
+    expect(
+      readFileSync(`${__dirname}/../../src/features/chats/hooks/useSendWithAttachments.ts`, "utf8"),
+    ).toMatch(/written = true;[\s\S]{0,300}requestOwedPay\(userId\);/);
+    // A second send's copy, owed while the first is being paid (after the pass read its list).
+    const second = (await seal())!;
+    rmSync(realPath(second.localUri));
+    lockPhone();
+    const first = (await seal())!;
+    await unlockPhone();
+    let owedSecond = false;
+    const paid = await pay(async () => {
+      if (!owedSecond) {
+        owedSecond = true;
+        await oweOwnCopy(
+          "alice",
+          { attachmentId: second.id, localUri: second.localUri, kind: "image" },
+          {
+            sealedPath: outgoingFilePathFor("alice", second.id),
+            fileKey: fromHex(second.encryptionKey),
+          },
+        );
+      }
+      return true;
+    });
+    // MUTATION: no second pass — the copy owed during it waits for the next opening.
+    expect(paid).toBe(2);
+    expect(isOwnCopyOwed(first.id)).toBe(false);
+    expect(isOwnCopyOwed(second.id)).toBe(false);
+    expect(
+      Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), disk(second.localUri))).toString(),
+    ).toBe(PLAIN);
+  });
+
+  it("a write the lock interrupts spends no attempt", async () => {
+    lockPhone();
     const sealed = (await seal())!;
-    holdMediaKey("alice", WRAP_KEY);
+    await historyVault.unlock();
+    // The vault's key opens, the media key is gone: a wait, not a failure.
+    expect(await pay()).toBe(0);
+    const record = JSON.parse(
+      readFileSync(realPath(owedOwnCopyPathsFor("alice", sealed.id)[1])).toString(),
+    );
+    expect(record.failures).toBeUndefined();
+  });
+
+  it("bounded: a copy that keeps failing, or that is too old, is given up", async () => {
+    lockPhone();
+    const failing = (await seal())!;
+    await unlockPhone();
+    // Its directory is a file: every write fails for a reason that is not the lock.
+    rmSync(realPath(sentAttachmentsDirFor("alice")), { recursive: true, force: true });
+    put(sentAttachmentsDirFor("alice").slice(0, -1), "not a directory");
+    for (let i = 0; i < OWED_MAX_FAILURES; i += 1) await pay();
+    expect(isOwnCopyOwed(failing.id)).toBe(false);
+    expect(filesUnder(owedDir())).toEqual([]);
+    rmSync(realPath(sentAttachmentsDirFor("alice").slice(0, -1)), { force: true });
+
+    lockPhone();
+    const old = (await seal())!;
+    const recordPath = owedOwnCopyPathsFor("alice", old.id)[1];
+    const record = JSON.parse(readFileSync(realPath(recordPath)).toString());
+    put(recordPath, JSON.stringify({ ...record, owedAt: Date.now() - OWED_MAX_AGE_MS - 1 }));
+    await unlockPhone();
+    expect(await pay()).toBe(0);
+    expect(isOwnCopyOwed(old.id)).toBe(false);
+    expect(filesUnder(owedDir())).toEqual([]);
+  });
+
+  it("a young record whose message row is not there yet waits for it", async () => {
+    lockPhone();
+    const sealed = (await seal())!;
+    await unlockPhone();
     expect(await pay(async () => false)).toBe(0);
     expect(isOwnCopyOwed(sealed.id)).toBe(true);
-    const record = JSON.parse(readFileSync(realPath(`${owedDir()}${sealed.id}.json`)).toString());
-    put(
-      `${owedDir()}${sealed.id}.json`,
-      JSON.stringify({ ...record, owedAt: Date.now() - OWED_MAX_AGE_MS - 1 }),
+  });
+
+  it("an erase during the owing keeps nothing and makes no directory again", async () => {
+    lockPhone();
+    const owing = oweOwnCopy(
+      "alice",
+      {
+        attachmentId: "erased-1",
+        localUri: `${sentAttachmentsDirFor("alice")}x.jpg`,
+        kind: "image",
+      },
+      { sealedPath: PICKED, fileKey: new Uint8Array(32).fill(1) },
     );
-    await pay(async () => false);
-    expect(filesUnder(owedDir())).toEqual([]);
-    expect(isOwnCopyOwed(sealed.id)).toBe(false);
+    await eraseOwedOwnCopies("alice");
+    await expect(owing).rejects.toBeInstanceOf(OwedErasedError);
+    expect(existsSync(realPath(owedDir()))).toBe(false);
   });
 
   it("a send that was not written, or was cancelled, owes nothing", async () => {
-    holdMediaKeyLocked("alice", "locked");
+    lockPhone();
     const sealed = (await seal())!;
     await discardUnsentAttachments(
       [{ attachment_id: sealed.id, local_uri: sealed.localUri }],
@@ -751,8 +908,8 @@ describe("the sender's own copy never holds the send back: owed while the vault 
     expect(isOwnCopyOwed(sealed.id)).toBe(false);
   });
 
-  it("every erase deletes what is owed: the account's files, and a plain logout", async () => {
-    holdMediaKeyLocked("alice", "locked");
+  it("every erase deletes what is owed: the account's files, and the teardown's own erase", async () => {
+    lockPhone();
     const a = (await seal())!;
     await eraseAccountFiles("alice");
     expect(filesUnder(owedDir())).toEqual([]);
@@ -775,15 +932,15 @@ describe("the sender's own copy never holds the send back: owed while the vault 
   });
 
   it("a message deleted (for me, for everyone, its chat, expired, by its sender) takes its owed copy at once", async () => {
-    holdMediaKeyLocked("alice", "locked");
-    const sealed = (await seal())!;
+    lockPhone();
+    const sealed = (await seal({ type: "video", filename: "clip.mp4" }))!;
     // Every delete of a message erases what `filesOfAttachment` names for its rows.
     const named = filesOfAttachment(
       {
         attachment_id: sealed.id,
         message_id: "m-1",
-        attachment_type: "IMAGE",
-        file_name: "photo.jpg",
+        attachment_type: "VIDEO",
+        file_name: "clip.mp4",
         encrypted_file_url: null,
         mime_type: null,
         thumbnail_url: null,
@@ -795,25 +952,16 @@ describe("the sender's own copy never holds the send back: owed while the vault 
     expect(named).toEqual(expect.arrayContaining(owedOwnCopyPathsFor("alice", sealed.id)));
     for (const path of named) await FileSystem.deleteAsync(path, { idempotent: true });
     expect(filesUnder(owedDir())).toEqual([]);
-    // And the next opening knows it is no longer owed.
-    holdMediaKey("alice", WRAP_KEY);
+    await unlockPhone();
     await pay();
     expect(isOwnCopyOwed(sealed.id)).toBe(false);
   });
 
-  it("every erase path reaches it (sources)", () => {
+  it("every erase path reaches it (sources where no run is possible)", () => {
     const src = (p: string) => readFileSync(`${__dirname}/../../src/${p}`, "utf8");
-    // The account's files: Forget, duress (appLockDestruct → logoutAndForget), a removed
-    // device, Vanish and the owed erase all erase through `eraseAccountFiles`.
     expect(src("features/settings/services/eraseAccountFiles.ts")).toMatch(
       /await quietly\(\(\) => eraseOwedOwnCopies\(accountId\)\);/,
     );
-    const teardown = src("features/settings/services/accountTeardown.ts");
-    expect(teardown).toMatch(
-      /if \(forgetSeed\) \{[\s\S]{0,400}if \(userId\) await eraseAccountFiles\(userId\);/,
-    );
-    // A plain logout too: nothing pays them once the account is not open.
-    expect(teardown).toMatch(/if \(userId\) \{\s*try \{\s*await eraseOwedOwnCopies\(userId\);/);
     expect(src("features/settings/services/vanishUserService.ts")).toMatch(
       /await eraseAccountFiles\(userId\);/,
     );
@@ -834,8 +982,13 @@ describe("a recorded voice memo is sent with no media key", () => {
   const RECORDED = `${CACHE}recordings/rec-1.m4a`;
   const presealedDir = () => presealedUploadsDirFor("alice");
 
+  beforeEach(async () => {
+    await openAccountHistory();
+  });
   afterEach(async () => {
+    unregisterOwed?.();
     await erasePresealedUploads("alice");
+    await eraseOwedOwnCopies("alice");
   });
 
   /** A memo recorded with the vault open: kept sealed, its upload sealed beside it. */
@@ -844,12 +997,14 @@ describe("a recorded voice memo is sent with no media key", () => {
     return adoptRecordedVoiceMemo(RECORDED);
   }
 
-  it("recorded, then the phone locked before the send: it goes, no media.locked", async () => {
+  it("send tapped, the phone locked at once: it goes, no media.locked", async () => {
     const memo = await record();
     expect(filesUnder(presealedDir())).toHaveLength(1);
-    holdMediaKeyLocked("alice", "locked");
-    const sealed = (await seal({ uri: memo, type: "audio", filename: "memo.m4a" }))!;
-    // The recipients' file: the memo's words under the file key alone.
+    const sending = seal({ uri: memo, type: "audio", filename: "memo.m4a" });
+    // The lock lands as the send starts: what the tap took is the send's.
+    lockPhone();
+    await historyClosed("alice", "device");
+    const sealed = (await sending)!;
     const stream = disk(outgoingFilePathFor("alice", sealed.id));
     expect(Buffer.from(decryptBytes(fromHex(sealed.encryptionKey), stream)).toString()).toBe(
       "a voice memo, in the clear",
@@ -859,16 +1014,67 @@ describe("a recorded voice memo is sent with no media key", () => {
     expect(
       Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), disk(sealed.localUri))).toString(),
     ).toBe("a voice memo, in the clear");
-    // Taken by the send: nothing left in the presealed directory.
     expect(filesUnder(presealedDir())).toEqual([]);
+  });
+
+  it("the vault closing during the own copy's seal: the memo's ciphertext is copied, it plays", async () => {
+    const memo = await record();
+    const realSeal = plainMediaModule.sealMediaFile;
+    const spy = jest.spyOn(plainMediaModule, "sealMediaFile").mockImplementationOnce(async () => {
+      holdMediaKeyLocked("alice", "locked");
+      throw new PlainMediaError("media.locked", "the vault closed during the seal");
+    });
+    try {
+      const sealed = (await seal({ uri: memo, type: "audio", filename: "memo.m4a" }))!;
+      expect(
+        Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), disk(sealed.localUri))).toString(),
+      ).toBe("a voice memo, in the clear");
+      expect(isOwnCopyOwed(sealed.id)).toBe(false);
+    } finally {
+      spy.mockRestore();
+      expect(plainMediaModule.sealMediaFile).toBe(realSeal);
+    }
+  });
+
+  it("a device lock drops every sealed upload no send has taken, with its key", async () => {
+    const memo = await record();
+    await historyClosed("alice", "device");
+    expect(filesUnder(presealedDir())).toEqual([]);
+    expect(takePresealedUpload("alice", memo)).toBeNull();
+  });
+
+  it("the sweep never takes a blob a send is moving", async () => {
+    const memo = await record();
+    const taken = takePresealedUpload("alice", memo)!;
+    expect(await sweepPresealedUploads("alice")).toBe(0);
+    expect(existsSync(realPath(taken.blobPath))).toBe(true);
+    taken.settled();
+    expect(await sweepPresealedUploads("alice")).toBe(1);
+  });
+
+  it("an erase during the sealing keeps nothing and makes no directory again", async () => {
+    put(RECORDED, "a voice memo, in the clear");
+    const sealing = presealRecordedMemo("alice", RECORDED, `${mediaRootFor("alice")}voice/x.m4a`);
+    await erasePresealedUploads("alice");
+    await sealing;
+    expect(existsSync(realPath(presealedDir()))).toBe(false);
   });
 
   it("a memo deleted from the composer takes its sealed upload with it", async () => {
     const memo = await record();
     await discardPresealedUpload(memo);
     expect(filesUnder(presealedDir())).toEqual([]);
-    // Gone for good: a later send seals it as before (the key is held here).
     expect(takePresealedUpload("alice", memo)).toBeNull();
+  });
+
+  it("a send that stops before it moves the blob leaves none behind", async () => {
+    const memo = await record();
+    const abort = new AbortController();
+    abort.abort();
+    expect(
+      await seal({ uri: memo, type: "audio", filename: "memo.m4a", abortSignal: abort.signal }),
+    ).toBeNull();
+    expect(filesUnder(presealedDir())).toEqual([]);
   });
 
   it("a send that is not written leaves no sealed upload behind", async () => {
@@ -882,26 +1088,23 @@ describe("a recorded voice memo is sent with no media key", () => {
     expect(existsSync(realPath(outgoingFilePathFor("alice", sealed.id)))).toBe(false);
   });
 
-  it("every erase deletes it: the account's files, and a plain logout", async () => {
+  it("every erase deletes it", async () => {
     await record();
     await eraseAccountFiles("alice");
     expect(filesUnder(presealedDir())).toEqual([]);
-    put(PICKED, PLAIN);
     await record();
     await erasePresealedUploads("alice");
     expect(filesUnder(presealedDir())).toEqual([]);
-    const src = (p: string) => readFileSync(`${__dirname}/../../src/${p}`, "utf8");
-    expect(src("features/settings/services/eraseAccountFiles.ts")).toMatch(
-      /await quietly\(\(\) => erasePresealedUploads\(accountId\)\);/,
-    );
-    expect(src("features/settings/services/accountTeardown.ts")).toMatch(
-      /await eraseOwedOwnCopies\(userId\);\s*await erasePresealedUploads\(userId\);/,
-    );
+    expect(
+      readFileSync(
+        `${__dirname}/../../src/features/settings/services/eraseAccountFiles.ts`,
+        "utf8",
+      ),
+    ).toMatch(/await quietly\(\(\) => erasePresealedUploads\(accountId\)\);/);
   });
 
-  it("a memo that leaves the composer in any way takes its sealed upload (source)", () => {
+  it("a memo that leaves the composer in any way takes its sealed upload (source: no renderer here)", () => {
     const input = readFileSync(`${__dirname}/../../src/ui/ChatInput/ChatInput.tsx`, "utf8");
-    // Deleted, cleared, or the chat left (unmount): the effect's cleanup for that memo.
     expect(input).toMatch(
       /const composedMemoUri = recordedMemo\?\.uri;\s*useEffect\(\(\) => \{\s*if \(!composedMemoUri\) return;\s*return \(\) => \{\s*discardPresealedUpload\(composedMemoUri\)/,
     );
@@ -909,12 +1112,10 @@ describe("a recorded voice memo is sent with no media key", () => {
 
   it("the leftover sweep deletes a sealed upload whose key this process does not hold", async () => {
     const memo = await record();
-    // As a previous process left one: no key for it anywhere.
     put(`${presealedDir()}old-memo.m4a.bin`, "ciphertext nobody can open");
     await manager.payOwedOwnCopies("alice", async () => true);
     await new Promise(r => setImmediate(r));
     expect(filesUnder(presealedDir()).map(f => f.split("/").pop())).toEqual(["rec-1.m4a.bin"]);
-    expect(await sweepPresealedUploads("alice")).toBe(0);
     await discardPresealedUpload(memo);
   });
 

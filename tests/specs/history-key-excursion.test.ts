@@ -68,11 +68,14 @@ import {
   beginAppExcursion,
   endAppExcursion,
   inAppExcursion,
+  runAppHandOff,
 } from "@/infrastructure/lifecycle/appExcursion";
 
 const ROOT = "root-excursion";
 const stub = deviceKey as unknown as {
   __screen: (on: boolean) => void;
+  __keyguard: (locked: boolean) => void;
+  __userPresent: () => void;
   __historyKeys: () => Map<string, string>;
   __resetHistory: () => void;
 };
@@ -211,6 +214,76 @@ describe("an excursion the app starts keeps the vault open until the user is bac
   });
 });
 
+describe("an excursion is the app's own, and ends with what ends it", () => {
+  it("a hand-off made while the app is behind (answered from a notification) is no excursion", async () => {
+    const vault = await wiredOpenVault();
+    await appGoes("background");
+    expect(vault.isOpen()).toBe(false);
+    beginAppExcursion("share");
+    expect(inAppExcursion()).toBe(false);
+    expect(vault.isOpen()).toBe(false);
+  });
+
+  it("an unlock while still in the picker opens nothing behind: the lock ended the excursion", async () => {
+    const vault = await wiredOpenVault();
+    beginAppExcursion("picker");
+    await appGoes("background");
+    stub.__screen(false);
+    stub.__keyguard(true);
+    expect(inAppExcursion()).toBe(false);
+    stub.__screen(true);
+    stub.__userPresent();
+    await flush();
+    expect(vault.isOpen()).toBe(false);
+  });
+
+  it("a hand-off that fails, or answers with the app in front, ends the excursion", async () => {
+    await wiredOpenVault();
+    await expect(
+      runAppHandOff("picker", async () => {
+        throw new Error("no picker");
+      }),
+    ).rejects.toThrow("no picker");
+    expect(inAppExcursion()).toBe(false);
+    await runAppHandOff("share", async () => "dismissed");
+    expect(inAppExcursion()).toBe(false);
+  });
+
+  it("past the grace, an excursion behind holds only with OS time", async () => {
+    const vault = await wiredOpenVault();
+    mockBackground.refuse = true;
+    beginAppExcursion("browser");
+    await appGoes("background");
+    jest.advanceTimersByTime(EXCURSION_LEAVE_GRACE_MS);
+    await flush();
+    expect(inAppExcursion()).toBe(false);
+    expect(vault.isOpen()).toBe(false);
+  });
+
+  it("past the grace, one not behind (a sheet still up, inactive) is over: it holds nothing", async () => {
+    await wiredOpenVault();
+    beginAppExcursion("share");
+    await appGoes("inactive");
+    jest.advanceTimersByTime(EXCURSION_LEAVE_GRACE_MS);
+    await flush();
+    // MUTATION: ended only when in front — an inactive one held the vault on.
+    expect(inAppExcursion()).toBe(false);
+  });
+
+  it("never two renewal chains: two leaves before the first time arrives ask once", async () => {
+    await wiredOpenVault();
+    beginAppExcursion("picker");
+    mockAppState.currentState = "background";
+    for (const fn of [...mockAppState.listeners]) fn("background");
+    mockAppState.currentState = "inactive";
+    for (const fn of [...mockAppState.listeners]) fn("inactive");
+    mockAppState.currentState = "background";
+    for (const fn of [...mockAppState.listeners]) fn("background");
+    await flush();
+    expect(mockBackground.begins).toBe(1);
+  });
+});
+
 describe("every hand-off the app makes marks its excursion (sources)", () => {
   const SRC = join(__dirname, "../../src");
   const walk = (d: string): string[] =>
@@ -237,6 +310,6 @@ describe("every hand-off the app makes marks its excursion (sources)", () => {
 
   it("a suppressed hand-off (pickers, camera, documents, share) marks its excursion", () => {
     const hook = readFileSync(join(SRC, "shared/hooks/useLockSuppressed.ts"), "utf8");
-    expect(hook).toMatch(/beginAppExcursion\(kind\);\s*\n\s*suppress\?\.\(true\);/);
+    expect(hook).toMatch(/return await runAppHandOff\(kind, handOff\);/);
   });
 });

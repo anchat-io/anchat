@@ -353,24 +353,29 @@ export function stagedShareDirFor(accountId: string): string {
 
 /**
  * The sender's own copies of attachments that could not be written when they were sent (the
- * vault closed: `owedOwnCopies.ts`): the plaintext each copy is to be sealed from, and its
- * record, until the next opening of the vault pays it. Beside the staged shares and for the same
- * reasons: the documents directory (it must survive a restart and the OS's cache clearing),
- * excluded from backup, the ACCOUNT's (erased with it by `outgoingRootFor`), and never directly
- * under `outgoing/<account>/`, whose files are ciphertext only.
+ * vault closed: `owedOwnCopies.ts`): what each copy is to be made from, and its record, until
+ * the next opening of the vault pays it. CIPHERTEXT only — the attachment's sealed upload, kept
+ * under its own file key, whose key the record keeps sealed in the account's history — so a
+ * locked phone holds nothing here it can read. The documents directory (it must survive a
+ * restart and the OS's cache clearing), excluded from backup, the ACCOUNT's (erased with it by
+ * `outgoingRootFor`), and never directly under `outgoing/<account>/`, whose files are the
+ * outbox's own.
  */
 export function owedOwnCopiesDirFor(accountId: string): string {
   return `${outgoingRootFor(accountId)}owed/`;
 }
 
 /**
- * The two files an owed own copy of `attachmentId` keeps: its source, then its record. Named with
- * the attachment's other files when its message is deleted (`filesOfAttachment`), so they go in
- * the same erase, not at the leftover sweep.
+ * The files an owed own copy of `attachmentId` keeps: its sealed source, its record, and a
+ * video's sealed thumbnail. Named with the attachment's other files when its message is deleted
+ * (`filesOfAttachment`), so they go in the same erase, not at the leftover sweep.
  */
-export function owedOwnCopyPathsFor(accountId: string, attachmentId: string): [string, string] {
+export function owedOwnCopyPathsFor(
+  accountId: string,
+  attachmentId: string,
+): [source: string, record: string, thumbnail: string] {
   const base = `${owedOwnCopiesDirFor(accountId)}${safeName(attachmentId)}`;
-  return [`${base}.src`, `${base}.json`];
+  return [`${base}.bin`, `${base}.json`, `${base}.thumb.bin`];
 }
 
 /**

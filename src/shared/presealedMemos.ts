@@ -29,10 +29,17 @@ export interface PresealedUpload {
   info: SealedFileInfo;
 }
 
+/** A presealed upload handed to a send: `settled` once its blob is moved (or given up). */
+export interface TakenPresealedUpload extends PresealedUpload {
+  settled(): void;
+}
+
 /** By the memo's path (what the composer sends). */
 const byMemo = new Map<string, PresealedUpload>();
-/** Blobs being written: the sweep leaves them. */
+/** Blobs being written, or moved by a send: the sweep leaves them. */
 const writing = new Set<string>();
+/** Moves at each erase of an account's blobs: a write begun before one keeps nothing. */
+const eraseGeneration = new Map<string, number>();
 
 function blobPathFor(accountId: string, memoUri: string): string {
   const name = memoUri.split("/").pop() || `memo-${Date.now()}`;
@@ -50,11 +57,18 @@ export async function presealRecordedMemo(
   memoUri: string,
 ): Promise<void> {
   const blobPath = blobPathFor(accountId, memoUri);
+  const generation = eraseGeneration.get(accountId) ?? 0;
   writing.add(blobPath);
   const key = generateFileKey();
   try {
     await ensureDir(presealedUploadsDirFor(accountId));
     const info = await encryptFile(plainUri, blobPath, key);
+    // An erase that ran meanwhile wins: nothing it erased is written back.
+    if ((eraseGeneration.get(accountId) ?? 0) !== generation) {
+      key.fill(0);
+      await FileSystem.deleteAsync(presealedUploadsDirFor(accountId), { idempotent: true });
+      return;
+    }
     byMemo.set(memoUri, { accountId, blobPath, key, info });
   } catch (err) {
     key.fill(0);
@@ -71,11 +85,29 @@ export async function presealRecordedMemo(
  * The memo's sealed upload, handed over once (the caller owns the blob and the key from here):
  * null when it has none (sealed before, or the recording stopped with the vault closed).
  */
-export function takePresealedUpload(accountId: string, memoUri: string): PresealedUpload | null {
+export function takePresealedUpload(
+  accountId: string,
+  memoUri: string,
+): TakenPresealedUpload | null {
   const pre = byMemo.get(memoUri);
   if (!pre || pre.accountId !== accountId) return null;
   byMemo.delete(memoUri);
-  return pre;
+  // Left alone by the sweep until the send has moved it.
+  writing.add(pre.blobPath);
+  return { ...pre, settled: () => writing.delete(pre.blobPath) };
+}
+
+/**
+ * The device locked: every sealed upload no send has taken goes, with its key. A memo still in
+ * the composer is sealed again by its send, the old way (the app is in front and open then).
+ */
+export async function dropUntakenPresealedUploads(): Promise<void> {
+  const untaken = [...byMemo.values()];
+  byMemo.clear();
+  for (const pre of untaken) {
+    pre.key.fill(0);
+    await FileSystem.deleteAsync(pre.blobPath, { idempotent: true }).catch(() => undefined);
+  }
 }
 
 /** The memo left the composer unsent: its sealed upload goes, and its key. */
@@ -89,6 +121,7 @@ export async function discardPresealedUpload(memoUri: string): Promise<void> {
 
 /** Every sealed memo upload of `accountId`: every erase, and a logout. */
 export async function erasePresealedUploads(accountId: string): Promise<void> {
+  eraseGeneration.set(accountId, (eraseGeneration.get(accountId) ?? 0) + 1);
   for (const [memo, pre] of byMemo) {
     if (pre.accountId !== accountId) continue;
     pre.key.fill(0);

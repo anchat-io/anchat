@@ -58,6 +58,7 @@ function setup() {
   // What a Forget's flush of the owed group index entries answers.
   let indexFlush: "flushed" | "failed" | "throws" = "flushed";
   const statuses: string[] = [];
+  const waitingErased: string[] = [];
 
   const fakeInfra = {
     groupLog: {
@@ -208,6 +209,16 @@ function setup() {
   jest.doMock("@/presentation/hooks/useMessages", () => ({ clearMessageCaches: () => undefined }));
   jest.doMock("@/presentation/hooks/useConversation", () => ({
     clearConversationHeaderCache: () => undefined,
+  }));
+  // What waits for the vault (an owed own copy's kept upload, memos' sealed uploads): when it is
+  // erased, as the number of steps in `order` before it.
+  jest.doMock("@/data/attachments/owedOwnCopies", () => ({
+    eraseOwedOwnCopies: async (userId: string) =>
+      void waitingErased.push(`owed:${userId}@${order.length}`),
+  }));
+  jest.doMock("@/shared/presealedMemos", () => ({
+    erasePresealedUploads: async (userId: string) =>
+      void waitingErased.push(`presealed:${userId}@${order.length}`),
   }));
   jest.doMock("@/features/settings/services/vanishUserService", () => ({
     vanishUserAccount: async () => void order.push("vanishUserAccount"),
@@ -382,6 +393,7 @@ function setup() {
     store,
     indexFlush: (v: typeof indexFlush) => (indexFlush = v),
     statuses,
+    waitingErased,
   };
 }
 
@@ -531,6 +543,41 @@ describe("eraseVanishedAccountHere ends the live call first", () => {
     expect(t.reported).toEqual(["teardown.call_end_failed"]);
     // vanishUserAccount (faked here) is the wipe and the session clear.
     expect(t.order).toEqual(expect.arrayContaining(["rpc.stop", "vanishUserAccount"]));
+  });
+});
+
+describe("what waits for the vault is erased first by every teardown that takes the seed", () => {
+  it("a Forget (and a duress Forget) erases it before any other step, the network ones included", async () => {
+    for (const run of [
+      (t: ReturnType<typeof setup>) => t.logout(true),
+      (t: ReturnType<typeof setup>) => t.silentLogout(true),
+    ]) {
+      const t = setup();
+      await run(t);
+      // MUTATION: erased beside the wipe, after the call end, the refresh and the revoke.
+      expect(t.waitingErased.slice(0, 2)).toEqual(["owed:u1@0", "presealed:u1@0"]);
+      jest.resetModules();
+    }
+  });
+
+  it("a removal's erase too", async () => {
+    const t = setup();
+    await t.removal();
+    expect(t.waitingErased.slice(0, 2)).toEqual(["owed:u1@0", "presealed:u1@0"]);
+  });
+
+  it("a vanish, before it is signed and sent", async () => {
+    const t = setup();
+    t.signing("signed");
+    await expect(t.vanish()).rejects.toThrow("didn't confirm");
+    expect(t.waitingErased.slice(0, 2)).toEqual(["owed:u1@0", "presealed:u1@0"]);
+  });
+
+  it("a plain logout erases it too, at the wipe's place", async () => {
+    const t = setup();
+    await t.logout(false);
+    expect(t.waitingErased.length).toBeGreaterThanOrEqual(2);
+    expect(t.waitingErased[0].startsWith("owed:u1@")).toBe(true);
   });
 });
 

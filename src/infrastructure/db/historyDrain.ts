@@ -63,6 +63,7 @@ import {
   onHistoryHeld,
   onHistoryHoldsReleased,
 } from "./historyBackgroundHold";
+import { endAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import type { SqlArg } from "./types";
 
 /** The long-lived history columns, each with its key column (the partial indexes of 0319). */
@@ -294,6 +295,9 @@ function startDeviceLockEvents(): () => void {
       () => {
         stopHistoryKeySettle();
         lockAllHistoryVaults("device");
+        // An excursion the app started ends with the lock: an unlock heard while the user is
+        // still in the picker opens nothing behind (`appExcursion.ts`).
+        endAppExcursion("device_locked");
         logger.info("atrest.device_locked", {});
       },
       () => {

@@ -15,6 +15,7 @@
  * message is written it is taken back by deleting it.
  */
 
+import { requestOwedPay } from "@/data/attachments/owedOwnCopies";
 import { useCallback, useRef, useState } from "react";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { getAttachmentManager, type SealedAttachment } from "@/data/attachments/AttachmentManager";
@@ -315,6 +316,9 @@ export function useSendWithAttachments({
         });
         if (!sent || !sent.message_id) throw new Error("the message was not written");
         written = true;
+        // An own copy owed by this send (the vault closed during it) can be paid now that its
+        // message row is there (`owedOwnCopies.ts`).
+        requestOwedPay(userId);
         // Written: the pickers' copies are spent (the account keeps its own).
         for (const item of items) await manager.discardPicked(item.uri);
       } catch (err) {

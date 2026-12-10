@@ -607,9 +607,10 @@ export async function adoptSealedFile(
   fromUri: string,
   fileKey: Uint8Array,
   mediaPath: string,
+  opts: NowOrWait = {},
 ): Promise<SealedFileInfo> {
   requireMediaPath(mediaPath);
-  return withKey(await keyFor(mediaPath), async to => {
+  return withKey(await keyFor(mediaPath, opts), async to => {
     try {
       return await reencryptFile(fromUri, mediaPath, fileKey, to);
     } catch (err) {

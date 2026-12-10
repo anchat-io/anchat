@@ -27,7 +27,14 @@
 // standalone `@expo/config-plugins`: under pnpm the latter is not hoisted, so a
 // bare require from this /plugins/ file fails when gradle loads it outside the
 // expo-CLI resolver. Matches withPushKitAppDelegate.
-const { withAppDelegate, withAndroidManifest, AndroidConfig } = require("expo/config-plugins");
+const {
+  withAppDelegate,
+  withAndroidManifest,
+  withDangerousMod,
+  AndroidConfig,
+} = require("expo/config-plugins");
+const fs = require("fs");
+const path = require("path");
 
 // Anchor on the `return super.application(...didFinishLaunchingWithOptions...)`
 // line and inject ABOVE it (keeping the anchor line intact, so a sibling plugin
@@ -62,14 +69,22 @@ const withAndroidNoBackup = config =>
     const manifest = innerConfig.modResults;
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest);
     app.$["android:allowBackup"] = "false";
+    // Android 12+ reads its own rules for cloud backup AND device-to-device transfer (a new
+    // phone set up from this one), and allowBackup=false does not stop the transfer: every
+    // domain is excluded from both (`DATA_EXTRACTION_RULES`).
+    app.$["android:dataExtractionRules"] = "@xml/data_extraction_rules";
     // A dependency (react-native-lame / TAndroidLame, used for voice-memo MP3
     // encoding) declares android:allowBackup="true" in its own manifest, so the
     // merger FAILS on the conflicting value unless we explicitly take precedence.
     // Add android:allowBackup to tools:replace (merging with any existing value).
     const existingReplace = app.$["tools:replace"];
     app.$["tools:replace"] = existingReplace
-      ? Array.from(new Set(existingReplace.split(",").concat("android:allowBackup"))).join(",")
-      : "android:allowBackup";
+      ? Array.from(
+          new Set(
+            existingReplace.split(",").concat("android:allowBackup", "android:dataExtractionRules"),
+          ),
+        ).join(",")
+      : "android:allowBackup,android:dataExtractionRules";
     // tools:replace requires the tools namespace on <manifest>.
     manifest.manifest.$ = manifest.manifest.$ || {};
     if (!manifest.manifest.$["xmlns:tools"]) {
@@ -77,6 +92,51 @@ const withAndroidNoBackup = config =>
     }
     return innerConfig;
   });
+
+/** Every domain, out of the cloud backup and out of a device-to-device transfer. */
+const EXCLUDED_DOMAINS = [
+  "root",
+  "file",
+  "database",
+  "sharedpref",
+  "external",
+  "device_root",
+  "device_file",
+  "device_database",
+  "device_sharedpref",
+];
+const excludeAll = EXCLUDED_DOMAINS.map(d => `    <exclude domain="${d}" path="." />`).join("\n");
+const DATA_EXTRACTION_RULES = `<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by plugins/withExcludeDbFromBackup.js: nothing of the app leaves this phone in a
+     backup or a transfer to a new one. Recovery is the mnemonic. -->
+<data-extraction-rules>
+  <cloud-backup>
+${excludeAll}
+  </cloud-backup>
+  <device-transfer>
+${excludeAll}
+  </device-transfer>
+</data-extraction-rules>
+`;
+
+/** @type {ConfigPlugin} */
+const withAndroidDataExtractionRules = config =>
+  withDangerousMod(config, [
+    "android",
+    async innerConfig => {
+      const dir = path.join(
+        innerConfig.modRequest.platformProjectRoot,
+        "app",
+        "src",
+        "main",
+        "res",
+        "xml",
+      );
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "data_extraction_rules.xml"), DATA_EXTRACTION_RULES);
+      return innerConfig;
+    },
+  ]);
 
 /** @type {ConfigPlugin} */
 const withIosExcludeFromBackup = config =>
@@ -104,6 +164,8 @@ const withIosExcludeFromBackup = config =>
  * excluded from iCloud/iTunes backup.
  * @type {ConfigPlugin}
  */
-const withExcludeDbFromBackup = config => withAndroidNoBackup(withIosExcludeFromBackup(config));
+const withExcludeDbFromBackup = config =>
+  withAndroidDataExtractionRules(withAndroidNoBackup(withIosExcludeFromBackup(config)));
 
 module.exports = withExcludeDbFromBackup;
+module.exports.DATA_EXTRACTION_RULES = DATA_EXTRACTION_RULES;

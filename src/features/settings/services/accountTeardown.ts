@@ -442,6 +442,16 @@ export async function logoutAndForget(opts: LogoutForgetOptions): Promise<Teardo
  * On error it STILL clears the session before rethrowing, so a partial teardown
  * never strands the app inside a half-wiped, seedless account.
  */
+/** An owed own copy's kept upload and memos' sealed uploads, with their keys. Never throws. */
+async function eraseWaitingForTheVault(userId: string): Promise<void> {
+  try {
+    await eraseOwedOwnCopies(userId);
+    await erasePresealedUploads(userId);
+  } catch (error) {
+    teardownLog.error("logout.owed_copies_erase_failed", error);
+  }
+}
+
 async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntry): Promise<void> {
   const { userId, lockWallet, navigate, onStatus, silent, beforeErase } = opts;
   // Both can change once, in this run: a PLAIN logout that meets the gateway's
@@ -452,6 +462,11 @@ async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntr
   // A refusal met that names this phone as a removed MEMBER (any basis but "never a device").
   let memberRemovalMet = false;
   let escalated = false;
+
+  // A teardown that takes the seed (Forget, duress, a removal, Vanish) erases what waits for the
+  // vault first, before any leg that can wait on the network: an owed own copy's kept upload and
+  // the sealed uploads of recorded memos, with their keys.
+  if (forgetSeed && userId) await eraseWaitingForTheVault(userId);
 
   // A removed device skips what only a server that still takes it could answer. Returns whether to skip, and LOGS the skip once per step as what
   // it is — so call it exactly once per step.
@@ -900,16 +915,9 @@ async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntr
       await dismissErasedAccountNotificationsHere();
     }
 
-    // The plaintext sources of own copies a send could not write (`owedOwnCopies.ts`): gone at
-    // every logout, a plain one too; nothing pays them once the account is not open.
-    if (userId) {
-      try {
-        await eraseOwedOwnCopies(userId);
-        await erasePresealedUploads(userId);
-      } catch (error) {
-        teardownLog.error("logout.owed_copies_erase_failed", error);
-      }
-    }
+    // What waits for the vault (`owedOwnCopies.ts`, `presealedMemos.ts`): gone at every logout,
+    // a plain one too; nothing pays it once the account is not open.
+    if (userId) await eraseWaitingForTheVault(userId);
 
     // Forget also drops the file-based caches (attachments, persistent file
     // cache, avatar cache). Plain logout keeps them (content-addressed by CID).
@@ -1274,6 +1282,9 @@ async function vanishAccountEverywhereNow(opts: VanishEverywhereOptions): Promis
   const { userId, lockWallet, navigate, onStatus, silent } = opts;
   const confirmTimeoutMs = opts.confirmTimeoutMs ?? 60_000;
   const infra = getLocalFirstInfra();
+  // First, before the vanish goes out and its confirmation is waited for: what waits for the
+  // vault, kept uploads and their keys (`eraseWaitingForTheVault`).
+  await eraseWaitingForTheVault(userId);
 
   // Duress: cover the screen IMMEDIATELY (blank) so the attacker never sees the
   // PIN pad linger during the confirm wait. Settings: raise the gate only AFTER

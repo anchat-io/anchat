@@ -12,6 +12,7 @@
  */
 
 import { historyClosed } from "@/infrastructure/db/historyClosed";
+import { registerOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
 import type { IntroToken } from "@/data/crypto/v2/introToken";
 import { GroupLogControlInbox } from "@/infrastructure/grouplog/control";
 import { groupKeyTrustWanted } from "@/infrastructure/grouplog/keyTrust";
@@ -1496,7 +1497,20 @@ export async function createLocalFirstInfra(
         )
         .catch(err => logger.warn("attachment.own_copies_pay_failed", { error: String(err) }));
     };
-    const unwireOwedOwnCopies = vault.onUnlocked(payOwedOwnCopies);
+    // The account's history keeps an owed copy's file key (`owedOwnCopies.ts`), and a payment
+    // can be asked for when a message is written.
+    const unregisterOwed = registerOwedOwnCopies(mediaAccount, {
+      vault: {
+        seal: bytes => vault.seal(bytes),
+        open: sealed => vault.open(sealed, "owed own copy key"),
+      },
+      pay: payOwedOwnCopies,
+    });
+    const offOwedOnUnlock = vault.onUnlocked(payOwedOwnCopies);
+    const unwireOwedOwnCopies = () => {
+      offOwedOnUnlock();
+      unregisterOwed();
+    };
     if (vault.isOpen()) payOwedOwnCopies();
     // And its lock (`HISTORY_LOCKED`): a render that listed history reads again and says "locked".
     // Only for a device lock (or a read that answered locked): when the background time ends, or

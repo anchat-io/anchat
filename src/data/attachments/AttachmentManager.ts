@@ -38,6 +38,7 @@ import { storedFileIdOf } from "@/shared/storedFile";
 import persistentCache from "@/shared/persistentCache";
 import {
   isSealedMediaPath,
+  adoptSealedFile,
   mediaKeyHeldFor,
   PlainMediaError,
   sealFileForUpload,
@@ -45,7 +46,11 @@ import {
   sealPlaintextFile,
 } from "@/shared/plainMedia";
 import { discardOwedOwnCopy, oweOwnCopy, payOwedOwnCopies } from "./owedOwnCopies";
-import { sweepPresealedUploads, takePresealedUpload } from "@/shared/presealedMemos";
+import {
+  sweepPresealedUploads,
+  takePresealedUpload,
+  type TakenPresealedUpload,
+} from "@/shared/presealedMemos";
 import {
   deleteStoredFile,
   storedFileTransport,
@@ -71,6 +76,24 @@ import {
 } from "@/shared/attachmentErrors";
 
 export type AttachmentType = "image" | "video" | "audio" | "file";
+
+/** What `sealForUpload` is given: one file of one send. */
+export interface SealOptions {
+  /** The account whose send this is. */
+  accountId: string;
+  uri: string;
+  type: AttachmentType;
+  filename: string;
+  mimeType?: string;
+  /**
+   * The tier of the account and the largest file it may send
+   * (`MAX_FILE_BYTES`), checked before anything is sealed. The early
+   * line: the server's TIER_GATE is the enforcement.
+   */
+  tier: Tier;
+  maxFileBytes: number;
+  abortSignal?: AbortSignal;
+}
 
 // Image compression settings
 const IMAGE_COMPRESSION_SETTINGS = {
@@ -230,22 +253,28 @@ export class AttachmentManager {
    * (`sealAttachmentKey`) before it is stored or shown to anything else, and the
    * message body carries it to the recipients.
    */
-  public async sealForUpload(options: {
-    /** The account whose send this is. */
-    accountId: string;
-    uri: string;
-    type: AttachmentType;
-    filename: string;
-    mimeType?: string;
-    /**
-     * The tier of the account and the largest file it may send
-     * (`MAX_FILE_BYTES`), checked before anything is sealed. The early
-     * line: the server's TIER_GATE is the enforcement.
-     */
-    tier: Tier;
-    maxFileBytes: number;
-    abortSignal?: AbortSignal;
-  }): Promise<SealedAttachment | null> {
+  public async sealForUpload(options: SealOptions): Promise<SealedAttachment | null> {
+    // A recorded memo's upload was sealed when the recording stopped (`presealedMemos.ts`):
+    // taken at the tap, before anything waits, so a lock that lands during the send cannot
+    // take it back. One this send does not move (it stopped first) goes, with its key: a
+    // retry seals the memo again the old way.
+    const presealed: (TakenPresealedUpload & { moved?: boolean }) | null =
+      options.type === "audio" ? takePresealedUpload(options.accountId, options.uri) : null;
+    try {
+      return await this.sealTaken(options, presealed);
+    } finally {
+      if (presealed && !presealed.moved) {
+        presealed.settled();
+        presealed.key.fill(0);
+        await this.discard(presealed.blobPath);
+      }
+    }
+  }
+
+  private async sealTaken(
+    options: SealOptions,
+    presealed: (TakenPresealedUpload & { moved?: boolean }) | null,
+  ): Promise<SealedAttachment | null> {
     const attachmentId = generateUUID();
     const { accountId } = options;
     // Asked before every write: the open account is the one that tapped.
@@ -287,19 +316,21 @@ export class AttachmentManager {
       // The key is raw here and travels inside the message's own per-device
       // ciphertext; nothing wraps it (see the callers). The plaintext's SHA-256
       // is computed by the core as it streams through.
-      // A recorded memo's upload was sealed when the recording stopped (`presealedMemos.ts`):
-      // taken as it is, so its send needs no media key.
-      const presealed =
-        options.type === "audio" ? takePresealedUpload(accountId, options.uri) : null;
+      // The presealed upload taken at the tap needs no media key.
       const keyBytes = presealed?.key ?? generateFileKey();
       stillOpen();
       await this.ensureOutgoing(accountId);
       const upload = presealed
         ? await this.sealedOrNotSaved(async () => {
-            await FileSystem.moveAsync({
-              from: presealed.blobPath,
-              to: outgoingFilePathFor(accountId, attachmentId),
-            });
+            try {
+              await FileSystem.moveAsync({
+                from: presealed.blobPath,
+                to: outgoingFilePathFor(accountId, attachmentId),
+              });
+              presealed.moved = true;
+            } finally {
+              presealed.settled();
+            }
             return presealed.info;
           })
         : await this.sealedOrNotSaved(() =>
@@ -597,20 +628,18 @@ export class AttachmentManager {
     sourceUri: string,
   ): Promise<void> {
     // A recorded memo is itself sealed under this account's media key: its own copy is the same
-    // ciphertext, copied, and needs no key.
-    if (
-      !mediaKeyHeldFor(accountId) &&
-      isSealedMediaPath(sourceUri) &&
-      isErasablePath(sourceUri, accountId)
-    ) {
+    // ciphertext, copied, and needs no key. Asked first, and again when the vault closes during
+    // the seal below.
+    const sealedSource = isSealedMediaPath(sourceUri) && isErasablePath(sourceUri, accountId);
+    const copyCiphertext = async () => {
       try {
         await ensureDir(sentAttachmentsDirFor(accountId));
         await FileSystem.copyAsync({ from: sourceUri, to: sealed.localUri });
-        return;
       } catch (err) {
         throw new AttachmentNotSavedError("the sender's own copy could not be written", err);
       }
-    }
+    };
+    if (sealedSource && !mediaKeyHeldFor(accountId)) return copyCiphertext();
     if (mediaKeyHeldFor(accountId)) {
       try {
         await ensureDir(sentAttachmentsDirFor(accountId));
@@ -621,22 +650,40 @@ export class AttachmentManager {
           throw new AttachmentNotSavedError("the sender's own copy could not be written", err);
         }
         await this.discard(sealed.localUri);
+        if (sealedSource) return copyCiphertext();
       }
     }
+    // Owed: from the sealed upload just written, never from the plaintext (`owedOwnCopies.ts`).
     try {
+      const thumbnailKey = sealed.thumbnailEncryptionKey;
       await oweOwnCopy(
         accountId,
         { attachmentId: sealed.id, localUri: sealed.localUri, kind: sealed.type },
-        sourceUri,
+        {
+          sealedPath: outgoingFilePathFor(accountId, sealed.id),
+          fileKey: new Uint8Array(Buffer.from(sealed.encryptionKey, "hex")),
+          ...(sealed.type === "video" && thumbnailKey
+            ? {
+                thumbnail: {
+                  sealedPath: outgoingThumbnailPathFor(accountId, sealed.id),
+                  fileKey: new Uint8Array(Buffer.from(thumbnailKey, "hex")),
+                },
+              }
+            : {}),
+        },
       );
     } catch (err) {
-      throw new AttachmentNotSavedError("the sender's own copy could not be kept for later", err);
+      // Not the send's to fail for: its own copy is lost, and the bubble draws the stored file.
+      logger.warn("attachment.own_copy_not_owed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
   /**
    * Pay what `accountId` owes of its own copies (`owedOwnCopies.ts`): at each opening of its
-   * vault. `attachmentHeld` says whether an attachment's message is still held.
+   * vault, and when a message is written. `attachmentHeld` says whether an attachment's message
+   * is still held.
    */
   public payOwedOwnCopies(
     accountId: string,
@@ -646,24 +693,27 @@ export class AttachmentManager {
     void sweepPresealedUploads(accountId).catch(err =>
       logger.warn("voicememo.presealed_sweep_failed", { error: String(err) }),
     );
+    const stillOpen = () => {
+      if (activeMediaAccount() !== accountId) throw new AttachmentAccountChangedError();
+    };
     return payOwedOwnCopies(accountId, {
       attachmentHeld,
       now: () => Date.now(),
-      sealOwnCopy: async (fromUri, localUri) => {
-        if (activeMediaAccount() !== accountId) {
-          throw new AttachmentAccountChangedError();
-        }
+      writeOwnCopy: async (fromUri, fileKey, localUri) => {
+        stillOpen();
         await ensureDir(sentAttachmentsDirFor(accountId));
-        await sealMediaFile(fromUri, localUri, { now: true });
+        await adoptSealedFile(fromUri, fileKey, localUri, { now: true });
       },
-      ownVideoThumbnail: async (fromUri, attachmentId) => {
-        const thumbnailUri = await this.thumbnailOrNothing(fromUri, "video", accountId);
-        if (!thumbnailUri) return;
-        try {
-          await this.keepOwnThumbnail(accountId, attachmentId, thumbnailUri);
-        } finally {
-          await this.discard(thumbnailUri);
-        }
+      writeOwnThumbnail: async (fromUri, fileKey, attachmentId) => {
+        stillOpen();
+        await ensureDir(sentThumbnailsDirFor(accountId));
+        await adoptSealedFile(fromUri, fileKey, sentThumbnailPathFor(accountId, attachmentId), {
+          now: true,
+        });
+      },
+      removeOwnCopy: async (localUri, attachmentId) => {
+        await this.discard(localUri);
+        await this.discard(sentThumbnailPathFor(accountId, attachmentId));
       },
     });
   }
