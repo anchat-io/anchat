@@ -3,7 +3,10 @@
  * The informational notices, opened from the plus menu's "Notices"
  * entry. A notice with an action carries its button, which opens the Plans
  * screen on the action's tier, or the public group an AnChat notice
- * names, by the route a group link opens (`noticeActionHref`); the page records the notices it lists
+ * names, by the route a group link opens (`noticeActionHref`). A notice that announces a new
+ * build carries this build's own way to update (`updateOfferOf`): the store page on the App
+ * Store and Play builds, the latest release on the APK, nothing on the development app or on a
+ * build that is the announced one or newer. The page records the notices it lists
  * as seen while it is open, which clears the plus button's badge. AnChat's own
  * notices are marked "From AnChat": only the admin path on the
  * server writes them, and their text is drawn as plain text. "Delete all" removes every listed notice from every device of the
@@ -11,8 +14,9 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { Stack } from "expo-router";
+import * as Application from "expo-application";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
 import { useAuthUser } from "@/shared/hooks";
@@ -20,28 +24,80 @@ import { useTheme } from "@/ui/theme";
 import { InnerGlassHeader, IconSymbol } from "@/ui";
 import { logger } from "@/infrastructure/logger";
 import { showAlert } from "@/shared/alert";
+import { ENV } from "@/config/env";
+import { useLinkHandler } from "@/features/browser/hooks/useLinkHandler";
 import { useNotices } from "@/presentation/hooks/useNotices";
 import { NoticesClosedFullError } from "@/core/use-cases/notices/markNoticesSeen";
-import { noticeActionHref, noticesSeenIsCurrent, type Notice, type NoticeAction } from "../notices";
+import {
+  noticeActionHref,
+  noticesSeenIsCurrent,
+  type InAppNoticeAction,
+  type Notice,
+} from "../notices";
+import { updateOfferOf, type BuildFacts, type UpdateOffer } from "../updateOffer";
 import { createStyles } from "./NoticesScreen.styles";
 
 // Clears the absolute InnerGlassHeader (top:0) so the first card doesn't render under it.
 const HEADER_CLEARANCE = 72;
 
+/** This build, as an update notice judges it. Read at the moment, never from the notice. */
+function thisBuild(): BuildFacts {
+  return {
+    CHANNEL: ENV.CHANNEL,
+    IS_DEVELOPMENT_VARIANT: ENV.IS_DEVELOPMENT_VARIANT,
+    STORE_PAGE: ENV.STORE_PAGE,
+    installedBuild: Application.nativeBuildVersion,
+  };
+}
+
+/** The build's store page, opened as the "Update AnChat" screen opens it (AppRefusalBanner). */
+function openStorePage(url: string): void {
+  void Linking.openURL(url).catch(err => logger.error("notices.store_page_failed", err, { url }));
+}
+
+function UpdateButton({
+  offer,
+  onOpen,
+  styles,
+}: {
+  offer: UpdateOffer;
+  onOpen: (offer: UpdateOffer) => void;
+  styles: ReturnType<typeof createStyles>;
+}) {
+  if (offer.kind === "store") {
+    return (
+      <Pressable accessibilityRole="link" style={styles.cta} onPress={() => onOpen(offer)}>
+        <Text style={styles.ctaText}>Update</Text>
+      </Pressable>
+    );
+  }
+  return (
+    <>
+      <Text style={styles.cardBody}>Update AnChat from where you installed it.</Text>
+      <Pressable accessibilityRole="link" style={styles.cta} onPress={() => onOpen(offer)}>
+        <Text style={styles.ctaText}>Latest release</Text>
+      </Pressable>
+    </>
+  );
+}
+
 function NoticeCard({
   notice,
   unread,
   onAction,
+  onUpdate,
   styles,
 }: {
   notice: Notice;
   unread: boolean;
-  onAction: (action: NoticeAction) => void;
+  onAction: (action: InAppNoticeAction) => void;
+  onUpdate: (offer: UpdateOffer) => void;
   styles: ReturnType<typeof createStyles>;
 }) {
   const { theme } = useTheme();
   const accent = theme.colors.primary;
   const { action } = notice;
+  const offer = action?.kind === "update" ? updateOfferOf(action.build, thisBuild()) : null;
   const body =
     action?.kind === "plans" && action.prompt ? `${notice.body} ${action.prompt}` : notice.body;
   return (
@@ -59,11 +115,12 @@ function NoticeCard({
         </Text>
       </View>
       <Text style={styles.cardBody}>{body}</Text>
-      {action && (
+      {action && action.kind !== "update" && (
         <Pressable style={styles.cta} onPress={() => onAction(action)}>
           <Text style={styles.ctaText}>{action.label}</Text>
         </Pressable>
       )}
+      {offer && <UpdateButton offer={offer} onOpen={onUpdate} styles={styles} />}
     </View>
   );
 }
@@ -75,6 +132,16 @@ export default function NoticesScreen() {
   const { userId } = useAuthUser();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { notices, seenKeys, resolved, markShownSeen, deleteAllListed } = useNotices(userId || "");
+  // The release page is a web page: it leaves the app the way every link does
+  // ("Leave AnChat?", with the Tor hand-off). A store page is the OS's store app.
+  const { handleLinkPress } = useLinkHandler();
+  const openUpdate = useCallback(
+    (offer: UpdateOffer) => {
+      if (offer.kind === "store") openStorePage(offer.url);
+      else handleLinkPress(offer.url);
+    },
+    [handleLinkPress],
+  );
 
   // Opening the page is seeing the notices listed (the same rule as the Requests
   // page): every notice listed is marked seen, on every device of the account. Only once both reads have
@@ -166,6 +233,7 @@ export default function NoticesScreen() {
                   // Unknown until resolved (the account's marks not read yet): no dot, never "new".
                   unread={openedWith !== null && !openedWith.has(notice.key)}
                   onAction={action => router.push(noticeActionHref(action))}
+                  onUpdate={openUpdate}
                   styles={styles}
                 />
               ))}

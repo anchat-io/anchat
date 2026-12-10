@@ -41,8 +41,25 @@ export interface GroupNoticeAction {
   label: string;
 }
 
-/** What the notice's button does: always a place IN the app, never a link. */
-export type NoticeAction = PlansNoticeAction | GroupNoticeAction;
+/**
+ * A new build announced by AnChat (`update:<build>`, systemNotices.ts): the
+ * card draws the build's OWN way to update (updateOffer.ts), never an address
+ * from the notice, and only while the installed build is older than `build`.
+ */
+export interface UpdateNoticeAction {
+  kind: "update";
+  /** The build the notice announces: a positive integer. */
+  build: number;
+}
+
+/** A button that opens a place IN the app. */
+export type InAppNoticeAction = PlansNoticeAction | GroupNoticeAction;
+
+/**
+ * What the notice's button does: a place IN the app, or the update this build
+ * itself knows where to get. Never a link the notice carries.
+ */
+export type NoticeAction = InAppNoticeAction | UpdateNoticeAction;
 
 /** The public group's in-app route: the one a group link opens (src/app/g/[slug].tsx). */
 export function publicGroupHref(slug: string): `/g/${string}` {
@@ -51,7 +68,7 @@ export function publicGroupHref(slug: string): `/g/${string}` {
 
 /** The in-app route a notice's button opens. */
 export function noticeActionHref(
-  action: NoticeAction,
+  action: InAppNoticeAction,
 ): ReturnType<typeof plansHref> | ReturnType<typeof publicGroupHref> {
   return action.kind === "plans" ? plansHref(action.tier) : publicGroupHref(action.slug);
 }
@@ -247,9 +264,9 @@ export function bannerNoticesOf(input: {
  * Where a tap on the banner goes. The banner carries no button: the whole card
  * is the tap. A notice with a plans action opens the Plans screen on its tier, in
  * every build (the Plans screen sells through the build's own channel). Any
- * other notice opens the Notices list, a group button included: that button
- * belongs on the notice's card only, never on the banner, so the banner leads to
- * the card that carries it.
+ * other notice opens the Notices list, a group or an update button included:
+ * that button belongs on the notice's card only, never on the banner, so the
+ * banner leads to the card that carries it.
  */
 export function noticeBannerTap(notice: Notice): {
   target: { kind: "plans"; tier: PurchaseTier } | { kind: "notices" };

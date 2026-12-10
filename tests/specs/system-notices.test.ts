@@ -35,7 +35,11 @@ import {
   systemNoticeActionOf,
   systemNoticesOf,
 } from "@/features/notices/systemNotices";
-import { noticeActionHref, noticeBannerTap } from "@/features/notices/notices";
+import {
+  noticeActionHref,
+  noticeBannerTap,
+  type InAppNoticeAction,
+} from "@/features/notices/notices";
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 
 interface Lib {
@@ -224,7 +228,7 @@ describe("what the Notices list shows", () => {
     // MUTATION: the group form not parsed — AnChat's notice draws no button.
     expect(n.action).toEqual({ kind: "group", slug: "support", label: "Join AnChat Support" });
     // MUTATION: the route not the group link's — the button opens another screen.
-    expect(noticeActionHref(n.action!)).toBe("/g/support");
+    expect(noticeActionHref(n.action as InAppNoticeAction)).toBe("/g/support");
     // The Chats banner (owner): the group button is the card's alone; the
     // banner has no button and opens the Notices list, where the card carries it.
     // MUTATION: the target the group's route — the banner skips the card.

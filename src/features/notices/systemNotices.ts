@@ -6,7 +6,9 @@
  * while it has not expired and was not withdrawn; newest first.
  *
  * Its button opens a place IN the app: one of a fixed list (the Plans screen on
- * a tier) or a public group by its slug (`group:<slug> <label>`), by the same
+ * a tier) or a public group by its slug (`group:<slug> <label>`); or it
+ * announces a new build (`update:<build>`), whose button is the build's own way
+ * to update (updateOffer.ts), never an address from the notice. By the same
  * rules as the server's (`oh.SystemNoticeActionProblem`), held equal by one case
  * table (serverless/oramahost/testdata/system_notice_actions.json,
  * tests/specs/system-notices.test.ts). A notice never links out of the app, so a
@@ -18,15 +20,17 @@
 
 import type { SystemNoticeRow } from "@/data/repositories/SystemNoticeRepository";
 import { validateSlug } from "@/shared/slug";
-import type { NoticeAction, SystemNotice } from "./notices";
+import type { NoticeAction, PlansNoticeAction, SystemNotice } from "./notices";
 
 /** The fixed places a notice's button may open, and what the button says. */
-export const SYSTEM_NOTICE_TARGETS: Readonly<Record<string, NoticeAction>> = {
+export const SYSTEM_NOTICE_TARGETS: Readonly<Record<string, PlansNoticeAction>> = {
   "plans:PREMIUM": { kind: "plans", label: "Get Premium", prompt: "", tier: "PREMIUM" },
   "plans:VIP": { kind: "plans", label: "Get VIP", prompt: "", tier: "VIP" },
 };
 
 const GROUP_PREFIX = "group:";
+/** A new build: `update:<build>`, 1-9 digits, no leading zero (oh.SystemNoticeUpdatePrefix). */
+const UPDATE = /^update:([1-9][0-9]{0,8})$/;
 /** A group button's text, in characters (oh.SystemNoticeLabelMax). */
 export const SYSTEM_NOTICE_LABEL_MAX = 32;
 /** Go's unicode.IsControl: every C0 and C1 control. */
@@ -57,6 +61,8 @@ export function systemNoticeActionOf(action: string | null): NoticeAction | unde
   if (Object.prototype.hasOwnProperty.call(SYSTEM_NOTICE_TARGETS, action)) {
     return SYSTEM_NOTICE_TARGETS[action];
   }
+  const update = UPDATE.exec(action);
+  if (update) return { kind: "update", build: Number(update[1]) };
   if (!action.startsWith(GROUP_PREFIX)) return undefined;
   const rest = action.slice(GROUP_PREFIX.length);
   const space = rest.indexOf(" ");
