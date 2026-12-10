@@ -117,9 +117,7 @@ export class HistoryValueError extends Error {
 }
 
 export type HistoryKeyFailure =
-  | "atrest.history_key_lost"
-  | "atrest.history_key_wrong"
-  | "atrest.history_key_unavailable";
+  "atrest.history_key_lost" | "atrest.history_key_wrong" | "atrest.history_key_unavailable";
 
 /** The history key itself is missing or wrong: the account is removed and added again. */
 export class HistoryKeyError extends Error {
@@ -257,6 +255,12 @@ export class HistoryVault {
   private lockCount = 0;
   /** Closed by the app leaving the foreground, and not read again since (`isReopening`). */
   private reopening = false;
+  /**
+   * Seals to the inbox key made, and those a completed drain covered (`inboxOwed`). One at the
+   * start: an earlier process may have left inbox values behind.
+   */
+  private inboxSeals = 1;
+  private inboxDrained = 0;
 
   constructor(
     readonly rootId: string,
@@ -449,6 +453,9 @@ export class HistoryVault {
 
   /** The inbox form, whatever the lock: for the specs and the drain's own checks. */
   sealToInbox(plaintext: Uint8Array): string {
+    // Something to drain at the next opening (`inboxOwed`).
+    // MUTATION: not counted — a value sealed closed stays in the inbox form after the opening.
+    this.inboxSeals += 1;
     const sealed = sealToKey({
       label: INBOX_LABEL,
       context: new TextEncoder().encode(this.rootId),
@@ -461,6 +468,24 @@ export class HistoryVault {
       classBytes: inboxClassFor(plaintext.length),
     });
     return INBOX_PREFIX + toBase64(sealed);
+  }
+
+  /**
+   * Whether a value may wait in the inbox form: one was sealed to it since the last completed
+   * drain, or this process has not drained yet. The drain runs only then.
+   */
+  inboxOwed(): boolean {
+    return this.inboxSeals !== this.inboxDrained;
+  }
+
+  /** The inbox seals made so far: a drain started now covers them once it completes. */
+  inboxMark(): number {
+    return this.inboxSeals;
+  }
+
+  /** A drain started at `mark` completed: what was sealed to the inbox before it is drained. */
+  inboxDrainedThrough(mark: number): void {
+    if (mark > this.inboxDrained) this.inboxDrained = mark;
   }
 
   /** Open a history value. `HistoryLockedError` while locked; `HistoryValueError` for anything else. */

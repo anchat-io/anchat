@@ -24,6 +24,7 @@
  */
 
 import { HistoryLockedError } from "@/data/crypto/v2/historyVault";
+import { REOPEN_JOBS, armReopenJob } from "@/infrastructure/db/historyReopenWork";
 import { ed25519PublicKey, ed25519Sign, randomBytes, sha256 } from "@/data/crypto/core";
 import {
   concat,
@@ -1160,6 +1161,7 @@ export class GroupLogRuntime implements GroupLogControlHandler {
         // Locked: every kept row waits the same; the unlock runs the pass again.
         if (err instanceof HistoryLockedError) {
           logger.info("glog.sibling_follows_locked", { kept: kept.length, done });
+          armReopenJob(REOPEN_JOBS.groupLog);
           return done;
         }
         throw err;
@@ -1800,6 +1802,7 @@ export class GroupLogRuntime implements GroupLogControlHandler {
         if (err instanceof HistoryLockedError) {
           // Kept, and followed by the pass the unlock runs (`followKeptSiblings`).
           logger.info("glog.read_for_key_locked", { conversation_id: conv });
+          armReopenJob(REOPEN_JOBS.groupLog);
           return;
         }
         throw err;
@@ -1984,54 +1987,56 @@ export class GroupLogRuntime implements GroupLogControlHandler {
       wantKept: true,
       morePages: { readToken: () => this.deps.tokens.readToken() },
     });
-    return this.deps.db.runInTransaction(async tx => {
-      const row = await this.deps.store.secretWantOwed(conv, tx);
-      if (!row) return "none" as const;
-      const s = await this.deps.store.load(conv, tx);
-      if (!s || s.head) {
-        await this.deps.store.takeSecretWant(conv, tx);
-        return "opened" as const;
-      }
-      if (ans.state !== "live") {
-        await this.deps.store.takeSecretWant(conv, tx);
-        logger.warn("glog.secret_reread_dropped", { conversation_id: conv, why: "log_not_live" });
-        return "not_live" as const;
-      }
-      // A log held as an INVITEE (its own invite's join floor, `beginAsInvitee`) is never
-      // rewound: its reading starts at its invite, from the invitation's keys, which a reading
-      // from the oldest kept entry would drop. Refused by name, the row taken.
-      // MUTATION: not checked — an invitee's anchor reading is replaced by a sibling's.
-      if ((await this.deps.store.peer(conv, this.deps.selfUserId, tx))?.inviteRev != null) {
-        await this.deps.store.takeSecretWant(conv, tx);
-        logger.warn("glog.secret_reread_refused", {
-          conversation_id: conv,
-          reason: "GROUP_SECRET_REREAD_INVITEE",
-        });
+    return this.deps.db
+      .runInTransaction(async tx => {
+        const row = await this.deps.store.secretWantOwed(conv, tx);
+        if (!row) return "none" as const;
+        const s = await this.deps.store.load(conv, tx);
+        if (!s || s.head) {
+          await this.deps.store.takeSecretWant(conv, tx);
+          return "opened" as const;
+        }
+        if (ans.state !== "live") {
+          await this.deps.store.takeSecretWant(conv, tx);
+          logger.warn("glog.secret_reread_dropped", { conversation_id: conv, why: "log_not_live" });
+          return "not_live" as const;
+        }
+        // A log held as an INVITEE (its own invite's join floor, `beginAsInvitee`) is never
+        // rewound: its reading starts at its invite, from the invitation's keys, which a reading
+        // from the oldest kept entry would drop. Refused by name, the row taken.
+        // MUTATION: not checked — an invitee's anchor reading is replaced by a sibling's.
+        if ((await this.deps.store.peer(conv, this.deps.selfUserId, tx))?.inviteRev != null) {
+          await this.deps.store.takeSecretWant(conv, tx);
+          logger.warn("glog.secret_reread_refused", {
+            conversation_id: conv,
+            reason: "GROUP_SECRET_REREAD_INVITEE",
+          });
+          return "refused" as const;
+        }
+        // MUTATION: read on from the tail — every entry passed as NO_KEY stays unread for good.
+        await this.deps.store.rewindReading(conv, tx);
+        const r = await this.deps.applier.beginAfterLoss(
+          conv,
+          s.logId,
+          ans.oldestRev,
+          ans.genesis,
+          (ans.kept ?? []).filter(x => x.rev !== 0),
+          tx,
+        );
+        if (!r.ok) {
+          // Rolled back whole (the rewind with it): the log stays as it was, the row is taken.
+          throw new SecretRereadRefused(r.reason);
+        }
+        await this.deps.store.secretWantReread(conv, tx);
+        logger.info("glog.secret_reread", { conversation_id: conv, held: row.held });
+        return "read" as const;
+      })
+      .catch(async err => {
+        if (!(err instanceof SecretRereadRefused)) throw err;
+        await this.deps.db.runInTransaction(tx => this.deps.store.takeSecretWant(conv, tx));
+        logger.warn("glog.secret_reread_dropped", { conversation_id: conv, why: err.reason });
         return "refused" as const;
-      }
-      // MUTATION: read on from the tail — every entry passed as NO_KEY stays unread for good.
-      await this.deps.store.rewindReading(conv, tx);
-      const r = await this.deps.applier.beginAfterLoss(
-        conv,
-        s.logId,
-        ans.oldestRev,
-        ans.genesis,
-        (ans.kept ?? []).filter(x => x.rev !== 0),
-        tx,
-      );
-      if (!r.ok) {
-        // Rolled back whole (the rewind with it): the log stays as it was, the row is taken.
-        throw new SecretRereadRefused(r.reason);
-      }
-      await this.deps.store.secretWantReread(conv, tx);
-      logger.info("glog.secret_reread", { conversation_id: conv, held: row.held });
-      return "read" as const;
-    }).catch(async err => {
-      if (!(err instanceof SecretRereadRefused)) throw err;
-      await this.deps.db.runInTransaction(tx => this.deps.store.takeSecretWant(conv, tx));
-      logger.warn("glog.secret_reread_dropped", { conversation_id: conv, why: err.reason });
-      return "refused" as const;
-    });
+      });
   }
 
   // ── controls ──────────────────────────────────────────────────────────────
@@ -2355,6 +2360,7 @@ export class GroupLogRuntime implements GroupLogControlHandler {
           this.deps.store.oweRejoin(conv, this.deps.nowMs(), tx),
         );
         logger.info("glog.rejoin_request_waits_unlock", { conversation_id: conv });
+        armReopenJob(REOPEN_JOBS.groupLog);
         return 0;
       }
       throw err;

@@ -75,11 +75,7 @@ import {
   unlockRegisteredVaults,
   wireHistoryVault,
 } from "@/infrastructure/db/historyDrain";
-import {
-  clearReopenWork,
-  reopenTimersHeld,
-  reopenWorkQueued,
-} from "@/infrastructure/db/historyReopenWork";
+import { clearReopenWork, armedReopenJobs } from "@/infrastructure/db/historyReopenWork";
 import {
   UNLOCK_SETTLE_SLOW_MS,
   UNLOCK_SETTLE_WAITS_MS,
@@ -123,7 +119,7 @@ const appStateHandlers = new Set<(s: string) => void>();
 const realAddEventListener = appState.addEventListener;
 
 /** The timers of the asks: every timer but the opening's own work (`historyReopenWork.ts`). */
-const asksPending = () => jest.getTimerCount() - reopenTimersHeld();
+const asksPending = () => jest.getTimerCount();
 const flush = async () => {
   for (let i = 0; i < 30; i += 1) await Promise.resolve();
 };
@@ -245,8 +241,8 @@ describe("1. state transitions", () => {
     expect(a.vault.isOpen()).toBe(false);
     await unlockPhone(false);
     expect(a.vault.isOpen()).toBe(true);
-    // The opening's own work waits for the screen's reads (`historyReopenWork.ts`); no ask is pending.
-    expect(reopenWorkQueued()).toBe(1);
+    // The opening owes nothing (`historyReopenWork.ts`), and no ask is pending.
+    expect(armedReopenJobs()).toEqual([]);
     expect(asksPending()).toBe(0);
     expect(stub.__historyCalls().probes).toBe(0);
   });

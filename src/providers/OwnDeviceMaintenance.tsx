@@ -56,6 +56,8 @@ const PRESENT_TICK_MS = 60 * 1000;
 let inFlight: Promise<void> | null = null;
 /** The unlock was heard while a pass ran: that pass, if it met the lock, runs again when it ends. */
 let unlockedDuringPass = false;
+/** The last pass met the lock: the next unlock runs it again, and only then does an unlock. */
+let waitsForUnlock = false;
 let lastRunFor: { userId: string; at: number } | null = null;
 
 export function OwnDeviceMaintenance(): null {
@@ -79,14 +81,21 @@ export function OwnDeviceMaintenance(): null {
   // `inFlight`, and nothing else would run it again before the next foreground.
   const [accountMoved, setAccountMoved] = useState(0);
   // The phone's unlock, heard as its history key becoming readable: a pass that met the lock
-  // (the seed opens only unlocked) runs again then, not a minute later.
+  // (the seed opens only unlocked) runs again then, not a minute later. An unlock with no such
+  // pass owed asks nothing.
   const [unlocked, setUnlocked] = useState(0);
 
   useEffect(() => subscribeLockAppState(next => setForeground(next === "active")), []);
   useEffect(
     () =>
       onHistoryVaultUnlocked(() => {
-        if (inFlight) unlockedDuringPass = true;
+        if (inFlight) {
+          unlockedDuringPass = true;
+          return;
+        }
+        // MUTATION: asked at every unlock — a pass's checks at every return to the app.
+        if (!waitsForUnlock) return;
+        waitsForUnlock = false;
         setUnlocked(n => n + 1);
       }),
     [],
@@ -124,6 +133,7 @@ export function OwnDeviceMaintenance(): null {
         // which runs it again (`unlocked`). A state, not a failure.
         if (isDeviceLockWait(err)) {
           logger.info("ownDevice.maintenance_waits_unlock", { userId });
+          waitsForUnlock = true;
           return;
         }
         logger.warn("ownDevice.maintenance_failed", {
@@ -138,7 +148,10 @@ export function OwnDeviceMaintenance(): null {
         // (a pass that went through is within its interval and runs nothing).
         if (unlockedDuringPass) {
           unlockedDuringPass = false;
-          setUnlocked(n => n + 1);
+          if (waitsForUnlock) {
+            waitsForUnlock = false;
+            setUnlocked(n => n + 1);
+          }
         }
       });
   }, [present, presentTick, infraTick, accountMoved, unlocked]);

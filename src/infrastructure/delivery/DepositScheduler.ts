@@ -44,6 +44,7 @@
 
 import { HistoryLockedError } from "@/data/crypto/v2/historyVault";
 import { HISTORY_LOCKED_REASON, HISTORY_LOCKED_RECHECK_MS } from "@/infrastructure/sync/outboxWait";
+import { REOPEN_JOBS, armReopenJob } from "@/infrastructure/db/historyReopenWork";
 import {
   AWAITING_DOOR_PARK_MS,
   GROUP_FANOUT,
@@ -559,6 +560,7 @@ export class DepositScheduler {
         // cannot be opened. A wait, named, no attempt spent; the unlock releases it
         // (`HISTORY_LOCKED_REASON`), the floor only bounds a release this process missed.
         if (err instanceof HistoryLockedError) {
+          armReopenJob(REOPEN_JOBS.historyWaits);
           await this.deps.outbox.deferRetry(
             row.outbox_id,
             new Date(this.now() + HISTORY_LOCKED_RECHECK_MS).toISOString(),

@@ -36,6 +36,7 @@
 
 import { DEPOSITS_WAITING } from "@/config/deliveryTiming";
 import { HistoryLockedError } from "@/data/crypto/v2/historyVault";
+import { REOPEN_JOBS, armReopenJob } from "@/infrastructure/db/historyReopenWork";
 import type { RosterProofWire } from "@/data/crypto/v2/rosterProof";
 import {
   DEPOSIT_KIND,
@@ -1754,6 +1755,8 @@ export class DepositPipeline {
       created_ms: createdMs ?? this.now(),
     });
     logger.info("mailbox.deposit_waits", { seq: event.mailboxSeq, reason, type: event.type });
+    // Kept for the unlock: the vault's next opening makes it due.
+    if (reason === "history-locked") armReopenJob(REOPEN_JOBS.keptDeliveries);
   }
 
   /**
@@ -1970,6 +1973,7 @@ export class DepositPipeline {
         // The unlock runs the pass again (`historyUnlocked`).
         if (err instanceof HistoryLockedError) {
           logger.info("mailbox.waiting_locked", { lane: "retry", rows: opened.length });
+          armReopenJob(REOPEN_JOBS.keptDeliveries);
           break;
         }
         logger.error(
@@ -2647,6 +2651,7 @@ export class DepositPipeline {
         // As the retry pass: locked, the parked lane waits for the unlock, named.
         if (err instanceof HistoryLockedError) {
           logger.info("mailbox.waiting_locked", { lane: "parked", rows: rows.length });
+          armReopenJob(REOPEN_JOBS.keptDeliveries);
           break;
         }
         logger.error(

@@ -25,8 +25,9 @@
  * back, and left as it is (its readers say the same refusal by name). A later process
  * names it once again.
  *
- * NOTHING TO MOVE, NOTHING HELD. Every opening runs the drain, and almost every one finds
- * nothing: the device was unlocked the whole time nothing was written. So it first asks the READ
+ * NOTHING TO MOVE, NOTHING HELD. An opening runs the drain only when something was sealed to the
+ * inbox since the last drain completed (`HistoryVault.inboxOwed`; once per process at the start).
+ * Even then it may find nothing (a value already re-sealed by its writer). So it first asks the READ
  * connection, in one statement over the three partial indexes, which columns hold an inbox value
  * it has not set aside (`inboxColumnsWaiting`). Only those columns take turns on the write lane;
  * with none, the drain takes no turn at all. (A drain that asked each column in a transaction of
@@ -71,7 +72,7 @@ import {
   onHistoryHoldsReleased,
 } from "./historyBackgroundHold";
 import { endAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
-import { afterHistoryReopen } from "./historyReopenWork";
+import { registerReopenJob, runArmedReopenJobs } from "./historyReopenWork";
 import type { SqlArg } from "./types";
 
 /** The long-lived history columns, each with its key column (the partial indexes of 0319). */
@@ -288,22 +289,33 @@ const keyRefusals = new WeakMap<HistoryVault, (err: HistoryKeyError) => void>();
  * every registered vault. Returns the unwire, which also forgets the vault.
  */
 export function wireHistoryVault(vault: HistoryVault, wiring: HistoryVaultWiring): () => void {
-  const drainNow = () =>
-    wiring.drain().catch(err => {
+  // The drain is the first job of an opening, and only when something was sealed to the inbox
+  // since the last one completed (`inboxOwed`): an opening with nothing owed reads nothing.
+  // MUTATION: run at every opening — an empty drain's read and lane turns at every return.
+  const drainNow = async () => {
+    const mark = vault.inboxMark();
+    try {
+      const out = await wiring.drain();
+      if (out.outcome === "drained") vault.inboxDrainedThrough(mark);
+    } catch (err) {
       logger.error("atrest.drain_failed", { message: (err as Error)?.message ?? String(err) });
-    });
-  // After the screen's own reads at the opening (`historyReopenWork.ts`): nothing it re-seals is
-  // unreadable meanwhile, an inbox value opens with the open vault.
-  const runDrain = () => afterHistoryReopen("drain", () => vault.isOpen(), drainNow, "first");
+    }
+  };
+  const offDrainJob = registerReopenJob(`drain:${vault.rootId}`, {
+    run: drainNow,
+    stillOpen: () => vault.isOpen(),
+    owed: () => vault.inboxOwed(),
+    first: true,
+  });
   const offUnlocked = vault.onUnlocked(() => {
     wiring.holdMediaKey(vault.mediaKey());
-    runDrain();
+    // What the opening owes, and nothing else, one job at a time (`historyReopenWork.ts`).
+    void runArmedReopenJobs();
   });
   const offLocked = vault.onLocked(reason => wiring.mediaLocked(reason));
   keyRefusals.set(vault, wiring.keyRefused);
   if (vault.isOpen()) {
     wiring.holdMediaKey(vault.mediaKey());
-    runDrain();
   } else {
     wiring.mediaLocked(vault.isReopening() ? "background" : "device");
   }
@@ -314,6 +326,7 @@ export function wireHistoryVault(vault: HistoryVault, wiring: HistoryVaultWiring
     if (state === "active") unlockRegisteredVaults("app_active");
   });
   return () => {
+    offDrainJob();
     offUnlocked();
     offLocked();
     offEvents();

@@ -33,7 +33,7 @@ import {
   registerHistoryVault,
 } from "@/data/crypto/v2/historyVault";
 import { wireHistoryVault } from "@/infrastructure/db/historyDrain";
-import { clearReopenWork, REOPEN_SETTLE_MS } from "@/infrastructure/db/historyReopenWork";
+import { clearReopenWork } from "@/infrastructure/db/historyReopenWork";
 import {
   UNLOCK_SETTLE_WAITS_MS,
   forgetHistoryKeySettleRoot,
@@ -262,7 +262,8 @@ describe("every cycle closes and reopens", () => {
 
   it("screen back on within the lock delay: the vault reopens and its read succeeds", async () => {
     const { vault, drains } = await wiredOpenVault();
-    await tick(REOPEN_SETTLE_MS);
+    await flush();
+    // The process's first drain (an earlier one may have left inbox values).
     expect(drains()).toBe(1);
     screenOff();
     const readsBefore = stub.__historyCalls().reads;
@@ -270,10 +271,9 @@ describe("every cycle closes and reopens", () => {
     expect(stub.__historyCalls().reads).toBe(readsBefore + 1);
     expect(unlockOutcomes()).toEqual(["open"]);
     expect(vault.isOpen()).toBe(true);
-    // What the opening runs, runs again: after the screen's own reads (`historyReopenWork.ts`).
+    // Nothing was sealed to the inbox while it was closed: the opening owes no drain.
+    await flush();
     expect(drains()).toBe(1);
-    await tick(REOPEN_SETTLE_MS);
-    expect(drains()).toBe(2);
   });
 
   it("screen on over the keyguard: closed, nothing read, until USER_PRESENT", async () => {

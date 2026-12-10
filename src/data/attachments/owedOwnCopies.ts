@@ -74,6 +74,8 @@ interface Registration {
   vault: OwedKeyVault;
   /** Run a payment now (the composition root's, with its `PayDeps`). */
   pay: () => void;
+  /** A copy is owed (one recorded, or one a payment left): the vault's next opening pays it. */
+  owed?: () => void;
 }
 
 const registered = new Map<string, Registration>();
@@ -185,6 +187,7 @@ export async function oweOwnCopy(
   if (!ids) owedIds.set(accountId, (ids = new Set()));
   ids.add(copy.attachmentId);
   logger.info("attachment.own_copy_owed", { kind: copy.kind });
+  registration.owed?.();
   changed();
   // Owed during a payment: that payment runs once more.
   if (paying.has(accountId)) payAgain.add(accountId);
@@ -270,6 +273,9 @@ export function payOwedOwnCopies(accountId: string, deps: PayDeps): Promise<numb
       payAgain.delete(accountId);
       paid += await payAll(accountId, deps);
     } while (payAgain.has(accountId));
+    // What this payment could not write (the vault closed, its message not written yet) is
+    // still owed: the next opening pays it.
+    if (owedIds.get(accountId)?.size) registered.get(accountId)?.owed?.();
     return paid;
   })().finally(() => paying.delete(accountId));
   paying.set(accountId, run);

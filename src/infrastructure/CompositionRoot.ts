@@ -513,7 +513,12 @@ import { dropMediaKey, holdDerivedMediaKey, PlainMediaError } from "@/shared/pla
 import { openAtRestLayout } from "@/infrastructure/db/atRestLayout";
 import { DbKeyError } from "@/infrastructure/db/dbKey";
 import { drainHistory, wireHistoryVault } from "@/infrastructure/db/historyDrain";
-import { afterHistoryReopen } from "@/infrastructure/db/historyReopenWork";
+import {
+  REOPEN_JOBS,
+  armReopenJob,
+  registerReopenJob,
+  runArmedReopenJobs,
+} from "@/infrastructure/db/historyReopenWork";
 import {
   nativeHistoryKeySource,
   reportHistoryKeyPosture,
@@ -1505,6 +1510,7 @@ export async function createLocalFirstInfra(
         open: sealed => vault.open(sealed, "owed own copy key"),
       },
       pay: payOwedOwnCopies,
+      owed: () => armReopenJob(REOPEN_JOBS.owedOwnCopies),
     });
     // The plaintext scratch an earlier process's unfinished send left (a picker's copy, the
     // compressors' output): once per account per process, only what predates it.
@@ -1514,15 +1520,17 @@ export async function createLocalFirstInfra(
         .then(m => m.sweepSendScratch(mediaAccount))
         .catch(err => logStepFailure("attachment.send_scratch_sweep_failed", err));
     }
-    // At an opening, after the screen's own reads (`historyReopenWork.ts`).
-    const offOwedOnUnlock = vault.onUnlocked(() =>
-      afterHistoryReopen("owed_own_copies", () => vault.isOpen(), payOwedOwnCopies),
-    );
+    // Paid at an opening when one is owed (`historyReopenWork.ts`), and once per process: an
+    // earlier one may have left some.
+    const offOwedJob = registerReopenJob(REOPEN_JOBS.owedOwnCopies, {
+      run: payOwedOwnCopies,
+      stillOpen: () => vault.isOpen(),
+      armed: true,
+    });
     const unwireOwedOwnCopies = () => {
-      offOwedOnUnlock();
+      offOwedJob();
       unregisterOwed();
     };
-    if (vault.isOpen()) void payOwedOwnCopies();
     // And its lock (`HISTORY_LOCKED`): a render that listed history reads again and says "locked".
     // Only for a device lock (or a read that answered locked): when the background time ends, or
     // a closed vault is about to be read again, the screens drop their text and draw as waiting
@@ -2791,7 +2799,10 @@ export async function createLocalFirstInfra(
           nowIso: () => new Date().toISOString(),
           rebuild: (lost, signing) => rebuildLostRosterSigned(userId, rootId, lost, signing),
         });
-        if (step !== "rebuilt") logger.info("roster.rebuild_waits_unlock", { op, step });
+        if (step !== "rebuilt") {
+          logger.info("roster.rebuild_waits_unlock", { op, step });
+          armReopenJob(REOPEN_JOBS.rosterRebuilds);
+        }
       },
       // Reported, not swallowed: the change the user asked for did not happen,
       // and the device list still shows it as not done.
@@ -2815,9 +2826,9 @@ export async function createLocalFirstInfra(
       },
     );
   };
-  const runOwedRosterRebuilds = (why: string): void => {
-    if (!owedRosterRebuildsLive) return;
-    lifetime.run(
+  const runOwedRosterRebuilds = (why: string): Promise<void> => {
+    if (!owedRosterRebuildsLive) return Promise.resolve();
+    return lifetime.job(
       "roster.rebuilds_owed",
       async () => {
         const owed = await rosterRebuildOwedRepo.list();
@@ -3168,6 +3179,7 @@ export async function createLocalFirstInfra(
         // proposed, and the unlock runs the pass again (`HISTORY_UNLOCKED`).
         if (err instanceof AccountIdentityLockedError) {
           logger.info("groupState.departure_drain_waits_unlock", {});
+          armReopenJob(REOPEN_JOBS.groupDepartures);
           return null;
         }
         throw err;
@@ -3198,6 +3210,7 @@ export async function createLocalFirstInfra(
       // unlock runs the drain again (`HISTORY_UNLOCKED`).
       if (err instanceof AccountIdentityLockedError) {
         logger.info("groupState.rekey_drain_waits_unlock", {});
+        armReopenJob(REOPEN_JOBS.groupRekeys);
         return;
       }
       throw err;
@@ -5102,25 +5115,25 @@ export async function createLocalFirstInfra(
     appActive: () => AppState.currentState === "active",
     onFailure: err => logStepFailure("call.missed_notice_late_failed", err),
   });
-  // The device was unlocked: the kept events that waited to be opened
-  // are due on both of the pipeline's lanes. Unwired with the delivery plane's stop.
-  // The outbox's rows that waited to open a value of the account's history (an own copy,
-  // a kept delivery) go on its next pass, on the same unlock.
-  // After the screen's own reads at the opening (`historyReopenWork.ts`), ahead of the upkeep.
+  // What met the closed vault, at its opening (`historyReopenWork.ts`), armed by the refusal:
+  // the kept events that waited to be opened are due on both of the pipeline's lanes, and the
+  // outbox's rows that waited to open a value of the history go on its next pass. Both once per
+  // process too: an earlier one may have left them. Unwired with the delivery plane's stop.
   const deliveryVault = historyVaultOf(signedInRootIdOf(deliveryUserId));
-  const releaseHistoryWaits = () => {
-    delivery.pipeline.historyUnlocked();
-    outboxFlusher.releaseOnNextPass({ reason: HISTORY_LOCKED_REASON });
+  const offKeptDeliveries = registerReopenJob(REOPEN_JOBS.keptDeliveries, {
+    run: () => delivery.pipeline.historyUnlocked(),
+    stillOpen: () => deliveryVault.isOpen(),
+    armed: true,
+  });
+  const offHistoryWaits = registerReopenJob(REOPEN_JOBS.historyWaits, {
+    run: () => outboxFlusher.releaseOnNextPass({ reason: HISTORY_LOCKED_REASON }),
+    stillOpen: () => deliveryVault.isOpen(),
+    armed: true,
+  });
+  unwireDeliveryUnlock = () => {
+    offKeptDeliveries();
+    offHistoryWaits();
   };
-  const offDeliveryUnlock = deliveryVault.onUnlocked(() =>
-    afterHistoryReopen(
-      "history_waits_released",
-      () => deliveryVault.isOpen(),
-      releaseHistoryWaits,
-      "first",
-    ),
-  );
-  unwireDeliveryUnlock = () => void offDeliveryUnlock();
   let mailboxServed = false;
   const mailboxServedWaiters = new Set<() => void>();
   let awayMark: NotificationMark | null = null;
@@ -5905,6 +5918,7 @@ export async function createLocalFirstInfra(
                 (err instanceof PlainMediaError && err.code === "media.locked")
               ) {
                 thumbnailsAwaitingUnlock.add(attachmentId);
+                armReopenJob(REOPEN_JOBS.thumbnails);
                 logger.info("attachment.thumbnail_prefetch", { outcome: "locked" });
                 return;
               }
@@ -5949,14 +5963,11 @@ export async function createLocalFirstInfra(
           prefetchThumbnailOf((payload as { attachmentId: string }).attachmentId),
         ),
         // The thumbnails a locked phone could not read (their key and their file are history) are
-        // read at the unlock, while their caps are good: after the screen's own reads.
-        thumbnailVault.onUnlocked(() =>
-          afterHistoryReopen(
-            "thumbnails_awaiting_unlock",
-            () => thumbnailVault.isOpen(),
-            readThumbnailsAwaitingUnlock,
-          ),
-        ),
+        // read at the opening, while their caps are good: armed when one waits.
+        registerReopenJob(REOPEN_JOBS.thumbnails, {
+          run: readThumbnailsAwaitingUnlock,
+          stillOpen: () => thumbnailVault.isOpen(),
+        }),
       );
 
       // THE PRIVATE GROUPS: the flows over the group log, the sender-key carrier and
@@ -6380,9 +6391,10 @@ export async function createLocalFirstInfra(
         );
         settleGroupLogWaiters(stack);
         // A sibling's kept group secret is history, and a rejoin request is the account's
-        // signature: what the locked phone could not open or sign runs as
-        // soon as the device is unlocked.
-        // After the screen's own reads at the opening (`historyReopenWork.ts`).
+        // signature: what the locked phone could not open or sign runs at the opening, armed by
+        // the log meeting the lock (`historyReopenWork.ts`). Armed at this attach too, for what
+        // an earlier process owed (`group_log_rejoin_owed`, migration 0322): run now when the
+        // vault is open, else at its first opening.
         const glogVault = historyVaultOf(signedInRootIdOf(deliveryUserId));
         const followAfterUnlock = () =>
           lifetime.job(
@@ -6393,9 +6405,11 @@ export async function createLocalFirstInfra(
             err => logStepFailure("glog.sibling_follows_unlocked_failed", err),
           );
         profileRelationOffs.push(
-          glogVault.onUnlocked(() =>
-            afterHistoryReopen("glog_after_unlock", () => glogVault.isOpen(), followAfterUnlock),
-          ),
+          registerReopenJob(REOPEN_JOBS.groupLog, {
+            run: followAfterUnlock,
+            stillOpen: () => glogVault.isOpen(),
+            armed: true,
+          }),
         );
         // A log never opened owed its judgement and its one ask by an earlier process
         // (`group_log_secret_wants`, migration 0327): nothing of it waits for the
@@ -6407,17 +6421,6 @@ export async function createLocalFirstInfra(
           },
           err => logStepFailure("glog.secret_wants_owed_at_attach_failed", err),
         );
-        // A rejoin owed by an earlier process (`group_log_rejoin_owed`, migration 0322): the
-        // device is already unlocked at this attach, so no unlock event comes for it.
-        if (historyVaultOf(signedInRootIdOf(deliveryUserId)).isOpen()) {
-          lifetime.run(
-            "glog.rejoins_owed_at_attach",
-            async () => {
-              await stack.runtime.rejoinsOwed();
-            },
-            err => logStepFailure("glog.rejoins_owed_at_attach_failed", err),
-          );
-        }
         groupLogDuties = new GroupLogDuties({
           db,
           store: groupLogStore,
@@ -7771,8 +7774,8 @@ export async function createLocalFirstInfra(
       );
     },
   });
-  const endRevokedSessions = (reason: string): void => {
-    lifetime.run(
+  const endRevokedSessions = (reason: string): Promise<void> =>
+    lifetime.job(
       "device_session.end_owed",
       () => sessionEnder.endOwed(reason),
       err => {
@@ -7780,18 +7783,17 @@ export async function createLocalFirstInfra(
         // unlock, which asks again. Not a failure.
         if (err instanceof AccountIdentityLockedError) {
           logger.info("device_session.end_waits_unlock", { reason });
+          armReopenJob(REOPEN_JOBS.sessionEnds);
           return;
         }
         logStepFailure("device_session.end_failed", err, { reason });
       },
     );
-  };
   // WHAT THE ACCOUNT'S SIGNATURE WAITED FOR: the account identity's
   // secret opens only unlocked, so every signer that met the lock left its work owed —
   // the re-key and departure debts in their tables, the lost roster changes in theirs,
-  // the sessions the server still owes an end. The unlock runs them again.
-  // After the screen's own reads at the opening (`historyReopenWork.ts`), one after another,
-  // while the vault the signature opens with is still open.
+  // the sessions the server still owes an end. The opening runs them again, one after another,
+  // each armed by its signer meeting the lock (`historyReopenWork.ts`), and once per process.
   const rekeysOwedAtUnlock = () =>
     lifetime.job(
       "groupState.rekey_drain_unlocked",
@@ -7806,13 +7808,26 @@ export async function createLocalFirstInfra(
     );
   const rosterRebuildsAtUnlock = () => runOwedRosterRebuilds("history_unlocked");
   const sessionEndsAtUnlock = () => endRevokedSessions("history_unlocked");
-  const unwireSignersOnUnlock = emitter.on(HISTORY_UNLOCKED, () => {
-    const open = () => historyOpen();
-    afterHistoryReopen("group_rekeys_owed", open, rekeysOwedAtUnlock);
-    afterHistoryReopen("group_departures_owed", open, departuresOwedAtUnlock);
-    afterHistoryReopen("roster_rebuilds_owed", open, rosterRebuildsAtUnlock);
-    afterHistoryReopen("session_ends_owed", open, sessionEndsAtUnlock);
-  });
+  // Armed for an earlier process's debts once the account is live (`goLive`), never before.
+  const signerJobs = [
+    registerReopenJob(REOPEN_JOBS.groupRekeys, {
+      run: rekeysOwedAtUnlock,
+      stillOpen: () => historyOpen(),
+    }),
+    registerReopenJob(REOPEN_JOBS.groupDepartures, {
+      run: departuresOwedAtUnlock,
+      stillOpen: () => historyOpen(),
+    }),
+    registerReopenJob(REOPEN_JOBS.rosterRebuilds, {
+      run: rosterRebuildsAtUnlock,
+      stillOpen: () => historyOpen(),
+    }),
+    registerReopenJob(REOPEN_JOBS.sessionEnds, {
+      run: sessionEndsAtUnlock,
+      stillOpen: () => historyOpen(),
+    }),
+  ];
+  const unwireSignersOnUnlock = () => signerJobs.forEach(off => off());
   // Asked once the review RECORDED a new head, never on the ack of a link of
   // ours nor on the tap that queued it: the ender proves each session against
   // what this device's verified head records, and before the review writes it
@@ -8337,11 +8352,20 @@ export async function createLocalFirstInfra(
       // What onboarding queued goes now, in its order (see the bootstrap above).
       await outboxFlusher.start();
       await syncEngine.start();
-      // A lost roster change an earlier process owed to the unlock (migration 0322): the
-      // account is live now, and the device already unlocked gives no unlock event.
+      // What the account's signature owed the unlock in an earlier process (a lost roster
+      // change, re-keys, departures, session ends, migration 0322): the account is live now.
+      // Run at this process's first opening of the vault: now, when it is open already.
       owedRosterRebuildsLive = true;
+      for (const job of [
+        REOPEN_JOBS.rosterRebuilds,
+        REOPEN_JOBS.groupRekeys,
+        REOPEN_JOBS.groupDepartures,
+        REOPEN_JOBS.sessionEnds,
+      ]) {
+        armReopenJob(job);
+      }
       if (opts.currentUserId && historyVaultOf(signedInRootIdOf(opts.currentUserId)).isOpen()) {
-        runOwedRosterRebuilds("live");
+        void runArmedReopenJobs();
       }
       // The account is live: the profile reads begin (they act only while the
       // device serves it). A stub row's bare profile is asked for at once.

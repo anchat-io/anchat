@@ -1,158 +1,157 @@
 /**
- * The work a history vault's opening asks for that is not what the screen shows: the drain
- * (`historyDrain.ts`), the deliveries and sends that waited for the vault, the owed own copies,
- * the thumbnails, the group log's and the account signature's owed work.
+ * The work a history vault's opening runs because something is OWED to it, never because it
+ * opened: the drain (`historyDrain.ts`), the deliveries and sends that met the closed vault, the
+ * thumbnails it could not read, the owed own copies, the group log's and the account signature's
+ * owed work.
  *
- * WHY IT WAITS. The vault closes whenever the app leaves the foreground, so it opens at every
- * return, at the same moment the return's own work starts (the reconnect, the catch-up, the
- * presence, the profile). Each of these jobs is small, but all of them started at the opening
- * queued their turns on the account's one write lane at once, behind the return's, and the rows
- * on screen were read and drawn behind all of it: a Pixel measured an empty drain at 5 s and a
- * one-row read held 3.5 s, the screen not answering meanwhile.
+ * WHY. The vault opens at every return to the app and every screen-on. Everything that used to be
+ * wired to "the phone was unlocked" ran each time, whether or not anything was owed, on top of
+ * the return's own reconnect and catch-up and the screen's reads: the return froze for seconds.
  *
- * So the screen goes first. The screens hear the opening at once (`HISTORY_UNLOCKED`) and read
- * the rows they show; the work here starts `REOPEN_SETTLE_MS` later, ONE JOB AT A TIME: the next
- * starts when the one before it has settled, or after `REOPEN_JOB_SLICE_MS` if it waits on the
- * network, with a timer turn between them so the screen can draw. What it holds of the lane at
- * any moment is one job's worth.
+ * ARMED BY THE REFUSAL. Each job is registered once (`registerReopenJob`) and ARMED by the
+ * refusal that created its debt (`armReopenJob`: a send that met the lock, a kept event parked
+ * for it, a signer that met it). An opening runs the armed jobs, and only those, one after
+ * another in their order, each awaited to its own settle: no timers, no slices. A job is disarmed
+ * as it starts; a refusal during its run arms it again for the next opening. A job whose debt
+ * may outlive the process (rows in the database) is registered armed: the first opening of the
+ * process runs it once. The drain is armed by its own question (`owed`: was anything sealed to
+ * the inbox since the last drain).
  *
- * NOTHING OF THE VAULT CHANGES. It closes at a lock or when the app leaves exactly as before,
- * its keys zeroed and its text dropped; a job whose vault closed before it started does not run
- * (every job here runs again at the next opening, which is when it can do anything). The same
- * job asked again before it ran is one job.
+ * An opening with nothing owed starts no job and takes no turn on the write lane. The screens
+ * hear the opening on their own (`HISTORY_UNLOCKED`) and read what they show.
  */
 
 import { logger } from "@/infrastructure/logger";
 
-/** How long the screen's own reads at the opening (the rows on screen, the list) go first. */
-export const REOPEN_SETTLE_MS = 250;
+/** Every job's name: the refusal sites arm it by this name, the composition root registers it. */
+export const REOPEN_JOBS = {
+  /** The outbox's rows that met the closed vault (`HISTORY_LOCKED_REASON`), released. */
+  historyWaits: "outbox_history_waits",
+  /** The delivery pipeline's kept events that met it, due again (`historyUnlocked`). */
+  keptDeliveries: "delivery_kept_events",
+  /** The thumbnails a closed vault could not read. */
+  thumbnails: "thumbnails_awaiting_unlock",
+  /** The sender's own copies owed while the vault was closed (`owedOwnCopies.ts`). */
+  owedOwnCopies: "owed_own_copies",
+  /** What the group log could not open or sign (`GroupLogRuntime.afterUnlock`). */
+  groupLog: "glog_after_unlock",
+  /** The account signature's owed work. */
+  groupRekeys: "group_rekeys_owed",
+  groupDepartures: "group_departures_owed",
+  rosterRebuilds: "roster_rebuilds_owed",
+  sessionEnds: "session_ends_owed",
+} as const;
 
-/** A job not settled by then lets the next one start: it is waiting on the network, not the lane. */
-export const REOPEN_JOB_SLICE_MS = 100;
-
-/**
- * `first`: what the person waits on (the drain, deliveries and sends that waited for the vault);
- * `later`: the account's own upkeep.
- */
-export type ReopenPriority = "first" | "later";
-
-interface ReopenJob {
-  label: string;
+export interface ReopenJobSpec {
+  /** The work, awaited to its settle before the next job starts. */
   run: () => unknown;
+  /** Whether its vault is open now: a closed one leaves the job armed for the next opening. */
   stillOpen: () => boolean;
-  priority: ReopenPriority;
-  queuedAt: number;
+  /** Registered armed: its debt may come from an earlier process. */
+  armed?: boolean;
+  /** Its own question instead of the arming (the drain's). */
+  owed?: () => boolean;
+  /** Ahead of every other job (the drain: nothing it re-seals is unreadable meanwhile). */
+  first?: boolean;
 }
 
-const queue: ReopenJob[] = [];
-let timer: ReturnType<typeof setTimeout> | null = null;
-let running = false;
-/** Timers of this module not fired or cleared yet. */
-const timersHeld = new Set<ReturnType<typeof setTimeout>>();
-
-function after(ms: number, fn: () => void): ReturnType<typeof setTimeout> {
-  const t = setTimeout(() => {
-    timersHeld.delete(t);
-    fn();
-  }, ms);
-  timersHeld.add(t);
-  return t;
+interface Job extends ReopenJobSpec {
+  label: string;
+  armed: boolean;
 }
 
-function cancel(t: ReturnType<typeof setTimeout>): void {
-  clearTimeout(t);
-  timersHeld.delete(t);
+const jobs: Job[] = [];
+/** Armed before their job was registered (a refusal before the stack's wiring). */
+const armedEarly = new Set<string>();
+let running: Promise<void> | null = null;
+let runAgain = false;
+
+/**
+ * Register the job `label` (one per name: a second replaces the first). Returns the unregister.
+ * Registered armed while its vault is open: it runs now, as an opening would run it.
+ */
+export function registerReopenJob(label: string, spec: ReopenJobSpec): () => void {
+  unregister(label);
+  const job: Job = {
+    ...spec,
+    label,
+    armed: spec.armed === true || armedEarly.delete(label),
+  };
+  if (spec.first) jobs.unshift(job);
+  else jobs.push(job);
+  if (isOwed(job) && job.stillOpen()) void runArmedReopenJobs();
+  return () => {
+    if (jobs.includes(job)) jobs.splice(jobs.indexOf(job), 1);
+  };
+}
+
+function unregister(label: string): void {
+  const at = jobs.findIndex(j => j.label === label);
+  if (at >= 0) jobs.splice(at, 1);
+}
+
+/** The refusal that creates `label`'s debt: the next opening runs it. */
+export function armReopenJob(label: string): void {
+  const job = jobs.find(j => j.label === label);
+  if (job) job.armed = true;
+  else armedEarly.add(label);
+}
+
+function isOwed(job: Job): boolean {
+  return job.owed ? job.owed() : job.armed;
 }
 
 /**
- * Run `run` after the opening's screen reads, one job at a time, if `stillOpen()` holds when its
- * turn comes. `run` is the job's identity: the same function asked again before it started is
- * one job.
+ * A vault opened: the armed jobs run, in their order, each awaited. Single flight: an opening
+ * heard while they run runs them again after. Settles when they have.
  */
-export function afterHistoryReopen(
-  label: string,
-  stillOpen: () => boolean,
-  run: () => unknown,
-  priority: ReopenPriority = "later",
-): void {
-  const at = queue.findIndex(job => job.run === run);
-  if (at >= 0) queue.splice(at, 1);
-  const job: ReopenJob = { label, run, stillOpen, priority, queuedAt: Date.now() };
-  if (priority === "first") {
-    let i = 0;
-    while (i < queue.length && queue[i].priority === "first") i += 1;
-    queue.splice(i, 0, job);
-  } else {
-    queue.push(job);
+export function runArmedReopenJobs(): Promise<void> {
+  if (running) {
+    runAgain = true;
+    return running;
   }
-  if (!running && timer === null) timer = after(REOPEN_SETTLE_MS, () => void runQueue());
-}
-
-/** The jobs not started yet: for the specs. */
-export function reopenWorkQueued(): number {
-  return queue.length;
-}
-
-/** The timers this module holds now: for the specs that count the timers of others. */
-export function reopenTimersHeld(): number {
-  return timersHeld.size;
-}
-
-/** Forget every job not started and every timer (a spec's reset). */
-export function clearReopenWork(): void {
-  queue.length = 0;
-  for (const t of [...timersHeld]) cancel(t);
-  timer = null;
-  running = false;
-}
-
-function nextTimerTurn(ms: number): { done: Promise<void>; cancel: () => void } {
-  let t: ReturnType<typeof setTimeout> | null = null;
-  const done = new Promise<void>(resolve => {
-    t = after(ms, resolve);
+  const run = (async () => {
+    do {
+      runAgain = false;
+      await runOnce();
+    } while (runAgain);
+  })().finally(() => {
+    running = null;
   });
-  return { done, cancel: () => t !== null && cancel(t) };
+  running = run;
+  return run;
 }
 
-async function runQueue(): Promise<void> {
-  timer = null;
-  running = true;
+async function runOnce(): Promise<void> {
   const startedAt = Date.now();
-  // Per job: how long it waited from its ask, and how long it ran before the next one started
-  // (null: still running then, on the network).
-  const ran: [string, number, number | null][] = [];
-  let skipped = 0;
-  try {
-    for (let job = queue.shift(); job; job = queue.shift()) {
-      if (!job.stillOpen()) {
-        skipped += 1;
-        continue;
-      }
-      const started = Date.now();
-      let settledMs: number | null = null;
-      const { label, run } = job;
-      const work = Promise.resolve()
-        .then(run)
-        .catch(err =>
-          logger.error("atrest.reopen_job_failed", {
-            label,
-            message: (err as Error)?.message ?? String(err),
-          }),
-        )
-        .finally(() => {
-          settledMs = Date.now() - started;
-        });
-      const slice = nextTimerTurn(REOPEN_JOB_SLICE_MS);
-      await Promise.race([work, slice.done]);
-      slice.cancel();
-      ran.push([label, started - job.queuedAt, settledMs]);
-      // A timer turn between two jobs: a frame the screen can draw.
-      await nextTimerTurn(0).done;
+  // Per job: how long it ran.
+  const ran: [string, number][] = [];
+  for (const job of [...jobs]) {
+    if (!jobs.includes(job) || !isOwed(job) || !job.stillOpen()) continue;
+    // Disarmed as it starts: a refusal during its run arms it again.
+    job.armed = false;
+    const started = Date.now();
+    try {
+      await job.run();
+    } catch (err) {
+      logger.error("atrest.reopen_job_failed", {
+        label: job.label,
+        message: (err as Error)?.message ?? String(err),
+      });
     }
-  } finally {
-    running = false;
+    ran.push([job.label, Date.now() - started]);
   }
-  if (ran.length > 0 || skipped > 0) {
-    logger.info("atrest.reopen_work", { jobs: ran, skipped, ms: Date.now() - startedAt });
-  }
+  if (ran.length > 0) logger.info("atrest.reopen_work", { jobs: ran, ms: Date.now() - startedAt });
+}
+
+/** The jobs armed now, by name: for the specs. */
+export function armedReopenJobs(): string[] {
+  return jobs.filter(isOwed).map(j => j.label);
+}
+
+/** Forget every job and every arming (a spec's reset). */
+export function clearReopenWork(): void {
+  jobs.length = 0;
+  armedEarly.clear();
+  runAgain = false;
 }

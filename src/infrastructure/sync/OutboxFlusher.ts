@@ -15,6 +15,7 @@
  * fake client that returns scripted responses.
  */
 
+import { REOPEN_JOBS, armReopenJob } from "@/infrastructure/db/historyReopenWork";
 import {
   REPORT_CREATE_OP,
   reportFileIdOf,
@@ -3365,6 +3366,9 @@ export class OutboxFlusher {
       await this.parkExhausted(row, wait.reason, wait.message, `WAIT_EXPIRED: ${wait.reason}`);
       return;
     }
+    // Met the closed vault: the vault's next opening releases it.
+    // MUTATION: not armed — the row waits for its long floor after the unlock.
+    if (wait.reason === HISTORY_LOCKED_REASON) armReopenJob(REOPEN_JOBS.historyWaits);
     const waits = this.waitsFor(row.outbox_id, wait.reason);
     const byReason = this.waitsOfRow.get(row.outbox_id) ?? new Map<string, number>();
     byReason.set(wait.reason, waits + 1);

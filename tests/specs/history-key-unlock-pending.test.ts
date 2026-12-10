@@ -68,7 +68,7 @@ import {
 } from "@/data/crypto/v2/historyVault";
 import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
 import { wireHistoryVault } from "@/infrastructure/db/historyDrain";
-import { clearReopenWork, reopenTimersHeld } from "@/infrastructure/db/historyReopenWork";
+import { clearReopenWork } from "@/infrastructure/db/historyReopenWork";
 import {
   UNLOCK_SETTLE_SLOW_MS,
   UNLOCK_SETTLE_WAITS_MS,
@@ -84,7 +84,7 @@ const stub = deviceKey as unknown as {
 };
 
 /** The timers of the asks: every timer but the opening's own work (`historyReopenWork.ts`). */
-const asksPending = () => jest.getTimerCount() - reopenTimersHeld();
+const asksPending = () => jest.getTimerCount();
 const flush = async () => {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 };
