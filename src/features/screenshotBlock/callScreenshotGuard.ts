@@ -17,6 +17,11 @@ import type { User } from "@/db/types";
 import { callKind, type Call } from "@/calling/types/CallTypes";
 import { personGuard } from "./hooks/useChatScreenshotGuard";
 import type { ScreenCaptureState } from "./ScreenCaptureBridge";
+import {
+  formatUserError,
+  PIP_OFF_FOR_SCREENSHOT_BLOCK,
+  screenshotBlockFailedError,
+} from "@/shared/errorMessages";
 
 /**
  * Everyone in `call` but this account, whose flags the rule reads: the two of a 1:1
@@ -53,7 +58,10 @@ export function callGuardActive(self: User | null, others: ReadonlyArray<User | 
 /** The guard's decision for one call, as the in-app ring reads it before it opens. */
 export interface CallScreenshotDecision {
   callId: string;
+  /** The block is held now (the call needs it and its surface covers the app). */
   active: boolean;
+  /** The call needs the block, wherever its surface is: what picture-in-picture follows. */
+  needed: boolean;
 }
 
 let decision: CallScreenshotDecision | null = null;
@@ -61,7 +69,13 @@ const decisionListeners = new Set<() => void>();
 
 /** Said by the guard after it acquired (or released) the block for `callId`. */
 export function publishCallScreenshotDecision(next: CallScreenshotDecision | null): void {
-  if (next?.callId === decision?.callId && next?.active === decision?.active) return;
+  if (
+    next?.callId === decision?.callId &&
+    next?.active === decision?.active &&
+    next?.needed === decision?.needed
+  ) {
+    return;
+  }
   decision = next;
   for (const l of decisionListeners) l();
 }
@@ -94,4 +108,38 @@ export function ringModalMayShow(input: {
   if (input.decision?.callId !== input.callId) return false;
   if (!input.decision.active) return true;
   return input.capture.applied || !input.capture.pending;
+}
+
+/**
+ * Whether picture-in-picture may run for `callId`: not while the call needs Screenshot Block —
+ * the PiP window is drawn by the system, outside the protected window — and not before the
+ * guard decided for the call (an undecided call is protected).
+ * MUTATION: PiP left on — a protected call's picture can be captured from its PiP window.
+ */
+export function pipAllowed(callId: string, d: CallScreenshotDecision | null): boolean {
+  return d?.callId === callId && !d.needed;
+}
+
+/** iPhone: the line saying why there is no PiP, while the block protects the call; else null. */
+export function pipOffNotice(
+  os: string,
+  callId: string,
+  d: CallScreenshotDecision | null,
+): string | null {
+  return os === "ios" && d?.callId === callId && d.needed ? PIP_OFF_FOR_SCREENSHOT_BLOCK : null;
+}
+
+/**
+ * The call needs the block and the platform refused it: the notice, with its code, on the call
+ * screen and on Android's ring (which opens all the same). Null otherwise.
+ * MUTATION: nothing said — a call the user believes protected can be captured.
+ */
+export function blockFailedNotice(
+  callId: string,
+  d: CallScreenshotDecision | null,
+  capture: ScreenCaptureState,
+): string | null {
+  return d?.callId === callId && d.active && capture.failed
+    ? formatUserError(screenshotBlockFailedError())
+    : null;
 }

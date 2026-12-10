@@ -34,11 +34,16 @@ import {
   personGuard,
 } from "@/features/screenshotBlock/hooks/useChatScreenshotGuard";
 import {
+  blockFailedNotice,
   callGuardActive,
   callScreenshotOwner,
   callScreenshotPeople,
+  pipAllowed,
+  pipOffNotice,
   ringModalMayShow,
 } from "@/features/screenshotBlock/callScreenshotGuard";
+import { ERROR_CODES } from "@/shared/errorMessages";
+import { logger } from "@/infrastructure/logger";
 import {
   acquireScreenCaptureBlock,
   releaseScreenCaptureBlock,
@@ -184,22 +189,22 @@ describe("a call whose people are not known, and the in-app ring", () => {
   });
 
   it("Android's ring window opens once the guard decided, and once the block it needs landed", () => {
-    const idle = { applied: false, pending: false };
+    const idle = { applied: false, pending: false, failed: false };
     const may = (over: Partial<Parameters<typeof ringModalMayShow>[0]>) =>
       ringModalMayShow({
         os: "android",
         callId: "c1",
-        decision: { callId: "c1", active: true },
+        decision: { callId: "c1", active: true, needed: true },
         capture: idle,
         ...over,
       });
     // MUTATION: opened at once — the dialog's window is made before FLAG_SECURE lands.
     expect(may({ decision: null })).toBe(false);
-    expect(may({ decision: { callId: "other", active: false } })).toBe(false);
-    expect(may({ capture: { applied: false, pending: true } })).toBe(false);
-    expect(may({ capture: { applied: true, pending: false } })).toBe(true);
+    expect(may({ decision: { callId: "other", active: false, needed: false } })).toBe(false);
+    expect(may({ capture: { applied: false, pending: true, failed: false } })).toBe(false);
+    expect(may({ capture: { applied: true, pending: false, failed: false } })).toBe(true);
     // Not needed for this call: at once. A prevent that failed: all the same (a ring seen).
-    expect(may({ decision: { callId: "c1", active: false } })).toBe(true);
+    expect(may({ decision: { callId: "c1", active: false, needed: false } })).toBe(true);
     expect(may({ capture: idle })).toBe(true);
     expect(may({ os: "ios", decision: null })).toBe(true);
   });
@@ -210,10 +215,10 @@ describe("a call whose people are not known, and the in-app ring", () => {
       () => new Promise<undefined>(r => (land = () => r(undefined))),
     );
     acquireScreenCaptureBlock("call:z");
-    expect(screenCaptureState()).toEqual({ applied: false, pending: true });
+    expect(screenCaptureState()).toEqual({ applied: false, pending: true, failed: false });
     land();
     await new Promise(r => setImmediate(r));
-    expect(screenCaptureState()).toEqual({ applied: true, pending: false });
+    expect(screenCaptureState()).toEqual({ applied: true, pending: false, failed: false });
     releaseScreenCaptureBlock("call:z");
     await new Promise(r => setImmediate(r));
     expect(screenCaptureState().applied).toBe(false);
@@ -235,5 +240,109 @@ describe("a call whose people are not known, and the in-app ring", () => {
     expect(guard.indexOf("acquireScreenCaptureBlock(owner)")).toBeLessThan(
       guard.indexOf("publishCallScreenshotDecision("),
     );
+  });
+});
+
+describe("a block that did not turn on is said, with its code", () => {
+  const flush = () => new Promise(r => setImmediate(r));
+  const needed = { callId: "c1", active: true, needed: true };
+
+  it("the platform refusing the block: logged at ERROR with its cause, and the notice says so", async () => {
+    mockPrevent.mockImplementationOnce(async () => {
+      throw new Error("Activity is null");
+    });
+    acquireScreenCaptureBlock("call:f");
+    await flush();
+    // MUTATION: a warning, the cause lost — nobody sees an unprotected call.
+    expect(logger.error).toHaveBeenCalledWith("screenshot_block.prevent_failed", {
+      error: "Error: Activity is null",
+    });
+    expect(screenCaptureState().failed).toBe(true);
+    // MUTATION: nothing said — a call the user believes protected can be captured.
+    expect(blockFailedNotice("c1", needed, screenCaptureState())).toBe(
+      "Screenshot Block didn't turn on for this call. (CALL-007)",
+    );
+    expect(ERROR_CODES["CALL-007"]).toBeDefined();
+    // The ring opens all the same: a call is never missed for it.
+    expect(
+      ringModalMayShow({
+        os: "android",
+        callId: "c1",
+        decision: needed,
+        capture: screenCaptureState(),
+      }),
+    ).toBe(true);
+    releaseScreenCaptureBlock("call:f");
+    await flush();
+    expect(screenCaptureState().failed).toBe(false);
+  });
+
+  it("a block in force, or a call that does not need it, says nothing", async () => {
+    acquireScreenCaptureBlock("call:g");
+    await flush();
+    expect(blockFailedNotice("c1", needed, screenCaptureState())).toBeNull();
+    releaseScreenCaptureBlock("call:g");
+    await flush();
+    const failedState = { applied: false, pending: false, failed: true };
+    expect(
+      blockFailedNotice("c1", { callId: "c1", active: false, needed: false }, failedState),
+    ).toBeNull();
+    expect(blockFailedNotice("c1", { ...needed, callId: "c2" }, failedState)).toBeNull();
+  });
+
+  it("the call screen and the ring show it", () => {
+    const screen = readFileSync(join(ROOT, "src/calling/components/CallScreen.tsx"), "utf8");
+    expect(screen).toMatch(/blockFailedNotice\(shownCallId, screenshotDecision, captureState\)/);
+    expect(screen).toContain("{screenshotNotices.map(");
+    const overlay = readFileSync(
+      join(ROOT, "src/calling/components/GlobalCallOverlay.tsx"),
+      "utf8",
+    );
+    const ring = overlay.slice(overlay.indexOf("const renderIncomingCallModal"));
+    const head = ring.slice(0, ring.indexOf("incomingActions"));
+    expect(head).toContain("blockFailedNotice(");
+    // MUTATION: computed and not drawn — the ring opens silent.
+    expect(head).toMatch(
+      /return notice \? <Text style=\{styles\.incomingType\}>\{notice\}<\/Text> : null;/,
+    );
+  });
+});
+
+describe("iPhone picture-in-picture while the block protects the call", () => {
+  const needed = { callId: "c1", active: true, needed: true };
+  const free = { callId: "c1", active: false, needed: false };
+
+  it("is off while the call needs the block, and before the guard decided; on otherwise", () => {
+    // MUTATION: PiP left on — the system's PiP window shows a protected call's picture.
+    expect(pipAllowed("c1", needed)).toBe(false);
+    expect(pipAllowed("c1", null)).toBe(false);
+    expect(pipAllowed("c1", { ...free, callId: "c2" })).toBe(false);
+    expect(pipAllowed("c1", free)).toBe(true);
+    // Under the mini player the block is let go, and PiP stays off: it follows the need.
+    expect(pipAllowed("c1", { callId: "c1", active: false, needed: true })).toBe(false);
+  });
+
+  it("the iPhone says why, in the call screen's secondary text; nothing elsewhere", () => {
+    expect(pipOffNotice("ios", "c1", needed)).toBe(
+      "Picture-in-picture is off while Screenshot Block protects this call.",
+    );
+    expect(pipOffNotice("android", "c1", needed)).toBeNull();
+    expect(pipOffNotice("ios", "c1", free)).toBeNull();
+  });
+
+  it("every PiP of a call reads it: the full-screen view, the grid's tile, the close", () => {
+    const remote = readFileSync(join(ROOT, "src/calling/components/RemoteFullScreen.tsx"), "utf8");
+    expect(remote).toMatch(
+      /iosPIP=\{pipAllowed \? remotePipOptions\(displayName, picture\) : undefined\}/,
+    );
+    const mesh = readFileSync(join(ROOT, "src/calling/components/MeshCallView.tsx"), "utf8");
+    expect(mesh).toContain("pip: pipAllowed && t.userId === pipId");
+    expect(mesh).toContain("pipAllowed={pipAllowed}");
+    const screen = readFileSync(join(ROOT, "src/calling/components/CallScreen.tsx"), "utf8");
+    expect(screen.match(/pipAllowed=\{pipOk\}/g)?.length).toBe(2);
+    expect(screen).toMatch(
+      /if \(Platform\.OS !== "ios" \|\| pipOk\) return;\s*try \{\s*stopIOSPIP\(remoteRtcRef\)/,
+    );
+    expect(screen).toContain("styles.statusText}>\n                  {n}");
   });
 });

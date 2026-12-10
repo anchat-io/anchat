@@ -231,7 +231,9 @@ describe("iOS: the RTCView's own window", () => {
     expect(view).toContain(
       "streamURL={showsVideo ? (stream as unknown as { toURL(): string }).toURL() : undefined}",
     );
-    expect(view).toContain("iosPIP={remotePipOptions(displayName, picture)}");
+    expect(view).toContain(
+      "iosPIP={pipAllowed ? remotePipOptions(displayName, picture) : undefined}",
+    );
     // The picture is the decrypted copy the gate holds for this view.
     expect(view).toContain("return usePlainMedia(");
   });

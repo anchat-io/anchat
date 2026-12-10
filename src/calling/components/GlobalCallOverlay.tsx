@@ -15,6 +15,7 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import {
+  blockFailedNotice,
   callScreenshotDecision,
   ringModalMayShow,
   subscribeCallScreenshotDecision,
@@ -1724,6 +1725,15 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
                         ? "Video Call"
                         : "Voice Call"}
               </Text>
+              {/* The block this call needs did not turn on: said before it is answered. */}
+              {(() => {
+                const notice = blockFailedNotice(
+                  currentCall.callId,
+                  screenshotDecision,
+                  captureState,
+                );
+                return notice ? <Text style={styles.incomingType}>{notice}</Text> : null;
+              })()}
 
               {/* Action buttons */}
               <View style={styles.incomingActions}>

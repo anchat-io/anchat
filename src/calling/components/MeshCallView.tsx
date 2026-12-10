@@ -110,6 +110,8 @@ interface MeshCallViewProps {
   remoteRtcRef: React.Ref<React.ComponentRef<typeof RTCView>>;
   /** A tap on another person's tile (the host's "Remove from call"), with the name it shows. */
   onTilePress?: (userId: string, name: string) => void;
+  /** iOS picture-in-picture may run (not while Screenshot Block protects the call). */
+  pipAllowed: boolean;
 }
 
 export function MeshCallView({
@@ -121,6 +123,7 @@ export function MeshCallView({
   gridFrame,
   remoteRtcRef,
   onTilePress,
+  pipAllowed,
 }: MeshCallViewProps) {
   const { width } = useWindowDimensions();
   const tiles = useCallStore((s: CallStore) => s.meshTiles);
@@ -148,9 +151,9 @@ export function MeshCallView({
         streams.get(t.userId) as MediaStream | undefined,
         speaking.get(t.userId) ?? false,
       ),
-      pip: t.userId === pipId,
+      pip: pipAllowed && t.userId === pipId,
     }));
-  }, [tiles, streams, speaking]);
+  }, [tiles, streams, speaking, pipAllowed]);
   const self: VideoParticipant = {
     peerId: userId,
     userId,
@@ -173,6 +176,7 @@ export function MeshCallView({
     return (
       <RemoteFullScreen
         {...meshOneToOneRemote(only, streams.get(only.userId) as MediaStream | undefined)}
+        pipAllowed={pipAllowed}
         rtcRef={remoteRtcRef}
       />
     );

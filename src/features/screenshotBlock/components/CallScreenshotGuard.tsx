@@ -86,8 +86,10 @@ export function CallScreenshotGuard() {
   // Said after the acquire above (effects run in order): the in-app ring opens only once the
   // block it needs is no longer on its way (`ringModalMayShow`).
   useEffect(() => {
-    publishCallScreenshotDecision(callId === null ? null : { callId, active: hold });
-  }, [hold, callId]);
+    publishCallScreenshotDecision(
+      callId === null ? null : { callId, active: hold, needed: callId !== null && active },
+    );
+  }, [hold, active, callId]);
 
   return null;
 }

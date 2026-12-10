@@ -36,6 +36,8 @@ export interface RemoteFullScreenProps {
    * alert and "Not connected to you".
    */
   unnamed?: boolean;
+  /** iOS picture-in-picture may run (not while Screenshot Block protects the call). Default yes. */
+  pipAllowed?: boolean;
   /** The remote view, for the call screen to stop iOS picture-in-picture at unmount. */
   rtcRef?: React.Ref<React.ComponentRef<typeof RTCView>>;
 }
@@ -79,6 +81,7 @@ export function RemoteFullScreen({
   isUserAvatar,
   subtext,
   unnamed,
+  pipAllowed = true,
   rtcRef,
 }: RemoteFullScreenProps) {
   const picture = usePipPicture(
@@ -116,7 +119,9 @@ export function RemoteFullScreen({
         // the Android portrait-person window. No-op on Android. The call screen's
         // unmount effect calls stopIOSPIP (rtcRef) so the window closes when the
         // peer ends.
-        iosPIP={remotePipOptions(displayName, picture)}
+        // No PiP while Screenshot Block protects the call: the system draws that window,
+        // outside the protected one. Undefined drops the view's PiP controller.
+        iosPIP={pipAllowed ? remotePipOptions(displayName, picture) : undefined}
       />
       {!showsVideo && unnamed && (
         <View style={styles.avatarContainer}>

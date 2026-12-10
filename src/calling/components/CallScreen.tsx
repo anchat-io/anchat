@@ -41,6 +41,12 @@ import { meshCallTitle } from "../mesh/meshParticipants";
 import { AddToCallSheet } from "./AddToCallSheet";
 import { offerRemoveFromCall } from "../mesh/removeFromCall";
 import { removeDialogs } from "./removeDialogs";
+import { useCallScreenshotState } from "@/features/screenshotBlock/hooks/useCallScreenshotState";
+import {
+  blockFailedNotice,
+  pipAllowed,
+  pipOffNotice,
+} from "@/features/screenshotBlock/callScreenshotGuard";
 import { useCallManager } from "../hooks/useCallManager";
 import { slotsLeft, ADD_FAILURE_TEXT } from "../mesh/addPicker";
 import { subscriptionService } from "@/features/subscription";
@@ -180,6 +186,29 @@ export function CallScreen({
       }
     };
   }, []);
+
+  // Screenshot Block during the call: no picture-in-picture while it protects the call (the
+  // system draws that window, outside the protected one), and what the user is told.
+  const { decision: screenshotDecision, capture: captureState } = useCallScreenshotState();
+  const shownCallId = useCallStore((state: CallStore) => state.currentCall?.callId ?? null);
+  const pipOk = shownCallId !== null && pipAllowed(shownCallId, screenshotDecision);
+  useEffect(() => {
+    // A window already up when the block came on is closed: the view drops its controller
+    // without stopping it.
+    if (Platform.OS !== "ios" || pipOk) return;
+    try {
+      stopIOSPIP(remoteRtcRef);
+    } catch {
+      // best-effort — no PiP running
+    }
+  }, [pipOk]);
+  const screenshotNotices =
+    shownCallId === null
+      ? []
+      : [
+          pipOffNotice(Platform.OS, shownCallId, screenshotDecision),
+          blockFailedNotice(shownCallId, screenshotDecision, captureState),
+        ].filter((n): n is string => n !== null);
 
   // Callee avatar encryption settings derived from the unified participants
   // The avatar/name shown in the call UI is ALWAYS the REMOTE party. On an
@@ -529,6 +558,7 @@ export function CallScreen({
         userId={calleeId}
         encryptionKey={calleeAvatarSettings.encryptionKey}
         isUserAvatar={calleeAvatarSettings.isUserAvatar}
+        pipAllowed={pipOk}
         rtcRef={remoteRtcRef}
       />
     );
@@ -684,6 +714,7 @@ export function CallScreen({
           remoteRtcRef={remoteRtcRef}
           userId={userId}
           onTilePress={onMeshTilePress}
+          pipAllowed={pipOk}
           localStream={localStream}
           isAudioMuted={isAudioMuted}
           isVideoEnabled={isVideoEnabled}
@@ -863,6 +894,22 @@ export function CallScreen({
           {/* Local video PiP (for 1:1 video calls and group video calls as participant) */}
           {isVideoCall && (!isMesh || meshOneToOne) && renderLocalVideo()}
 
+          {/* Screenshot Block during the call: why there is no PiP (iPhone), or that the
+              block did not turn on — in the screen's secondary text. */}
+          {screenshotNotices.length > 0 && (
+            <View
+              pointerEvents="none"
+              style={[styles.screenshotNotices, { top: insets.top + 64 }]}
+              testID="call-screenshot-notices"
+            >
+              {screenshotNotices.map(n => (
+                <Text key={n} style={styles.statusText}>
+                  {n}
+                </Text>
+              ))}
+            </View>
+          )}
+
           {/* Controls */}
           {renderControls()}
           {manager && addOpen && (
@@ -1010,6 +1057,12 @@ function createStyles(theme: any) {
     statusText: {
       fontSize: 16,
       color: "rgba(255,255,255,0.7)",
+    },
+    screenshotNotices: {
+      position: "absolute",
+      left: 16,
+      right: 16,
+      alignItems: "center",
     },
 
     // Video views

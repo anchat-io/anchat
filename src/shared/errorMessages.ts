@@ -617,6 +617,11 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
       "Nobody was rung: every device refused the ring over its hour budget (RATE_LIMITED door_ring_budget, RING_BUDGET_SPENT); retryable",
     where: "GlobalCallOverlay call:error → alertRingLimited (CallSignaling.ring)",
   },
+  "CALL-007": {
+    summary:
+      "Screenshot Block was needed for the call and the platform's screen-capture block failed (CaptureProtection.prevent rejected)",
+    where: "CallScreen / GlobalCallOverlay Android ring (ScreenCaptureBridge, CallScreenshotGuard)",
+  },
   // Spaces
   "SPACE-001": { summary: "Starting a Space failed", where: "GroupCallHandler.runGroupSetup" },
   "SPACE-002": { summary: "Joining a Space failed", where: "GroupCallHandler.joinGroupCallById" },
@@ -2269,6 +2274,19 @@ export function ringLimitError(retryAfterSeconds: number | null): FriendlyError 
     retryable: true,
   };
 }
+
+/**
+ * The call needs Screenshot Block and the platform's block failed: the call goes on, unprotected,
+ * and the user is told so. Shown on the call screen and on Android's in-app ring.
+ */
+export const screenshotBlockFailedError = (): FriendlyError => ({
+  message: "Screenshot Block didn't turn on for this call.",
+  code: "CALL-007",
+});
+
+/** iPhone: why the call has no picture-in-picture while Screenshot Block protects it. */
+export const PIP_OFF_FOR_SCREENSHOT_BLOCK =
+  "Picture-in-picture is off while Screenshot Block protects this call.";
 
 /**
  * No call manager is seated: the account has not started serving yet (a switch

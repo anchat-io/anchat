@@ -40,14 +40,24 @@ export interface ScreenCaptureState {
   applied: boolean;
   /** A `prevent` is on its way: a window (an Android dialog) created now may miss it. */
   pending: boolean;
+  /** The last `prevent` the platform refused, with owners held: the block is not in force. */
+  failed: boolean;
 }
 
-let snapshot: ScreenCaptureState = { applied: false, pending: false };
+/** The last `prevent` was refused and owners are held (cleared by a success or the release). */
+let failed = false;
+let snapshot: ScreenCaptureState = { applied: false, pending: false, failed: false };
 const listeners = new Set<() => void>();
 
 function publish(): void {
-  const next = { applied, pending: inFlight > 0 };
-  if (next.applied === snapshot.applied && next.pending === snapshot.pending) return;
+  const next = { applied, pending: inFlight > 0, failed };
+  if (
+    next.applied === snapshot.applied &&
+    next.pending === snapshot.pending &&
+    next.failed === snapshot.failed
+  ) {
+    return;
+  }
   snapshot = next;
   for (const l of listeners) l();
 }
@@ -70,9 +80,12 @@ async function applyPrevent(): Promise<void> {
     await CaptureProtection.prevent({ screenshot: true, record: true });
     // A release that came while this was on its way already allowed.
     applied = activeOwners.size > 0;
+    failed = false;
   } catch (err) {
     applied = false;
-    logger.warn("screenshot_block.prevent_failed", { error: String(err) });
+    failed = activeOwners.size > 0;
+    // The platform's cause, at ERROR: the screen is NOT protected while it holds.
+    logger.error("screenshot_block.prevent_failed", { error: String(err) });
   } finally {
     inFlight -= 1;
     publish();
@@ -81,6 +94,7 @@ async function applyPrevent(): Promise<void> {
 
 async function applyAllow(): Promise<void> {
   applied = false;
+  failed = false;
   publish();
   try {
     await CaptureProtection.allow({ screenshot: true, record: true });
