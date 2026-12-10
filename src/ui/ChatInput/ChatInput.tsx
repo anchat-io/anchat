@@ -328,6 +328,19 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     setMemoLoad(null);
   }, []);
   const memoSendRefusal = recordedMemo ? voiceMemoSendRefusal(recordedMemo.uri, memoLoad) : null;
+  // A memo that leaves the composer in any way (deleted, cleared, the chat left) takes its sealed
+  // upload and key with it (`presealedMemos.ts`). One that was sent has handed them over already.
+  const composedMemoUri = recordedMemo?.uri;
+  useEffect(() => {
+    if (!composedMemoUri) return;
+    return () => {
+      discardPresealedUpload(composedMemoUri).catch(err =>
+        logger.warn("voicememo.presealed_discard_failed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    };
+  }, [composedMemoUri]);
   const [pendingImage, setPendingImage] = useState<{
     uri: string;
     mimeType: string;

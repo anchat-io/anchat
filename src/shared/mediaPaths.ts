@@ -364,6 +364,16 @@ export function owedOwnCopiesDirFor(accountId: string): string {
 }
 
 /**
+ * The two files an owed own copy of `attachmentId` keeps: its source, then its record. Named with
+ * the attachment's other files when its message is deleted (`filesOfAttachment`), so they go in
+ * the same erase, not at the leftover sweep.
+ */
+export function owedOwnCopyPathsFor(accountId: string, attachmentId: string): [string, string] {
+  const base = `${owedOwnCopiesDirFor(accountId)}${safeName(attachmentId)}`;
+  return [`${base}.src`, `${base}.json`];
+}
+
+/**
  * The uploads of recorded voice memos, sealed under their own file keys the moment the
  * recording stopped (`presealedMemos.ts`): ciphertext only, so sending the memo later needs no
  * media key. Beside the owed copies, erased with the account (`outgoingRootFor`).

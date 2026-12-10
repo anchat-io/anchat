@@ -19,7 +19,7 @@
 import * as FileSystem from "expo-file-system/legacy";
 
 import { logger } from "@/infrastructure/logger";
-import { ensureDir, owedOwnCopiesDirFor, safeName } from "@/shared/mediaPaths";
+import { ensureDir, owedOwnCopiesDirFor, owedOwnCopyPathsFor } from "@/shared/mediaPaths";
 
 /** A leftover owed file older than this, whose message is gone, is deleted. */
 export const OWED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -45,10 +45,8 @@ export interface PayDeps {
   now: () => number;
 }
 
-const recordPath = (accountId: string, id: string) =>
-  `${owedOwnCopiesDirFor(accountId)}${safeName(id)}.json`;
-const sourcePath = (accountId: string, id: string) =>
-  `${owedOwnCopiesDirFor(accountId)}${safeName(id)}.src`;
+const sourcePath = (accountId: string, id: string) => owedOwnCopyPathsFor(accountId, id)[0];
+const recordPath = (accountId: string, id: string) => owedOwnCopyPathsFor(accountId, id)[1];
 
 /** The owed attachment ids by account, as this process knows them (for the bubbles). */
 const owedIds = new Map<string, Set<string>>();
@@ -99,6 +97,9 @@ export async function oweOwnCopy(
   );
   let ids = owedIds.get(accountId);
   if (!ids) owedIds.set(accountId, (ids = new Set()));
+  // Known before this pass and not on disk any more (erased with their message): not owed.
+  const knownBefore = new Set(ids);
+  const onDisk = new Set<string>();
   ids.add(copy.attachmentId);
   logger.info("attachment.own_copy_owed", { kind: copy.kind });
   changed();
@@ -151,10 +152,18 @@ async function payAll(accountId: string, deps: PayDeps): Promise<number> {
   try {
     names = await FileSystem.readDirectoryAsync(dir);
   } catch {
-    return 0; // nothing owed
+    // Nothing owed (the directory is gone with its account, or never made).
+    if (owedIds.get(accountId)?.size) {
+      owedIds.delete(accountId);
+      changed();
+    }
+    return 0;
   }
   let ids = owedIds.get(accountId);
   if (!ids) owedIds.set(accountId, (ids = new Set()));
+  // Known before this pass and not on disk any more (erased with their message): not owed.
+  const knownBefore = new Set(ids);
+  const onDisk = new Set<string>();
   let paid = 0;
   const named = new Set<string>();
   for (const name of names.filter(n => n.endsWith(".json"))) {
@@ -165,6 +174,7 @@ async function payAll(accountId: string, deps: PayDeps): Promise<number> {
     }
     const src = sourcePath(accountId, record.attachmentId);
     named.add(src);
+    onDisk.add(record.attachmentId);
     const old = deps.now() - record.owedAt > OWED_MAX_AGE_MS;
     if (!(await deps.attachmentHeld(record.attachmentId))) {
       // Its message is gone: past the bound the leftover goes (younger, its row may still be
@@ -206,6 +216,7 @@ async function payAll(accountId: string, deps: PayDeps): Promise<number> {
       await FileSystem.deleteAsync(path, { idempotent: true });
     }
   }
+  for (const id of knownBefore) if (!onDisk.has(id)) ids.delete(id);
   if (paid > 0) logger.info("attachment.own_copies_paid", { paid, still_owed: ids.size });
   changed();
   return paid;

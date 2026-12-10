@@ -228,8 +228,10 @@ import {
   isErasablePath,
   mediaRootFor,
   owedOwnCopiesDirFor,
+  owedOwnCopyPathsFor,
   presealedUploadsDirFor,
 } from "@/shared/mediaPaths";
+import { filesOfAttachment } from "@/core/use-cases/conversations/wipeFiles";
 import {
   adoptRecordedVoiceMemo,
   deriveMediaKey,
@@ -772,6 +774,33 @@ describe("the sender's own copy never holds the send back: owed while the vault 
     expect(grid).toMatch(/tile\?\.kind === "loading" \|\| ownCopyOwed/);
   });
 
+  it("a message deleted (for me, for everyone, its chat, expired, by its sender) takes its owed copy at once", async () => {
+    holdMediaKeyLocked("alice", "locked");
+    const sealed = (await seal())!;
+    // Every delete of a message erases what `filesOfAttachment` names for its rows.
+    const named = filesOfAttachment(
+      {
+        attachment_id: sealed.id,
+        message_id: "m-1",
+        attachment_type: "IMAGE",
+        file_name: "photo.jpg",
+        encrypted_file_url: null,
+        mime_type: null,
+        thumbnail_url: null,
+        file_hash: null,
+        client_local_path: sealed.localUri,
+      },
+      "alice",
+    ).message.paths;
+    expect(named).toEqual(expect.arrayContaining(owedOwnCopyPathsFor("alice", sealed.id)));
+    for (const path of named) await FileSystem.deleteAsync(path, { idempotent: true });
+    expect(filesUnder(owedDir())).toEqual([]);
+    // And the next opening knows it is no longer owed.
+    holdMediaKey("alice", WRAP_KEY);
+    await pay();
+    expect(isOwnCopyOwed(sealed.id)).toBe(false);
+  });
+
   it("every erase path reaches it (sources)", () => {
     const src = (p: string) => readFileSync(`${__dirname}/../../src/${p}`, "utf8");
     // The account's files: Forget, duress (appLockDestruct → logoutAndForget), a removed
@@ -867,6 +896,14 @@ describe("a recorded voice memo is sent with no media key", () => {
     );
     expect(src("features/settings/services/accountTeardown.ts")).toMatch(
       /await eraseOwedOwnCopies\(userId\);\s*await erasePresealedUploads\(userId\);/,
+    );
+  });
+
+  it("a memo that leaves the composer in any way takes its sealed upload (source)", () => {
+    const input = readFileSync(`${__dirname}/../../src/ui/ChatInput/ChatInput.tsx`, "utf8");
+    // Deleted, cleared, or the chat left (unmount): the effect's cleanup for that memo.
+    expect(input).toMatch(
+      /const composedMemoUri = recordedMemo\?\.uri;\s*useEffect\(\(\) => \{\s*if \(!composedMemoUri\) return;\s*return \(\) => \{\s*discardPresealedUpload\(composedMemoUri\)/,
     );
   });
 

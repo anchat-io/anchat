@@ -92,11 +92,12 @@ describe("a conversation's erase finds the sealed file from the row", () => {
   it("never lets an id that a sender chose leave the directory", () => {
     const files = filesOfAttachment(row({ attachment_id: "../../other/x" }) as never, "alice");
     const outgoing = files.message.paths.filter(p => p.includes("/outgoing/"));
-    expect(outgoing).toHaveLength(2);
+    // The sealed file and thumbnail, and an owed own copy's source and record (`owed/`).
+    expect(outgoing).toHaveLength(4);
     // One file name inside the directory: no segment of its own to climb with.
     for (const p of outgoing) {
       expect(p.startsWith(outgoingRootFor("alice"))).toBe(true);
-      expect(p.slice(outgoingRootFor("alice").length)).not.toContain("/");
+      expect(p.slice(outgoingRootFor("alice").length).replace(/^owed\//, "")).not.toContain("/");
     }
   });
 });
