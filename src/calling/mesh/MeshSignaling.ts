@@ -173,6 +173,9 @@ export function toMeshEvent(callId: string, n: number, data: Record<string, unkn
     case "group.leave":
       // The sender's own join: a leave of an earlier join closes nothing of a later one.
       return event("group.leave", { join_seq: joinSeq });
+    case "group.changed":
+      // A wake: the call's state changed, read it now. It says nothing else.
+      return event("group.changed", {});
     case "group.veto-ask":
     case "group.veto-answer":
     case "group.roster":
@@ -228,6 +231,8 @@ export function fromMeshEvent(event: CallEvent, from: string): Record<string, un
       return [{ ...base, type: "group.media", audio: event.body.audio, video: event.body.video }];
     case "group.leave":
       return [{ ...base, type: "group.leave", joinSeq: event.body.join_seq }];
+    case "group.changed":
+      return [{ ...base, type: "group.changed" }];
     case "group.veto-ask":
     case "group.veto-answer":
     case "group.roster":

@@ -39,6 +39,8 @@ import { RemoteFullScreen } from "./RemoteFullScreen";
 import { meshGridFrame, meshLayout } from "../mesh/meshLayout";
 import { meshCallTitle } from "../mesh/meshParticipants";
 import { AddToCallSheet } from "./AddToCallSheet";
+import { offerRemoveFromCall } from "../mesh/removeFromCall";
+import { removeDialogs } from "./removeDialogs";
 import { useCallManager } from "../hooks/useCallManager";
 import { slotsLeft, ADD_FAILURE_TEXT } from "../mesh/addPicker";
 import { subscriptionService } from "@/features/subscription";
@@ -314,6 +316,27 @@ export function CallScreen({
   // own picture in the small window (MeshCallView).
   const meshOneToOne = isMesh && meshLayout(meshTiles.length) === "one-to-one";
   const manager = useCallManager(userId);
+  // The host's "Remove from call" on another person's tile: offered only where this phone
+  // may remove them (`MeshCalls.removable`), confirmed, then sent.
+  const onMeshTilePress = useCallback(
+    (tileUserId: string, name: string) => {
+      if (!manager) return;
+      offerRemoveFromCall({
+        userId: tileUserId,
+        name,
+        canRemove: id => manager.canRemoveFromCall(id),
+        remove: id => {
+          manager
+            .removeFromCall(id)
+            .catch((err: unknown) =>
+              logger.warn("call.mesh.remove_failed", { error: String(err) }),
+            );
+        },
+        dialogs: removeDialogs,
+      });
+    },
+    [manager],
+  );
   const [addOpen, setAddOpen] = useState(false);
   const addSlots = slotsLeft(meshTiles, isMesh);
   const canOfferAdd = !isGroupCall && call.callState === "CONNECTED" && manager !== null;
@@ -660,6 +683,7 @@ export function CallScreen({
         <MeshCallView
           remoteRtcRef={remoteRtcRef}
           userId={userId}
+          onTilePress={onMeshTilePress}
           localStream={localStream}
           isAudioMuted={isAudioMuted}
           isVideoEnabled={isVideoEnabled}

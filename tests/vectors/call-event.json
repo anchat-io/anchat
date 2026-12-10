@@ -88,6 +88,10 @@
     {
       "name": "group.leave",
       "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":9,\"type\":\"group.leave\",\"body\":{\"join_seq\":2}}"
+    },
+    {
+      "name": "group.changed",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":10,\"type\":\"group.changed\",\"body\":{}}"
     }
   ],
   "refused": [
@@ -169,6 +173,11 @@
     {
       "name": "group.veto-ask of four invitees",
       "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.veto-ask\",\"body\":{\"ask_id\":\"0123456789abcdef0123456789abcdef\",\"origin_call_id\":\"c\",\"invitees\":[\"a\",\"b\",\"c\",\"d\"],\"adder_tier_cert\":\"x\"}}",
+      "reason": "call-event-body-malformed"
+    },
+    {
+      "name": "group.changed with a field",
+      "json": "{\"call_id\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"n\":0,\"type\":\"group.changed\",\"body\":{\"removed\":\"b1\"}}",
       "reason": "call-event-body-malformed"
     },
     {

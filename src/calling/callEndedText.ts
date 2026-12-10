@@ -17,5 +17,7 @@ export function callEndedText(isGroupCall: boolean, reason: CallEndReason): stri
   // Their device left their account during the call: the call with it is over.
   if (reason === CallEndReason.PEER_DEVICE_REMOVED)
     return "Call ended: their device was removed from their account";
+  // The group call's host removed this phone.
+  if (reason === CallEndReason.REMOVED_FROM_CALL) return "You were removed from the call";
   return "Call Ended";
 }

@@ -487,6 +487,9 @@ export class CallManager extends EventEmitter {
       signaling.on("mesh_unannounced", ({ callId }: { callId: string }) => {
         this.mesh.onUnannounced(callId);
       });
+      signaling.on("mesh_changed", ({ callId }: { callId: string }) => {
+        this.mesh.onCallChanged(callId);
+      });
       signaling.on(
         "mesh_party_leaving",
         ({ callId, userId, joinSeq }: { callId: string; userId: string; joinSeq: number }) => {
@@ -2137,6 +2140,24 @@ export class CallManager extends EventEmitter {
     const now = this.currentCall;
     if (now?.mesh) this.showMeshName(now);
     return answer;
+  }
+
+  /**
+   * Whether this phone may remove `userId` from the group call now: it holds the call's host
+   * seat, they are joined, and removing them would not end the call (`MeshCalls.removable`).
+   */
+  canRemoveFromCall(userId: string): boolean {
+    const call = this.currentCall;
+    return !!call?.mesh && this.mesh.removable(call).includes(userId);
+  }
+
+  /** The host removes `userId` from the group call. */
+  async removeFromCall(userId: string): Promise<void> {
+    const call = this.currentCall;
+    if (!call?.mesh) throw new Error("no group call to remove from");
+    await this.mesh.remove(call, userId);
+    const now = this.currentCall;
+    if (now?.mesh) this.showMeshName(now);
   }
 
   /** Answer a mesh ring: join, then offer to everyone in. A failure ends it here, said. */

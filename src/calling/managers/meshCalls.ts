@@ -108,7 +108,7 @@ import {
 export interface GroupCallKit {
   seats: Pick<
     GroupCallSeats,
-    "create" | "add" | "join" | "decline" | "leave" | "heartbeat" | "joinOnFreshCap"
+    "create" | "add" | "join" | "decline" | "leave" | "heartbeat" | "joinOnFreshCap" | "remove"
   >;
   judge: AddJudge;
   vetoLedger: VetoLedger;
@@ -154,6 +154,12 @@ export const SERVER_SILENCE_MS = 90_000;
 export const ESCALATION_JOIN_WAIT_MS = 10_000;
 /** The server's reaper period: a seat past the silence window is out within this much more. */
 export const SERVER_REAP_MS = 30_000;
+/**
+ * The beats a call's wakes (`group.leave`, `group.changed`) may ask for in an hour, beside
+ * the tick's 240: well under a cap's 600 ops an hour, so a party flooding wakes cannot spend
+ * this phone's seat-op budget and make its seat go SILENT.
+ */
+export const WAKE_BEATS_PER_HOUR = 60;
 /** At most this many pair repairs per (person, join): then the server's silence rule decides. */
 export const MAX_PAIR_REPAIRS = 2;
 /** How often the adder reads the call while it waits for the peer's seat. */
@@ -195,6 +201,8 @@ interface Session {
   unpaired: Map<string, { joinSeq: number; beats: number; attempts: number }>;
   /** The parties that said they left (`group.leave`), under the join they said it of. */
   saidLeft: Map<string, number>;
+  /** When each wake of the last hour asked for a beat (`WAKE_BEATS_PER_HOUR`). */
+  wakes: number[];
   /**
    * The seats out of this phone's call, and why: the device on them was removed from its
    * roster, or this phone refused the person a roster named on it (`admitSeats`). Never
@@ -211,7 +219,7 @@ interface Session {
 }
 
 /** Why a seat is out of this phone's call. */
-export type SeatOut = "device_removed" | "refused";
+export type SeatOut = "device_removed" | "refused" | "removed";
 
 /** A ring this device opened and holds, not answered yet. */
 interface HeldRing {
@@ -363,12 +371,14 @@ export class MeshCalls {
     const media = origin.callType === "VIDEO" ? "VIDEO" : "AUDIO";
     try {
       // The call as the create left it is read again below (the peer's seat).
+      // The host is the person who placed the 1:1 call: the only one who may remove someone.
       await kit.seats.create({
         callId,
         originCallId: origin.callId,
         media,
         mine,
         seats: [peerSeat],
+        hostSeatId: origin.direction === "OUTGOING" ? mine.seatId : peerSeat.seatId,
       });
     } catch (err) {
       const winner = escalatedTo(err);
@@ -411,6 +421,7 @@ export class MeshCalls {
       unnamedBeats: 0,
       unpaired: new Map(),
       saidLeft: new Map(),
+      wakes: [],
       out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
@@ -534,6 +545,7 @@ export class MeshCalls {
       unnamedBeats: 0,
       unpaired: new Map(),
       saidLeft: new Map(),
+      wakes: [],
       out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
@@ -926,7 +938,7 @@ export class MeshCalls {
     try {
       state = await this.host.groupCalls().seats.join(call.callId, ring.seat);
     } catch (err) {
-      const ended = this.joinRefusalEnd(err);
+      const ended = this.joinRefusalEnd(err, ring.seat.seatId);
       if (!ended) throw err;
       logger.info("call.mesh.join_refused", { reason: ended });
       if (ended === CallEndReason.REMOTE_HANGUP) {
@@ -965,6 +977,7 @@ export class MeshCalls {
       unnamedBeats: 0,
       unpaired: new Map(),
       saidLeft: new Map(),
+      wakes: [],
       out: new Map(),
       conversationId: ring.conversationId,
       startedAtIso: new Date(ring.startedAtMs).toISOString(),
@@ -993,7 +1006,10 @@ export class MeshCalls {
   }
 
   /** The end a refused join means here, or null when it is no refusal of the seat. */
-  private joinRefusalEnd(err: unknown): CallEndReason | null {
+  private joinRefusalEnd(err: unknown, seatId: string): CallEndReason | null {
+    // The host removed this seat (a phone that comes back after it was removed): said so.
+    const state = stateOfRefusal(err);
+    if (state && seatOf(state, seatId)?.removed) return CallEndReason.REMOVED_FROM_CALL;
     if (isRefusal(err, GROUP_CALL_REFUSALS.seatTaken)) return CallEndReason.ANSWERED_ELSEWHERE;
     if (isRefusal(err, "CONFLICT", GROUP_CALL_REASONS.callNotLive))
       return CallEndReason.REMOTE_HANGUP;
@@ -1403,12 +1419,102 @@ export class MeshCalls {
       this.session === session && session.last ? this.reconcile(call, session, session.last) : null,
     )
       .then(follow => follow?.())
-      .then(() => this.beat(call))
+      .then(() => (this.wakeAllowed(session) ? this.beat(call) : undefined))
       .catch((err: unknown) =>
         logger.warn("call.mesh.leave_read_failed", {
           error: err instanceof Error ? err.name : "unknown",
         }),
       );
+  }
+
+  // ── The host removes someone ──────────────────────────────────────────────
+
+  /**
+   * The people this phone may remove from `call` now: it sits on the call's host seat
+   * (the person who placed the 1:1 call), joined, and each one is joined on the seat it
+   * shows for them, and taking them out would not end the call (the server's end rule: one
+   * joined and nobody ringing). A tile offers "Remove from call" for these alone.
+   */
+  removable(call: Call): string[] {
+    const session = this.sessionOf(call);
+    if (!session) return [];
+    return [...session.showing.keys()].filter(u => this.removableSeat(session, u) !== null);
+  }
+
+  private removableSeat(session: Session, userId: string): string | null {
+    const state = session.last;
+    // MUTATION: offered to every party — the server refuses, and the button lies.
+    if (!state || state.ended || state.hostSeatId !== session.seat.seatId) return null;
+    if (seatOf(state, session.seat.seatId)?.state !== "joined") return null;
+    const seatId = session.showing.get(userId);
+    const seat = seatId ? seatOf(state, seatId) : null;
+    if (!seatId || seat?.state !== "joined" || session.out.has(seatId)) return null;
+    const joined = state.seats.filter(s => s.state === "joined").length;
+    const ringing = state.seats.some(s => s.state === "ringing");
+    // MUTATION: offered when it ends the call — the host removes the last other person.
+    if (joined - 1 < 2 && !ringing) return null;
+    return seatId;
+  }
+
+  /**
+   * The host removes `userId`: the server's op on the host seat's cap, then a wake
+   * (`group.changed`) to every joined party, the removed one included — each reads the
+   * call at once — and the answer reconciled here, which takes them out of this phone's call.
+   */
+  async remove(call: Call, userId: string): Promise<void> {
+    const session = this.sessionOf(call);
+    const mesh = this.host.getSignaling()?.meshOf(call.callId) ?? null;
+    const targetSeat = session ? this.removableSeat(session, userId) : null;
+    if (!session || !mesh || !targetSeat) {
+      throw new Error("[MeshCalls] this phone cannot remove them from this call");
+    }
+    const state = await this.host.groupCalls().seats.remove(call.callId, session.seat, targetSeat);
+    logger.info("call.mesh.removed_party", {});
+    // Before the answer is applied: the removed party's sessions go with it.
+    const parties = mesh.partyIds().filter(u => mesh.party(u)?.joinSeq != null);
+    await Promise.all(
+      parties.map(p =>
+        mesh.send(p, { type: "group.changed" }).catch((err: unknown) =>
+          logger.warn("call.mesh.change_frame_unsent", {
+            error: err instanceof Error ? err.name : "unknown",
+          }),
+        ),
+      ),
+    );
+    await this.applyState(call, state);
+  }
+
+  /**
+   * A party said the call changed (`group.changed`, the host removed someone): the call is
+   * read now — a beat out of turn, bounded. The frame changes nothing by itself: the
+   * server's answer does.
+   * MUTATION: acted on the frame's word — a modified party removes anyone from any screen.
+   */
+  onCallChanged(callId: string): void {
+    const call = this.host.getCurrentCall();
+    const session = this.session;
+    if (!call || !session || session.callId !== callId) return;
+    if (!this.wakeAllowed(session)) return;
+    this.beat(call).catch((err: unknown) =>
+      logger.warn("call.mesh.change_read_failed", {
+        error: err instanceof Error ? err.name : "unknown",
+      }),
+    );
+  }
+
+  /**
+   * Whether a wake may ask for a beat now: at most WAKE_BEATS_PER_HOUR in a rolling hour.
+   * MUTATION: no bound — a flood of wakes spends the seat's ops and it goes SILENT.
+   */
+  private wakeAllowed(session: Session): boolean {
+    const now = this.host.groupCalls().now();
+    session.wakes = session.wakes.filter(t => now - t < 3_600_000);
+    if (session.wakes.length >= WAKE_BEATS_PER_HOUR) {
+      logger.warn("call.mesh.wake_dropped", { wakes: session.wakes.length });
+      return false;
+    }
+    session.wakes.push(now);
+    return true;
   }
 
   // ── State ─────────────────────────────────────────────────────────────────
@@ -1486,6 +1592,12 @@ export class MeshCalls {
       await this.act(call, session, action);
     }
     session.showing = showing;
+    // A seat the host removed is out of this phone's call for good: its person's frames are
+    // a stranger's, and coming back is a new seat through the veto round and the gate.
+    for (const seat of state.seats) {
+      if (seat.removed && seat.seatId !== session.seat.seatId)
+        session.out.set(seat.seatId, "removed");
+    }
     // Every live seat is drawn: the ones this phone shows nobody on, as tiles with no name.
     this.handler.showUnnamed(actions.flatMap(a => (a.kind === "unnamed" ? [a.seatId] : [])));
     return null;
@@ -1589,7 +1701,7 @@ export class MeshCalls {
       }
       await this.applyState(call, state);
     } catch (err) {
-      const ended = this.joinRefusalEnd(err);
+      const ended = this.joinRefusalEnd(err, session.seat.seatId);
       if (ended) {
         logger.warn("call.mesh.rebind_refused", {
           reason: err instanceof RpcError ? err.code : "unknown",

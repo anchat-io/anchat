@@ -26,6 +26,8 @@ export const GROUP_CALL_OPS = {
   decline: "group-call.decline",
   leave: "group-call.leave",
   heartbeat: "group-call.heartbeat",
+  /** The host removes a joined seat (the host seat's cap alone may). */
+  remove: "group-call.remove",
 } as const;
 
 export type GroupCallOp = (typeof GROUP_CALL_OPS)[keyof typeof GROUP_CALL_OPS];
@@ -72,6 +74,10 @@ export const GROUP_CALL_REASONS = {
   capBudget: "call_cap_budget",
   /** One cap's 600 ops an hour are spent (`retry_after`). */
   capOpsBudget: "call_cap_ops_budget",
+  /** A remove from a seat that is not the call's host seat. */
+  notHost: "not_host",
+  /** A remove of a seat that rings: a ring is not removed. */
+  targetNotJoined: "target_not_joined",
 } as const;
 
 /** The server's ring window (`GroupCallRingSeconds`): a seat rung longer is MISSED. */
@@ -104,6 +110,8 @@ export interface SeatState {
   leftReason: LeftReason | null;
   /** The join epoch: 0 while it never joined, the call's max + 1 at every (re)join. */
   joinSeq: number;
+  /** The host removed this seat (gone, LEFT): it can never be joined again. */
+  removed: boolean;
 }
 
 export type EndReason = "EMPTY" | "UNANSWERED" | "SWEPT";
@@ -114,6 +122,8 @@ export interface GroupCallState {
   version: number;
   ended: boolean;
   endReason: EndReason | null;
+  /** The seat that may remove someone (the person who placed the 1:1 call); null for none. */
+  hostSeatId: string | null;
   seats: SeatState[];
 }
 
@@ -189,11 +199,20 @@ function parseSeat(value: unknown, what: string): SeatState {
   if ((state === "gone") !== (leftReason !== null)) {
     throw new GroupCallWireError(what, "a seat gone names its reason, and only a seat gone");
   }
+  // Absent from a server before it: no seat was ever removed there.
+  if (data.removed !== undefined && typeof data.removed !== "boolean") {
+    throw new GroupCallWireError(what, "removed is not a boolean");
+  }
+  const removed = data.removed === true;
+  if (removed && (state !== "gone" || leftReason !== "LEFT")) {
+    throw new GroupCallWireError(what, "a seat removed is gone, LEFT");
+  }
   return {
     seatId: hex32(data, "seat_id", what),
     state: state as SeatPhase,
     leftReason: leftReason as LeftReason | null,
     joinSeq: count(data.join_seq, "join_seq", what),
+    removed,
   };
 }
 
@@ -219,11 +238,17 @@ export function parseGroupCallState(value: unknown, what: string): GroupCallStat
   if (new Set(seats.map(s => s.seatId)).size !== seats.length) {
     throw new GroupCallWireError(what, "a seat is named twice");
   }
+  // Absent (a call created with none, or a server before it): nobody may remove.
+  const hostSeatId =
+    data.host_seat_id === undefined || data.host_seat_id === null || data.host_seat_id === ""
+      ? null
+      : hex32(data, "host_seat_id", what);
   return {
     callId: hex32(data, "call_id", what),
     version: count(data.version, "version", what),
     ended: data.ended,
     endReason: endReason as EndReason | null,
+    hostSeatId,
     seats,
   };
 }

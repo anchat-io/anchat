@@ -133,7 +133,8 @@ afterEach(async () => {
   await f.close();
 });
 
-type SeatOp = "create" | "add" | "join" | "decline" | "leave" | "heartbeat" | "joinOnFreshCap";
+type SeatOp =
+  "create" | "add" | "join" | "decline" | "leave" | "heartbeat" | "joinOnFreshCap" | "remove";
 
 function setup(self = "a", opts: { peer?: string; origin?: Partial<Call>; idle?: boolean } = {}) {
   const peer = opts.peer ?? (self === "a" ? "b" : "a");
@@ -236,6 +237,7 @@ function setup(self = "a", opts: { peer?: string; origin?: Partial<Call>; idle?:
       leave: jest.fn(seatOp("leave")),
       heartbeat: jest.fn(seatOp("heartbeat")),
       joinOnFreshCap: jest.fn(seatOp("joinOnFreshCap")),
+      remove: jest.fn(seatOp("remove")),
     },
     judge,
     vetoLedger: f.db,
@@ -417,6 +419,11 @@ describe("the escalation of a 1:1 call", () => {
       );
     });
     const answer = await t.calls.add(t.current()!, ["c"]);
+    // The host is the person who placed the 1:1 call: here this phone (a called b).
+    // MUTATION: no host named — nobody can ever remove anyone in the call.
+    expect(t.ops.find(o => o.op === "create")!.args[0]).toMatchObject({
+      hostSeatId: drawnSeats(t).mine,
+    });
     // MUTATION: the invitee's seat in the create — its 30 s window runs while the peer joins.
     expect(drawnSeats(t).createdSeats).toBe(1);
     const opOrder = t.ops.map(o => o.op).filter(o => o !== "heartbeat");
@@ -1671,6 +1678,154 @@ describe("in the call", () => {
     expect(t.sealed.filter(x => x.to === "a" && x.data.type === "call.mesh.offer")).toEqual([
       { to: "a", data: expect.objectContaining({ type: "call.mesh.offer", joinSeq: 2 }) },
     ]);
+  });
+
+  describe("the host removes someone", () => {
+    const D = seatOfUser("d");
+    /** b holds the host seat here; a, c and d joined. */
+    async function hostInCall(host: string | null = seatOfUser("b"), withD = true) {
+      const t = await inCall();
+      const seats = [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "joined", 3),
+        ...(withD ? [seat(D, "joined", 4)] : []),
+      ];
+      t.answers.heartbeat = [wire(3, seats, host ? { host_seat_id: host } : {})];
+      if (withD) {
+        await t.calls.onGroupEvent({
+          callId: CALL,
+          from: "a",
+          type: "group.roster",
+          body: { version: 3, seats: [{ seat_id: D, user_id: "d", device_id: null }] },
+        });
+      }
+      t.ticks[0]!.onTick();
+      await flush();
+      return t;
+    }
+
+    it("is offered on the host seat alone, for a joined party, when the call goes on without them", async () => {
+      const t = await hostInCall();
+      expect(t.calls.removable(t.current()!).sort()).toEqual(["a", "c", "d"]);
+      // MUTATION: offered to every party — a phone that is not the host shows a refused control.
+      const n = await hostInCall(seatOfUser("a"));
+      expect(n.calls.removable(n.current()!)).toEqual([]);
+      const none = await hostInCall(null);
+      expect(none.calls.removable(none.current()!)).toEqual([]);
+      // Three joined, nobody ringing: removing one leaves two — still a call. With two
+      // joined and nobody ringing, removing the other ends it: not offered.
+      const three = await hostInCall(seatOfUser("b"), false);
+      expect(three.calls.removable(three.current()!).sort()).toEqual(["a", "c"]);
+      const two = await inCall();
+      two.answers.heartbeat = [
+        wire(
+          3,
+          [
+            seat(seatOfUser("a"), "joined", 1),
+            seat(seatOfUser("b"), "joined", 2),
+            seat(seatOfUser("c"), "gone", 0, "MISSED"),
+          ],
+          { host_seat_id: seatOfUser("b") },
+        ),
+      ];
+      two.ticks[0]!.onTick();
+      await flush();
+      // MUTATION: offered when it ends the call.
+      expect(two.calls.removable(two.current()!)).toEqual([]);
+    });
+
+    it("removes on the server, wakes every joined party, the removed one too, then drops them here", async () => {
+      const t = await hostInCall();
+      const removed = wire(
+        4,
+        [
+          seat(seatOfUser("a"), "joined", 1),
+          seat(seatOfUser("b"), "joined", 2),
+          seat(seatOfUser("c"), "joined", 3),
+          { seat_id: D, state: "gone", left_reason: "LEFT", join_seq: 4, removed: true },
+        ],
+        { host_seat_id: seatOfUser("b") },
+      );
+      t.kit.seats.remove = jest.fn(async () => {
+        const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+        return parseGroupCallState(removed, "remove");
+      });
+      await t.calls.remove(t.current()!, "d");
+      expect(t.kit.seats.remove).toHaveBeenCalledWith(
+        CALL,
+        { seatId: seatOfUser("b"), secret: "2".repeat(64) },
+        D,
+      );
+      // MUTATION: the wake left out — the others learn it at their next beat.
+      expect(
+        t.sealed
+          .filter(x => x.data.type === "group.changed")
+          .map(x => x.to)
+          .sort(),
+      ).toEqual(["a", "c", "d"]);
+      expect(t.calls.handler.heldParties().has("d")).toBe(false);
+      expect(t.current()?.participants.has("d")).toBe(false);
+      // d's seat is out of this phone's call for good: its beats bring nothing back.
+      t.answers.heartbeat = [removed];
+      t.ticks[0]!.onTick();
+      await flush();
+      expect(t.calls.handler.heldParties().has("d")).toBe(false);
+    });
+
+    it("a change frame reads the call at once and removes nobody by itself; past the bound, nothing", async () => {
+      const t = await hostInCall();
+      const before = t.kit.seats.heartbeat.mock.calls.length;
+      const same = wire(
+        3,
+        [
+          seat(seatOfUser("a"), "joined", 1),
+          seat(seatOfUser("b"), "joined", 2),
+          seat(seatOfUser("c"), "joined", 3),
+          seat(D, "joined", 4),
+        ],
+        { host_seat_id: seatOfUser("b") },
+      );
+      t.answers.heartbeat = Array.from({ length: 70 }, () => same);
+      t.calls.onCallChanged(CALL);
+      await flush();
+      expect(t.kit.seats.heartbeat.mock.calls.length).toBe(before + 1);
+      // MUTATION: acted on the frame's word — the party is taken out with nothing from the server.
+      expect(t.calls.handler.heldParties().has("d")).toBe(true);
+      for (let i = 0; i < 70; i++) t.calls.onCallChanged(CALL);
+      await flush();
+      // MUTATION: no bound — a flood of wakes spends the seat's ops.
+      expect(t.kit.seats.heartbeat.mock.calls.length).toBe(before + 60);
+    });
+
+    it("a removed phone coming back on a fresh cap is told it was removed", async () => {
+      const t = await inCall();
+      t.answers.heartbeat = [new DoorSocketError("unopened", "the socket failed")];
+      t.answers.joinOnFreshCap = [
+        new RpcError({
+          code: "CONFLICT" as never,
+          message: "seat_gone",
+          retryable: false,
+          details: {
+            reason: "seat_gone",
+            state: wire(5, [
+              {
+                seat_id: seatOfUser("b"),
+                state: "gone",
+                left_reason: "LEFT",
+                join_seq: 2,
+                removed: true,
+              },
+            ]),
+          },
+        }),
+      ];
+      t.advance(21_000);
+      t.ticks[0]!.onTick();
+      await flush();
+      // MUTATION: read as a seat gone — "Didn't answer" for a person the host removed.
+      expect(t.ended).toEqual([{ reason: CallEndReason.REMOVED_FROM_CALL, fromServer: true }]);
+    });
   });
 
   it("a seat the roster does not name asks for the rosters; a roster that names it rings its tile", async () => {

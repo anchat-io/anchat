@@ -379,7 +379,14 @@ describe("the seat ops", () => {
     const { s, sent } = seats([state([{ seat_id: "1".repeat(32), state: "joined", join_seq: 1 }])]);
     const mine = drawSeat();
     const peer = drawSeat();
-    await s.create({ callId: CALL, originCallId: "c-1to1", media: "AUDIO", mine, seats: [peer] });
+    await s.create({
+      callId: CALL,
+      originCallId: "c-1to1",
+      media: "AUDIO",
+      mine,
+      seats: [peer],
+      hostSeatId: mine.seatId,
+    });
     expect(sent).toEqual([
       {
         token: "token-0",
@@ -390,6 +397,7 @@ describe("the seat ops", () => {
           media: "AUDIO",
           mine: { seat_id: mine.seatId, secret: mine.secret },
           seats: [{ seat_id: peer.seatId, secret_hash: peer.secretHash }],
+          host_seat_id: mine.seatId,
         },
       },
     ]);
@@ -415,6 +423,7 @@ describe("the seat ops", () => {
       media: "AUDIO",
       mine: drawSeat(),
       seats: [drawSeat()],
+      hostSeatId: "",
     });
     expect(sent.map(x => x.token)).toEqual(["token-1", "token-0"]);
   });

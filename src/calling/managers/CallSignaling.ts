@@ -2875,9 +2875,15 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       } as MediaStatePayload);
       return;
     }
+    if (type === "group.changed") {
+      // The call's state changed (the host removed someone): the call manager reads the
+      // call now. The frame changes nothing by itself (`MeshCalls.onCallChanged`).
+      this.emit("mesh_changed", { callId, userId: opened.from });
+      return;
+    }
     if (type === "group.leave") {
-      // A party hung up: the call manager reads the call now. The frame
-      // removes nobody by itself — the server's state does (`MeshCalls.onPartyLeaving`).
+      // A party hung up: it is out here while its seat shows that join, and the call
+      // manager reads the call now (`MeshCalls.onPartyLeaving`).
       this.emit("mesh_party_leaving", {
         callId,
         userId: opened.from,

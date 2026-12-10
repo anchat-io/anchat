@@ -129,6 +129,11 @@ export enum CallEndReason {
    * removed device's sockets, so the call ends here by this name, and nothing is sent to it.
    */
   PEER_DEVICE_REMOVED = "PEER_DEVICE_REMOVED",
+  /**
+   * The group call's host removed this phone's seat: its part is over, and the seat can
+   * never be joined again. Said as its own fact.
+   */
+  REMOVED_FROM_CALL = "REMOVED_FROM_CALL",
   /** Call ended due to unknown error */
   ERROR = "ERROR",
 }

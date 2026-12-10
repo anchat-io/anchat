@@ -158,6 +158,11 @@ export function reconcileMesh(input: {
   const leftByWord = new Set<string>();
   const showing = new Map(input.showing ?? []);
   const own = state.seats.find(s => s.seatId === selfSeatId);
+  // The host removed this phone: said as that, whatever else the state says.
+  // MUTATION: read as a plain leave — the removed person reads "Call Ended".
+  if (own?.removed) {
+    return { actions: [{ kind: "end", reason: CallEndReason.REMOVED_FROM_CALL }], showing };
+  }
   if (!own || state.ended) {
     return {
       actions: [{ kind: "end", reason: endReasonOf(own?.leftReason ?? null, state.ended) }],

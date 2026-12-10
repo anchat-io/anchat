@@ -108,6 +108,8 @@ interface MeshCallViewProps {
   gridFrame: { top: number; height: number } | null;
   /** The call screen's remote view ref: it stops iOS picture-in-picture at unmount. */
   remoteRtcRef: React.Ref<React.ComponentRef<typeof RTCView>>;
+  /** A tap on another person's tile (the host's "Remove from call"), with the name it shows. */
+  onTilePress?: (userId: string, name: string) => void;
 }
 
 export function MeshCallView({
@@ -118,6 +120,7 @@ export function MeshCallView({
   isFrontCamera,
   gridFrame,
   remoteRtcRef,
+  onTilePress,
 }: MeshCallViewProps) {
   const { width } = useWindowDimensions();
   const tiles = useCallStore((s: CallStore) => s.meshTiles);
@@ -185,6 +188,13 @@ export function MeshCallView({
       <VideoGrid
         participants={participants}
         localParticipant={self}
+        onParticipantPress={
+          onTilePress
+            ? p => {
+                if (!p.isLocal && !p.unnamed) onTilePress(p.userId, p.displayName);
+              }
+            : undefined
+        }
         containerHeight={gridFrame.height}
         containerWidth={width - 2 * GRID_SIDE}
       />

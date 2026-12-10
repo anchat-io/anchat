@@ -27,11 +27,26 @@ import { CallEndReason } from "@/calling/types/CallTypes";
 const SEAT = (u: string) => u.repeat(32).slice(0, 32);
 
 function seat(user: string, over: Partial<SeatState> = {}): SeatState {
-  return { seatId: SEAT(user), state: "joined", leftReason: null, joinSeq: 1, ...over };
+  return {
+    seatId: SEAT(user),
+    state: "joined",
+    leftReason: null,
+    joinSeq: 1,
+    removed: false,
+    ...over,
+  };
 }
 
 function state(seats: SeatState[], over: Partial<GroupCallState> = {}): GroupCallState {
-  return { callId: "f".repeat(32), version: 2, ended: false, endReason: null, seats, ...over };
+  return {
+    callId: "f".repeat(32),
+    version: 2,
+    ended: false,
+    endReason: null,
+    hostSeatId: null,
+    seats,
+    ...over,
+  };
 }
 
 const ringing = (u: string) => seat(u, { state: "ringing", joinSeq: 0 });
@@ -178,8 +193,20 @@ describe("the server's state against what this phone holds", () => {
 
     it("a person with one gone and one joined seat is joined, whatever the seats' order", () => {
       const held = new Map([["b", { deviceId: "b-dev", joinSeq: 4 }]]);
-      const gone = { seatId: B1, state: "gone" as const, leftReason: "LEFT" as const, joinSeq: 2 };
-      const joined = { seatId: B2, state: "joined" as const, leftReason: null, joinSeq: 4 };
+      const gone = {
+        seatId: B1,
+        state: "gone" as const,
+        leftReason: "LEFT" as const,
+        joinSeq: 2,
+        removed: false,
+      };
+      const joined = {
+        seatId: B2,
+        state: "joined" as const,
+        leftReason: null,
+        joinSeq: 4,
+        removed: false,
+      };
       // MUTATION: the last seat seen taken for the person — the gone one takes b out.
       for (const order of [
         [seat("a"), gone, joined],
@@ -196,8 +223,8 @@ describe("the server's state against what this phone holds", () => {
       const r = go(
         [
           seat("a"),
-          { seatId: B1, state: "gone", leftReason: "LEFT", joinSeq: 2 },
-          { seatId: B2, state: "ringing", leftReason: null, joinSeq: 0 },
+          { seatId: B1, state: "gone", leftReason: "LEFT", joinSeq: 2, removed: false },
+          { seatId: B2, state: "ringing", leftReason: null, joinSeq: 0, removed: false },
         ],
         held,
         new Map([["b", B1]]),
@@ -213,7 +240,7 @@ describe("the server's state against what this phone holds", () => {
     it("a new seat ringing while the old one still shows joined: left first, the same way", () => {
       const held = new Map([["b", { deviceId: "b-dev", joinSeq: 2 }]]);
       const r = go(
-        [seat("a"), { seatId: B2, state: "ringing", leftReason: null, joinSeq: 0 }],
+        [seat("a"), { seatId: B2, state: "ringing", leftReason: null, joinSeq: 0, removed: false }],
         held,
       );
       expect(r.actions.map(a => a.kind)).toEqual(["left", "rung"]);
@@ -225,8 +252,8 @@ describe("the server's state against what this phone holds", () => {
       const r = go(
         [
           seat("a"),
-          { seatId: B1, state: "gone", leftReason: "LEFT", joinSeq: 2 },
-          { seatId: B2, state: "ringing", leftReason: null, joinSeq: 0 },
+          { seatId: B1, state: "gone", leftReason: "LEFT", joinSeq: 2, removed: false },
+          { seatId: B2, state: "ringing", leftReason: null, joinSeq: 0, removed: false },
         ],
         held,
         new Map([["b", B2]]),

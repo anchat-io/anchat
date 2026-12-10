@@ -105,6 +105,8 @@ export class GroupCallSeats {
     media: "AUDIO" | "VIDEO";
     mine: HeldSeat;
     seats: readonly DrawnSeat[];
+    /** The seat of the person who placed the 1:1 call: the one that may remove someone. */
+    hostSeatId: string;
   }): Promise<GroupCallState> {
     return this.send(input.callId, "create", GROUP_CALL_OPS.create, {
       call_id: input.callId,
@@ -112,6 +114,16 @@ export class GroupCallSeats {
       media: input.media,
       mine: { seat_id: input.mine.seatId, secret: input.mine.secret },
       seats: input.seats.map(s => ({ seat_id: s.seatId, secret_hash: s.secretHash })),
+      host_seat_id: input.hostSeatId,
+    });
+  }
+
+  /** The host removes `targetSeatId`, from this device's joined host seat. */
+  remove(callId: string, mine: HeldSeat, targetSeatId: string): Promise<GroupCallState> {
+    return this.send(callId, "bound", GROUP_CALL_OPS.remove, {
+      call_id: callId,
+      seat_id: mine.seatId,
+      target_seat_id: targetSeatId,
     });
   }
 

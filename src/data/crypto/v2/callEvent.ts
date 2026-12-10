@@ -31,9 +31,11 @@
  * `group.ice {join_seq, candidates}`, `group.renegotiate {join_seq, kinds, recover}` (the pair's
  * negotiation lane, `meshNegotiation.ts`; `join_seq` the sender's join epoch) and `group.media
  * {audio, video}`. `ask_id` (32 hex) ties an answer to the ask it answers: a late answer of an
- * earlier ask never counts for a later one. `group.leave {join_seq}`: the sender hung up and the
- * server answered its seat's leave — to each joined party, a wake to read the
- * call now, never a removal on its own word (`MeshCalls.onPartyLeaving`).
+ * earlier ask never counts for a later one. `group.leave {join_seq}`: the sender hung up — to each
+ * joined party, sent beside its seat's leave; the receiver takes the sender out while its seat shows
+ * that join, and reads the call now (`MeshCalls.onPartyLeaving`). `group.changed {}`: the call's
+ * state changed (the host removed someone) — to each joined party, a wake to read the call now,
+ * never a change on its own word (`MeshCalls.onCallChanged`).
  *
  * Parsing is strict: an unknown type, a missing or extra body key, a key of the wrong type is refused
  * by name (`CallEventError`), never read as an empty frame.
@@ -64,7 +66,8 @@ export type CallEventType =
   | "group.ice"
   | "group.renegotiate"
   | "group.media"
-  | "group.leave";
+  | "group.leave"
+  | "group.changed";
 
 /** One seat of a group call as its parties know it: whose it is, and the device that joined it. */
 export interface GroupRosterSeat {
@@ -129,6 +132,7 @@ export interface CallEventBodies {
   "group.renegotiate": { join_seq: number; kinds: ("audio" | "video")[]; recover: boolean };
   "group.media": { audio: boolean; video: boolean };
   "group.leave": { join_seq: number };
+  "group.changed": Record<string, never>;
 }
 
 export type CallEvent = {
@@ -302,6 +306,7 @@ const BODIES: {
   },
   "group.media": { keys: ["audio", "video"], ok: b => isBool(b.audio) && isBool(b.video) },
   "group.leave": { keys: ["join_seq"], ok: b => isCount(b.join_seq, 1) },
+  "group.changed": { keys: [], ok: () => true },
 };
 
 export const CALL_EVENT_TYPES = Object.keys(BODIES) as CallEventType[];
