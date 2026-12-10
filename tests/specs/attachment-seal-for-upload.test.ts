@@ -228,13 +228,21 @@ import {
   isErasablePath,
   mediaRootFor,
   owedOwnCopiesDirFor,
+  presealedUploadsDirFor,
 } from "@/shared/mediaPaths";
 import {
+  adoptRecordedVoiceMemo,
   deriveMediaKey,
   holdMediaKey,
   holdMediaKeyLocked,
   writeSealedMedia,
 } from "@/shared/plainMedia";
+import {
+  discardPresealedUpload,
+  erasePresealedUploads,
+  sweepPresealedUploads,
+  takePresealedUpload,
+} from "@/shared/presealedMemos";
 import {
   OWED_MAX_AGE_MS,
   eraseOwedOwnCopies,
@@ -789,5 +797,101 @@ describe("the sender's own copy never holds the send back: owed while the vault 
     ]) {
       expect(src(path)).toMatch(/forgetSeed: true/);
     }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe("a recorded voice memo is sent with no media key", () => {
+  const RECORDED = `${CACHE}recordings/rec-1.m4a`;
+  const presealedDir = () => presealedUploadsDirFor("alice");
+
+  afterEach(async () => {
+    await erasePresealedUploads("alice");
+  });
+
+  /** A memo recorded with the vault open: kept sealed, its upload sealed beside it. */
+  async function record(): Promise<string> {
+    put(RECORDED, "a voice memo, in the clear");
+    return adoptRecordedVoiceMemo(RECORDED);
+  }
+
+  it("recorded, then the phone locked before the send: it goes, no media.locked", async () => {
+    const memo = await record();
+    expect(filesUnder(presealedDir())).toHaveLength(1);
+    holdMediaKeyLocked("alice", "locked");
+    const sealed = (await seal({ uri: memo, type: "audio", filename: "memo.m4a" }))!;
+    // The recipients' file: the memo's words under the file key alone.
+    const stream = disk(outgoingFilePathFor("alice", sealed.id));
+    expect(Buffer.from(decryptBytes(fromHex(sealed.encryptionKey), stream)).toString()).toBe(
+      "a voice memo, in the clear",
+    );
+    expect(sealed.size).toBe("a voice memo, in the clear".length);
+    // The sender's own copy for playback: the memo's own ciphertext, under the media key.
+    expect(
+      Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), disk(sealed.localUri))).toString(),
+    ).toBe("a voice memo, in the clear");
+    // Taken by the send: nothing left in the presealed directory.
+    expect(filesUnder(presealedDir())).toEqual([]);
+  });
+
+  it("a memo deleted from the composer takes its sealed upload with it", async () => {
+    const memo = await record();
+    await discardPresealedUpload(memo);
+    expect(filesUnder(presealedDir())).toEqual([]);
+    // Gone for good: a later send seals it as before (the key is held here).
+    expect(takePresealedUpload("alice", memo)).toBeNull();
+  });
+
+  it("a send that is not written leaves no sealed upload behind", async () => {
+    const memo = await record();
+    const sealed = (await seal({ uri: memo, type: "audio", filename: "memo.m4a" }))!;
+    await discardUnsentAttachments(
+      [{ attachment_id: sealed.id, local_uri: sealed.localUri }],
+      "alice",
+    );
+    expect(filesUnder(presealedDir())).toEqual([]);
+    expect(existsSync(realPath(outgoingFilePathFor("alice", sealed.id)))).toBe(false);
+  });
+
+  it("every erase deletes it: the account's files, and a plain logout", async () => {
+    await record();
+    await eraseAccountFiles("alice");
+    expect(filesUnder(presealedDir())).toEqual([]);
+    put(PICKED, PLAIN);
+    await record();
+    await erasePresealedUploads("alice");
+    expect(filesUnder(presealedDir())).toEqual([]);
+    const src = (p: string) => readFileSync(`${__dirname}/../../src/${p}`, "utf8");
+    expect(src("features/settings/services/eraseAccountFiles.ts")).toMatch(
+      /await quietly\(\(\) => erasePresealedUploads\(accountId\)\);/,
+    );
+    expect(src("features/settings/services/accountTeardown.ts")).toMatch(
+      /await eraseOwedOwnCopies\(userId\);\s*await erasePresealedUploads\(userId\);/,
+    );
+  });
+
+  it("the leftover sweep deletes a sealed upload whose key this process does not hold", async () => {
+    const memo = await record();
+    // As a previous process left one: no key for it anywhere.
+    put(`${presealedDir()}old-memo.m4a.bin`, "ciphertext nobody can open");
+    await manager.payOwedOwnCopies("alice", async () => true);
+    await new Promise(r => setImmediate(r));
+    expect(filesUnder(presealedDir()).map(f => f.split("/").pop())).toEqual(["rec-1.m4a.bin"]);
+    expect(await sweepPresealedUploads("alice")).toBe(0);
+    await discardPresealedUpload(memo);
+  });
+
+  it("recording stopped with the vault closed: no sealed upload, said, and sent as before", async () => {
+    holdMediaKeyLocked("alice", "reopening");
+    put(RECORDED, "late memo");
+    const adopting = adoptRecordedVoiceMemo(RECORDED);
+    holdMediaKey("alice", WRAP_KEY);
+    const memo = await adopting;
+    expect(filesUnder(presealedDir())).toEqual([]);
+    const sealed = (await seal({ uri: memo, type: "audio", filename: "memo.m4a" }))!;
+    const stream = disk(outgoingFilePathFor("alice", sealed.id));
+    expect(Buffer.from(decryptBytes(fromHex(sealed.encryptionKey), stream)).toString()).toBe(
+      "late memo",
+    );
   });
 });

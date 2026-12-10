@@ -1,5 +1,6 @@
 import { useTheme } from "@/ui/theme";
 import { adoptRecordedVoiceMemo } from "@/shared/plainMedia";
+import { discardPresealedUpload } from "@/shared/presealedMemos";
 import { discardPickedCopy } from "@/shared/pickedCopies";
 import { IconSymbol } from "@/ui/IconSymbol";
 import { ImagePreview } from "./ImagePreview";
@@ -1568,6 +1569,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     const uri = recordedMemo?.uri;
     clearRecordedMemo();
     if (uri) {
+      // Its sealed upload and key too (`presealedMemos.ts`).
+      discardPresealedUpload(uri).catch(err =>
+        logger.warn("voicememo.presealed_discard_failed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
       FileSystem.deleteAsync(uri, { idempotent: true }).catch(err =>
         logger.warn("voicememo.discard_delete_failed", {
           error: err instanceof Error ? err.message : String(err),

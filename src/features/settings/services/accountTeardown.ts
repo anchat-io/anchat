@@ -26,6 +26,7 @@ import { Platform } from "react-native";
 import { dismissErasedAccountNotifications } from "@/services/erasedChatNotifications";
 import { eraseAccountFiles } from "./eraseAccountFiles";
 import { eraseOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
+import { erasePresealedUploads } from "@/shared/presealedMemos";
 import { armAccountErase, settleOwedAccountErase } from "./owedAccountErase";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { clearCallStoreForAccountChange } from "@/calling/state/callStore";
@@ -904,6 +905,7 @@ async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntr
     if (userId) {
       try {
         await eraseOwedOwnCopies(userId);
+        await erasePresealedUploads(userId);
       } catch (error) {
         teardownLog.error("logout.owed_copies_erase_failed", error);
       }

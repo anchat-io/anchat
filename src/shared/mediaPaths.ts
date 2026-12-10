@@ -363,6 +363,15 @@ export function owedOwnCopiesDirFor(accountId: string): string {
   return `${outgoingRootFor(accountId)}owed/`;
 }
 
+/**
+ * The uploads of recorded voice memos, sealed under their own file keys the moment the
+ * recording stopped (`presealedMemos.ts`): ciphertext only, so sending the memo later needs no
+ * media key. Beside the owed copies, erased with the account (`outgoingRootFor`).
+ */
+export function presealedUploadsDirFor(accountId: string): string {
+  return `${outgoingRootFor(accountId)}presealed/`;
+}
+
 /** One staged shared file of `accountId`: the attachment id, then the file's own name. */
 export function stagedSharePathFor(accountId: string, attachmentId: string, name: string): string {
   return `${stagedShareDirFor(accountId)}${safeName(attachmentId)}_${safeName(name)}`;

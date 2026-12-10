@@ -11,6 +11,7 @@ import { logger } from "@/infrastructure/logger";
 import {
   ensureDir,
   activeMediaAccount,
+  isErasablePath,
   outgoingFilePathFor,
   outgoingRootFor,
   outgoingThumbnailPathFor,
@@ -44,6 +45,7 @@ import {
   sealPlaintextFile,
 } from "@/shared/plainMedia";
 import { discardOwedOwnCopy, oweOwnCopy, payOwedOwnCopies } from "./owedOwnCopies";
+import { sweepPresealedUploads, takePresealedUpload } from "@/shared/presealedMemos";
 import {
   deleteStoredFile,
   storedFileTransport,
@@ -285,12 +287,24 @@ export class AttachmentManager {
       // The key is raw here and travels inside the message's own per-device
       // ciphertext; nothing wraps it (see the callers). The plaintext's SHA-256
       // is computed by the core as it streams through.
-      const keyBytes = generateFileKey();
+      // A recorded memo's upload was sealed when the recording stopped (`presealedMemos.ts`):
+      // taken as it is, so its send needs no media key.
+      const presealed =
+        options.type === "audio" ? takePresealedUpload(accountId, options.uri) : null;
+      const keyBytes = presealed?.key ?? generateFileKey();
       stillOpen();
       await this.ensureOutgoing(accountId);
-      const upload = await this.sealedOrNotSaved(() =>
-        sealFileForUpload(options.uri, outgoingFilePathFor(accountId, attachmentId), keyBytes),
-      );
+      const upload = presealed
+        ? await this.sealedOrNotSaved(async () => {
+            await FileSystem.moveAsync({
+              from: presealed.blobPath,
+              to: outgoingFilePathFor(accountId, attachmentId),
+            });
+            return presealed.info;
+          })
+        : await this.sealedOrNotSaved(() =>
+            sealFileForUpload(options.uri, outgoingFilePathFor(accountId, attachmentId), keyBytes),
+          );
       // The plaintext's size as the core read it: for a memo sealed at rest the
       // size on disk is a padded one (ANCHFILE v2) and says only an upper bound,
       // so its cap is judged here, on the true length.
@@ -582,6 +596,21 @@ export class AttachmentManager {
     sealed: SealedAttachment,
     sourceUri: string,
   ): Promise<void> {
+    // A recorded memo is itself sealed under this account's media key: its own copy is the same
+    // ciphertext, copied, and needs no key.
+    if (
+      !mediaKeyHeldFor(accountId) &&
+      isSealedMediaPath(sourceUri) &&
+      isErasablePath(sourceUri, accountId)
+    ) {
+      try {
+        await ensureDir(sentAttachmentsDirFor(accountId));
+        await FileSystem.copyAsync({ from: sourceUri, to: sealed.localUri });
+        return;
+      } catch (err) {
+        throw new AttachmentNotSavedError("the sender's own copy could not be written", err);
+      }
+    }
     if (mediaKeyHeldFor(accountId)) {
       try {
         await ensureDir(sentAttachmentsDirFor(accountId));
@@ -613,6 +642,10 @@ export class AttachmentManager {
     accountId: string,
     attachmentHeld: (attachmentId: string) => Promise<boolean>,
   ): Promise<number> {
+    // The sealed memo uploads whose key this process does not hold go with the same sweep.
+    void sweepPresealedUploads(accountId).catch(err =>
+      logger.warn("voicememo.presealed_sweep_failed", { error: String(err) }),
+    );
     return payOwedOwnCopies(accountId, {
       attachmentHeld,
       now: () => Date.now(),

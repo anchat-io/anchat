@@ -100,6 +100,7 @@ import {
   recordedVoiceMemoDir,
   safeName,
 } from "./mediaPaths";
+import { presealRecordedMemo } from "./presealedMemos";
 
 /**
  * The largest sealed file opened into memory (`readSealedMedia`): an avatar or a
@@ -638,10 +639,21 @@ export async function sealFileInto(plainUri: string, sealedPath: string): Promis
  * the new path.
  */
 export async function adoptRecordedVoiceMemo(recorderUri: string): Promise<string> {
+  // Asked as the recording stops: the vault is open then (the app is in front).
+  const account = activeMediaAccount();
+  const vaultOpen = account !== null && mediaKeyHeldFor(account);
   const dir = recordedVoiceMemoDir();
   await ensureDir(dir);
   const name = recorderUri.split("/").pop() || `memo-${Date.now()}.m4a`;
   const to = `${dir}${name}`;
+  // Its upload too, from the plaintext before it goes, under a key of its own: the send then
+  // needs no media key (`presealedMemos.ts`). With the vault closed (not expected in front) the
+  // send seals it as before, and that is said.
+  if (account !== null && vaultOpen) {
+    await presealRecordedMemo(account, recorderUri, to);
+  } else {
+    logger.warn("voicememo.preseal_skipped", { reason: "vault_closed" });
+  }
   await sealFileInto(recorderUri, to);
   return to;
 }

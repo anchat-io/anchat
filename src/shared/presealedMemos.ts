@@ -1,0 +1,120 @@
+/**
+ * A recorded voice memo's upload, sealed when the recording stops.
+ *
+ * The memo the account keeps is sealed under the media key (`adoptRecordedVoiceMemo`), so
+ * sealing its upload at the send had to open it with that key: a memo sent and the phone locked
+ * at once (or the app's background time over) could not go. When the recording stops the app is
+ * in front and the recorder's plaintext is still there, so the upload is sealed from it straight
+ * away under a fresh key of its own, as a picked photo's is at its send, and kept as ciphertext
+ * in the account's `presealed/` directory. The send takes it (`takePresealedUpload`) and needs
+ * no media key; the media-key memo stays the sender's own copy for playback.
+ *
+ * The key is held in memory only: a memo in the composer does not outlive the process, and a
+ * blob whose key is gone is nothing anyone can open. So a blob this process does not know is a
+ * leftover and the sweep deletes it (`sweepPresealedUploads`); a memo deleted from the composer
+ * deletes its blob (`discardPresealedUpload`); every erase deletes the directory.
+ */
+
+import * as FileSystem from "expo-file-system/legacy";
+
+import { logger } from "@/infrastructure/logger";
+import { encryptFile, generateFileKey, type SealedFileInfo } from "@/data/crypto/core/files";
+import { ensureDir, presealedUploadsDirFor, safeName } from "./mediaPaths";
+
+export interface PresealedUpload {
+  accountId: string;
+  /** The sealed upload, ciphertext under `key`. */
+  blobPath: string;
+  key: Uint8Array;
+  info: SealedFileInfo;
+}
+
+/** By the memo's path (what the composer sends). */
+const byMemo = new Map<string, PresealedUpload>();
+/** Blobs being written: the sweep leaves them. */
+const writing = new Set<string>();
+
+function blobPathFor(accountId: string, memoUri: string): string {
+  const name = memoUri.split("/").pop() || `memo-${Date.now()}`;
+  return `${presealedUploadsDirFor(accountId)}${safeName(name)}.bin`;
+}
+
+/**
+ * Seal the upload of the memo about to be kept at `memoUri`, from the recorder's plaintext at
+ * `plainUri` (before it is deleted), under a fresh file key. A failure is said and costs only
+ * this: the send then seals it as it did before.
+ */
+export async function presealRecordedMemo(
+  accountId: string,
+  plainUri: string,
+  memoUri: string,
+): Promise<void> {
+  const blobPath = blobPathFor(accountId, memoUri);
+  writing.add(blobPath);
+  const key = generateFileKey();
+  try {
+    await ensureDir(presealedUploadsDirFor(accountId));
+    const info = await encryptFile(plainUri, blobPath, key);
+    byMemo.set(memoUri, { accountId, blobPath, key, info });
+  } catch (err) {
+    key.fill(0);
+    await FileSystem.deleteAsync(blobPath, { idempotent: true }).catch(() => undefined);
+    logger.warn("voicememo.preseal_failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  } finally {
+    writing.delete(blobPath);
+  }
+}
+
+/**
+ * The memo's sealed upload, handed over once (the caller owns the blob and the key from here):
+ * null when it has none (sealed before, or the recording stopped with the vault closed).
+ */
+export function takePresealedUpload(accountId: string, memoUri: string): PresealedUpload | null {
+  const pre = byMemo.get(memoUri);
+  if (!pre || pre.accountId !== accountId) return null;
+  byMemo.delete(memoUri);
+  return pre;
+}
+
+/** The memo left the composer unsent: its sealed upload goes, and its key. */
+export async function discardPresealedUpload(memoUri: string): Promise<void> {
+  const pre = byMemo.get(memoUri);
+  if (!pre) return;
+  byMemo.delete(memoUri);
+  pre.key.fill(0);
+  await FileSystem.deleteAsync(pre.blobPath, { idempotent: true });
+}
+
+/** Every sealed memo upload of `accountId`: every erase, and a logout. */
+export async function erasePresealedUploads(accountId: string): Promise<void> {
+  for (const [memo, pre] of byMemo) {
+    if (pre.accountId !== accountId) continue;
+    pre.key.fill(0);
+    byMemo.delete(memo);
+  }
+  if (!FileSystem.documentDirectory) return;
+  await FileSystem.deleteAsync(presealedUploadsDirFor(accountId), { idempotent: true });
+}
+
+/** Delete every blob of `accountId` this process holds no key for: no one can open it. */
+export async function sweepPresealedUploads(accountId: string): Promise<number> {
+  const dir = presealedUploadsDirFor(accountId);
+  let names: string[];
+  try {
+    names = await FileSystem.readDirectoryAsync(dir);
+  } catch {
+    return 0;
+  }
+  const known = new Set([...byMemo.values()].map(p => p.blobPath));
+  let swept = 0;
+  for (const name of names) {
+    const path = `${dir}${name}`;
+    if (known.has(path) || writing.has(path)) continue;
+    await FileSystem.deleteAsync(path, { idempotent: true });
+    swept += 1;
+  }
+  if (swept > 0) logger.info("voicememo.presealed_swept", { swept });
+  return swept;
+}

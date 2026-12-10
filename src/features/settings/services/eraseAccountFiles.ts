@@ -16,6 +16,7 @@
  */
 
 import { eraseOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
+import { erasePresealedUploads } from "@/shared/presealedMemos";
 import { eraseNotificationDirectory, listNotificationDirectoryAccounts } from "anchat-notify";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system/legacy";
@@ -175,6 +176,8 @@ export async function eraseAccountFiles(accountId: string): Promise<void> {
   // The plaintext sources of own copies a send could not write (under `outgoing/`, named
   // first so the in-memory record goes too: `owedOwnCopies.ts`).
   await quietly(() => eraseOwedOwnCopies(accountId));
+  // And the sealed uploads of recorded memos, with their keys (`presealedMemos.ts`).
+  await quietly(() => erasePresealedUploads(accountId));
   // The sealed files of its queued uploads, in the documents
   // directory: they hold what the account was about to send.
   await quietly(() => FileSystem.deleteAsync(outgoingRootFor(accountId), { idempotent: true }));
