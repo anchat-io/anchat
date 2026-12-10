@@ -270,6 +270,39 @@ func TestRunSeatCommit_anUnreadVerdictIsNotASuccess(t *testing.T) {
 	}
 }
 
+// A beat applies the reaper's seat rules to its own call only, after its own
+// stamp, and every change holds on its verdict.
+func TestGroupCallHeartbeatOps_appliesTheSeatRulesToItsOwnCall(t *testing.T) {
+	c := GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, testSeatNow)
+	var stamp, silent, missed, bump = -1, -1, -1, -1
+	for i, op := range c.Ops {
+		switch {
+		case strings.Contains(op.SQL, "SET last_beat_s = ?"):
+			stamp = i
+		case strings.Contains(op.SQL, "left_reason = 'SILENT'"):
+			silent = i
+		case strings.Contains(op.SQL, "left_reason = 'MISSED'"):
+			missed = i
+		case strings.Contains(op.SQL, "SET version = version + 1"):
+			bump = i
+		}
+		if strings.Contains(op.SQL, "left_reason = 'SILENT'") || strings.Contains(op.SQL, "left_reason = 'MISSED'") ||
+			strings.Contains(op.SQL, "SET version = version + 1") {
+			// MUTATION: the call filter dropped — one beat reaps every call.
+			if !strings.Contains(op.SQL, "call_id = ?") || op.Args[len(op.Args)-3] != tCall1 {
+				t.Fatalf("op %d is not held to its own call: %s %v", i, op.SQL, op.Args)
+			}
+		}
+	}
+	if stamp < 0 || bump < stamp || missed < bump || silent < bump {
+		t.Fatalf("the stamp, then the bump, then the rules: %d %d %d %d", stamp, bump, missed, silent)
+	}
+	// MUTATION: the bump unconditional — every beat moves the version.
+	if !strings.Contains(c.Ops[bump].SQL, "EXISTS (SELECT 1 FROM group_call_seats s") {
+		t.Fatalf("the bump holds on a seat due: %s", c.Ops[bump].SQL)
+	}
+}
+
 func TestGroupCallReapOps_oneCommitNamingNobody(t *testing.T) {
 	ops, r := GroupCallReapOps(testSeatNow)
 	if len(ops) > MaxBatchOps || r.Missed == 0 || r.Deleted == 0 {
@@ -324,6 +357,7 @@ func TestGroupCallSeats_Vectors(t *testing.T) {
 		vec("decline: B on capB", GroupCallDeclineOps(tCall1, tSeatB, h(tSecB), tCapB, now+6)),
 		vec("heartbeat: B on capB", GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, now+7)),
 		vec("heartbeat: B on capC", GroupCallHeartbeatOps(tCall1, tSeatB, tCapC, now+7)),
+		vec("heartbeat: B on capB after 100 s", GroupCallHeartbeatOps(tCall1, tSeatB, tCapB, now+100)),
 		vec("leave: A on capA", GroupCallLeaveOps(tCall1, tSeatA, tCapA, now+8)),
 		vec("leave: B on capB", GroupCallLeaveOps(tCall1, tSeatB, tCapB, now+8)),
 		vec("leave: C on capC", GroupCallLeaveOps(tCall1, tSeatC, tCapC, now+8)),

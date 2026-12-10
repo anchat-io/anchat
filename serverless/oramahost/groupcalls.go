@@ -459,9 +459,17 @@ func (c *SeatCommit) depart(reason, from, seatID string) {
 	c.unmark()
 }
 
-// GroupCallHeartbeatOps: the seat bound to this cap beats. Not a change of the
-// call (no version): the answer is the call's state, which the device
-// reconciles from. A bound seat no longer joined is answered as it stands.
+// GroupCallHeartbeatOps: the seat bound to this cap beats. The answer is the
+// call's state, which the device reconciles from. A bound seat no longer joined
+// is answered as it stands, and changes nothing.
+//
+// The beat also applies the reaper's two seat rules to its own call (the same
+// statements, `dueSeatOps`): a ringing seat past GroupCallRingSeconds goes
+// MISSED, a joined seat silent past GroupCallSilentSeconds goes SILENT, the
+// version moves once if any did, and the end rule runs. So the others drop a
+// silent party at the first beat after the window, not up to a reaper period
+// later; the reaper stays for calls nobody beats. A beat with nothing due moves
+// no version.
 func GroupCallHeartbeatOps(callID, seatID, capID string, nowS int64) *SeatCommit {
 	c := newSeatCommit(callID, capID, nowS, `COALESCE((SELECT CASE
 	    WHEN s.bound_cap IS NULL OR s.bound_cap <> ? THEN 'SEAT_REFUSED:seat'
@@ -475,9 +483,37 @@ func GroupCallHeartbeatOps(callID, seatID, capID string, nowS int64) *SeatCommit
 	c.Ops = append(c.Ops, Exec(`UPDATE group_call_seats SET last_beat_s = ?
 	      WHERE call_id = ? AND seat_id = ? AND `+a.SQL,
 		append([]interface{}{nowS, callID, seatID}, a.Args...)...))
+	// MUTATION: the call filter dropped — one beat reaps every call; the bump
+	// unconditional — every beat moves the version and every party reconciles.
+	c.Ops = append(c.Ops, dueSeatOps(nowS, `call_id = ? AND `+a.SQL, append([]interface{}{callID}, a.Args...))...)
+	c.endRule()
 	c.close()
 	c.unmark()
 	return c
+}
+
+// dueSeatOps are the seat rules the reaper applies to every live call and a beat
+// to its own (`where`, with `args`, names which calls, as a condition on a row of
+// group_calls and of group_call_seats alike — both have `call_id`): the
+// version of a call with a seat due moves once, then a ringing seat past the
+// ring window goes MISSED and a joined seat silent past the silence window goes
+// SILENT.
+func dueSeatOps(nowS int64, where string, args []interface{}) []DBOp {
+	ringCut := nowS - GroupCallRingSeconds
+	silentCut := nowS - GroupCallSilentSeconds
+	with := func(head ...interface{}) []interface{} { return append(head, args...) }
+	return []DBOp{
+		Exec(`UPDATE group_calls SET version = version + 1
+		      WHERE ended_s IS NULL
+		        AND EXISTS (SELECT 1 FROM group_call_seats s WHERE s.call_id = group_calls.call_id
+		                      AND ((s.state = 'ringing' AND s.invited_s < ?)
+		                        OR (s.state = 'joined' AND COALESCE(s.last_beat_s, s.invited_s) < ?)))
+		        AND `+where, with(ringCut, silentCut)...),
+		Exec(`UPDATE group_call_seats SET state = 'gone', left_reason = 'MISSED'
+		      WHERE state = 'ringing' AND invited_s < ? AND `+where, with(ringCut)...),
+		Exec(`UPDATE group_call_seats SET state = 'gone', left_reason = 'SILENT'
+		      WHERE state = 'joined' AND COALESCE(last_beat_s, invited_s) < ? AND `+where, with(silentCut)...),
+	}
 }
 
 // GroupCallSeatState is one seat in a call's state.

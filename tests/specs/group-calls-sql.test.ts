@@ -272,6 +272,37 @@ describe("decline, heartbeat, leave and the end rule", () => {
     expect(run(V("heartbeat: B on capC")).verdict).toBe("SEAT_REFUSED:seat");
   });
 
+  it("a beat takes a party silent past 90 s out at once, moves the version once, and the call goes on", () => {
+    run(V("decline: D on capD"));
+    // C beat lately; A has not since the create.
+    db.prepare(`UPDATE group_call_seats SET last_beat_s = ? WHERE seat_id = ?`).run(
+      NOW + 95,
+      SEAT.C,
+    );
+    const v = call()!.version as number;
+    expect(run(V("heartbeat: B on capB after 100 s")).verdict).toBe("");
+    // MUTATION: left to the reaper — A shows joined to everyone for up to 30 s more.
+    expect(seat(SEAT.A)).toMatchObject({ state: "gone", left_reason: "SILENT" });
+    expect(seat(SEAT.B)).toMatchObject({ state: "joined", last_beat_s: NOW + 100 });
+    expect(seat(SEAT.C)!.state).toBe("joined");
+    expect(call()).toMatchObject({ version: v + 1, ended_s: null });
+  });
+
+  it("a beat that leaves its seat alone ends the call by the end rule", () => {
+    expect(run(V("heartbeat: B on capB after 100 s")).verdict).toBe("");
+    // D's ring is past its window too: MISSED; A and C SILENT; B alone ends it EMPTY.
+    expect(seat(SEAT.D)).toMatchObject({ state: "gone", left_reason: "MISSED" });
+    expect(call()).toMatchObject({ ended_s: NOW + 100, end_reason: "EMPTY" });
+  });
+
+  it("a beat answered as it stands (its seat not joined) changes nothing", () => {
+    run(V("decline: D on capD"));
+    run(V("leave: B on capB"));
+    const before = snapshot();
+    expect(run(V("heartbeat: B on capB after 100 s")).verdict).toBe("OK:unchanged");
+    expect(snapshot()).toBe(before);
+  });
+
   it("the call goes on while two are joined; the last but one leaving ends it EMPTY", () => {
     run(V("decline: D on capD"));
     expect(run(V("leave: A on capA")).verdict).toBe("");
