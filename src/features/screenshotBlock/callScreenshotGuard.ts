@@ -95,6 +95,9 @@ export function subscribeCallScreenshotDecision(listener: () => void): () => voi
  * this call, and — when the call needs the block — once the block's `prevent` is no longer on
  * its way. Opened before that, the ring's window missed the flag for as long as it was up.
  * A `prevent` that failed opens it all the same: a ring nobody can see is a missed call.
+ * While the phone is locked, or the app is not in front (`noActivity`: no Activity the block
+ * could land on, and the request may never settle), the ring waits for nothing: it opens at
+ * once, and the block is asserted again when the app comes to the front.
  * Other platforms draw no in-app ring window.
  * MUTATION: opened at once — a screenshot of the ring of a protected call.
  */
@@ -103,8 +106,11 @@ export function ringModalMayShow(input: {
   callId: string;
   decision: CallScreenshotDecision | null;
   capture: ScreenCaptureState;
+  noActivity: boolean;
 }): boolean {
   if (input.os !== "android") return true;
+  // MUTATION: gated while locked — a block request that never settles hides the ring for good.
+  if (input.noActivity) return true;
   if (input.decision?.callId !== input.callId) return false;
   if (!input.decision.active) return true;
   return input.capture.applied || !input.capture.pending;

@@ -211,6 +211,7 @@ describe("a call whose people are not known, and the in-app ring", () => {
         callId: "c1",
         decision: { callId: "c1", active: true, needed: true },
         capture: idle,
+        noActivity: false,
         ...over,
       });
     // MUTATION: opened at once — the dialog's window is made before FLAG_SECURE lands.
@@ -222,6 +223,37 @@ describe("a call whose people are not known, and the in-app ring", () => {
     expect(may({ decision: { callId: "c1", active: false, needed: false } })).toBe(true);
     expect(may({ capture: idle })).toBe(true);
     expect(may({ os: "ios", decision: null })).toBe(true);
+  });
+
+  it("a ring on a locked phone, or with the app not in front, waits for nothing", () => {
+    const pending = { applied: false, pending: true, failed: false };
+    const locked = (over: Partial<Parameters<typeof ringModalMayShow>[0]>) =>
+      ringModalMayShow({
+        os: "android",
+        callId: "c1",
+        decision: { callId: "c1", active: true, needed: true },
+        capture: pending,
+        noActivity: true,
+        ...over,
+      });
+    // MUTATION: gated while locked — a request that never settles with no Activity hides it.
+    expect(locked({})).toBe(true);
+    expect(locked({ decision: null })).toBe(true);
+    // The same ring with the app in front waits for the block, as before.
+    expect(locked({ noActivity: false })).toBe(false);
+  });
+
+  it("the ring is told when the phone is locked or the app is not in front", () => {
+    const overlay = readFileSync(
+      join(ROOT, "src/calling/components/GlobalCallOverlay.tsx"),
+      "utf8",
+    );
+    expect(overlay).toMatch(/const keyguardLocked = useKeyguardLocked\(\);/);
+    expect(overlay).toMatch(
+      /AppState\.addEventListener\("change", s => setAppActive\(s === "active"\)\)/,
+    );
+    // MUTATION: never passed — the ring on a locked phone waits for the block.
+    expect(overlay).toMatch(/noActivity: keyguardLocked \|\| !appActive,/);
   });
 
   it("the bridge says a prevent is on its way until it lands", async () => {
@@ -285,6 +317,7 @@ describe("a block that did not turn on is said, with its code", () => {
         callId: "c1",
         decision: needed,
         capture: screenCaptureState(),
+        noActivity: false,
       }),
     ).toBe(true);
     releaseScreenCaptureBlock("call:f");

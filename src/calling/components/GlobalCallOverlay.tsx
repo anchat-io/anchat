@@ -40,6 +40,7 @@ import {
   AppState,
 } from "react-native";
 import { showAlert } from "@/shared/alert";
+import { useKeyguardLocked } from "@/features/auth/appLock/keyguardLocked";
 import { explainDenied } from "@/infrastructure/permissions";
 import { humanizeCallError, formatUserError } from "@/shared/errorMessages";
 import Animated, {
@@ -229,6 +230,13 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
     screenCaptureState,
     screenCaptureState,
   );
+  // Locked, or the app not in front: the ring never waits for the block (`ringModalMayShow`).
+  const keyguardLocked = useKeyguardLocked();
+  const [appActive, setAppActive] = useState(AppState.currentState === "active");
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", s => setAppActive(s === "active"));
+    return () => sub.remove();
+  }, []);
   // Which accounts have an init in flight; one account's init never blocks, or
   // is ended by, another's (AccountInitGate).
   const initGate = useMemo(() => new AccountInitGate(), []);
@@ -1683,6 +1691,7 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
         callId: currentCall.callId,
         decision: screenshotDecision,
         capture: captureState,
+        noActivity: keyguardLocked || !appActive,
       })
     ) {
       return null;
