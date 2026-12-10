@@ -312,11 +312,13 @@ describe("the row extends what the account holds of ITS tier, as a payment does"
 
   test("the same tier: the gift starts where that tier ends", () => {
     code(CAROL_A, "VIP", "6mo");
-    sub("old", "carol", "VIP", "CRYPTO", at("+10 days"));
+    // One reading of the clock (see the Premium case below).
+    const held = at("+10 days");
+    sub("old", "carol", "VIP", "CRYPTO", held);
     committed(CAROL_A);
     const gift = one(`SELECT expires_at, access_until FROM subscriptions WHERE source = 'GIFT'`);
     // MUTATION: the base is now — the 10 days left are lost.
-    expect(gift.expires_at).toBe(plus(at("+10 days"), 180));
+    expect(gift.expires_at).toBe(plus(held, 180));
     // A gift has no grace: access ends with it.
     expect(gift.access_until).toBe(gift.expires_at);
   });
@@ -339,13 +341,16 @@ describe("the row extends what the account holds of ITS tier, as a payment does"
 
   test("a Premium gift extends the Premium time the account holds", () => {
     code(CAROL_B, "PREMIUM", "1mo");
-    sub("prem", "carol", "PREMIUM", "GIFT", at("+50 days"));
+    // One reading of the clock: a second ticking between the row and the
+    // expectation would move the expected end by it.
+    const held = at("+50 days");
+    sub("prem", "carol", "PREMIUM", "GIFT", held);
     committed(CAROL_B);
     expect(
       one(
         `SELECT MAX(expires_at) AS e FROM subscriptions WHERE source = 'GIFT' AND tier = 'PREMIUM'`,
       ).e,
-    ).toBe(plus(at("+50 days"), 30));
+    ).toBe(plus(held, 30));
   });
 
   test("a CRYPTO line inside its renewal grace is still granting, its expiry behind now: from now", () => {
