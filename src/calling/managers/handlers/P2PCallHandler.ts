@@ -12,6 +12,7 @@ import type { UnblockInFlight } from "@/data/repositories/OutboxRepository";
 import { logger } from "@/infrastructure/logger";
 import { WebRTCManager, ensureMediaPermissions, type IceRestartReason } from "../WebRTCManager";
 import { serializeSdpForWire } from "../utils/sdpUtils";
+import { newRingTiming, stopwatch } from "../callTiming";
 import { getCallKeepService } from "../../native/CallKeepService";
 import {
   CONNECT_TIMEOUT_MS,
@@ -235,10 +236,23 @@ export class P2PCallHandler {
     callType: CallType,
   ): Promise<void> {
     const isStillCurrent = () => this.manager.getCurrentCall()?.callId === call.callId;
+    // Where the time to the ring goes, logged once whatever the setup's end
+    // (`call.setup_timing`). Stamps only: nothing here waits.
+    const watch = stopwatch();
+    const ringTiming = newRingTiming();
+    const timing: Record<string, number | null> = {
+      turn_ms: null,
+      permissions_ms: null,
+      media_ms: null,
+      gather_ms: null,
+      offer_ms: null,
+    };
+    let outcome: "rung" | "hung_up" | "failed" = "hung_up";
     try {
       // Pre-flight TURN — relay-only: a failure aborts the call (no STUN-only). The call takes
       // its own credential here, never another call's.
       const turnCheck = await this.manager.getTurnService().ensureFresh(callId);
+      timing.turn_ms = watch.lap();
       if (!turnCheck.ok) {
         throw new TurnUnavailableError(turnCheck.reason, turnCheck.cause);
       }
@@ -256,9 +270,11 @@ export class P2PCallHandler {
       // Who can be rung, before the camera, the connection or the offer: no ring key
       // (`RING_KEY_MISSING`) or no door (`AWAITING_DOOR`) is "Can't call right now".
       await this.manager.requireRingable(calleeId);
+      timing.permissions_ms = watch.lap();
       if (!isStillCurrent()) return;
 
       await this.initializeWebRTC(callType);
+      timing.media_ms = watch.lap();
 
       const signaling = this.manager.getSignaling();
       if (!signaling) throw new Error("Signaling not initialized");
@@ -270,8 +286,25 @@ export class P2PCallHandler {
 
       // Caller = IMPOLITE peer (perfect negotiation): on glare it ignores the
       // colliding remote offer; the callee (polite) rolls back.
-      await webrtcManager.createPeerConnection(calleeId, { polite: false });
-      const offer = await webrtcManager.createOffer(calleeId);
+      // The connection and its ICE gathering (to complete, relay only), then the offer: split
+      // at the gathering's end as the connection reports it.
+      let gatheredAt: number | null = null;
+      const onGathered = ({ peerId }: { peerId: string }) => {
+        if (peerId === calleeId && gatheredAt === null) gatheredAt = Date.now();
+      };
+      webrtcManager.on("ice:gathering_complete", onGathered);
+      const connectAt = Date.now();
+      let offer: RTCSessionDescriptionInit;
+      try {
+        await webrtcManager.createPeerConnection(calleeId, { polite: false });
+        offer = await webrtcManager.createOffer(calleeId);
+      } finally {
+        webrtcManager.off("ice:gathering_complete", onGathered);
+      }
+      const offeredAt = Date.now();
+      const splitAt: number = gatheredAt ?? offeredAt;
+      timing.gather_ms = splitAt - connectAt;
+      timing.offer_ms = offeredAt - splitAt;
 
       // Hung up before the ring went out: nothing is sent.
       if (!isStillCurrent()) return;
@@ -288,13 +321,15 @@ export class P2PCallHandler {
         timestamp: Date.now(),
       };
 
-      await signaling.sendInviteToUser(calleeId, invitePayload);
+      await signaling.sendInviteToUser(calleeId, invitePayload, ringTiming);
+      outcome = "rung";
 
       // Hung up while the ring was being sealed and sent: the hang-up's own end frame ended
       // the devices rung before it and stopped the ring, and the ring ended the ones it rang
       // since (`CallSignaling.ring`) — nothing is owed here. MUTATION: a
       // `sendCancel` here — the context is gone by now, and it throws.
       if (!isStillCurrent()) {
+        outcome = "hung_up";
         logger.info("call.outgoing_ring_ended_by_hang_up", { callId });
         return;
       }
@@ -303,6 +338,7 @@ export class P2PCallHandler {
       console.log("[P2PCallHandler] Emitting call:started event");
       this.manager.emit("call:started", call);
     } catch (error) {
+      outcome = isStillCurrent() ? "failed" : "hung_up";
       // Hung up during setup: the teardown already ran, and what failed after
       // it (a capture released unused, a send into a closed call) failed for a
       // call that no longer exists — nothing to surface, nothing to tear down.
@@ -336,6 +372,16 @@ export class P2PCallHandler {
       // apart from an error in the call's end. A spent ring
       // budget is a limit, named as one.
       await this.manager.endCallInternal(endReasonOfSetupFailure(code));
+    } finally {
+      // Counts and times only: no id of the call, the person or a device.
+      logger.info("call.setup_timing", {
+        outcome,
+        ...timing,
+        link_ms: ringTiming.link_ms,
+        devices: ringTiming.devices,
+        per_device: ringTiming.per_device,
+        total_ms: watch.total(),
+      });
     }
   }
 

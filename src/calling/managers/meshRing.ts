@@ -10,6 +10,7 @@
 
 import { AppState } from "react-native";
 import { logger } from "@/infrastructure/logger";
+import { logRingSeen, type RingVia } from "./callTiming";
 import { TurnUnavailableError, type TurnService } from "@/infrastructure/turn";
 import { meshSendBudget } from "@/calling/media/videoSenderPolicy";
 import { meshParticipant, type LocalProfile } from "@/calling/mesh/meshParticipants";
@@ -52,6 +53,9 @@ export interface RingFacts {
   /** The ring's seat id: which ring of the call this is (its CallKit UUID). */
   ringId: string;
   media: "AUDIO" | "VIDEO";
+  /** How the ring came, and when it started (`call.ring_seen`). */
+  via: RingVia;
+  startedAtMs: number | null;
 }
 
 export class MeshRing {
@@ -68,6 +72,8 @@ export class MeshRing {
       ringConversationId: payload.conversationId,
       ringId: payload.ringId,
       media: payload.callType === CallType.VIDEO ? "VIDEO" : "AUDIO",
+      via: "push",
+      startedAtMs: payload.timestamp,
     });
     return call ? { busy: false, call } : { busy: true };
   }
@@ -123,6 +129,7 @@ export class MeshRing {
     if (this.host.isInCall()) return null;
     this.host.setCurrentCall(call);
     this.host.updateCallState(CallState.RINGING);
+    logRingSeen(facts.via, facts.startedAtMs, "mesh");
     this.host.startRingTimeout();
     return call;
   }

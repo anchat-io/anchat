@@ -30,6 +30,7 @@ import {
 
 import type { CallManager } from "../CallManager";
 import { sendBestEffort, type CallSignaling } from "../CallSignaling";
+import type { RingVia } from "../callTiming";
 
 /**
  * Signaling Handler - manages all PubSub call signaling events
@@ -198,7 +199,9 @@ export class SignalingHandler {
       held?.callId === payload.callId &&
       held.callerId === payload.callerId &&
       held._acceptSent !== undefined;
-    const result = await this.manager.processIncomingInvite(payload);
+    // A ring opened from its deposit (pulled), or relayed on the socket: never a push here.
+    const via = (payload as CallInvitePayload & { ringVia?: RingVia }).ringVia ?? "pull";
+    const result = await this.manager.processIncomingInvite(payload, via);
     if (answeredBefore && result.call) {
       // The caller is still inviting: our answer never reached it.
       sendBestEffort("answer-resend", this.manager.resendAnswer(payload.callId));

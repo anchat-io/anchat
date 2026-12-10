@@ -34,6 +34,7 @@ import {
 } from "./CallSignaling";
 import { P2PCallHandler, GroupCallHandler, SignalingHandler } from "./handlers";
 import { MeshCalls, type AddBlocked } from "./meshCalls";
+import { logRingSeen, type RingVia } from "./callTiming";
 import type { MeshInbound } from "@/calling/mesh/MeshSignaling";
 import { CallCannotTakeError, type AddAnswer } from "@/calling/mesh/addPicker";
 import { meshCallTitle } from "@/calling/mesh/meshParticipants";
@@ -952,6 +953,7 @@ export class CallManager extends EventEmitter {
    */
   async processIncomingInvite(
     payload: CallInvitePayload,
+    via: RingVia = "push",
   ): Promise<{ busy: boolean; call?: Call; dropped?: boolean; declined?: boolean }> {
     // Cross-account guard (multi-account on one device). processIncomingInvite is
     // the single converged entry for EVERY incoming-call source (WS signaling,
@@ -1142,6 +1144,7 @@ export class CallManager extends EventEmitter {
 
       this.setCurrentCall(call);
       this.updateCallState(CallState.RINGING);
+      logRingSeen(via, payload.timestamp, "p2p");
       // Android: grant the call UI permission to show OVER the keyguard for the
       // locked-device full-screen-intent flow. MUST be here (the converged
       // incoming entry), NOT only on the notification-accept path — a warm,

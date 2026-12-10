@@ -122,6 +122,14 @@ import type { RatchetTarget } from "@/core/use-cases/messages/encryptDirectMessa
 import { RpcError } from "@/infrastructure/sync/types";
 import { generateUUID } from "@/shared/uuid";
 import { MeshSignaling, type MeshInbound } from "@/calling/mesh/MeshSignaling";
+import {
+  newDeviceRingTiming,
+  newRingTiming,
+  ringViaOf,
+  stopwatch,
+  type RingTiming,
+  type RingVia,
+} from "./callTiming";
 
 /** signaling-relay's reason for a frame from a former party. */
 const NO_LONGER_A_PARTY = "no_longer_a_party";
@@ -346,6 +354,8 @@ export interface GroupCallRing {
   /** The DM this device shares with the adder (the contact's). */
   conversationId: string;
   body: CallEventBodies["group.seat"];
+  /** How the ring came: a pulled deposit, or relayed on the socket. */
+  via?: RingVia;
 }
 
 /** How an invitee's ring is sealed: the fields of `r` and of its `group.seat`. */
@@ -360,6 +370,8 @@ export interface MeshRingInput {
   adderTierCert: string;
   /** The other people of the call, as `r` names them. */
   partyUserIds: string[];
+  /** Filled as the ring is placed: its waits (`call.mesh.add_timing`). */
+  timing?: RingTiming;
 }
 
 /** At most this many group frames wait on a 1:1 call for its hand-over to the group call. */
@@ -939,8 +951,12 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     const mesh = this.meshOf(input.callId);
     if (!mesh) throw new Error("[CallSignaling] no group call to ring into");
     const doors = this.doors();
+    const timing = input.timing ?? newRingTiming();
     const key = await doors.requireRingKey(input.invitee);
+    const linkWatch = stopwatch();
     const link = await this.meshLink(input.invitee);
+    timing.link_ms = linkWatch.lap();
+    timing.devices = link.devices.length;
     const crypto = this.callCrypto();
     const fields = {
       callerUserId: this.userId,
@@ -954,12 +970,19 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     };
     const roster = new Map((await crypto.targetsFor(input.invitee)).map(t => [t.deviceId, t]));
     const rung: string[] = [];
+    let onRoster = 0;
     for (const device of link.devices) {
       const target = roster.get(device.deviceId);
       if (!target) continue;
+      onRoster++;
+      const times = newDeviceRingTiming();
+      timing.per_device.push(times);
+      const watch = stopwatch();
       try {
         const depositId = doors.newDepositId();
         const r = await doors.sealRingFor(device, key, { ...fields, phase: "start" }, depositId);
+        times.seal_ms = watch.lap();
+        // The call handshake: its seal claims the device's call key (the server round trip).
         const frame = await mesh.sealEvent([target], "group.seat", {
           call_id: input.callId,
           seat_id: input.seatId,
@@ -971,6 +994,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
           roster: input.roster,
           adder_tier_cert: input.adderTierCert,
         });
+        times.claim_ms = watch.lap();
         const envelope = parseCallFrame(frame).envelopes.get(device.deviceId)?.envelope;
         if (!envelope) throw new Error("[CallSignaling] the ring's seal carries no envelope");
         await doors.send(link, device, envelope, {
@@ -978,6 +1002,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
           depositId,
           ring: { r, phase: "start" },
         });
+        times.deposit_ms = watch.lap();
         rung.push(device.deviceId);
       } catch (err) {
         // A refusal by name is the same for every device of the person: it ends the ring.
@@ -988,6 +1013,13 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     }
     if (rung.length === 0) throw new NoDeviceRungError(link.devices.length);
     this.meshRung.set(input.invitee, { fields, devices: rung });
+    // Rung: how many of the devices behind the door, and how many of those on the roster. A ring
+    // that rang one device of three reads apart from one that rang all.
+    logger.info("call.mesh.ring_sent", {
+      devices: rung.length,
+      behind_door: link.devices.length,
+      on_roster: onRoster,
+    });
     return rung.length;
   }
 
@@ -1252,12 +1284,16 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
    * Once per call: asked again (a retry of the caller's setup), it waits for the ring placed.
    * `RING_KEY_MISSING` / `AWAITING_DOOR` when the person cannot be rung: nothing is sent.
    */
-  async sendInviteToUser(recipientUserId: string, payload: CallInvitePayload): Promise<void> {
+  async sendInviteToUser(
+    recipientUserId: string,
+    payload: CallInvitePayload,
+    timing: RingTiming = newRingTiming(),
+  ): Promise<void> {
     const ctx = this.context(payload.callId);
     ctx.peerUserId ??= recipientUserId;
     ctx.role = "caller";
     ctx.conversationId = payload.conversationId;
-    ctx.ringing ??= this.ring(ctx, recipientUserId, payload);
+    ctx.ringing ??= this.ring(ctx, recipientUserId, payload, timing);
     ctx.ringInFlight = true;
     try {
       await ctx.ringing;
@@ -1275,10 +1311,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     ctx: CallContext,
     recipientUserId: string,
     payload: CallInvitePayload,
+    timing: RingTiming,
   ): Promise<void> {
     const doors = this.doors();
     const key = await doors.requireRingKey(recipientUserId);
+    const linkWatch = stopwatch();
     const link = await this.linkOf(ctx, recipientUserId);
+    timing.link_ms = linkWatch.lap();
+    timing.devices = link.devices.length;
     const crypto = this.callCrypto();
     const selfDeviceId = await crypto.selfDeviceId();
     const media: RingMedia = payload.callType === CallType.VIDEO ? "VIDEO" : "AUDIO";
@@ -1309,9 +1349,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
         refused++;
         continue;
       }
+      const times = newDeviceRingTiming();
+      timing.per_device.push(times);
+      const watch = stopwatch();
       try {
         const depositId = doors.newDepositId();
         const r = await doors.sealRingFor(device, key, { ...fields, phase: "start" }, depositId);
+        times.seal_ms = watch.lap();
+        // The call handshake: its seal claims the device's call key (the server round trip).
         const envelope = await this.sealEvent(
           ctx,
           payload.callId,
@@ -1324,11 +1369,13 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
           },
           [target],
         );
+        times.claim_ms = watch.lap();
         await doors.send(link, device, envelope.get(device.deviceId)!, {
           kind: "stored",
           depositId,
           ring: { r, phase: "start" },
         });
+        times.deposit_ms = watch.lap();
         ctx.rung.push(device.deviceId);
       } catch (err) {
         // Every failure says what the server named: its code and reason, never only "RpcError"
@@ -2434,6 +2481,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
           fromDeviceId: opened.senderDeviceId,
           conversationId: contact.conversation_id,
           body: event.body,
+          via: ringViaOf(frame.via),
         };
         this.emit("mesh_ring", ring);
         return;
@@ -2475,7 +2523,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
         this.dropContext(callId);
         return;
       }
-      const invite: CallInvitePayload & { rHash: string } = {
+      const invite: CallInvitePayload & { rHash: string; ringVia: RingVia } = {
         callId,
         conversationId: contact.conversation_id,
         callerId: sender,
@@ -2484,6 +2532,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
         sdpOffer: event.body.sdp_offer,
         timestamp: event.body.started_at_ms,
         rHash: event.body.r_hash,
+        ringVia: ringViaOf(frame.via),
       };
       this.emit("invite", invite);
     } finally {

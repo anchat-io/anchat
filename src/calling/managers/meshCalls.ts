@@ -96,6 +96,7 @@ import { MeshCallHandler, type DirectRelease, type MeshHost } from "./handlers/M
 import { MeshRing, type RingPerson, type RingSeat } from "./meshRing";
 import type { GroupCallEvent, GroupCallRing } from "./CallSignaling";
 import { STALE_INVITE_MS } from "./constants";
+import { newAddTiming, newRingTiming, stopwatch, type AddTiming } from "./callTiming";
 import {
   CallEndReason,
   CallState,
@@ -277,6 +278,8 @@ export class MeshCalls {
     rebinding: boolean;
   } | null = null;
   private session: Session | null = null;
+  /** Milliseconds the call's turn has waited on history writes, all told (`call.mesh.add_timing`). */
+  private recordedMs = 0;
   /**
    * Each person's judgement (`seatAcceptable`) per call, made once: the ring's judgement is the
    * join's, and a join or a roster judges from here, never from the database on the way to
@@ -364,8 +367,26 @@ export class MeshCalls {
     // admitted from it, not read again on the way to the ring.
     const judged = this.verdictsOf(call.callId);
     for (const u of invitees) if (!judged.has(u)) judged.set(u, null);
-    if (call.mesh) return this.addTo(call, invitees, mine.cert);
-    return this.escalate(call, invitees, mine.cert);
+    // Where the add's time goes, logged once whatever its end. Counts and times only.
+    const timing = newAddTiming();
+    const watch = stopwatch();
+    const recordedBefore = this.recordedMs;
+    let ok = false;
+    try {
+      const answer = call.mesh
+        ? await this.addTo(call, invitees, mine.cert, timing)
+        : await this.escalate(call, invitees, mine.cert, timing);
+      ok = true;
+      return answer;
+    } finally {
+      timing.record_ms = this.recordedMs - recordedBefore;
+      logger.info("call.mesh.add_timing", {
+        ok,
+        escalation: !call.mesh,
+        ...timing,
+        total_ms: watch.total(),
+      });
+    }
   }
 
   // ── The escalation ────────────────────────────────────────────────────────
@@ -374,6 +395,7 @@ export class MeshCalls {
     origin: Call,
     invitees: readonly string[],
     cert: string,
+    timing: AddTiming,
   ): Promise<AddAnswer> {
     const signaling = this.requireSignaling();
     const kit = this.host.groupCalls();
@@ -394,9 +416,11 @@ export class MeshCalls {
       invitees: [...invitees],
       adderTierCert: cert,
     };
+    const watch = stopwatch();
     await this.veto.ask(ask, [peer], (_p, a) =>
       signaling.sendOriginGroupEvent(origin.callId, "group.veto-ask", wireAsk(a)),
     );
+    timing.veto_ms = watch.lap();
     if (!this.host.isLive(origin)) throw new Error("[MeshCalls] the call ended during the add");
     // 2. The call, this device's seat joined and the peer's ringing. The invitees' seats are
     // added only when they are rung (step 5): a seat's 30 s ring window starts at
@@ -415,6 +439,7 @@ export class MeshCalls {
       { seat_id: peerSeat.seatId, user_id: peer, device_id: peerDevice },
     ];
     const media = origin.callType === "VIDEO" ? "VIDEO" : "AUDIO";
+    watch.lap();
     try {
       // The call as the create left it is read again below (the peer's seat).
       // The host is the person who placed the 1:1 call: the only one who may remove someone.
@@ -430,8 +455,9 @@ export class MeshCalls {
       const winner = escalatedTo(err);
       if (!winner) throw err;
       logger.info("call.mesh.escalation_lost_to_peer", {});
-      return this.addThroughWinner(origin, winner, invitees, cert);
+      return this.addThroughWinner(origin, winner, invitees, cert, timing);
     }
+    timing.create_ms = watch.lap();
     // 3. The peer's seat, over the 1:1 call; then wait for it to be joined.
     await signaling.sendOriginGroupEvent(origin.callId, "group.seat", {
       call_id: callId,
@@ -444,7 +470,9 @@ export class MeshCalls {
       roster,
       adder_tier_cert: cert,
     });
-    const state = await this.waitSeatJoined(origin, callId, mine.seatId, peerSeat.seatId);
+    timing.seat_sent_ms = watch.lap();
+    const state = await this.waitSeatJoined(origin, callId, mine.seatId, peerSeat.seatId, timing);
+    timing.peer_joined_ms = watch.lap();
     const peerSeatNow = state ? seatOf(state, peerSeat.seatId) : null;
     const mineNow = state ? seatOf(state, mine.seatId) : null;
     if (!state || peerSeatNow?.state !== "joined" || mineNow?.state !== "joined") {
@@ -491,12 +519,14 @@ export class MeshCalls {
     });
     this.startHeartbeat(call);
     await this.applyState(call, state);
+    timing.adopt_ms = watch.lap();
     // 5. Only now are the invitees' seats made and rung, as an add to a live call is.
     const added = await kit.seats.add(
       callId,
       mine,
       inviteeSeats.map(i => i.seat),
     );
+    timing.add_ms = watch.lap();
     await this.admitSeats(
       session,
       inviteeSeats.map(i => ({ seat_id: i.seat.seatId, user_id: i.userId, device_id: null })),
@@ -508,7 +538,7 @@ export class MeshCalls {
     // MUTATION: sent after the ring — a party's stale roster in the ring window and the
     // invitee's join meet a seat nobody here can name.
     void this.sendRoster(session, "forced");
-    const rung = await this.ringAll(session, inviteeSeats, cert);
+    const rung = await this.ringAll(session, inviteeSeats, cert, timing);
     return { callId, rung };
   }
 
@@ -522,11 +552,13 @@ export class MeshCalls {
     callId: string,
     mySeatId: string,
     peerSeatId: string,
+    timing: AddTiming,
   ): Promise<GroupCallState | null> {
     const kit = this.host.groupCalls();
     const deadline = kit.now() + ESCALATION_JOIN_WAIT_MS;
     let last: GroupCallState | null = null;
     for (;;) {
+      timing.polls++;
       try {
         last = await kit.seats.heartbeat(callId, mySeatId);
       } catch (err) {
@@ -551,6 +583,7 @@ export class MeshCalls {
     winner: string,
     invitees: readonly string[],
     cert: string,
+    timing: AddTiming,
   ): Promise<AddAnswer> {
     const seat = await new Promise<{ from: string; body: Record<string, unknown> } | null>(
       resolve => {
@@ -569,7 +602,7 @@ export class MeshCalls {
     await this.takeOriginSeat(origin, seat.from, seat.body);
     const call = this.host.getCurrentCall();
     if (!call?.mesh || call.callId !== winner) throw new EscalationLapsedError();
-    return this.addTo(call, invitees, cert);
+    return this.addTo(call, invitees, cert, timing);
   }
 
   /**
@@ -666,7 +699,12 @@ export class MeshCalls {
 
   // ── An add to a group call ────────────────────────────────────────────────
 
-  private async addTo(call: Call, invitees: readonly string[], cert: string): Promise<AddAnswer> {
+  private async addTo(
+    call: Call,
+    invitees: readonly string[],
+    cert: string,
+    timing: AddTiming,
+  ): Promise<AddAnswer> {
     const session = this.sessionOf(call);
     const mesh = this.requireSignaling().meshOf(call.callId);
     if (!session || !mesh) throw new Error("[MeshCalls] no seat in this call to add from");
@@ -693,15 +731,18 @@ export class MeshCalls {
       invitees: [...invitees],
       adderTierCert: cert,
     };
+    const watch = stopwatch();
     await this.veto.ask(ask, parties, (p, a) =>
       mesh.send(p, { type: "group.veto-ask", body: wireAsk(a) }),
     );
+    timing.veto_ms = watch.lap();
     const drawn = invitees.map(userId => ({ userId, seat: drawSeat() }));
     const state = await kit.seats.add(
       call.callId,
       session.seat,
       drawn.map(d => d.seat),
     );
+    timing.add_ms = watch.lap();
     await this.admitSeats(
       session,
       drawn.map(d => ({ seat_id: d.seat.seatId, user_id: d.userId, device_id: null })),
@@ -712,7 +753,7 @@ export class MeshCalls {
     // takes longer than its relay, and the invitee's join waits for neither.
     // MUTATION: awaited — the ring leaves only once every party's roster frame went.
     void this.sendRoster(session, "forced");
-    const rung = await this.ringAll(session, drawn, cert);
+    const rung = await this.ringAll(session, drawn, cert, timing);
     return { callId: call.callId, rung };
   }
 
@@ -721,6 +762,7 @@ export class MeshCalls {
     session: Session,
     invitees: ReadonlyArray<{ userId: string; seat: DrawnSeat }>,
     cert: string,
+    timing: AddTiming,
   ): Promise<string[]> {
     const signaling = this.requireSignaling();
     const self = this.host.getUserId();
@@ -728,6 +770,8 @@ export class MeshCalls {
     const everyone = roster.map(r => r.user_id);
     const rung: string[] = [];
     for (const { userId, seat } of invitees) {
+      const ringTiming = newRingTiming();
+      timing.invitees.push(ringTiming);
       try {
         await signaling.ringIntoMesh({
           callId: session.callId,
@@ -739,6 +783,7 @@ export class MeshCalls {
           roster,
           adderTierCert: cert,
           partyUserIds: everyone.filter(u => u !== userId && u !== self),
+          timing: ringTiming,
         });
         rung.push(userId);
       } catch (err) {
@@ -858,6 +903,8 @@ export class MeshCalls {
         ringConversationId: ring.conversationId,
         ringId: body.seat_id,
         media: body.media,
+        via: ring.via ?? "pull",
+        startedAtMs: body.started_at_ms,
       },
       people,
     );
@@ -1742,7 +1789,9 @@ export class MeshCalls {
       // A new version may name what a party lacks anew: answers are owed again.
       if (session.last && state.version !== session.last.version) session.rosterSent.clear();
       session.last = state;
+      const recording = Date.now();
       await this.recordSession(session, state);
+      this.recordedMs += Date.now() - recording;
       return this.reconcile(call, session, state);
     });
     if (follow) await follow();
