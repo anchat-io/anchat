@@ -41,6 +41,14 @@ const GlobalCallOverlay = lazy(() =>
   })),
 );
 
+// Screenshot Block during a call: it reads the call store, which the overlay's chunk
+// brings; loaded the same way.
+const CallScreenshotGuard = lazy(() =>
+  import("@/features/screenshotBlock/components/CallScreenshotGuard").then(mod => ({
+    default: mod.CallScreenshotGuard,
+  })),
+);
+
 // Check if running in Expo Go (no native modules available)
 const isExpoGo = Constants.appOwnership === "expo";
 
@@ -310,6 +318,7 @@ export default function RootLayout() {
           {!isExpoGo && (
             <Suspense fallback={null}>
               <GlobalCallOverlay />
+              <CallScreenshotGuard />
             </Suspense>
           )}
           {/* Rolls back optimistic local state for outbox ops the server

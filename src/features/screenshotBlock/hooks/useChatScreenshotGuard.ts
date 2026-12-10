@@ -52,6 +52,37 @@ const INACTIVE: ChatScreenshotGuard = { active: false, sourceLabel: "", state: "
 const hasScreenshotBlock = (u: Pick<User, "screenshot_block_enabled">): boolean =>
   Number(u.screenshot_block_enabled ?? 0) === 1;
 
+/**
+ * The rule for a set of people (a DM's two, a call's up to four): ON when any person's
+ * flag is on, or when any other person's row is missing (`null`) or their `full` profile
+ * is not held — their flag is then unknown, and an unknown flag is not "off".
+ */
+export function personGuard(
+  self: User | null | undefined,
+  others: ReadonlyArray<User | null>,
+): ChatScreenshotGuard {
+  const knows = (u: User) => holdsProfile(u) && u.profile_tier === PROFILE_TIER_FULL;
+  // The peer's flag is only KNOWN once their `full` profile is held. Until
+  // then the screen stays secured (`peer-flags-unknown`).
+  if (others.some(o => o !== null && !knows(o))) {
+    return { active: true, sourceLabel: "Other participant", state: "peer-flags-unknown" };
+  }
+  // Prefer naming the OTHER party — that's the usual reason the local user
+  // can't screenshot. Fall back to a generic label for self-only.
+  const other = others.find((o): o is User => o !== null && hasScreenshotBlock(o));
+  if (other) {
+    const name = knownPeerName(other);
+    return { active: true, sourceLabel: name || "Other participant", state: "peer-setting" };
+  }
+  if (self && hasScreenshotBlock(self)) {
+    return { active: true, sourceLabel: "Your privacy setting", state: "own-setting" };
+  }
+  if (others.some(o => o === null)) {
+    return { active: true, sourceLabel: "Other participant", state: "peer-flags-unknown" };
+  }
+  return INACTIVE;
+}
+
 export function deriveScreenshotGuard(
   conversation: Conversation | null,
   participants: User[],
@@ -67,30 +98,14 @@ export function deriveScreenshotGuard(
   }
 
   // DIRECT: protect if EITHER party turned on their profile flag. Both
-  // parties' profiles are held locally, so this reads the peer's intent.
+  // parties' profiles are held locally, so this reads the peer's intent. A DM
+  // whose peer row this device does not hold at all reads as an unknown peer:
+  // an absent row is not an "off" flag either.
   if (conversation.conversation_type === "DIRECT") {
-    // The peer's flag is only KNOWN once their `full` profile is held. Until
-    // then the screen stays secured (`peer-flags-unknown`): an absent flag is
-    // not an "off" flag.
-    const peer = participants.find(p => p.user_id !== currentUserId);
-    if (peer && !(holdsProfile(peer) && peer.profile_tier === PROFILE_TIER_FULL)) {
-      return { active: true, sourceLabel: "Other participant", state: "peer-flags-unknown" };
-    }
-    const enabledParticipants = participants.filter(hasScreenshotBlock);
-    if (enabledParticipants.length === 0) return INACTIVE;
-
-    // Prefer naming the OTHER party — that's the usual reason the local user
-    // can't screenshot. Fall back to a generic label for self-only.
-    const other = enabledParticipants.find(p => p.user_id !== currentUserId);
-    if (other) {
-      const name = knownPeerName(other);
-      return {
-        active: true,
-        sourceLabel: name || "Other participant",
-        state: "peer-setting",
-      };
-    }
-    return { active: true, sourceLabel: "Your privacy setting", state: "own-setting" };
+    const self = participants.find(p => p.user_id === currentUserId) ?? null;
+    const others = participants.filter(p => p.user_id !== currentUserId);
+    // MUTATION: no peer row read as "off" — the guard falls to this account's own flag.
+    return personGuard(self, others.length > 0 ? others : [null]);
   }
 
   return INACTIVE;

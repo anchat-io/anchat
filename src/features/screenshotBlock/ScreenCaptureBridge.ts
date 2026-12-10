@@ -17,19 +17,35 @@
  *   need to thread a provider through every call site.
  */
 
+import { AppState, type AppStateStatus } from "react-native";
 import { CaptureProtection } from "react-native-capture-protection";
+import { logger } from "@/infrastructure/logger";
 
 const activeOwners = new Set<string>();
+/**
+ * Whether the native block is in force for the owners held. The owner set is per
+ * process; the native flag is per window (Android: per Activity), and a `prevent` asked
+ * for while there is no Activity (a call answered from a push or the lock screen) is
+ * rejected and was lost for good. A rejected `prevent` leaves this false, and the app's
+ * next `active` applies it; every `active` with owners held asserts it again (it is
+ * idempotent on both platforms), so an Activity made again gets it too.
+ */
+let applied = false;
+let appStateSub: { remove(): void } | null = null;
 
 async function applyPrevent(): Promise<void> {
   try {
     await CaptureProtection.prevent({ screenshot: true, record: true });
+    // A release that came while this was on its way already allowed.
+    applied = activeOwners.size > 0;
   } catch (err) {
-    console.warn("[ScreenCaptureBridge] prevent() failed:", err);
+    applied = false;
+    logger.warn("screenshot_block.prevent_failed", { error: String(err) });
   }
 }
 
 async function applyAllow(): Promise<void> {
+  applied = false;
   try {
     await CaptureProtection.allow({ screenshot: true, record: true });
   } catch (err) {
@@ -38,11 +54,28 @@ async function applyAllow(): Promise<void> {
 }
 
 /**
+ * The app came to the front with owners held: the block is asserted again, whatever was
+ * applied before. MUTATION: 0↔1 only — a block rejected without an Activity is never
+ * applied, and the call answered from the lock screen can be captured.
+ */
+function onAppState(next: AppStateStatus): void {
+  if (next !== "active" || activeOwners.size === 0) return;
+  if (!applied) logger.info("screenshot_block.applied_late", {});
+  void applyPrevent();
+}
+
+function watchAppState(): void {
+  if (appStateSub) return;
+  appStateSub = AppState.addEventListener("change", onAppState);
+}
+
+/**
  * Acquire a screenshot/recording block on behalf of `ownerId`. Idempotent —
- * the same owner registering twice counts as one. Native call fires only on
- * 0 → 1 transition.
+ * the same owner registering twice counts as one. Native call fires on the
+ * 0 → 1 transition, and again on every `active` while owners are held.
  */
 export function acquireScreenCaptureBlock(ownerId: string): void {
+  watchAppState();
   const wasEmpty = activeOwners.size === 0;
   activeOwners.add(ownerId);
   if (wasEmpty) {
@@ -60,4 +93,9 @@ export function releaseScreenCaptureBlock(ownerId: string): void {
   if (activeOwners.size === 0) {
     void applyAllow();
   }
+}
+
+/** Whether the native block is in force now (a spec's read). */
+export function screenCaptureBlockApplied(): boolean {
+  return applied;
 }

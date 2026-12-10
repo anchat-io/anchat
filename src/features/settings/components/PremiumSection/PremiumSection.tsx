@@ -690,7 +690,7 @@ function ScreenshotBlockRow({
       onInfo={() =>
         showAlert(
           "Screenshot Block",
-          "In your 1-on-1 chats, no one — including you — can take a screenshot or screen recording. Group chats have their own screenshot protection, managed by the group's owner or admins.",
+          "In your 1-on-1 chats and calls, no one — including you — can take a screenshot or screen recording. Group chats have their own screenshot protection, managed by the group's owner or admins.",
           [{ text: "OK" }],
         )
       }
