@@ -58,18 +58,21 @@ import {
 } from "anchat-background-task";
 import { logger } from "@/infrastructure/logger";
 import {
+  historyHeldThroughLock,
   historyOpeningSettled,
   holdHistoryOpen,
   holdHistoryThroughLock,
+  onDeviceUnlockedForHolds,
   setDeviceLockDeferrer,
 } from "@/infrastructure/db/historyBackgroundHold";
 import {
+  resetUserSends,
   userSendsDelivered,
   userSendsInFlight,
   userSendsPreparing,
   whenUserSendsPrepared,
 } from "./userSends";
-import type { OutboxFlusher } from "@/infrastructure/sync/OutboxFlusher";
+import type { DrainDueResult, OutboxFlusher } from "@/infrastructure/sync/OutboxFlusher";
 
 /**
  * How long before iOS's deadline a round stops, and lets the history vault go: the expiry report
@@ -133,9 +136,13 @@ export class OutboxLifecycleGuard {
    */
   private endingTask: string | null = null;
   private offExpired: (() => void) | null = null;
-  /** The round run at a device lock for the sends in flight (`holdThroughLock`). */
-  private lockRound: Promise<void> | null = null;
+  /**
+   * The round run at a device lock for the sends in flight (`holdThroughLock`): its hold, and
+   * how it is ended before its bound (the device unlocked, the guard stopped).
+   */
+  private lockRound: { release: () => void; end: () => void } | null = null;
   private readonly lockDeferrer = () => this.holdThroughLock();
+  private offUnlocked: (() => void) | null = null;
   /** Work that will queue rows when it settles, by name (`holdWhilePreparing`). */
   private readonly preparing = new Map<Promise<void>, string>();
 
@@ -153,6 +160,7 @@ export class OutboxLifecycleGuard {
     this.subscription = AppState.addEventListener("change", this.handleChange);
     this.offQueued = this.flusher.onQueued(this.handleQueued);
     setDeviceLockDeferrer(this.lockDeferrer);
+    this.offUnlocked = onDeviceUnlockedForHolds(this.endLockRound);
     this.offExpired = onBackgroundTimeExpired(taskId => {
       if (this.chainHold?.taskId !== taskId) return;
       logger.warn("outbox.background_time_expired", { held_history: true });
@@ -172,7 +180,12 @@ export class OutboxLifecycleGuard {
     this.offExpired?.();
     this.offExpired = null;
     setDeviceLockDeferrer(null);
-    // Stopped (the stack goes): nothing it held keeps the vault open.
+    this.offUnlocked?.();
+    this.offUnlocked = null;
+    // Stopped (the stack goes): nothing it held keeps the vault open, a lock waiting for the sends
+    // included, and the sends it waited for are not the next account's.
+    this.endLockRound();
+    resetUserSends();
     this.releaseChainHold();
     this.takeLeavingHold()?.();
   }
@@ -292,10 +305,6 @@ export class OutboxLifecycleGuard {
   }
 
   /**
-   * One round. True when no round should follow it: it reached its deadline with
-   * rows still due, it got no background time, or its preparing work outlasted it.
-   */
-  /**
    * Asked at a device lock (the screen off, a screensaver, the keyguard): when a send the user
    * started is in flight (`userSends.ts`), the vault is held open through the lock for it and a
    * round sends it, in background time the OS grants and bounded by it (iOS's deadline less the
@@ -303,25 +312,54 @@ export class OutboxLifecycleGuard {
    * held; the lock is carried out when the round lets go. Nothing in flight: false, at once.
    */
   holdThroughLock(): boolean {
-    if (this.lockRound) return true;
+    // A round already running holds only while its hold stands: one let go (its bound, the OS's
+    // expiry) holds nothing, and a lock heard then goes at once.
+    // MUTATION: true while the round runs — a lock after its bound is never carried out.
+    if (this.lockRound) return historyHeldThroughLock();
     if (!userSendsInFlight()) return false;
     const release = holdHistoryThroughLock("sends-at-lock");
-    this.lockRound = this.runLockRound(release).finally(() => {
-      this.lockRound = null;
+    let end!: () => void;
+    const ended = new Promise<"ended">(resolve => {
+      end = () => resolve("ended");
+    });
+    const round = { release, end };
+    this.lockRound = round;
+    void this.runLockRound(release, ended).finally(() => {
+      if (this.lockRound === round) this.lockRound = null;
     });
     return true;
   }
 
-  private async runLockRound(release: () => void): Promise<void> {
-    let taskId: string | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const offExpired = onBackgroundTimeExpired(id => {
-      if (id === taskId) {
-        logger.warn("outbox.background_time_expired", { at_lock: true });
-        release();
-      }
-    });
+  /**
+   * The round at a lock ends before its bound: the device unlocked (the lock it held is moot, and
+   * the next lock starts a window of its own), or the guard stopped. Its hold goes at once and its
+   * waits are abandoned; what it did not send goes as any row does, in front or in the next round.
+   */
+  private readonly endLockRound = (): void => {
+    const round = this.lockRound;
+    this.lockRound = null;
+    round?.end();
+    round?.release();
+  };
+
+  private async runLockRound(release: () => void, ended: Promise<"ended">): Promise<void> {
     const started = Date.now();
+    let deadline = started + this.backgroundTimeoutMs;
+    const left = () => deadline - Date.now();
+    // Bounded from its first moment, before anything is awaited: an answer from the OS that is
+    // slow to come never leaves the hold without an end.
+    // MUTATION: armed after the awaits — a lock round whose OS answer never comes holds forever.
+    let timer = setTimeout(release, left());
+    let taskId: string | null = null;
+    let expired = false;
+    const offExpired = onBackgroundTimeExpired(id => {
+      if (id !== taskId) return;
+      logger.warn("outbox.background_time_expired", { at_lock: true });
+      expired = true;
+      release();
+    });
+    const until = <T>(work: Promise<T>): Promise<T | "ended"> => Promise.race([work, ended]);
+    let result: DrainDueResult | null = null;
     try {
       try {
         taskId = await beginBackgroundTime("outbox-at-lock");
@@ -333,23 +371,46 @@ export class OutboxLifecycleGuard {
         logger.info("outbox.lock_hold_without_time", {});
         return;
       }
-      let windowMs = this.backgroundTimeoutMs;
       const seconds = await backgroundSecondsRemaining();
       if (typeof seconds === "number") {
-        windowMs = Math.min(windowMs, seconds * 1000 - BACKGROUND_EXPIRY_MARGIN_MS);
+        // iOS says how long it gives: the hold ends a margin before that.
+        deadline = Math.min(deadline, Date.now() + seconds * 1000 - BACKGROUND_EXPIRY_MARGIN_MS);
+        clearTimeout(timer);
+        timer = setTimeout(release, Math.max(0, left()));
       }
-      if (windowMs <= 0) return;
-      timer = setTimeout(release, windowMs);
+      if (left() <= 0) return;
       // The taps' own work first (it writes the rows), then the rows it queued.
-      await whenUserSendsPrepared(windowMs);
-      const left = windowMs - (Date.now() - started);
-      if (left <= 0) return;
-      const result = await this.flusher.drainDue(left);
-      if (result.drained && !userSendsPreparing()) userSendsDelivered();
+      if ((await until(whenUserSendsPrepared(left()))) === "ended") return;
+      // The screen went off a moment ago: the socket may have died with it, or wait out a
+      // reconnect its stopped timers never ran. It proves itself before the round spends its time.
+      this.flusher.checkConnection();
+      for (;;) {
+        if (left() <= 0 || expired) break;
+        const drained = await until(this.flusher.drainDue(left()));
+        if (drained === "ended") return;
+        result = drained;
+        if (result.stopped || result.waiting === 0) break;
+        // Rows not sent yet: one on a short recheck (a send that failed for a moment) comes due
+        // within the time held, and the round waits for it; one backing off past it waits for the
+        // unlock, as does one held by something no wait brings.
+        // MUTATION: no recheck — a send that failed once at the lock waits for the unlock.
+        const next = await this.flusher.msUntilNextRetry();
+        if (next === null || next >= left()) break;
+        const slept = await until(
+          new Promise<void>(resolve => setTimeout(resolve, Math.max(next, 50))),
+        );
+        if (slept === "ended") return;
+      }
+      // Delivered only when no row is left at all, none in flight or backing off, and the round
+      // spoke for a running outbox: a drain of nothing due leaves a row on its recheck unsent.
+      // MUTATION: drained taken for delivered — the next lock holds nothing for a row still owed.
+      if (result && !result.stopped && result.waiting === 0 && !userSendsPreparing()) {
+        userSendsDelivered();
+      }
       logger.info("outbox.flush_at_lock", {
-        drained: result.drained,
-        due: result.due,
-        waiting: result.waiting,
+        drained: result?.drained ?? false,
+        due: result?.due ?? null,
+        waiting: result?.waiting ?? null,
         elapsed_ms: Date.now() - started,
       });
     } catch (err) {
@@ -400,6 +461,10 @@ export class OutboxLifecycleGuard {
     if (id) endBackgroundTime(id);
   }
 
+  /**
+   * One round. True when no round should follow it: it reached its deadline with
+   * rows still due, it got no background time, or its preparing work outlasted it.
+   */
   private async drainOnce({ prev, next, kind }: DrainRound): Promise<boolean> {
     const queued = kind !== "leaving";
     const preparing = kind === "preparing";
@@ -501,8 +566,9 @@ export class OutboxLifecycleGuard {
       // find it dead, or waiting for a reconnect its stopped timers never ran.
       if (queued) this.flusher.checkConnection();
       const result = await this.flusher.drainDue(Math.max(0, windowMs - (Date.now() - started)));
-      // Nothing left due or in flight: the sends the user started are delivered.
-      if (result.drained && !userSendsPreparing()) userSendsDelivered();
+      // No row left at all, none backing off either, from a running outbox: the sends the user
+      // started are delivered. Nothing due is not that: a row on its recheck is still owed.
+      if (!result.stopped && result.waiting === 0 && !userSendsPreparing()) userSendsDelivered();
       logger.info(queued ? "outbox.flush_queued_in_background" : "outbox.flush_before_background", {
         prev,
         next,

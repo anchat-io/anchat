@@ -26,3 +26,8 @@ export function rawAttachmentKeyOf(sealed: string): string | undefined {
 export function forgetRawAttachmentKeys(sealed: Iterable<string>): void {
   for (const s of sealed) rawBySealed.delete(s);
 }
+
+/** Every key held here, gone: the account's teardown (a logout, a switch, an erase, duress). */
+export function forgetAllRawAttachmentKeys(): void {
+  rawBySealed.clear();
+}

@@ -16,6 +16,7 @@
  */
 import {
   existsSync,
+  chmodSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -168,6 +169,7 @@ jest.mock("@/data/attachments/storageAuth", () => ({
 }));
 
 import * as FileSystem from "expo-file-system/legacy";
+import { teardownLog } from "@/infrastructure/logger/teardownLog";
 
 /** The gateway's JSON routes of a stored file, as `noStoreFetch` reaches them. */
 globalThis.fetch = (async (input: string, init?: RequestInit) => {
@@ -1265,6 +1267,32 @@ describe("the plaintext an unfinished send left is swept at the next start", () 
     // nor a share arriving with the launch, nor this process's pick.
     for (const uri of [ownThumb, shared, queued, fresh])
       expect(existsSync(realPath(uri))).toBe(true);
+  });
+
+  it("a folder never made is nothing to sweep, said nowhere; a failed read of one that is there still is", async () => {
+    rmSync(realPath(CACHE), { recursive: true, force: true });
+    mkdirSync(realPath(CACHE), { recursive: true });
+    const warn = jest.spyOn(teardownLog, "warn");
+    try {
+      await sweepSendScratch("alice");
+      // MUTATION: every folder read whether or not it exists — a warning per start, per folder.
+      expect(warn).not.toHaveBeenCalled();
+      // A folder that is there, whose read fails (it may not be listed): the failure is said.
+      const picker = realPath(`${CACHE}ImagePicker/`);
+      mkdirSync(picker, { recursive: true });
+      chmodSync(picker, 0o000);
+      try {
+        await sweepSendScratch("alice");
+      } finally {
+        chmodSync(picker, 0o755);
+      }
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith("teardown.erase_step_failed", {
+        error: expect.any(String),
+      });
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("runs once per account at the start of the stack (source: the composition root)", () => {

@@ -26,6 +26,8 @@ import { Platform } from "react-native";
 import { dismissErasedAccountNotifications } from "@/services/erasedChatNotifications";
 import { eraseAccountFiles } from "./eraseAccountFiles";
 import { eraseOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
+import { forgetAllRawAttachmentKeys } from "@/shared/sendAttachmentKeys";
+import { resetUserSends } from "@/infrastructure/lifecycle/userSends";
 import { erasePresealedUploads } from "@/shared/presealedMemos";
 import { armAccountErase, settleOwedAccountErase } from "./owedAccountErase";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
@@ -442,8 +444,20 @@ export async function logoutAndForget(opts: LogoutForgetOptions): Promise<Teardo
  * On error it STILL clears the session before rethrowing, so a partial teardown
  * never strands the app inside a half-wiped, seedless account.
  */
+/**
+ * The sends of the account in memory: the raw file keys a send still preparing holds
+ * (`sendAttachmentKeys.ts`), and the sends a device lock would wait for (`userSends.ts`). Gone at
+ * the start of every teardown, before anything in it waits: none of it is the next account's.
+ */
+function forgetSendsInMemory(): void {
+  forgetAllRawAttachmentKeys();
+  resetUserSends();
+}
+
 /** An owed own copy's kept upload and memos' sealed uploads, with their keys. Never throws. */
 async function eraseWaitingForTheVault(userId: string): Promise<void> {
+  // MUTATION: kept — a duress erase leaves a send's raw file keys in memory.
+  forgetSendsInMemory();
   try {
     await eraseOwedOwnCopies(userId);
     await erasePresealedUploads(userId);
@@ -454,6 +468,7 @@ async function eraseWaitingForTheVault(userId: string): Promise<void> {
 
 async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntry): Promise<void> {
   const { userId, lockWallet, navigate, onStatus, silent, beforeErase } = opts;
+  forgetSendsInMemory();
   // Both can change once, in this run: a PLAIN logout that meets the gateway's
   // word that this device was removed becomes the removal erase (`escalate`).
   let forgetSeed = opts.forgetSeed;

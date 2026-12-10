@@ -58,6 +58,7 @@ import {
 } from "@/infrastructure/keychain/historyKeySettle";
 import {
   deviceLockDeferred,
+  noteDeviceUnlocked,
   historyMayOpenNow,
   historyOpenHeld,
   onLockHoldsReleased,
@@ -250,6 +251,8 @@ export function wireHistoryVault(vault: HistoryVault, wiring: HistoryVaultWiring
     });
   };
   const offUnlocked = vault.onUnlocked(() => {
+    // Open: the device is unlocked (the read is the fact), whether or not its event was heard.
+    deviceLockedSinceUnlock = false;
     wiring.holdMediaKey(vault.mediaKey());
     runDrain();
   });
@@ -297,8 +300,10 @@ function startDeviceLockEvents(): () => void {
       () => {
         // A send the user started is still in flight: the vault stays open for it, in the
         // background time the OS grants, and the lock is carried out when it is done or its
-        // bound is hit (`holdHistoryThroughLock`). Nothing in flight: at once.
-        if (deviceLockDeferred()) {
+        // bound is hit (`holdHistoryThroughLock`). Nothing in flight: at once. Already carried
+        // out since the last unlock (the screen off, then the keyguard): nothing is open to hold.
+        // MUTATION: asked again — every lock event of one locking starts a round of its own.
+        if (!deviceLockedSinceUnlock && deviceLockDeferred()) {
           if (!deviceLockPending) logger.info("atrest.device_lock_held", {});
           deviceLockPending = true;
           return;
@@ -306,8 +311,11 @@ function startDeviceLockEvents(): () => void {
         lockDeviceNow();
       },
       () => {
-        // Unlocked before the sends were done: the lock that waited for them is moot.
+        // Unlocked before the sends were done: the lock that waited for them is moot, and so is
+        // the hold it waited for (its round ends, so the next lock starts a window of its own).
         deviceLockPending = false;
+        deviceLockedSinceUnlock = false;
+        noteDeviceUnlocked();
         unlockRegisteredVaults("device_unlocked");
       },
     );
@@ -354,9 +362,12 @@ const BACKGROUND_HOLD_TRIGGER = "background_hold";
 
 /** A device lock waiting for the sends in flight at it (`deviceLockDeferred`). */
 let deviceLockPending = false;
+/** The lock carried out, and no unlock heard since. */
+let deviceLockedSinceUnlock = false;
 
 /** The device locked: every vault closes, its keys zeroed and its text dropped. */
 function lockDeviceNow(): void {
+  deviceLockedSinceUnlock = true;
   stopHistoryKeySettle();
   lockAllHistoryVaults("device");
   // An excursion the app started ends with the lock: an unlock heard while the user is still in

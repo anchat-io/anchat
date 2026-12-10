@@ -11,7 +11,11 @@
  * bottom of this file for the recommended bootstrap sequence.
  */
 
-import { userSendsDelivered, userSendsPreparing } from "@/infrastructure/lifecycle/userSends";
+import {
+  onUserSendsPrepared,
+  userSendsDelivered,
+  userSendsPreparing,
+} from "@/infrastructure/lifecycle/userSends";
 import { OUTBOX_SETTLED_TOPIC } from "@/infrastructure/db/changeEmitter";
 import { historyClosed } from "@/infrastructure/db/historyClosed";
 import { registerOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
@@ -8209,16 +8213,24 @@ export async function createLocalFirstInfra(
   const { OutboxLifecycleGuard } = await import("@/infrastructure/lifecycle/OutboxLifecycleGuard");
   const outboxLifecycleGuard = new OutboxLifecycleGuard(outboxFlusher);
   outboxLifecycleGuard.start();
-  // The sends the user started are delivered once the outbox has nothing due or in flight: a
-  // device lock then has nothing to wait for (`userSends.ts`).
-  const offSendsDelivered = emitter.on(OUTBOX_SETTLED_TOPIC, () => {
-    outboxRepo.countDueOrInflight().then(
-      due => {
-        if (due === 0 && !userSendsPreparing()) userSendsDelivered();
+  // The sends the user started are delivered once the outbox has no row left to send, none due,
+  // in flight or backing off: a device lock then has nothing to wait for (`userSends.ts`). Asked
+  // when a row settles, and when the last tap's work does (its rows may all have gone before).
+  // MUTATION: nothing due taken for delivered — a row on its recheck is held for by no lock.
+  const checkSendsDelivered = (): void => {
+    outboxRepo.countUnsettled().then(
+      unsettled => {
+        if (unsettled === 0 && !userSendsPreparing()) userSendsDelivered();
       },
       err => logStepFailure("outbox.sends_delivered_check_failed", err),
     );
-  });
+  };
+  const offSettledCheck = emitter.on(OUTBOX_SETTLED_TOPIC, checkSendsDelivered);
+  const offPreparedCheck = onUserSendsPrepared(checkSendsDelivered);
+  const offSendsDelivered = (): void => {
+    offSettledCheck();
+    offPreparedCheck();
+  };
   holdWhilePreparing = (name, work) => outboxLifecycleGuard.holdWhilePreparing(name, work);
 
   // ── The account goes live ──────────────────────────────────────────────

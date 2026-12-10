@@ -150,6 +150,16 @@ async function modifiedMs(uri: string): Promise<number> {
  * share may be arriving with the launch), nor anything a queued send still needs: its sealed
  * upload and its owed copy are under `outgoing/`, so a written message still goes out.
  */
+/**
+ * The names in `dir`, or none when it does not exist: a folder never made (no pick, no thumbnail
+ * yet) holds nothing to sweep, and is not a failure. A read of one that exists still throws.
+ */
+async function namesInIfThere(dir: string): Promise<string[]> {
+  // MUTATION: read whatever is there — every start warns for folders never made.
+  if (!(await FileSystem.getInfoAsync(dir)).exists) return [];
+  return FileSystem.readDirectoryAsync(dir);
+}
+
 export async function sweepSendScratch(accountId: string): Promise<number> {
   let swept = 0;
   const sweepOld = async (uri: string) => {
@@ -160,14 +170,14 @@ export async function sweepSendScratch(accountId: string): Promise<number> {
   const shareInbox = libraryMediaDirs().find(d => d.endsWith("ShareIntent/"));
   for (const dir of libraryMediaDirs().filter(d => d !== shareInbox)) {
     await quietly(async () => {
-      for (const name of await FileSystem.readDirectoryAsync(dir)) await sweepOld(`${dir}${name}`);
+      for (const name of await namesInIfThere(dir)) await sweepOld(`${dir}${name}`);
     });
   }
   // The Android video compressor's output at the cache root.
   await quietly(async () => {
     const root = FileSystem.cacheDirectory;
     if (!root) return;
-    for (const name of await FileSystem.readDirectoryAsync(root)) {
+    for (const name of await namesInIfThere(root)) {
       if (COMPRESSOR_OUTPUT.test(name)) await sweepOld(`${root}${name}`);
     }
   });
@@ -193,7 +203,7 @@ export async function sweepSendScratch(accountId: string): Promise<number> {
   // A thumbnail made to be sealed (`adoptThumbnail`): plaintext beside the sealed own ones.
   await quietly(async () => {
     const dir = sentThumbnailsDirFor(accountId);
-    for (const name of await FileSystem.readDirectoryAsync(dir)) {
+    for (const name of await namesInIfThere(dir)) {
       if (!name.startsWith("own-")) await sweepOld(`${dir}${name}`);
     }
   });

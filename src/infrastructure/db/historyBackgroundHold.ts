@@ -24,7 +24,11 @@ let deviceLockDeferrer: (() => boolean) | null = null;
 
 /** Hold the vault open for `name`'s work. Returns the release (idempotent). */
 export function holdHistoryOpen(name: string): () => void {
-  const hold = Symbol(name);
+  return takeHold(Symbol(name));
+}
+
+/** Take `hold`: the vault is held open until the release returned (idempotent) is called. */
+function takeHold(hold: symbol): () => void {
   const first = holds.size === 0;
   holds.add(hold);
   if (first) for (const cb of [...heldListeners]) cb();
@@ -46,11 +50,11 @@ export function holdHistoryOpen(name: string): () => void {
  * (`onLockHoldsReleased`). Also a hold behind (`holdHistoryOpen`). Returns the release.
  */
 export function holdHistoryThroughLock(name: string): () => void {
-  const release = holdHistoryOpen(name);
-  // The symbol `holdHistoryOpen` made is the last one added.
-  const hold = [...holds].pop()!;
+  const hold = Symbol(name);
+  // A lock hold before it is a hold: the first one taken behind opens the vault, and a lock heard
+  // in that opening already finds it.
   lockHolds.add(hold);
-  return release;
+  return takeHold(hold);
 }
 
 /** Whether a device lock waits now (`holdHistoryThroughLock`). */
@@ -78,6 +82,21 @@ export function setDeviceLockDeferrer(deferrer: (() => boolean) | null): void {
 export function deviceLockDeferred(): boolean {
   if (lockHolds.size > 0) return true;
   return deviceLockDeferrer?.() === true;
+}
+
+const deviceUnlockedListeners = new Set<() => void>();
+
+/** Hear the device unlocked (`historyDrain.ts`): a lock waiting for sends is moot. */
+export function onDeviceUnlockedForHolds(cb: () => void): () => void {
+  deviceUnlockedListeners.add(cb);
+  return () => {
+    deviceUnlockedListeners.delete(cb);
+  };
+}
+
+/** Said by the device's unlock (`historyDrain.ts`), after the lock waiting for sends is dropped. */
+export function noteDeviceUnlocked(): void {
+  for (const cb of [...deviceUnlockedListeners]) cb();
 }
 
 /** Whether any work holds the vault open now. */

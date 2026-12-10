@@ -223,6 +223,18 @@ const ACCOUNT_VANISH_OP = "account.vanish";
 export const PUBLIC_DELETE_OP = "message.delete";
 export const PUBLIC_DELETE_BULK_OP = "message.delete-bulk";
 
+/**
+ * What a drain of the due rows came to (`drainDue`): nothing left due or in flight (`drained`),
+ * what still is (`due`), every row not yet settled, backing off included (`waiting`), and whether
+ * the flusher was stopped, when nothing was sent and nothing answered says it was.
+ */
+export interface DrainDueResult {
+  drained: boolean;
+  due: number;
+  waiting: number;
+  stopped?: true;
+}
+
 /** What the answer to a public group's own delete settles on this device. */
 export interface PublicDeleteSettle {
   /** Deleted on the server (by this call or before it): erased here now. */
@@ -1191,8 +1203,9 @@ export class OutboxFlusher {
    * released when its member's link lands), which is why a flush in flight or
    * a kick about to fire counts as work still going.
    */
-  async drainDue(timeoutMs: number): Promise<{ drained: boolean; due: number; waiting: number }> {
-    if (!this.running) return { drained: true, due: 0, waiting: 0 };
+  async drainDue(timeoutMs: number): Promise<DrainDueResult> {
+    // Stopped (the stack goes): nothing is sent, and nothing it answers says a row was.
+    if (!this.running) return { drained: true, due: 0, waiting: 0, stopped: true };
     this.kick();
     const deadline = Date.now() + Math.max(0, timeoutMs);
     const stillGoing = async () => {
@@ -1233,6 +1246,15 @@ export class OutboxFlusher {
       due = await stillGoing();
     }
     return { drained: due === 0, due, waiting: await this.deps.outbox.countUnsettled() };
+  }
+
+  /**
+   * How long until the soonest row backing off comes due again (ms), or null: none, or this
+   * flusher stopped. A drain in the OS's time waits for a row on a short recheck, and only for it.
+   */
+  async msUntilNextRetry(): Promise<number | null> {
+    if (!this.running) return null;
+    return this.deps.outbox.msUntilNextRetry();
   }
 
   /**
