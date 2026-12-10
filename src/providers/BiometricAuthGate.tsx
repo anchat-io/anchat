@@ -64,11 +64,11 @@ export function BiometricAuthGate({ children }: BiometricAuthGateProps) {
   // A launch for a ringing call whose replay has not settled (callLaunchHold.ts) and the
   // device's keyguard (keyguardLocked.ts): both facts are native. What the gate draws from them
   // and the rest is ONE rule, `gateSurfaces` (gateSurfaces.ts), which states why each term is
-  // there; it holds the keyguard invariant: while the keyguard is locked, only the call surface
-  // or the neutral cover, whatever the App Lock setting.
+  // there; it holds the keyguard invariant: while the keyguard is locked, only the call surface,
+  // the lock held at rest (no prompt) or the neutral cover, whatever the App Lock setting.
   const callLaunchUnsettled = useCallLaunchUnsettled();
   const keyguardLocked = useKeyguardLocked();
-  const { showLock, cover } = gateSurfaces({
+  const { showLock, lockMayPrompt, cover } = gateSurfaces({
     isAppAuthenticated,
     canGate,
     isResolving,
@@ -139,9 +139,13 @@ export function BiometricAuthGate({ children }: BiometricAuthGateProps) {
   // a TRANSITION, so an idle app is silent and a call — which flips the inputs
   // constantly — produces a couple of lines, not a stream.
   const surface = showLock ? "lock" : cover ? "cover" : showShield ? "shield" : "none";
+  // The lock held at rest under the keyguard: it is the one surface that waits for the keyguard
+  // and then prompts, so its release is logged as a transition of its own.
+  const held = showLock && !lockMayPrompt;
   // A change of the cover's reason (a resolve that ends under a locked keyguard) is a transition
   // too: the two draw different surfaces.
-  const shownKey = surface === "cover" ? `cover:${cover}` : surface;
+  const shownKey =
+    surface === "cover" ? `cover:${cover}` : surface === "lock" ? `lock:${held}` : surface;
   const lastSurfaceRef = useRef<string | null>(null);
   useEffect(() => {
     if (lastSurfaceRef.current === shownKey) return;
@@ -149,6 +153,7 @@ export function BiometricAuthGate({ children }: BiometricAuthGateProps) {
     logger.info("appLock.surface", {
       surface,
       cover,
+      held,
       isAppAuthenticated,
       canGate,
       isResolving,
@@ -163,6 +168,7 @@ export function BiometricAuthGate({ children }: BiometricAuthGateProps) {
     shownKey,
     surface,
     cover,
+    held,
     isAppAuthenticated,
     canGate,
     isResolving,
@@ -184,10 +190,11 @@ export function BiometricAuthGate({ children }: BiometricAuthGateProps) {
         <BlurView intensity={72} tint="dark" style={styles.shield} pointerEvents="none" />
       )}
       {/* One surface per reason (gateSurfaces' `cover`): the keyguard needs the user and shows
-          no spinner; a call launch and the resolve are waits and keep it. */}
+          no spinner; a call launch and the resolve are waits and keep it. An engaged lock under
+          the keyguard is drawn itself, held: no prompt until the keyguard opens. */}
       {cover === "keyguard" && <KeyguardCover />}
       {(cover === "call_launch" || cover === "resolving") && <ResolveCover />}
-      {showLock && <BiometricLockScreen visible />}
+      {showLock && <BiometricLockScreen visible held={!lockMayPrompt} />}
     </View>
   );
 }

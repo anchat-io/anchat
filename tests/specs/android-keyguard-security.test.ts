@@ -7,12 +7,17 @@
  *      MainActivity is shown or demoted natively at onCreate / onNewIntent / onResume.
  *  (b) The App Lock hold and the keyguard grant end together, only for their own call.
  *  (c) The grant is never an Intent extra any app can set: a per-launch nonce, minted natively.
- *  (d) While the keyguard is locked the app draws only the call surface or the neutral cover.
+ *  (d) While the keyguard is locked the app draws only the call surface, the App Lock held at
+ *      rest (no prompt, no input), or the neutral cover.
  *  (e) JS arms no timer and reads no clock for the launch: native owns its end.
+ *  (f) The lock held under the keyguard starts no prompt from any path; at the release it does.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as React from "react";
+import { AppState } from "react-native";
 import { gateSurfaces, type GateInputs } from "@/features/auth/appLock/gateSurfaces";
+import { useLockPrompt } from "@/features/auth/appLock/useLockPrompt";
 
 const ROOT = path.join(__dirname, "../..");
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -248,7 +253,7 @@ describe("(c) the grant is a per-launch nonce minted natively, never an extra an
   });
 });
 
-describe("(d) while the keyguard is locked, only the call surface or the neutral cover", () => {
+describe("(d) while the keyguard is locked: the call surface, the lock held, or the cover", () => {
   const flags = [
     "isAppAuthenticated",
     "canGate",
@@ -256,36 +261,89 @@ describe("(d) while the keyguard is locked, only the call surface or the neutral
     "isUnlocked",
     "callSurfaceCoversApp",
     "callLaunchUnsettled",
+    "keyguardLocked",
   ] as const;
-  const every: GateInputs[] = [];
+  /** Every combination of the rule's inputs: its full truth table. */
+  const all: GateInputs[] = [];
   for (let m = 0; m < 1 << flags.length; m++) {
-    const i = { keyguardLocked: true } as GateInputs;
+    const i = {} as GateInputs;
     flags.forEach((f, b) => (i[f] = (m & (1 << b)) !== 0));
-    every.push(i);
+    all.push(i);
   }
+  const locked = all.filter(i => i.keyguardLocked);
+  const open = all.filter(i => !i.keyguardLocked);
 
-  it("in every state of the account and its lock, the app itself is never what shows", () => {
-    // MUTATION: the keyguard term inside `isAppAuthenticated` or `canGate`, or dropped — a
-    // signed-out app, or an account with the lock off or ungateable, drawn over the keyguard.
-    for (const i of every) {
+  it("the full truth table", () => {
+    // Written out from the rule's terms, independently of its code.
+    const expected = (i: GateInputs) => {
+      const showLock =
+        i.isAppAuthenticated &&
+        i.canGate &&
+        !i.isResolving &&
+        !i.isUnlocked &&
+        !i.callSurfaceCoversApp &&
+        !i.callLaunchUnsettled;
+      const cover =
+        i.isAppAuthenticated && i.callLaunchUnsettled && !i.callSurfaceCoversApp
+          ? "call_launch"
+          : i.keyguardLocked && !i.callSurfaceCoversApp && !showLock
+            ? "keyguard"
+            : i.isAppAuthenticated && i.isResolving && !i.callSurfaceCoversApp
+              ? "resolving"
+              : null;
+      return { showLock, lockMayPrompt: !i.keyguardLocked, cover };
+    };
+    expect(all).toHaveLength(128);
+    for (const i of all) expect({ i, out: gateSurfaces(i) }).toEqual({ i, out: expected(i) });
+  });
+
+  it("no prompt under the keyguard", () => {
+    // MUTATION: `lockMayPrompt` ignoring the keyguard (`true`) — the fingerprint or PIN prompt
+    // starts over the keyguard.
+    for (const i of locked)
+      expect({ i, may: gateSurfaces(i).lockMayPrompt }).toEqual({ i, may: false });
+    for (const i of open)
+      expect({ i, may: gateSurfaces(i).lockMayPrompt }).toEqual({ i, may: true });
+  });
+
+  it("opaque always: in every state of the account and its lock, the app itself never shows", () => {
+    // MUTATION: the keyguard cover dropped for a lock-off or ungateable account, or for one
+    // signed out (the term gated on `canGate` or `isAppAuthenticated`) — the app drawn over the
+    // keyguard.
+    for (const i of locked.filter(x => !x.callSurfaceCoversApp)) {
       const out = gateSurfaces(i);
-      expect({ i, lock: out.showLock }).toEqual({ i, lock: false });
-      expect({ i, covered: out.cover !== null || i.callSurfaceCoversApp }).toEqual({
+      // Exactly one opaque surface: the lock (held, it cannot prompt) or a cover.
+      expect({ i, surfaces: Number(out.showLock) + Number(out.cover !== null) }).toEqual({
         i,
-        covered: true,
+        surfaces: 1,
       });
     }
   });
 
+  it("the lock under the keyguard is the engaged lock, drawn held, never the app's own say", () => {
+    // MUTATION: the keyguard hiding the lock again — the cover is what the user sees first at
+    // the unlock; the lock shown for an account whose lock is off or already unlocked.
+    for (const i of locked) {
+      const out = gateSurfaces(i);
+      expect({ i, lock: out.showLock }).toEqual({
+        i,
+        lock: gateSurfaces({ ...i, keyguardLocked: false }).showLock,
+      });
+      if (out.showLock) expect(out.cover).toBeNull();
+    }
+  });
+
   it("the call surface is not covered by it", () => {
-    for (const i of every.filter(x => x.callSurfaceCoversApp)) {
+    for (const i of locked.filter(x => x.callSurfaceCoversApp)) {
       // MUTATION: `keyguardLocked` alone — the cover hides the call over the keyguard.
-      expect({ i, cover: gateSurfaces(i).cover }).toEqual({ i, cover: null });
+      expect({ i, out: gateSurfaces(i) }).toEqual({
+        i,
+        out: { showLock: false, lockMayPrompt: false, cover: null },
+      });
     }
   });
 
   it("with the keyguard unlocked the gate is what it was", () => {
-    const open = every.map(i => ({ ...i, keyguardLocked: false }));
     const off = open.find(
       i =>
         i.isAppAuthenticated &&
@@ -294,7 +352,20 @@ describe("(d) while the keyguard is locked, only the call surface or the neutral
         !i.callSurfaceCoversApp &&
         !i.callLaunchUnsettled,
     )!;
-    expect(gateSurfaces(off)).toEqual({ showLock: false, cover: null });
+    expect(gateSurfaces(off)).toEqual({ showLock: false, lockMayPrompt: true, cover: null });
+  });
+
+  it("the gate draws the lock held when it may not prompt, and logs it", () => {
+    const gate = read("src/providers/BiometricAuthGate.tsx");
+    // MUTATION: `held` not passed, or from anything but the rule — the lock prompts over the
+    // keyguard.
+    expect(gate).toMatch(/const \{ showLock, lockMayPrompt, cover \} = gateSurfaces\(\{/);
+    expect(gate).toMatch(
+      /\{showLock && <BiometricLockScreen visible held=\{!lockMayPrompt\} \/>\}/,
+    );
+    expect(gate.match(/<BiometricLockScreen/g)?.length).toBe(1);
+    expect(gate).toMatch(/const held = showLock && !lockMayPrompt;/);
+    expect(between(gate, 'logger.info("appLock.surface", {', "});")).toMatch(/\bheld,/);
   });
 
   it("the keyguard is a native fact read and heard, and the gate decides from it", () => {
@@ -397,5 +468,137 @@ describe("(d) the keyguard fact never defaults to unlocked on Android", () => {
     const m = load("ios", null);
     expect(m.getNtfyKeyguardLocked()).toBe(false);
     expect(typeof m.addNtfyKeyguardListener(() => {})).toBe("function");
+  });
+});
+
+describe("(f) the lock held under the keyguard starts no prompt; the release does", () => {
+  // The lock bodies' prompt paths all run through `useLockPrompt`, rendered here for real
+  // (react-dom/client over a stub container: the probe renders no host element). The suite has
+  // no JSX transform, so the bodies' wiring to it is held at their source below.
+  const { createRoot } = jest.requireActual("react-dom/client") as {
+    createRoot(container: unknown): { render(el: React.ReactElement): void; unmount(): void };
+  };
+  const act = (React as unknown as { act(fn: () => void): Promise<void> }).act;
+  const handlers = new Set<(next: string) => void>();
+  const authenticate = jest.fn();
+  let root: { render(el: React.ReactElement): void; unmount(): void };
+  let listen: jest.SpyInstance;
+
+  function Probe({ held }: { held: boolean }): null {
+    useLockPrompt(authenticate, held, 500);
+    return null;
+  }
+  const render = (held: boolean) => act(() => root.render(React.createElement(Probe, { held })));
+  const emit = (next: string) =>
+    act(() => {
+      for (const h of [...handlers]) h(next);
+    });
+  const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms));
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    (globalThis as { window?: unknown }).window = { event: undefined, HTMLIFrameElement: class {} };
+    handlers.clear();
+    authenticate.mockReset();
+    listen = jest.spyOn(AppState, "addEventListener").mockImplementation(((
+      _type: string,
+      h: (next: string) => void,
+    ) => {
+      handlers.add(h);
+      return { remove: () => handlers.delete(h) };
+    }) as never);
+    const doc: Record<string, unknown> = { nodeType: 9, activeElement: null, body: null };
+    doc.addEventListener = doc.removeEventListener = () => {};
+    doc.ownerDocument = doc;
+    root = createRoot({
+      nodeType: 1,
+      nodeName: "DIV",
+      tagName: "DIV",
+      namespaceURI: "http://www.w3.org/1999/xhtml",
+      childNodes: [],
+      ownerDocument: doc,
+      addEventListener() {},
+      removeEventListener() {},
+    });
+  });
+
+  afterEach(async () => {
+    await act(() => root.unmount());
+    // Only this spy: restoreAllMocks would also take down the suite's logger spies.
+    listen.mockRestore();
+    jest.useRealTimers();
+  });
+
+  it("held: no authenticate when shown, on a return to the foreground, or ever after", async () => {
+    // MUTATION: `held` not stopping the AppState path (or the shown timer) — the prompt starts
+    // over the keyguard.
+    await render(true);
+    await emit("active");
+    await wait(5_000);
+    await emit("active");
+    expect(authenticate).toHaveBeenCalledTimes(0);
+    expect(handlers.size).toBe(0);
+  });
+
+  it("the release prompts at once, as a return does; returns prompt again", async () => {
+    await render(true);
+    await render(false);
+    // MUTATION: the release waiting for a return that has already happened — no prompt at all
+    // once the keyguard opens.
+    expect(authenticate).toHaveBeenCalledTimes(1);
+    await wait(5_000);
+    expect(authenticate).toHaveBeenCalledTimes(1);
+    await emit("active");
+    expect(authenticate).toHaveBeenCalledTimes(2);
+  });
+
+  it("held again: the pending prompt and the listener go", async () => {
+    await render(false);
+    await render(true);
+    await wait(5_000);
+    await emit("active");
+    expect(authenticate).toHaveBeenCalledTimes(0);
+  });
+
+  it("never held: as before, shown after its delay and on every return", async () => {
+    await render(false);
+    expect(authenticate).toHaveBeenCalledTimes(0);
+    await wait(500);
+    expect(authenticate).toHaveBeenCalledTimes(1);
+    await emit("background");
+    await emit("active");
+    expect(authenticate).toHaveBeenCalledTimes(2);
+  });
+
+  it("every body of the lock screen prompts only through it, and takes no input while held", () => {
+    const src = read("src/providers/BiometricLockScreen.tsx")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+    // MUTATION: a body's own AppState listener or shown timer back — a path `held` does not stop.
+    expect(src).not.toMatch(/AppState\.addEventListener|setTimeout\(triggerAuth/);
+    expect(src).toMatch(/useLockPrompt\(triggerAuth, held, 500\);/);
+    expect(src).toMatch(/useLockPrompt\(readLockout, held, 0\);/);
+    expect(src).toMatch(/useLockPrompt\(retryOnReturn, held, null\);/);
+    // Try Again, the escape's Try Again, the PIN pad and the failed check's retry refuse.
+    expect(between(src, "const handleRetry = async () => {", "};")).toMatch(/if \(held\) return;/);
+    expect(between(src, "const handleEscapeRetry = async () => {", "};")).toMatch(
+      /if \(held\) return;/,
+    );
+    expect(between(src, "const handleComplete = async (pin: string) => {", "};")).toMatch(
+      /if \(held\) return;/,
+    );
+    expect(src).toMatch(/disabled=\{locked \|\| held\}/);
+    expect(src).toMatch(/if \(held \|\| retryingRef\.current\) return;/);
+    // The shell stays the touch target and swallows; nothing inside it is reached.
+    const shell = between(src, "<View style={styles.lockScreen}>", "style={[");
+    expect(shell).toMatch(/pointerEvents=\{held \? "none" : "auto"\}/);
+    expect(between(src, "lockScreen: {", "},")).toMatch(
+      /backgroundColor: theme\.colors\.background/,
+    );
+    // Each prompting body is given the hold.
+    for (const body of ["<CheckFailedBody", "<PinLockBody", "<BiometricLockBody"]) {
+      expect(between(src, body, "/>")).toMatch(/held=\{held\}/);
+    }
   });
 });

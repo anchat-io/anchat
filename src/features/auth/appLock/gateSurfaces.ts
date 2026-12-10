@@ -1,6 +1,6 @@
 /**
- * What the App Lock's gate (BiometricAuthGate) draws over the app: the lock (which drives the
- * prompt), the neutral cover and why it is up, or neither. One pure rule, so every term is stated once and held
+ * What the App Lock's gate (BiometricAuthGate) draws over the app: the lock and whether it may
+ * prompt, the neutral cover and why it is up, or neither. One pure rule, so every term is stated once and held
  * by a spec (tests/specs/android-keyguard-security.test.ts, android-call-launch-lock.test.ts).
  */
 
@@ -28,7 +28,8 @@ export interface GateInputs {
  * spinner with no way on (Pixel).
  *
  *  - `"call_launch"`: a launch of the app for a ringing call has not settled;
- *  - `"keyguard"`: the device's keyguard is locked and no call surface covers the app;
+ *  - `"keyguard"`: the device's keyguard is locked, no call surface covers the app and the lock is
+ *    not what is drawn;
  *  - `"resolving"`: the App Lock method's first resolve is still running.
  *
  * When several hold, the first in that order is the reason.
@@ -37,6 +38,12 @@ export type CoverReason = "call_launch" | "keyguard" | "resolving";
 
 export interface GateSurfaces {
   showLock: boolean;
+  /**
+   * The lock may start its prompt (biometric, PIN pad). False while the keyguard is locked: the
+   * lock is then drawn held, at rest, so the screen that is up the moment the keyguard opens is
+   * already the right one; the prompt starts when the keyguard is known to be open.
+   */
+  lockMayPrompt: boolean;
   cover: CoverReason | null;
 }
 
@@ -50,15 +57,21 @@ export function gateSurfaces(i: GateInputs): GateSurfaces {
   const callLaunchHolds = i.callLaunchUnsettled && !i.callSurfaceCoversApp;
 
   // INVARIANT (security), held by a fact: while the device's keyguard is locked the app
-  // draws only the call surface or the neutral cover. Whatever the App Lock's setting — off, or a
-  // method that cannot gate (`canGate` false) — and whoever is signed in or not: the
-  // over-keyguard grant is a call's (KeyguardCallGrant.kt), and nothing else of the app may ever
-  // be seen through it. The lock itself is not drawn there either (no prompt over the keyguard).
+  // draws only the call surface, the lock held at rest, or the neutral cover. Whatever the App
+  // Lock's setting — off, or a method that cannot gate (`canGate` false) — and whoever is signed
+  // in or not: the over-keyguard grant is a call's (KeyguardCallGrant.kt), and nothing else of
+  // the app may ever be seen through it. The lock is opaque and shows no user content; it never
+  // prompts there (`lockMayPrompt`).
+  //
+  // Why the lock and not the cover when it is engaged: the frame on screen the moment the
+  // keyguard opens was drawn before it opened, because JS learns of the unlock only a turn later.
+  // A cover there is what the user saw first after the unlock, before the lock replaced it.
   const keyguardCovers = i.keyguardLocked && !i.callSurfaceCoversApp;
 
   // Show the lock ONLY if: the user is logged in, the account's method can ACTUALLY gate, the
   // initial resolve is done, the session isn't unlocked yet, no full-screen live call is
-  // covering the app, no call launch is unsettled, and the keyguard is not locked.
+  // covering the app, and no call launch is unsettled. The keyguard does not hide it: under the
+  // keyguard it is drawn held (`lockMayPrompt` false).
   //
   // `canGate` (lockGate.ts) replaces what was `method !== "off"`. That test was weaker in exactly
   // one state and it is the state the black lock screen lived in: a stored "biometric" on a device with no
@@ -72,8 +85,10 @@ export function gateSurfaces(i: GateInputs): GateSurfaces {
     !i.isResolving &&
     !i.isUnlocked &&
     !i.callSurfaceCoversApp &&
-    !i.callLaunchUnsettled &&
-    !i.keyguardLocked;
+    !i.callLaunchUnsettled;
+
+  // No biometric or PIN prompt is ever started while the keyguard is locked.
+  const lockMayPrompt = !i.keyguardLocked;
 
   // SECURITY (fail-safe): the method resolves ASYNCHRONOUSLY on boot/account switch (SecureStore
   // reads). Until it resolves, cover the app rather than flash chat before the lock arrives.
@@ -81,7 +96,8 @@ export function gateSurfaces(i: GateInputs): GateSurfaces {
   // empty black surface came to replace the lock screen.
   //
   // The keyguard term stands alone, outside `isAppAuthenticated` and `canGate`: the invariant
-  // above holds whatever the account and its lock.
+  // above holds whatever the account and its lock. It yields only to the lock itself, which is
+  // as opaque and is the screen wanted at the unlock.
   //
   // The reason, in precedence: a call launch first (its call is about to cover the app, so the
   // waiting cover is the truthful one), then the keyguard (it needs the user, nothing else will
@@ -89,11 +105,11 @@ export function gateSurfaces(i: GateInputs): GateSurfaces {
   const cover: CoverReason | null =
     i.isAppAuthenticated && callLaunchHolds
       ? "call_launch"
-      : keyguardCovers
+      : keyguardCovers && !showLock
         ? "keyguard"
         : i.isAppAuthenticated && i.isResolving && !i.callSurfaceCoversApp
           ? "resolving"
           : null;
 
-  return { showLock, cover };
+  return { showLock, lockMayPrompt, cover };
 }

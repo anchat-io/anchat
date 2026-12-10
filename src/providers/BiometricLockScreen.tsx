@@ -23,6 +23,7 @@ import { getAuthOrigin, authOriginHint } from "@/features/auth/appLock/authOrigi
 import { biometricUsable, lockBody } from "@/features/auth/appLock/lockGate";
 import { padShut } from "@/features/auth/appLock/lockoutCountdown";
 import { useLockoutRemaining } from "@/features/auth/appLock/useLockoutRemaining";
+import { useLockPrompt } from "@/features/auth/appLock/useLockPrompt";
 import {
   CHECKING_LABEL,
   PASSCODE_ONLY_LABEL,
@@ -57,6 +58,12 @@ import {
 
 interface BiometricLockScreenProps {
   visible: boolean;
+  /**
+   * Drawn at rest while the device's keyguard is locked (gateSurfaces' `lockMayPrompt` false):
+   * no prompt starts from any path (shown, return to the foreground, Try Again, the PIN pad) and
+   * no input is taken. When it ends, each body prompts as a return to the foreground does.
+   */
+  held: boolean;
 }
 
 type AppTheme = ReturnType<typeof useTheme>["theme"];
@@ -129,7 +136,7 @@ const makeStyles = (theme: AppTheme) =>
 
 type LockStyles = ReturnType<typeof makeStyles>;
 
-export function BiometricLockScreen({ visible }: BiometricLockScreenProps) {
+export function BiometricLockScreen({ visible, held }: BiometricLockScreenProps) {
   const { theme } = useTheme();
   // The insets come from the provider, known at the first render: the native
   // SafeAreaView this used applies them only once it is attached to a window
@@ -193,9 +200,12 @@ export function BiometricLockScreen({ visible }: BiometricLockScreenProps) {
   if (!visible) return null;
   const body = lockBody(method, availability, lockUnreadable);
 
+  // Held: the shell stays the touch target (opaque, it swallows every touch, as always) and
+  // nothing inside it can be reached.
   return (
     <View style={styles.lockScreen}>
       <View
+        pointerEvents={held ? "none" : "auto"}
         style={[
           styles.safeArea,
           {
@@ -232,6 +242,7 @@ export function BiometricLockScreen({ visible }: BiometricLockScreenProps) {
                 lockUnreadable === "transient" ? lockSettingsUnreadable : biometricCheckFailed,
               )}
               onRetry={retryLockCheck}
+              held={held}
               styles={styles}
             />
           ) : body === "pin" ? (
@@ -242,6 +253,7 @@ export function BiometricLockScreen({ visible }: BiometricLockScreenProps) {
               lockoutUntil={pinLockoutUntil}
               onShown={refreshPinLockout}
               onForgot={forgotPin}
+              held={held}
               styles={styles}
             />
           ) : (
@@ -253,6 +265,7 @@ export function BiometricLockScreen({ visible }: BiometricLockScreenProps) {
               styles={styles}
               iconColor={theme.colors.primary}
               passcodeOnly={!biometricUsable(availability)}
+              held={held}
             />
           )}
         </View>
@@ -303,6 +316,7 @@ function PinLockBody({
   lockoutUntil,
   onShown,
   onForgot,
+  held,
   styles,
 }: {
   length: 4 | 6;
@@ -313,12 +327,15 @@ function PinLockBody({
   /** Read the stored lockout: on mount and on every return to the foreground. */
   onShown: () => Promise<void>;
   onForgot: () => Promise<void>;
+  /** At rest under the keyguard: no lockout read, no PIN taken. */
+  held: boolean;
   styles: LockStyles;
 }) {
   const [pinError, setPinError] = useState(false);
   const [checking, setChecking] = useState(false);
 
   const handleComplete = async (pin: string) => {
+    if (held) return;
     setChecking(true);
     // The check is async end to end (SecureStore, Argon2id on the core's worker
     // thread, the hardware key), so the spinner paints while it runs.
@@ -331,14 +348,9 @@ function PinLockBody({
   const handleForgot = () => askToForgetAccount("Forgot PIN?", onForgot);
 
   // A lockout that is already running when this body appears (a cold start, a
-  // return to the foreground) is shown without a full PIN being typed.
-  useEffect(() => {
-    void onShown();
-    const subscription = AppState.addEventListener("change", next => {
-      if (next === "active") void onShown();
-    });
-    return () => subscription.remove();
-  }, [onShown]);
+  // return to the foreground, the keyguard opening) is shown without a full PIN being typed.
+  const readLockout = useCallback(() => void onShown(), [onShown]);
+  useLockPrompt(readLockout, held, 0);
 
   const remainingMs = useLockoutRemaining(lockoutUntil);
   const locked = padShut(remainingMs);
@@ -363,7 +375,7 @@ function PinLockBody({
           error={pinError}
           onErrorHandled={() => setPinError(false)}
           busy={checking}
-          disabled={locked}
+          disabled={locked || held}
         />
       </View>
       <TouchableOpacity style={styles.forgotLink} onPress={handleForgot}>
@@ -381,16 +393,19 @@ function PinLockBody({
 function CheckFailedBody({
   message,
   onRetry,
+  held,
   styles,
 }: {
   message: string;
   onRetry: () => Promise<void>;
+  /** At rest under the keyguard: the check is not run again until it opens. */
+  held: boolean;
   styles: LockStyles;
 }) {
   const [retrying, setRetrying] = useState(false);
   const retryingRef = useRef(false);
   const handleRetry = useCallback(async () => {
-    if (retryingRef.current) return;
+    if (held || retryingRef.current) return;
     retryingRef.current = true;
     setRetrying(true);
     try {
@@ -399,13 +414,9 @@ function CheckFailedBody({
       retryingRef.current = false;
       setRetrying(false);
     }
-  }, [onRetry]);
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", next => {
-      if (next === "active") void handleRetry();
-    });
-    return () => subscription.remove();
-  }, [handleRetry]);
+  }, [onRetry, held]);
+  const retryOnReturn = useCallback(() => void handleRetry(), [handleRetry]);
+  useLockPrompt(retryOnReturn, held, null);
   return (
     <>
       <Text style={styles.title}>Authentication Required</Text>
@@ -644,6 +655,7 @@ function BiometricLockBody({
   styles,
   iconColor,
   passcodeOnly,
+  held,
 }: {
   authenticate: () => Promise<boolean>;
   retryAuthenticate: () => Promise<boolean>;
@@ -653,6 +665,8 @@ function BiometricLockBody({
   iconColor: string;
   /** No biometric is enrolled: the prompt takes the device passcode. */
   passcodeOnly: boolean;
+  /** At rest under the keyguard: no prompt from any path. */
+  held: boolean;
 }) {
   const [retryCount, setRetryCount] = useState(0);
   const [authType, setAuthType] = useState<string>(
@@ -677,20 +691,15 @@ function BiometricLockBody({
       }
     };
     checkAuthType();
+  }, [passcodeOnly]);
 
-    const triggerAuth = () => {
-      if (AppState.currentState === "active" && !isAuthenticating) authenticate();
-    };
-    const timer = setTimeout(triggerAuth, 500);
-    const subscription = AppState.addEventListener("change", nextState => {
-      if (nextState === "active") triggerAuth();
-    });
-    return () => {
-      clearTimeout(timer);
-      subscription.remove();
-    };
+  // The prompt: shown after 500ms, on every return to the foreground, and when the keyguard
+  // opens under a held lock; never while held.
+  const triggerAuth = useCallback(() => {
+    if (AppState.currentState === "active" && !isAuthenticating) void authenticate();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mirrors the pre-386 auto-trigger
   }, [authenticate]);
+  useLockPrompt(triggerAuth, held, 500);
 
   useEffect(() => {
     if (!isAuthenticating) {
@@ -702,10 +711,12 @@ function BiometricLockBody({
   }, [isAuthenticating]);
 
   const handleRetry = async () => {
+    if (held) return;
     setRetryCount(p => p + 1);
     await authenticate();
   };
   const handleEscapeRetry = async () => {
+    if (held) return;
     setRetryCount(p => p + 1);
     await retryAuthenticate();
   };

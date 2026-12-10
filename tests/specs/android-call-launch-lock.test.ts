@@ -49,13 +49,13 @@ describe("the App Lock neither prompts nor shows the app while a call launch is 
     );
     // The seated call's surface takes over: neither lock nor cover.
     const seated = gateSurfaces({ ...base, callLaunchUnsettled: true, callSurfaceCoversApp: true });
-    expect(seated).toEqual({ showLock: false, cover: null });
+    expect(seated).toEqual({ showLock: false, lockMayPrompt: true, cover: null });
   });
 
   it("the gate draws what the rule says, from the native facts", () => {
     const gate = read("src/providers/BiometricAuthGate.tsx");
     expect(gate).toMatch(/const callLaunchUnsettled = useCallLaunchUnsettled\(\);/);
-    expect(gate).toMatch(/const \{ showLock, cover \} = gateSurfaces\(\{/);
+    expect(gate).toMatch(/const \{ showLock, lockMayPrompt, cover \} = gateSurfaces\(\{/);
     expect(between(gate, "gateSurfaces({", "});")).toMatch(/callLaunchUnsettled,/);
   });
 });
@@ -124,7 +124,9 @@ describe("JS settles the launch when the replay is over, in every outcome", () =
 
   it("iOS has the contract as a no-op", () => {
     const ios = read("src/calling/native/CallKeepService.ios.ts");
-    expect(ios).toMatch(/async settleCallLaunch\(_callId: string, _seated: boolean\): Promise<void> \{\}/);
+    expect(ios).toMatch(
+      /async settleCallLaunch\(_callId: string, _seated: boolean\): Promise<void> \{\}/,
+    );
     expect(ios).toMatch(/pendingCallLaunchId\(\): string \| null \{\s*return null;/);
   });
 });
