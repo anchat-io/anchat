@@ -69,9 +69,13 @@ export async function pickerAccountsOf(
           // that key derives from the root's HISTORY key. A root with
           // no history key has a file nothing can open: initials, said in the log as a
           // fact of its own — never a key minted for it.
-          if ((await nativeHistoryKeySource.read(a.rootId)) === null) {
+          // Read only to tell whether it is there (the probe answers for the device when no key
+          // is stored, so it cannot tell): the bytes are zeroed at once.
+          const key = await nativeHistoryKeySource.read(a.rootId);
+          if (key === null) {
             logger.warn("picker.avatar_key_absent", { rootId: a.rootId });
           } else {
+            key.fill(0);
             row.avatarLocalUri = uri;
           }
         }

@@ -1465,7 +1465,14 @@ export async function createLocalFirstInfra(
       holdMediaKey: key => holdDerivedMediaKey(mediaAccount, key),
       // The device locked: the media key is dropped, and so is the decrypted text
       // the chat keeps in memory (the history is not read again until the unlock).
-      mediaLocked: () => {
+      // The app only out of the foreground: the key is dropped and what needs it waits for the
+      // return; the text the chat shows is kept, so the return shows it as it was while the vault
+      // opens again (a lock while away drops it then).
+      mediaLocked: reason => {
+        if (reason === "background") {
+          holdMediaKeyLocked(mediaAccount, "reopening");
+          return;
+        }
         holdMediaKeyLocked(mediaAccount);
         void import("@/presentation/hooks/useMessages").then(m => m.clearMessageCaches());
       },
@@ -1486,10 +1493,12 @@ export async function createLocalFirstInfra(
     const unwireUnlockEvent = vault.onUnlocked(() =>
       emitter.emit(HISTORY_UNLOCKED, { rootId: vault.rootId }),
     );
-    // And its lock (`HISTORY_LOCKED`): a render that listed history says "locked".
-    const unwireLockEvent = vault.onLocked(() =>
-      emitter.emit(HISTORY_LOCKED, { rootId: vault.rootId }),
-    );
+    // And its lock (`HISTORY_LOCKED`): a render that listed history says "locked". Not for the app
+    // leaving the foreground: what was shown stays until the return opens the vault again, and a
+    // vault that then turns out locked says so (`onLocked` with "device").
+    const unwireLockEvent = vault.onLocked(reason => {
+      if (reason === "device") emitter.emit(HISTORY_LOCKED, { rootId: vault.rootId });
+    });
     historyOpen = () => vault.isOpen();
     const unwireVault = unwireHistory;
     unwireHistory = () => {

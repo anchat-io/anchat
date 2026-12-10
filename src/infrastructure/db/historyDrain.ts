@@ -44,6 +44,8 @@ import {
   INBOX_PREFIX,
   registeredHistoryVaults,
   forgetHistoryVault,
+  lockAllHistoryVaults,
+  type HistoryLockReason,
   type HistoryVault,
 } from "@/data/crypto/v2/historyVault";
 import { onDeviceLockEvents } from "@/infrastructure/keychain/historyKeyNative";
@@ -53,6 +55,7 @@ import {
   restartHistoryKeySettle,
   stopHistoryKeySettle,
 } from "@/infrastructure/keychain/historyKeySettle";
+import { historyOpenHeld, onHistoryHoldsReleased } from "./historyBackgroundHold";
 import type { SqlArg } from "./types";
 
 /** The long-lived history columns, each with its key column (the partial indexes of 0319). */
@@ -206,8 +209,11 @@ async function drainBatch(
 export interface HistoryVaultWiring {
   /** Hold the media key of the vault's account (the vault opened). */
   holdMediaKey: (mediaKey: Uint8Array) => void;
-  /** The account's media is locked (the vault closed). */
-  mediaLocked: () => void;
+  /**
+   * The account's media is locked (the vault closed): `background` while the app is only out of
+   * the foreground (what needs the key waits for the reopening), `device` for a lock.
+   */
+  mediaLocked: (reason: HistoryLockReason) => void;
   /** The drain of this account's database. */
   drain: () => Promise<DrainOutcome>;
   /**
@@ -237,13 +243,13 @@ export function wireHistoryVault(vault: HistoryVault, wiring: HistoryVaultWiring
     wiring.holdMediaKey(vault.mediaKey());
     runDrain();
   });
-  const offLocked = vault.onLocked(() => wiring.mediaLocked());
+  const offLocked = vault.onLocked(reason => wiring.mediaLocked(reason));
   keyRefusals.set(vault, wiring.keyRefused);
   if (vault.isOpen()) {
     wiring.holdMediaKey(vault.mediaKey());
     runDrain();
   } else {
-    wiring.mediaLocked();
+    wiring.mediaLocked(vault.isReopening() ? "background" : "device");
   }
   const offEvents = startDeviceLockEvents();
   // The app coming to the front is a trigger too (the device is unlocked then, or
@@ -269,15 +275,17 @@ let stopLockEvents: (() => void) | null = null;
 /**
  * The device's lock and unlock, for every registered vault: a lock zeroes their
  * keys, an unlock reads them again (the read is the fact; the event is the trigger).
- * One native subscription however many stacks are up.
+ * The app leaving the foreground closes them too (`closeForBackground`), and its return reads
+ * them again (`wireHistoryVault`). One native subscription however many stacks are up.
  */
 function startDeviceLockEvents(): () => void {
   lockEventUsers += 1;
   if (stopLockEvents === null) {
-    stopLockEvents = onDeviceLockEvents(
+    const stopEvents = onDeviceLockEvents(
       () => {
+        backgroundClose?.cancel();
         stopHistoryKeySettle();
-        for (const vault of registeredHistoryVaults()) vault.lock();
+        lockAllHistoryVaults("device");
         logger.info("atrest.device_locked", {});
       },
       () => {
@@ -285,11 +293,18 @@ function startDeviceLockEvents(): () => void {
       },
     );
     // A history key the Keystore held back at a read now handed over (`historyKeySettle.ts`).
-    const stopEvents = stopLockEvents;
     const offReadable = onHistoryKeyReadable(() => unlockRegisteredVaults(UNLOCK_SETTLE_TRIGGER));
+    // Background, not inactive: an iPhone's Control Centre, notification shade, Face ID or
+    // passcode prompt and system sheets leave the app inactive and in front.
+    const appState = AppState.addEventListener("change", state => {
+      if (state === "background") closeForBackground();
+      else if (state === "active") backgroundClose?.cancel();
+    });
     stopLockEvents = () => {
+      backgroundClose?.cancel();
       stopEvents();
       offReadable();
+      appState.remove();
     };
   }
   let released = false;
@@ -302,6 +317,48 @@ function startDeviceLockEvents(): () => void {
       stopLockEvents = null;
     }
   };
+}
+
+/** The close waiting for work that holds the vault open (`historyBackgroundHold.ts`). */
+let backgroundClose: { cancel: () => void } | null = null;
+
+/**
+ * The app left the foreground: every vault closes, its keys zeroed, so none is in the memory of a
+ * process the OS then suspends or freezes (it may lock the phone with no event this process
+ * hears). After the other listeners of the same change (the outbox's drain at leaving takes its
+ * hold in one), at once unless work holds the vault open, else when the last hold is released.
+ * Coming back reads the key again (the read is the fact).
+ */
+function closeForBackground(): void {
+  backgroundClose?.cancel();
+  let cancelled = false;
+  let offReleased: (() => void) | null = null;
+  const close = () => {
+    offReleased?.();
+    if (cancelled || backgroundClose !== handle) return;
+    backgroundClose = null;
+    if (AppState.currentState === "active") return;
+    stopHistoryKeySettle();
+    lockAllHistoryVaults("background");
+    logger.info("atrest.background_locked", {});
+  };
+  const handle = {
+    cancel: () => {
+      cancelled = true;
+      offReleased?.();
+      if (backgroundClose === handle) backgroundClose = null;
+    },
+  };
+  backgroundClose = handle;
+  void Promise.resolve().then(() => {
+    if (cancelled) return;
+    if (!historyOpenHeld()) {
+      close();
+      return;
+    }
+    logger.info("atrest.background_close_held", {});
+    offReleased = onHistoryHoldsReleased(close);
+  });
 }
 
 const UNLOCK_SETTLE_TRIGGER = "unlock_settling";
@@ -317,6 +374,12 @@ const UNLOCK_SETTLE_TRIGGER = "unlock_settling";
  * (the next trigger asks again).
  */
 export function unlockRegisteredVaults(trigger: string): void {
+  // Behind, nothing is opened: the app's return reads the key (`app_active`). A device unlocked
+  // while the app is not in front, or a settle answer that lands then, leaves the vaults closed.
+  if (AppState.currentState === "background") {
+    logger.info("atrest.vault_unlock_deferred", { trigger });
+    return;
+  }
   // A new trigger asks now: the waits start again from the shortest.
   if (trigger !== UNLOCK_SETTLE_TRIGGER) restartHistoryKeySettle();
   for (const vault of registeredHistoryVaults()) {

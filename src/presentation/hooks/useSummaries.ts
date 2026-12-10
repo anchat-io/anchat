@@ -24,7 +24,7 @@ import {
   mailboxCatchingUpNow,
 } from "@/infrastructure/delivery/mailboxCatchUp";
 import { isSealedMessageContent } from "@/data/crypto/v2/secretStore";
-import { HISTORY_UNLOCKED_TOPIC, isHistoryLocked } from "./historyLocked";
+import { HISTORY_LOCKED_TOPIC, HISTORY_UNLOCKED_TOPIC, isHistoryLocked } from "./historyLocked";
 
 export interface ConversationSummary {
   conversation: Conversation;
@@ -57,6 +57,26 @@ export interface ConversationSummary {
   creationParked: boolean;
 }
 
+/**
+ * What a row keeps while the vault opens again after the app's return: the preview it showed, so
+ * the list does not flash "locked" for the moment of the read. Null for a row not shown before: it
+ * has nothing to keep and waits as locked. The vault's opening reads the list again, and one that
+ * turns out locked says so (`HISTORY_LOCKED_TOPIC`).
+ */
+export function shownPreviewOf(
+  shown: readonly ConversationSummary[],
+  conversationId: string | undefined,
+): Pick<ConversationSummary, "lastMessageDecrypted" | "decryptionFailed" | "previewLocked"> | null {
+  if (conversationId === undefined) return null;
+  const row = shown.find(p => p.conversation.conversation_id === conversationId);
+  if (!row) return null;
+  return {
+    lastMessageDecrypted: row.lastMessageDecrypted,
+    decryptionFailed: row.decryptionFailed,
+    previewLocked: row.previewLocked,
+  };
+}
+
 interface UseSummariesOptions {
   userId: string;
   limit?: number;
@@ -79,6 +99,11 @@ export interface UseSummariesReturn {
 const decryptCache = new Map<string, string | null>();
 /** A preview that waits for the history to unlock: never cached, never "failed". */
 const PREVIEW_LOCKED = Symbol("preview-locked");
+/**
+ * Closed only because the app was out of the foreground, and opening again: the row keeps the
+ * preview it showed (`summariesRef`), and the vault's opening reads the list again.
+ */
+const PREVIEW_REOPENING = Symbol("preview-reopening");
 const DECRYPT_CACHE_MAX = 500;
 
 /**
@@ -97,7 +122,7 @@ async function decryptLastMessage(
   conversationId: string,
   senderId: string,
   currentUserId: string,
-): Promise<string | null | typeof PREVIEW_LOCKED> {
+): Promise<string | null | typeof PREVIEW_LOCKED | typeof PREVIEW_REOPENING> {
   if (!isSealedMessageContent(encryptedContent)) return null;
   try {
     return await getLocalFirstInfra().encryption.decryptMessage(encryptedContent, {
@@ -110,8 +135,8 @@ async function decryptLastMessage(
     // The history is locked: a fact of its own, not a fault in
     // this device's storage; the list reads again when the vault opens.
     if (isHistoryLocked(err)) {
-      logger.debug("summaries.preview_locked", { conversationId });
-      return PREVIEW_LOCKED;
+      logger.debug("summaries.preview_locked", { conversationId, reopening: err.reopening });
+      return err.reopening ? PREVIEW_REOPENING : PREVIEW_LOCKED;
     }
     // A sealed row that does not open is a fault in this device's own storage,
     // not a missing key — logged, and shown locked rather than blank.
@@ -630,7 +655,14 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
                 s.lastMessage.sender_id,
                 userId,
               );
-              if (decrypted === PREVIEW_LOCKED) {
+              if (decrypted === PREVIEW_REOPENING) {
+                const kept = shownPreviewOf(summariesRef.current, s.conversation.conversation_id);
+                if (kept) {
+                  Object.assign(s, kept);
+                  return;
+                }
+              }
+              if (decrypted === PREVIEW_LOCKED || decrypted === PREVIEW_REOPENING) {
                 s.lastMessageDecrypted = null;
                 s.decryptionFailed = false;
                 s.previewLocked = true;
@@ -840,6 +872,9 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
     const off8 = infra.emitter.on("users_changed", debouncedReload);
     // The history vault opened: the previews drawn locked open now.
     const offUnlocked = infra.emitter.on(HISTORY_UNLOCKED_TOPIC, debouncedReload);
+    // The vault locked, or one opening again after the app's return turned out locked: the
+    // previews kept while it reopened are read again, and say "locked" where they cannot open.
+    const offLocked = infra.emitter.on(HISTORY_LOCKED_TOPIC, debouncedReload);
 
     return () => {
       offCatchingUp();
@@ -851,6 +886,7 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
       off7();
       off8();
       offUnlocked();
+      offLocked();
       offFocus();
       offBlur();
       if (reloadDebounceRef.current) clearTimeout(reloadDebounceRef.current);

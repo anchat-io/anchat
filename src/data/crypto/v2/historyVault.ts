@@ -85,16 +85,27 @@ const MEDIA_KEY_INFO = "anchat-media-key-v2";
  * `pending`: the OS already says unlocked and its key store does not hand the key over yet (an
  * Android Keystore lags the keyguard's unlock by a moment). The same wait; the vault registry
  * asks again shortly instead of waiting for the next unlock (`historyDrain.ts`).
+ * `reopening`: the vault was closed because the app left the foreground, not because the device
+ * locked, and has not been read again yet: a render keeps what it showed until it opens.
  */
 export class HistoryLockedError extends Error {
   readonly code = "HISTORY_LOCKED" as const;
   readonly pending: boolean;
-  constructor(what: string, opts: { pending?: boolean } = {}) {
+  readonly reopening: boolean;
+  constructor(what: string, opts: { pending?: boolean; reopening?: boolean } = {}) {
     super(`HISTORY_LOCKED: ${what} waits for the device to be unlocked`);
     this.name = "HistoryLockedError";
     this.pending = opts.pending === true;
+    this.reopening = opts.reopening === true;
   }
 }
+
+/**
+ * Why a vault closed. `device`: the device locked (or its screen went off). `background`: the app
+ * left the foreground; the device may still be unlocked, and the vault is read again when the app
+ * is back (`isReopening` until that read answers).
+ */
+export type HistoryLockReason = "device" | "background";
 
 /** A history value this vault cannot read for a reason that is NOT the lock. */
 export class HistoryValueError extends Error {
@@ -240,10 +251,12 @@ export type UnlockOutcome = "open" | "locked" | "pending";
 export class HistoryVault {
   private keys: OpenKeys | null = null;
   private readonly unlockedListeners = new Set<() => void>();
-  private readonly lockedListeners = new Set<() => void>();
+  private readonly lockedListeners = new Set<(reason: HistoryLockReason) => void>();
   private unlocking: Promise<UnlockOutcome> | null = null;
   /** Counts the locks: a read begun before the latest one keeps nothing. */
   private lockCount = 0;
+  /** Closed by the app leaving the foreground, and not read again since (`isReopening`). */
+  private reopening = false;
 
   constructor(
     readonly rootId: string,
@@ -257,6 +270,15 @@ export class HistoryVault {
   }
 
   /**
+   * Closed only because the app left the foreground, and not read again yet: the device was
+   * unlocked then, and nothing has said it is locked since. False once the vault opens, the device
+   * locks, or a read answers "locked".
+   */
+  isReopening(): boolean {
+    return this.keys === null && this.reopening;
+  }
+
+  /**
    * Read the history key and open the inbox secret with it. "locked" while the
    * device is locked, "pending" while its unlock has not reached the key store yet (nothing
    * changes either way); a key that is gone or does not open the
@@ -265,7 +287,7 @@ export class HistoryVault {
   unlock(): Promise<UnlockOutcome> {
     if (this.keys) return Promise.resolve("open");
     if (this.unlocking === null) {
-      const run: Promise<UnlockOutcome> = this.readKeys(this.lockCount).finally(() => {
+      const run: Promise<UnlockOutcome> = this.readKeys(this.lockCount + allLocks).finally(() => {
         if (this.unlocking === run) this.unlocking = null;
       });
       this.unlocking = run;
@@ -278,12 +300,20 @@ export class HistoryVault {
     try {
       historyKey = await this.source.read(this.rootId);
     } catch (err) {
-      if (err instanceof HistoryLockedError) return err.pending ? "pending" : "locked";
+      if (err instanceof HistoryLockedError) {
+        if (err.pending) return "pending";
+        // The read is the fact: a vault that was only reopening is locked after all, and what
+        // waited for its reopening hears the lock now.
+        if (this.reopening && lockCount === this.lockCount + allLocks) this.closedFor("device");
+        return "locked";
+      }
       throw err;
     }
-    // The device locked while the key was read (the screen went off): the key read before
-    // it is not kept. An unlock after that lock reads again (`lock` lets this read go).
-    if (lockCount !== this.lockCount) {
+    // The vault was closed while the key was read (the screen went off, the app left the
+    // foreground), on this vault or on every vault (`lockAllHistoryVaults`, which reaches one not
+    // registered yet): the key read before it is not kept. An unlock after that lock reads again
+    // (`lock` lets this read go).
+    if (lockCount !== this.lockCount + allLocks) {
       historyKey?.fill(0);
       return "locked";
     }
@@ -321,6 +351,7 @@ export class HistoryVault {
         );
       }
       if (this.keys) return "open";
+      this.reopening = false;
       this.keys = {
         historyKey,
         inboxX25519Secret: secret.slice(0, X25519_BYTES),
@@ -343,17 +374,26 @@ export class HistoryVault {
    * The device locked: zero and drop every key this vault holds; a read in flight keeps
    * nothing (`readKeys`).
    */
-  lock(): void {
+  lock(reason: HistoryLockReason = "device"): void {
     this.lockCount += 1;
     this.unlocking = null;
     const keys = this.keys;
-    if (!keys) return;
+    if (!keys) {
+      // Already closed. A device lock ends a reopening: what waited for it hears the lock.
+      if (reason === "device" && this.reopening) this.closedFor("device");
+      return;
+    }
     this.keys = null;
     keys.historyKey.fill(0);
     keys.inboxX25519Secret.fill(0);
     keys.inboxMlkemSeed.fill(0);
     keys.mediaKey.fill(0);
-    for (const cb of this.lockedListeners) cb();
+    this.closedFor(reason);
+  }
+
+  private closedFor(reason: HistoryLockReason): void {
+    this.reopening = reason === "background";
+    for (const cb of this.lockedListeners) cb(reason);
   }
 
   /** Called after each transition to open (the drain, the deferred work). Returns the unsubscribe. */
@@ -362,8 +402,12 @@ export class HistoryVault {
     return () => this.unlockedListeners.delete(cb);
   }
 
-  /** Called after each transition to locked. Returns the unsubscribe. */
-  onLocked(cb: () => void): () => void {
+  /**
+   * Called after each transition to closed, with why (`HistoryLockReason`), and once more with
+   * "device" when a vault closed for the background turns out locked (a device lock, or a read
+   * that answered "locked"). Returns the unsubscribe.
+   */
+  onLocked(cb: (reason: HistoryLockReason) => void): () => void {
     this.lockedListeners.add(cb);
     return () => this.lockedListeners.delete(cb);
   }
@@ -374,7 +418,7 @@ export class HistoryVault {
    * holder of the same array would go on sealing under zeros.
    */
   mediaKey(): Uint8Array {
-    if (!this.keys) throw new HistoryLockedError("the media key");
+    if (!this.keys) throw this.lockedError("the media key");
     return this.keys.mediaKey.slice();
   }
 
@@ -405,7 +449,7 @@ export class HistoryVault {
     // The inbox form begins with the history prefix: asked first.
     if (value.startsWith(INBOX_PREFIX)) return this.openInbox(value, what);
     if (value.startsWith(HISTORY_PREFIX)) {
-      if (!this.keys) throw new HistoryLockedError(what);
+      if (!this.keys) throw this.lockedError(what);
       try {
         return openSealed(value.slice(HISTORY_PREFIX.length), this.keys.historyKey, what);
       } catch (err) {
@@ -422,8 +466,12 @@ export class HistoryVault {
     throw new HistoryValueError(`${what} is not a sealed history value`);
   }
 
+  private lockedError(what: string): HistoryLockedError {
+    return new HistoryLockedError(what, { reopening: this.reopening });
+  }
+
   private openInbox(value: string, what: string): Uint8Array {
-    if (!this.keys) throw new HistoryLockedError(what);
+    if (!this.keys) throw this.lockedError(what);
     let opened;
     try {
       opened = openWithKey({
@@ -470,6 +518,18 @@ export function isInboxValue(value: string): boolean {
 }
 
 const vaults = new Map<string, HistoryVault>();
+
+/**
+ * Every close of every vault (`lockAllHistoryVaults`): a read begun before one keeps nothing, in a
+ * vault registered or not yet (a stack's open reads before it registers its vault).
+ */
+let allLocks = 0;
+
+/** The device locked, or the app left the foreground: every vault closes, every read in flight keeps nothing. */
+export function lockAllHistoryVaults(reason: HistoryLockReason): void {
+  allLocks += 1;
+  for (const vault of [...vaults.values()]) vault.lock(reason);
+}
 
 /** Register the vault of a root (the at-rest layout's open). Replaces a previous one. */
 export function registerHistoryVault(vault: HistoryVault): void {

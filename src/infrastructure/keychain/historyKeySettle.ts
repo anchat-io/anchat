@@ -233,8 +233,9 @@ async function askAgain(): Promise<void> {
   if (vaultRoots.length > 0) {
     if (readableListeners.size > 0) {
       for (const cb of [...readableListeners]) cb();
-    } else {
+    } else if (AppState.currentState !== "background") {
       // A vault registered with no wiring on it: asked to open here, its refusal said by name.
+      // Never behind: the app's return opens it.
       for (const rootId of vaultRoots) {
         findHistoryVault(rootId)
           ?.unlock()

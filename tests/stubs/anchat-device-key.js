@@ -62,7 +62,8 @@ const coded = (code, message) => Object.assign(new Error(message), { code });
 // "deviceLocked" at once, SCREEN_ON is "deviceUnlocked" while the keyguard is not locked and
 // "deviceLocked" while it is, USER_PRESENT is "deviceUnlocked". `__keyguard(locked)` is the
 // keyguard locking at the end of its delay, which sends nothing. While the screen is off a read
-// or a probe refuses HISTORY_LOCKED, as the module's `requireScreenOn`.
+// or a probe refuses HISTORY_LOCKED, as the module's `requireScreenOn` (asked before and after the
+// Keystore's answer).
 const historyKeys = new Map();
 let deviceLocked = false;
 let screenOff = false;
@@ -96,6 +97,9 @@ module.exports = {
     if (screenOff) throw coded("HISTORY_LOCKED", "stub: the screen is off");
     // Held after the module's checks: the answer lands later, whatever happened meanwhile.
     if (readHold) await readHold;
+    // Asked again once the Keystore answered, as the module does: a screen that went off during
+    // the read gets nothing.
+    if (screenOff) throw coded("HISTORY_LOCKED", "stub: the screen went off during the read");
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
     if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
     if (readFailure) throw coded(readFailure, `stub: ${readFailure}`);

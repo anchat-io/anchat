@@ -296,6 +296,9 @@ class AnchatDeviceKeyModule : Module() {
       requireScreenOn()
       val opened = openHistoryKey(id) ?: return@AsyncFunction null
       try {
+        // Asked again after the Keystore answered: a screen that went off during the read
+        // gets nothing either.
+        requireScreenOn()
         Base64.encodeToString(opened, Base64.NO_WRAP)
       } finally {
         opened.fill(0)
@@ -313,9 +316,10 @@ class AnchatDeviceKeyModule : Module() {
       if (historyFile(id).exists()) {
         val opened = openHistoryKey(id) ?: return@AsyncFunction null
         opened.fill(0)
+        requireScreenOn()
         return@AsyncFunction true
       }
-      deviceUnlockedForKeystore()
+      deviceUnlockedForKeystore().also { requireScreenOn() }
     }
 
     // Removes the probe key (`deviceUnlockedForKeystore`): an account's erase leaves no key of
@@ -392,11 +396,14 @@ class AnchatDeviceKeyModule : Module() {
   // cached-app freezer before it asks, and the key then stays in memory for
   // the whole lock. SCREEN_ON is "deviceUnlocked" while the keyguard is not
   // locked (back within the lock delay) and "deviceLocked" again while it is;
-  // USER_PRESENT is "deviceUnlocked". No state is kept between broadcasts:
-  // every screen-off sends a lock and every unlock a trigger, so a missed
-  // broadcast cannot hold a later one back. While the screen is off the key
-  // is not handed over at all (`requireScreenOn`), so nothing reopens the
-  // vault before the screen is back.
+  // USER_PRESENT is "deviceUnlocked". A screensaver (DREAMING_STARTED) is a
+  // lock too, since the phone can lock under it with no SCREEN_OFF, and its
+  // end (DREAMING_STOPPED) is answered as SCREEN_ON. Nothing about what was
+  // sent is kept between broadcasts: every screen-off sends a lock and every
+  // unlock a trigger, so a missed broadcast cannot hold a later one back.
+  // While the screen is off, or a dream shows, the key is not handed over at
+  // all (`requireScreenOn`, asked before and after the Keystore's answer), so
+  // nothing reopens the vault before the screen is back.
   @Volatile private var lockReceiver: BroadcastReceiver? = null
   // The context the receiver is registered on, kept so it can be unregistered
   // and asked after the React context is gone.
@@ -406,6 +413,8 @@ class AnchatDeviceKeyModule : Module() {
   // broadcast that said so came before the receiver, so the lock is sent once,
   // after the subscription that started it is in place.
   private val lockAtStart = Runnable { emitLock(true) }
+  // A dream (screensaver) is showing: the screen is on and the key is not handed over.
+  @Volatile private var dreaming = false
 
   private fun emitLock(locked: Boolean) {
     if (lockReceiver == null) return
@@ -430,6 +439,18 @@ class AnchatDeviceKeyModule : Module() {
               emitLock(keyguard.isDeviceLocked)
             }
             Intent.ACTION_USER_PRESENT -> emitLock(false)
+            // A screensaver (a dream, on a charger) can lock the phone with the screen on and
+            // no SCREEN_OFF: it starts as a lock, and the key is not handed over during it.
+            Intent.ACTION_DREAMING_STARTED -> {
+              dreaming = true
+              emitLock(true)
+            }
+            // The dream ends as the screen coming back: the keyguard's answer.
+            Intent.ACTION_DREAMING_STOPPED -> {
+              dreaming = false
+              val keyguard = c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+              emitLock(keyguard.isDeviceLocked)
+            }
           }
         }
       }
@@ -438,6 +459,8 @@ class AnchatDeviceKeyModule : Module() {
         addAction(Intent.ACTION_SCREEN_OFF)
         addAction(Intent.ACTION_SCREEN_ON)
         addAction(Intent.ACTION_USER_PRESENT)
+        addAction(Intent.ACTION_DREAMING_STARTED)
+        addAction(Intent.ACTION_DREAMING_STOPPED)
       }
     val c = context()
     c.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -456,6 +479,7 @@ class AnchatDeviceKeyModule : Module() {
       // Already unregistered.
     }
     lockContext = null
+    dreaming = false
   }
 
   private fun screenOn(c: Context): Boolean =
@@ -472,6 +496,7 @@ class AnchatDeviceKeyModule : Module() {
    */
   private fun requireScreenOn() {
     if (!screenOn(context())) throw DeviceKeyException("HISTORY_LOCKED", "the screen is off")
+    if (dreaming) throw DeviceKeyException("HISTORY_LOCKED", "a screensaver is showing")
   }
 
   /**

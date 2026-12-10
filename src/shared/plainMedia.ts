@@ -172,16 +172,31 @@ export function deriveMediaKey(historyKey: Uint8Array): Uint8Array {
  * open that reads as a damaged file: the operation in flight finishes under the key it
  * took, and the next one is refused `media.locked`.
  */
-let heldKey: { accountId: string; key: Uint8Array | "locked" } | null = null;
+/**
+ * "reopening": the vault closed because the app left the foreground (`historyDrain.ts`), and has
+ * not been read again yet. A seal or an open WAITS for it (`heldMediaKey`), rather than failing: a
+ * photo picked or a file shared comes back before the app is in front again (an Android picker's
+ * result lands before the app's return), and its work finishes once the key is held. The device's
+ * lock ends the wait as "locked".
+ */
+type HeldState = Uint8Array | "locked" | "reopening";
 
-function replaceHeld(next: { accountId: string; key: Uint8Array | "locked" } | null): void {
+let heldKey: { accountId: string; key: HeldState } | null = null;
+
+/** Waiters for the held key to change (`heldMediaKey`): woken by every change. */
+const heldChangeWaiters = new Set<() => void>();
+
+function replaceHeld(next: { accountId: string; key: HeldState } | null): void {
   const previous = heldKey;
   heldKey = next;
-  if (previous && previous.key !== "locked" && previous.key !== next?.key) previous.key.fill(0);
-  if (next && next.key !== "locked") {
+  if (previous && typeof previous.key !== "string" && previous.key !== next?.key) {
+    previous.key.fill(0);
+  }
+  if (next && typeof next.key !== "string") {
     keyHeldEpoch++;
     for (const listener of [...keyHeldListeners]) listener();
   }
+  for (const wake of [...heldChangeWaiters]) wake();
 }
 
 /**
@@ -234,8 +249,11 @@ export function holdDerivedMediaKey(accountId: string, mediaKey: Uint8Array): vo
  * its media refuses `media.locked` until the unlock holds the key again. The held
  * bytes are zeroed; copies already taken finish their operation.
  */
-export function holdMediaKeyLocked(accountId: string): void {
-  replaceHeld({ accountId, key: "locked" });
+export function holdMediaKeyLocked(
+  accountId: string,
+  state: "locked" | "reopening" = "locked",
+): void {
+  replaceHeld({ accountId, key: state });
 }
 
 /** Forget the key when its account's stack shuts down (only if it is still the held one). */
@@ -274,13 +292,31 @@ function mediaKey(): Uint8Array {
       "no media key is held for the open account (its stack is not up, or is shutting down)",
     );
   }
-  if (heldKey.key === "locked") {
+  if (typeof heldKey.key === "string") {
     throw new PlainMediaError(
       "media.locked",
       "the device is locked: the account's media opens after the unlock",
     );
   }
   return heldKey.key.slice();
+}
+
+/**
+ * A COPY of the held key, as `mediaKey`, waiting while the vault is only reopening (the app out
+ * of the foreground): what was set going then finishes when the app is back, never refused for
+ * it. Ends as `mediaKey` answers once the state changes (held, locked, or the stack gone).
+ */
+async function heldMediaKey(): Promise<Uint8Array> {
+  while (heldKey?.key === "reopening" && heldKey.accountId === activeMediaAccount()) {
+    await new Promise<void>(resolve => {
+      const wake = () => {
+        heldChangeWaiters.delete(wake);
+        resolve();
+      };
+      heldChangeWaiters.add(wake);
+    });
+  }
+  return mediaKey();
 }
 
 /**
@@ -330,7 +366,7 @@ export function openAccountBytes(accountId: string, sealed: Uint8Array): Uint8Ar
  */
 async function keyFor(path: string): Promise<Uint8Array> {
   const root = pickerRootIdOf(path);
-  if (root === null) return mediaKey();
+  if (root === null) return heldMediaKey();
   let historyKey: Uint8Array | null;
   try {
     historyKey = await nativeHistoryKeySource.read(root);

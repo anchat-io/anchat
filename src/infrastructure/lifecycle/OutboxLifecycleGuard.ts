@@ -56,6 +56,7 @@ import {
   endBackgroundTime,
 } from "anchat-background-task";
 import { logger } from "@/infrastructure/logger";
+import { holdHistoryOpen } from "@/infrastructure/db/historyBackgroundHold";
 import type { OutboxFlusher } from "@/infrastructure/sync/OutboxFlusher";
 
 interface OutboxLifecycleGuardOptions {
@@ -83,6 +84,13 @@ export class OutboxLifecycleGuard {
   private draining: Promise<void> | null = null;
   /** A write was queued while the app was not active and a drain was running. */
   private queuedDuringDrain = false;
+  /**
+   * The drain's hold on the history vault (`historyBackgroundHold.ts`): every send opens its
+   * planned event from the history, which closes when the app leaves the foreground. Taken as the
+   * drain starts, so the close waits for it; let go when it ends, or as soon as a round gets no
+   * background time (the OS may then suspend or freeze the app, and the vault must be closed).
+   */
+  private releaseHistory: (() => void) | null = null;
   /** Work that will queue rows when it settles, by name (`holdWhilePreparing`). */
   private readonly preparing = new Map<Promise<void>, string>();
 
@@ -191,6 +199,7 @@ export class OutboxLifecycleGuard {
       this.queuedDuringDrain = true;
       return;
     }
+    this.releaseHistory = holdHistoryOpen("outbox-drain");
     this.draining = (async () => {
       let next: DrainRound | null = round;
       while (next) {
@@ -208,6 +217,8 @@ export class OutboxLifecycleGuard {
       }
     })().finally(() => {
       this.draining = null;
+      this.releaseHistory?.();
+      this.releaseHistory = null;
     });
   }
 
@@ -231,7 +242,11 @@ export class OutboxLifecycleGuard {
     let taskId: string | null = null;
     try {
       taskId = await beginBackgroundTime(preparing ? "outbox-preparing" : "outbox-drain");
+      if (!taskId) this.releaseHistory?.();
     } catch (err) {
+      // No time held: nothing keeps the app from being suspended or frozen, so the history
+      // vault is not held open for this drain.
+      this.releaseHistory?.();
       // Behind, an ordinary answer: a process woken by a push, with no screen
       // of its own, is refused on every write it queues.
       const fields = { queued, kind, err: err instanceof Error ? err.message : String(err) };

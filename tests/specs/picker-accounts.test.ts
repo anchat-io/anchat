@@ -62,6 +62,28 @@ describe("a picker row", () => {
     warn.mockRestore();
   });
 
+  it("zeroes the history key it read only to tell that it is there", async () => {
+    await savePickerAvatar("root-1", "bafy-1", PIC);
+    const handed: Uint8Array[] = [];
+    const realRead = nativeHistoryKeySource.read;
+    const read = jest.spyOn(nativeHistoryKeySource, "read").mockImplementation(async rootId => {
+      const key = await realRead(rootId);
+      if (key) handed.push(key);
+      return key;
+    });
+    try {
+      const [row] = await pickerAccountsOf([
+        { rootId: "root-1", username: "ann", avatarUrl: "bafy-1" },
+      ]);
+      expect(row.avatarLocalUri).toBe(pickerAvatarPathFor("root-1", "bafy-1"));
+      expect(handed).toHaveLength(1);
+      // MUTATION: the bytes left as they were — a history key in memory for nothing.
+      expect(handed[0].every(b => b === 0)).toBe(true);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("carries NO avatar when the device holds none: the picker draws initials", async () => {
     const [row] = await pickerAccountsOf([
       { rootId: "root-1", username: "ann", avatarUrl: "bafy-1" },

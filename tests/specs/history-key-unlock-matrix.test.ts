@@ -996,7 +996,10 @@ describe("7. the probe", () => {
     );
     const probe = kt.slice(kt.indexOf('AsyncFunction("historyKeyProbe")'));
     const body = probe.slice(0, probe.indexOf("AsyncFunction(", 10));
-    expect(body).toMatch(/opened\.fill\(0\)\s*\n\s*return@AsyncFunction true/);
+    // Zeroed at once; the screen asked again (it may have gone off during the read) before the answer.
+    expect(body).toMatch(
+      /opened\.fill\(0\)\s*\n(\s*requireScreenOn\(\)\s*\n)?\s*return@AsyncFunction true/,
+    );
     expect(body).not.toMatch(/Base64/);
     const swift = readFileSync(
       join(__dirname, "../../modules/anchat-device-key/ios/AnchatDeviceKeyModule.swift"),

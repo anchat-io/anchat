@@ -20,6 +20,8 @@
  * reason leaves the vault closed and is logged; the next unlock asks again.
  */
 
+import { AppState } from "react-native";
+
 import { logger } from "@/infrastructure/logger";
 import {
   HistoryKeyError,
@@ -97,7 +99,9 @@ export async function openAtRestLayout(
     source,
   );
   try {
-    const outcome = await vault.unlock();
+    // Built behind (a push woke the process, the app not in front): the vault stays closed and
+    // the app's return opens it, as it would have closed at the app leaving (`historyDrain.ts`).
+    const outcome = AppState.currentState === "background" ? "background" : await vault.unlock();
     logger.info("atrest.vault_opened", { state: outcome });
   } catch (err) {
     if (err instanceof HistoryKeyError) {
