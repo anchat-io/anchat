@@ -226,6 +226,37 @@ func TestPublish_aGroupActionOutOfShape_isRefusedBeforeAnyRead(t *testing.T) {
 	}
 }
 
+// A new build by its number (the update action): kept as it came, the same
+// TEXT column as the other actions.
+func TestPublish_theButtonMayAnnounceABuild(t *testing.T) {
+	admin()
+	oh.Host.QueryResults = []string{notHeld, `{"rows":[{"user_id":"u-1"}]}`, noOwed, heldNotice}
+	oh.Host.TxResults = []string{oh.TxAuto}
+	out := oh.RunMain(t, main, publishBody(`{"kind":"everyone"}`, `,"target":"update:115"`))
+	if !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("a build is taken: %s", out)
+	}
+	if got := oh.ArgsOf(oh.CommitWith(t, "INSERT INTO system_notices"), "INSERT INTO system_notices"); !strings.Contains(got, "update:115") {
+		t.Fatalf("the action is kept: %s", got)
+	}
+}
+
+func TestPublish_anUpdateActionOutOfShape_isRefusedBeforeAnyRead(t *testing.T) {
+	for _, target := range []string{"update:", "update:0", "update:0115", "update:-1", "update:+1",
+		"update:1.5", "update:115 Update", "update: 115", "update:1234567890", "update:https://x"} {
+		admin()
+		body, _ := json.Marshal(target)
+		out := oh.RunMain(t, main, publishBody(`{"kind":"everyone"}`, `,"target":`+string(body)))
+		// MUTATION: the build's check dropped — a button the device cannot read.
+		if !strings.Contains(out, "VALIDATION_FAILED") {
+			t.Errorf("%q: %s", target, out)
+		}
+		if len(oh.Host.TxOps) != 0 || len(oh.Host.Queries) != 0 {
+			t.Errorf("%q: read or written", target)
+		}
+	}
+}
+
 func TestCount_writesNothing(t *testing.T) {
 	admin()
 	oh.Host.QueryResults = []string{`{"rows":[{"user_id":"u-1"},{"user_id":"u-2"}]}`}
@@ -340,6 +371,36 @@ func TestPublish_anotherNoticeUnderAHeldID_isConflict(t *testing.T) {
 	out := oh.RunMain(t, main, publishBody(`{"kind":"everyone"}`, ``))
 	if !strings.Contains(out, `"CONFLICT"`) || !strings.Contains(out, "notice_exists") || len(oh.Host.TxOps) != 0 {
 		t.Fatalf("want CONFLICT notice_exists and nothing written: %s", out)
+	}
+}
+
+// The button is part of the notice: the same id with another build, or with
+// a build where the held one had none, is another notice.
+func TestPublish_anotherBuildUnderAHeldID_isConflict(t *testing.T) {
+	everyone := strings.Replace(heldNotice, `"audience":"tier:FREE"`, `"audience":"everyone"`, 1)
+	held115 := strings.Replace(everyone, `"action":null`, `"action":"update:115"`, 1)
+	for name, c := range map[string]struct{ held, target string }{
+		"another build":          {held115, `,"target":"update:116"`},
+		"a build, none held":     {everyone, `,"target":"update:115"`},
+		"no build, a build held": {held115, ``},
+		"a plan, a build held":   {held115, `,"target":"plans:VIP"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			admin()
+			oh.Host.QueryResults = []string{c.held}
+			out := oh.RunMain(t, main, publishBody(`{"kind":"everyone"}`, c.target))
+			// MUTATION: the action left out of sameNotice — answered as the held one.
+			if !strings.Contains(out, `"CONFLICT"`) || !strings.Contains(out, "notice_exists") || len(oh.Host.TxOps) != 0 {
+				t.Fatalf("want CONFLICT notice_exists and nothing written: %s", out)
+			}
+		})
+	}
+	// The same build is the retry's answer.
+	admin()
+	oh.Host.QueryResults = []string{held115, noOwed}
+	out := oh.RunMain(t, main, publishBody(`{"kind":"everyone"}`, `,"target":"update:115"`))
+	if !strings.Contains(out, `"ok":true`) || !strings.Contains(out, `"published_now":false`) || len(oh.Host.TxOps) != 0 {
+		t.Fatalf("the same build answers the retry: %s", out)
 	}
 }
 

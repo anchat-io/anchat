@@ -98,7 +98,8 @@ func TestSystemNoticeActionProblem_theSharedTable(t *testing.T) {
 }
 
 func TestSystemNoticeActionProblem(t *testing.T) {
-	for _, ok := range []string{"", "plans:PREMIUM", "plans:VIP", "group:support Join AnChat Support",
+	for _, ok := range []string{"", "plans:PREMIUM", "plans:VIP", "update:1", "update:115", "update:999999999",
+		"group:support Join AnChat Support",
 		"group:support " + strings.Repeat("é", SystemNoticeLabelMax)} {
 		if p := SystemNoticeActionProblem(ok); p != "" {
 			t.Errorf("%q refused: %s", ok, p)
@@ -119,6 +120,15 @@ func TestSystemNoticeActionProblem(t *testing.T) {
 		"a web link":            "https://anchat.io",
 		"invalid UTF-8":         "group:support \xff",
 		"a plans action + text": "plans:VIP Get VIP",
+		"an update, no build":   "update:",
+		"an update to build 0":  "update:0",
+		"a leading zero":        "update:0115",
+		"a negative build":      "update:-1",
+		"a build with a sign":   "update:+115",
+		"a build of 10 digits":  "update:1234567890",
+		"a build + text":        "update:115 Update",
+		"a link for a build":    "update:https://anchat.io",
+		"an upper-case update":  "Update:115",
 	} {
 		// MUTATION: the group form taken without its checks — a button whose
 		// words or place were never what the operator meant.

@@ -11,7 +11,8 @@
 //
 //	count     {audience}                 — how many accounts it reaches now; nothing written
 //	publish   {notice_id, title, body, target?, expires_at, audience} — idempotent by notice_id
-//	          (target: plans:PREMIUM, plans:VIP or group:<slug> <label>, oh.SystemNoticeActionProblem)
+//	          (target: plans:PREMIUM, plans:VIP, update:<build> or group:<slug> <label>,
+//	          oh.SystemNoticeActionProblem)
 //	list      {}                         — the notices, newest first, with their delivery counts
 //	withdraw  {notice_id}                — no longer shown on any device that holds it
 //

@@ -9,7 +9,7 @@
  *     pnpm notice --network <network> --namespace <namespace> count --to tier:FREE
  *   ... pnpm notice --network <network> --namespace <namespace> publish --to everyone|trial|tier:FREE|tier:PREMIUM|tier:VIP|user:<name> \
  *         --title "..." --body "..." [--open plans:PREMIUM|plans:VIP] [--days 14] [--dry-run]
- *         [--open group:<slug> --label "<button text>"] [--id <notice id>]
+ *         [--open group:<slug> --label "<button text>"] [--open update:<build>] [--id <notice id>]
  *   ... pnpm notice --network <network> --namespace <namespace> list
  *   ... pnpm notice --network <network> --namespace <namespace> withdraw <notice id> [--dry-run]
  *
@@ -17,7 +17,9 @@
  * tier, or a public group by its slug (`--open group:support --label "Join
  * AnChat Support"`: the app opens it as a group link would, its preview to
  * join or the chat for a member). `--label` is the group button's text, 1-32
- * characters on one line, and goes with `group:` only.
+ * characters on one line, and goes with `group:` only. `--open update:115`
+ * announces build 115: the app draws its own update button (its store page, or
+ * the release page on the APK), and only on a build older than 115.
  *
  * `publish` shows the notice and how many accounts it reaches before it sends;
  * `--dry-run` stops there. The audience is chosen by the server when the notice

@@ -50,7 +50,7 @@ const (
 
 // SystemNoticeActions are the fixed places in the app a notice's button may
 // open; SystemNoticeActionProblem also takes a public group (`group:<slug>
-// <label>`). A notice never carries a link out of the app: a button in a message
+// <label>`) and a new build (`update:<build>`). A notice never carries a link out of the app: a button in a message
 // from AnChat that opened a web page would be the phishing vector these rules
 // keep out. The device holds the same rules (src/features/notices/systemNotices.ts)
 // and draws no button for anything else.
@@ -67,10 +67,30 @@ const (
 	// SystemNoticeLabelMax is a group button's text in characters (runes): it is
 	// drawn on one button on a phone, where the fixed places' labels are the app's.
 	SystemNoticeLabelMax = 32
+	// SystemNoticeUpdatePrefix announces a new build: `update:<build>`, the
+	// build a positive integer (1-9 digits, no leading zero). The device draws
+	// its update button, to the build's OWN store page or a fixed release page
+	// it holds in its code, and only while it is older than <build>: the action
+	// names a number, never an address.
+	SystemNoticeUpdatePrefix = "update:"
 )
 
+// isUpdateBuild: a positive integer of 1-9 digits, no sign, no leading zero.
+func isUpdateBuild(s string) bool {
+	if len(s) == 0 || len(s) > 9 || s[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // SystemNoticeActionProblem says what is wrong with a notice's action ("" when
-// nothing is): none, one of SystemNoticeActions, or `group:<slug> <label>` —
+// nothing is): none, one of SystemNoticeActions, `update:<build>` (isUpdateBuild),
+// or `group:<slug> <label>` —
 // a public group's slug (IsValidSlug), ONE space, then the button's text: 1-32
 // characters of plain text, no control or invisible format (Cf) character, no
 // space but U+0020 and none at either end, no character that draws nothing, at
@@ -79,8 +99,14 @@ const (
 // same rules, held equal by one case table
 // (testdata/system_notice_actions.json); this one is the authority.
 func SystemNoticeActionProblem(action string) string {
-	const want = "action is none, plans:PREMIUM, plans:VIP or group:<slug> <label>: a place in the app, never a link"
+	const want = "action is none, plans:PREMIUM, plans:VIP, update:<build> or group:<slug> <label>: a place in the app, never a link"
 	if action == "" || SystemNoticeActions[action] {
+		return ""
+	}
+	if build, ok := strings.CutPrefix(action, SystemNoticeUpdatePrefix); ok {
+		if !isUpdateBuild(build) {
+			return "an update action is update:<build>, the build a positive integer (1-9 digits, no leading zero)"
+		}
 		return ""
 	}
 	rest, ok := strings.CutPrefix(action, SystemNoticeGroupPrefix)

@@ -19,6 +19,14 @@ const TARGETS = ["plans:PREMIUM", "plans:VIP"];
  * link: the action names a slug, not an address.
  */
 const GROUP_PREFIX = "group:";
+/**
+ * A new build announced: `update:<build>` (SystemNoticeUpdatePrefix), the build
+ * a positive integer of 1-9 digits, no leading zero. The device draws its own
+ * update button, and only while it is older: the action names a number, never
+ * an address.
+ */
+const UPDATE_PREFIX = "update:";
+const UPDATE_BUILD = /^[1-9][0-9]{0,8}$/;
 /** A group button's text, in characters (SystemNoticeLabelMax). */
 const LABEL_MAX = 32;
 /** A public group's slug (oh.IsValidSlug, src/shared/slug.ts). */
@@ -101,8 +109,13 @@ function isSlug(s) {
  */
 function actionProblem(action) {
   if (action === undefined || action === "" || TARGETS.includes(action)) return "";
+  if (typeof action === "string" && action.startsWith(UPDATE_PREFIX)) {
+    return UPDATE_BUILD.test(action.slice(UPDATE_PREFIX.length))
+      ? ""
+      : "update:<build> is a positive whole number (1-9 digits, no leading zero)";
+  }
   if (typeof action !== "string" || !action.startsWith(GROUP_PREFIX)) {
-    return "a button opens plans:PREMIUM, plans:VIP or group:<slug>: a notice opens a place in the app, never a link";
+    return "a button opens plans:PREMIUM, plans:VIP, update:<build> or group:<slug>: a notice opens a place in the app, never a link";
   }
   const rest = action.slice(GROUP_PREFIX.length);
   const space = rest.indexOf(" ");
@@ -134,7 +147,8 @@ function actionProblem(action) {
 
 /**
  * The action a publish sends, from `--open` and `--label`: a group's button
- * says what `--label` says; the fixed places' buttons are the app's own words.
+ * says what `--label` says; the fixed places' buttons, and the update button,
+ * are the app's own words.
  */
 function targetOf(open, label) {
   if (open === undefined) {
@@ -144,6 +158,14 @@ function targetOf(open, label) {
   if (TARGETS.includes(open)) {
     if (label !== undefined) {
       throw new Error(`--label goes with --open group:<slug>; ${open}'s button is the app's`);
+    }
+    return open;
+  }
+  if (typeof open === "string" && open.startsWith(UPDATE_PREFIX)) {
+    const problem = actionProblem(open);
+    if (problem) throw new Error(`--open ${open}: ${problem}`);
+    if (label !== undefined) {
+      throw new Error("--label goes with --open group:<slug>; an update's button is the app's");
     }
     return open;
   }
@@ -160,7 +182,7 @@ function targetOf(open, label) {
     return target;
   }
   throw new Error(
-    `--open is ${TARGETS.join(", ")} or group:<slug>: a notice opens a place in the app, never a link`,
+    `--open is ${TARGETS.join(", ")}, update:<build> or group:<slug>: a notice opens a place in the app, never a link`,
   );
 }
 
