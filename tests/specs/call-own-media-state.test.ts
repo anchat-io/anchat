@@ -214,7 +214,7 @@ describe("a media state frame says the call's live local state", () => {
     const bobMesh = t.onPhone.startMesh(CALL);
     await bobMesh.partyJoined({ userId: ALICE, deviceId: ALICE_DEVICE, joinSeq: 1 });
     await adderMesh.partyJoined({ userId: BOB, deviceId: phone.deviceId, joinSeq: 2 });
-    t.onPhone.setOwnMediaReader(id => ownMediaOf(call, id));
+    t.onPhone.setOwnMediaReader(id => ownMediaOf(call, id, true));
     return { ...t, call };
   }
 
@@ -225,6 +225,18 @@ describe("a media state frame says the call's live local state", () => {
     controls(t.call, t.onPhone, BOB).toggleMute();
     await until(() => heard.length === 1, "the mute at alice");
     expect(heard).toEqual([{ audio: false, video: true }]);
+  });
+
+  it("a mute while the camera is deferred says the camera is off", async () => {
+    const t = await ringJoiner();
+    // Answered in the background: the intent is on, no camera track exists yet.
+    t.onPhone.setOwnMediaReader(id => ownMediaOf(t.call, id, false));
+    const heard = heardMedia(t.atAlice);
+    expect(t.call.isLocalVideoEnabled).toBe(true);
+    controls(t.call, t.onPhone, BOB).toggleMute();
+    await until(() => heard.length === 1, "the mute at alice");
+    // MUTATION: the intent reported — alice draws a black picture.
+    expect(heard).toEqual([{ audio: false, video: false }]);
   });
 
   it("a camera toggle carries the current mute", async () => {
@@ -293,7 +305,7 @@ describe("a media state frame says the call's live local state", () => {
       networkQuality: 5,
     };
     call.participants.get(ALICE)!.isVideoEnabled = false;
-    t.atAlice.setOwnMediaReader(id => ownMediaOf(call, id));
+    t.atAlice.setOwnMediaReader(id => ownMediaOf(call, id, true));
     const heard = heardMedia(t.onPhone);
     const c = controls(call, t.atAlice, ALICE);
     await c.enableVideo();
@@ -308,7 +320,7 @@ describe("a media state frame says the call's live local state", () => {
     const warn = jest.spyOn(logger, "warn");
     const before = t.net.carried.length;
     // The call ended here (or another is seated): nothing is known of this one's media.
-    t.onPhone.setOwnMediaReader(id => ownMediaOf(null, id));
+    t.onPhone.setOwnMediaReader(id => ownMediaOf(null, id, true));
     await t.onPhone.sendMediaState({
       callId: CALL,
       conversationId: "dm-ab",

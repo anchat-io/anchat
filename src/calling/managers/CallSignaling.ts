@@ -495,13 +495,20 @@ export interface LiveLocalMedia {
  * Never a participant entry: a person who joined a group call by ring holds none
  * of their own, and none is kept current by the controls. Null for any other
  * call: the state is unknown, and a frame is not sent on an invented one.
+ *
+ * Video is said on only while a live camera track exists (`hasLiveVideoTrack`): a
+ * video call answered in the background has the intent on and no camera yet, and
+ * a mute then said `video: true` — the others drew a black picture. When the camera
+ * starts, its track's arrival turns the picture on at the others, as it always did.
+ * MUTATION: the intent reported — a mute while the camera is deferred says video.
  */
 export function ownMediaOf(
   call: LiveLocalMedia | null,
   callId: string,
+  hasLiveVideoTrack: boolean,
 ): { audio: boolean; video: boolean } | null {
   if (!call || call.callId !== callId) return null;
-  return { audio: !call.isLocalAudioMuted, video: call.isLocalVideoEnabled };
+  return { audio: !call.isLocalAudioMuted, video: call.isLocalVideoEnabled && hasLiveVideoTrack };
 }
 
 // =============================================================================

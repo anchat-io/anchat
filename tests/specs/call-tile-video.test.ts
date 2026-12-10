@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "fs";
 import { join } from "path";
-import { tileShowsVideo } from "@/calling/media/tileVideo";
+import { hasVideoTrack, tileShowsVideo } from "@/calling/media/tileVideo";
 
 const live = { hasTrack: true, trackMuted: false, trackLive: true, cameraOn: true };
 
@@ -32,4 +32,16 @@ it("the call screen keys its own small window on the store's track id", () => {
   // MUTATION: the track id read off the stream at render again.
   expect(src).not.toMatch(/getVideoTracks\?\.\(\)\?\.\[0\]/);
   expect(src).toMatch(/localVideoTrackId \?\? "none"/);
+});
+
+it("a full-screen view told the camera is on, with no video track, draws the avatar", () => {
+  expect(hasVideoTrack(null)).toBe(false);
+  expect(hasVideoTrack({ getVideoTracks: () => [] })).toBe(false);
+  expect(hasVideoTrack({ getVideoTracks: () => [{ id: "v" }] })).toBe(true);
+  const src = readFileSync(
+    join(__dirname, "../../src/calling/components/RemoteFullScreen.tsx"),
+    "utf8",
+  );
+  // MUTATION: the stream alone gates the picture — black for an early `video: true`.
+  expect(src).toMatch(/showsVideo = videoOn && stream !== null && hasVideoTrack\(stream\)/);
 });

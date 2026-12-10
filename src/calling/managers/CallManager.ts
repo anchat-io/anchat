@@ -458,7 +458,9 @@ export class CallManager extends EventEmitter {
       this.signalingHandler.setupSignalingHandlers(signaling);
       // What `call.media` and `group.media` say of this device's own audio and
       // video: the call's live local state, never its participant entry.
-      signaling.setOwnMediaReader(callId => ownMediaOf(this.currentCall, callId));
+      signaling.setOwnMediaReader(callId =>
+        ownMediaOf(this.currentCall, callId, this.webrtcManager?.hasLiveVideoTrack() ?? false),
+      );
       signaling.on("mesh_frame", (frame: MeshInbound) => {
         void this.mesh.handler.onFrame(frame).catch((err: unknown) => {
           logger.warn("call.mesh.frame_failed", {

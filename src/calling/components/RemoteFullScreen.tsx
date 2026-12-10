@@ -11,6 +11,7 @@
 import React, { useEffect, useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { RTCView, type MediaStream } from "react-native-webrtc";
+import { hasVideoTrack } from "@/calling/media/tileVideo";
 import { remotePipOptions } from "@/calling/media/pipAvatar";
 import { UserAvatar } from "@/ui";
 import { userAvatarFileOf, type AvatarOwner } from "@/ui/UserAvatar/avatarFile";
@@ -75,7 +76,9 @@ export function RemoteFullScreen({
   const picture = usePipPicture(
     Platform.OS === "ios" && userId ? { userId, avatarUrl, encryptionKey, isUserAvatar } : null,
   );
-  const showsVideo = videoOn && stream !== null;
+  // A picture needs a video track as well as the peer's word: a build that says
+  // `video: true` before its camera exists draws the avatar here, never black.
+  const showsVideo = videoOn && stream !== null && hasVideoTrack(stream);
 
   // Key on the remote video track identity: the native RTCView binds a
   // stream's video track once at streamURL-set time — a track arriving

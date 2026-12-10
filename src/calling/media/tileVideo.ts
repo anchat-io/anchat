@@ -16,3 +16,9 @@ export function tileShowsVideo(input: {
 }): boolean {
   return input.hasTrack && input.cameraOn && input.trackLive && !input.trackMuted;
 }
+
+/** Whether `stream` carries a video track: a picture needs one, whatever the peer said. */
+export function hasVideoTrack(stream: unknown): boolean {
+  const tracks = (stream as { getVideoTracks?: () => unknown[] } | null)?.getVideoTracks?.();
+  return (tracks ?? []).length > 0;
+}
