@@ -233,6 +233,8 @@ export interface DrainDueResult {
   due: number;
   waiting: number;
   stopped?: true;
+  /** Its caller let it go (`signal`): it ended at once, and `waiting` was not read. */
+  aborted?: true;
 }
 
 /** What the answer to a public group's own delete settles on this device. */
@@ -1204,10 +1206,14 @@ export class OutboxFlusher {
    * now has — including a row made due DURING the drain (a key hand-over
    * released when its member's link lands), which is why a flush in flight or
    * a kick about to fire counts as work still going.
+   *
+   * `signal`: the caller lets it go (the app came back to the front, the guard stopped). It ends
+   * at once, its wait cut short, and polls and kicks nothing more: no loop outlives its caller.
    */
-  async drainDue(timeoutMs: number): Promise<DrainDueResult> {
+  async drainDue(timeoutMs: number, signal?: AbortSignal): Promise<DrainDueResult> {
     // Stopped (the stack goes): nothing is sent, and nothing it answers says a row was.
     if (!this.running) return { drained: true, due: 0, waiting: 0, stopped: true };
+    if (signal?.aborted) return { drained: false, due: 0, waiting: 0, aborted: true };
     this.kick();
     const deadline = Date.now() + Math.max(0, timeoutMs);
     const stillGoing = async () => {
@@ -1251,11 +1257,15 @@ export class OutboxFlusher {
       !this.paused &&
       this.deps.outboxHold() !== "all" &&
       due > 0 &&
-      Date.now() < deadline
+      Date.now() < deadline &&
+      !signal?.aborted
     ) {
-      await new Promise<void>(r => setTimeout(r, OutboxFlusher.DRAIN_POLL_MS));
+      await pollWait(OutboxFlusher.DRAIN_POLL_MS, signal);
+      // MUTATION: the poll asked after the abort — the drain's loop outlives its caller.
+      if (signal?.aborted) break;
       due = await stillGoing();
     }
+    if (signal?.aborted) return { drained: due === 0, due, waiting: 0, aborted: true };
     return { drained: due === 0, due, waiting: await this.deps.outbox.countUnsettled() };
   }
 
@@ -3949,4 +3959,17 @@ export class OutboxFlusher {
     const floor = code === "INVOKE_FAILED" ? 10_000 : 0;
     return Math.max(floor, Math.round(base + jitter));
   }
+}
+
+/** A drain's wait between two polls, cut short when its caller lets it go. */
+function pollWait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done);
+  });
 }

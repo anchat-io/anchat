@@ -123,6 +123,11 @@ export class OutboxLifecycleGuard {
    */
   private endingTask: string | null = null;
   private offExpired: (() => void) | null = null;
+  /**
+   * Lets the drain running now go (`drainDue`'s signal): the app back in front, the guard
+   * stopped. Its loop ends there, never polling on behind its caller.
+   */
+  private drainAbort: AbortController | null = null;
   /** Work that will queue rows when it settles, by name (`holdWhilePreparing`). */
   private readonly preparing = new Map<Promise<void>, string>();
 
@@ -158,6 +163,7 @@ export class OutboxLifecycleGuard {
     }
     this.offExpired?.();
     this.offExpired = null;
+    this.drainAbort?.abort();
     // Stopped (the stack goes): nothing it held keeps the vault open.
     this.releaseChainHold();
     this.takeLeavingHold()?.();
@@ -194,6 +200,9 @@ export class OutboxLifecycleGuard {
     // foreground is not a time-bounded suspend window, no flushAndWait.
     if ((prev === "inactive" || prev === "background") && next === "active") {
       this.heldMs = 0;
+      // The drain held for the background is over: the flusher sends in front on its own.
+      // MUTATION: not aborted — its poll goes on to its deadline in the seconds after the return.
+      this.drainAbort?.abort();
       this.flusher.kick();
       return;
     }
@@ -430,7 +439,13 @@ export class OutboxLifecycleGuard {
       // At leaving the socket was in use a moment ago; a row queued later may
       // find it dead, or waiting for a reconnect its stopped timers never ran.
       if (queued) this.flusher.checkConnection();
-      const result = await this.flusher.drainDue(Math.max(0, windowMs - (Date.now() - started)));
+      const abort = new AbortController();
+      this.drainAbort = abort;
+      const result = await this.flusher
+        .drainDue(Math.max(0, windowMs - (Date.now() - started)), abort.signal)
+        .finally(() => {
+          if (this.drainAbort === abort) this.drainAbort = null;
+        });
       logger.info(queued ? "outbox.flush_queued_in_background" : "outbox.flush_before_background", {
         prev,
         next,
