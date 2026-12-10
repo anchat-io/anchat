@@ -8,14 +8,14 @@
  *   4. "Sending your account…", "Adding the new phone…", then "Linked" or the
  *      failure's sentence.
  *
- * Leaving the screen before the grant (or the app going to the background)
- * aborts the link, and the new phone is told at once; after it the session
- * approves the join for 10 minutes in the foreground (`linkSessions.ts`).
+ * Leaving the screen before the grant aborts the link, and the new phone is
+ * told at once; after it the session approves the join for 10 minutes
+ * (`linkSessions.ts`). The app going to the background ends nothing: back in
+ * the foreground the screen shows the link as it stands.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AppState,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -39,7 +39,6 @@ import { deviceLinkProblem, formatUserError } from "@/shared/errorMessages";
 import {
   leaveLinkOffer,
   linkOfferApproving,
-  linkOfferGone,
   startLinkOffer,
   submitLinkCode,
   useLinkOfferState,
@@ -86,17 +85,6 @@ export default function LinkDeviceScreen() {
     // is followed, not replaced by a new QR.
     if (!linkOfferApproving()) startLinkOffer(() => walletRef.current);
     return () => leaveLinkOffer();
-  }, []);
-
-  // A link the app's going to the background ended before its grant (the new phone was told):
-  // back in the foreground, a new QR, as on opening the screen.
-  useEffect(() => {
-    const sub = AppState.addEventListener("change", next => {
-      if (next !== "active" || !linkOfferGone()) return;
-      setCode("");
-      startLinkOffer(() => walletRef.current);
-    });
-    return () => sub.remove();
   }, []);
 
   // The QR is the rendezvous secret: no screenshot or recording while it shows.

@@ -5,14 +5,15 @@
  * screens to follow.
  *
  * Held at module level on purpose, and only in memory: an offer outlives its
- * screen after the grant (it approves the join for 10 minutes in the
- * foreground), and an accept outlives the login screen (it signs in, then sees
+ * screen after the grant (it approves the join for 10 minutes), and an accept outlives the login screen (it signs in, then sees
  * the join through behind the admission gate). Nothing of either is written to
- * disk; an app killed mid-link starts again with a new QR.
+ * disk; an app killed mid-link starts again with a new QR. The app going to
+ * the background ends neither: the step-up prompt and a screen turned off both
+ * put it there mid-link, and the machine goes on as it was.
  */
 
 import { useSyncExternalStore } from "react";
-import { AppState, Platform } from "react-native";
+import { Platform } from "react-native";
 import { computeIdentityHash } from "@rootwallet-io/root";
 
 import { getLocalFirstInfra, tryGetLocalFirstInfra } from "@/infrastructure/CompositionRoot";
@@ -140,7 +141,7 @@ interface OfferSession {
   approvingDeviceId: string | null;
   /**
    * The link was left before its grant: the session ends now, its state with it,
-   * and nothing its machine does later (the abort written in the background)
+   * and nothing its machine does later (the abort, written after the screen left)
    * reaches a screen or the next session.
    */
   detach(): void;
@@ -228,7 +229,7 @@ export function startLinkOffer(wallet: () => OfferWallet): void {
         };
       },
       // Armed before the grant is written, not when the approval starts.
-      // Only while this session is still the running one: a session ended (backgrounded,
+      // Only while this session is still the running one: a session ended (left,
       // replaced) before its grant arms nothing, for nothing would disarm it.
       onApproving: deviceId => {
         if (offer?.handle !== handle) return;
@@ -248,38 +249,17 @@ export function startLinkOffer(wallet: () => OfferWallet): void {
     approvingDeviceId: null,
     detach() {
       live = false;
-      sub.remove();
       if (offer === mine) offer = null;
       offerState.set(null);
     },
   };
   const mine = offer;
-  // The session lives in the foreground only. Before the grant, going to the background
-  // leaves the link as the owner leaving does: D is told, and the screen starts anew.
-  const sub = AppState.addEventListener("change", next => {
-    if (next === "background" && offer === mine) {
-      log("ended_in_background", {});
-      if (handle.cancel()) {
-        mine.detach();
-        return;
-      }
-      offer = null;
-      approvingStore.set(null);
-      offerState.set({ kind: "failed", reason: "link-approval-interrupted", peerReason: null });
-    }
-  });
   void handle.done.finally(() => {
-    sub.remove();
     if (offer === mine) offer = null;
     // Disarm what this session armed, even when it is no longer the running one
-    // (backgrounded, then its grant failed): a later session's id is left alone.
+    // (replaced, then its grant failed): a later session's id is left alone.
     if (armed !== null && approvingStore.get() === armed) approvingStore.set(null);
   });
-}
-
-/** No link is running and none has ended on screen: one left before its grant, or never started. */
-export function linkOfferGone(): boolean {
-  return offer === null && offerState.get() === null;
 }
 
 /** A link whose grant is out and which is approving its join: a screen opened now follows it. */
@@ -294,7 +274,8 @@ export function submitLinkCode(code: string): void {
 
 /** The owner left the link screen: before the grant the link is aborted, after it the approval goes on. */
 export function leaveLinkOffer(): void {
-  // Left before the grant: ended here at once (the abort is written in the background).
+  // Left before the grant (the header back, the screen unmounted): ended here at once, and the
+  // new phone told `link-cancelled` without the screen waiting for the write.
   if (offer?.handle.cancel()) {
     offer.detach();
     return;

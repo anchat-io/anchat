@@ -1472,7 +1472,7 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
   },
   "LNK-040": {
     summary:
-      "The existing phone left the link before the grant (back, the screen closed, the app in the background): its abort says link-cancelled",
+      "The existing phone left the link before the grant (its header back, the screen closed): its abort says link-cancelled. Shown on the new phone only",
     where: "deviceLink (link-cancelled)",
   },
 };
@@ -4115,6 +4115,13 @@ export function deviceLinkProblem(
       code: "LNK-015",
     };
   }
+  // The existing phone's leave, said on the new phone only. On the existing phone it is never
+  // its peer's (D writes no cancel; a slot-5 "link-cancelled" is a QR holder's): the generic line.
+  if (reason === "link-peer-aborted" && peerReason === "link-cancelled") {
+    return side === "new"
+      ? { message: "The other phone cancelled. Start again.", code: "LNK-040" }
+      : { message: DEVICE_LINK_MESSAGES["link-peer-aborted"].message, code: "LNK-018" };
+  }
   if (reason === "link-peer-aborted" && peerReason && peerReason !== "link-peer-aborted") {
     const inner = DEVICE_LINK_MESSAGES[peerReason];
     if (inner) return { message: inner.message, code: inner.code };
@@ -4217,10 +4224,6 @@ const DEVICE_LINK_MESSAGES: Record<string, { code: string; message: string }> = 
   "link-peer-aborted": {
     code: "LNK-018",
     message: "The other phone stopped the link. Start again with a new code.",
-  },
-  "link-cancelled": {
-    code: "LNK-040",
-    message: "The other phone cancelled. Start again.",
   },
   "link-grant-not-mine": {
     code: "LNK-019",

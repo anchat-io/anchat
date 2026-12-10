@@ -14,9 +14,9 @@
  *      before any code field exists.
  *   5. The owner TYPES the code D shows. ONE try: a wrong code ends the link
  *      (`link-code-mismatch`, slot 4 = abort) and a new QR is needed.
- *      Leaving before the grant (back, the screen gone, the app in the
- *      background) aborts with `link-cancelled`, after D's reveal if the
- *      challenge is out, so D says so at once.
+ *      Leaving before the grant (the header back, the screen gone) aborts
+ *      with `link-cancelled`, after D's reveal if the challenge is out, so D
+ *      says so at once. The app in the background ends nothing.
  *   6. Step-up (`link-step-up-refused` → abort). Then ONE check, asked again now: still a member, still room for a device, and a join
  *      request could still be stored; a refusal aborts by its name, and a check
  *      that cannot be made is `link-admission-unavailable`, never a pass. Only
@@ -256,7 +256,7 @@ async function run(
   const { relay, timer } = deps;
   let qr: LinkQr | null = null;
   let auth: Uint8Array | null = null;
-  // Whether the challenge is written: D's reveal may then follow, and a leave waits for it.
+  // Whether the challenge was put (maybe landed): D's reveal may then follow, and a leave waits for it.
   let challengeSent = false;
   // Whether slot 3 exists: only then can slot 4 carry an abort (the relay's order).
   let mayAbort = false;
@@ -333,8 +333,10 @@ async function run(
 
     // nonce_A only now, after the commit is held: D cannot choose its keys after seeing it.
     const nonceA = drawLinkNonce();
-    await putSlot(relay, qr, auth, 2, encodeLinkChallenge(nonceA), deadline(), timer, signal);
+    // Marked before the put: one that landed with its answer lost to a leave still
+    // gets the bounded wait for D's reveal.
     challengeSent = true;
+    await putSlot(relay, qr, auth, 2, encodeLinkChallenge(nonceA), deadline(), timer, signal);
     lastSlotAt = timer.nowMs();
 
     // Slot 3: the reveal must open the commit before any code field exists.
@@ -370,6 +372,8 @@ async function run(
     // The phrase is read after the step-up, and only for as long as the seal takes.
     // Each of A's own steps fails by its own name, never as the relay.
     const chain = await namedStep("link-own-chain-unavailable", () => deps.ownChain(), deps);
+    // Never read for a link already left.
+    throwIfLinkAborted(signal);
     let phrase: string | null = normalizeLinkPhrase(
       await namedStep("link-phrase-unreadable", () => deps.readPhrase(), deps),
     );
@@ -428,14 +432,10 @@ async function run(
   } catch (err) {
     if (err instanceof CancelledError) {
       if (qr && auth && challengeSent && !mayAbort) {
+        // Fixed once: the wait gives up CANCEL_REACH_MS after the leave, however it polls.
+        const until = Math.min(deadline(), timer.nowMs() + CANCEL_REACH_MS);
         try {
-          await awaitLinkSlot(
-            relay,
-            { rvId: qr.rvId, auth },
-            3,
-            () => Math.min(deadline(), timer.nowMs() + CANCEL_REACH_MS),
-            timer,
-          );
+          await awaitLinkSlot(relay, { rvId: qr.rvId, auth }, 3, () => until, timer);
           mayAbort = true;
         } catch (waitErr) {
           deps.log("abort_not_written", {
