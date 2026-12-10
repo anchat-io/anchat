@@ -413,6 +413,17 @@ describe("The new phone has no cancel", () => {
     );
   });
 
+  it("connecting has the same Back: the other phone may go before it answers", () => {
+    // MUTATION: "Connecting…" drawn alone — an existing phone gone before its challenge
+    // leaves the new phone with no way out until the link's life ends.
+    const src = read("features/deviceLink/components/LinkAcceptStep.tsx");
+    const connecting = src.slice(src.indexOf('state.kind === "connecting"'));
+    const branch = connecting.slice(0, connecting.indexOf("} else if"));
+    expect(branch).toMatch(
+      /<TouchableOpacity onPress=\{back\} activeOpacity=\{0\.7\}>\s*<Text style=\{styles\.back\}>Back<\/Text>/,
+    );
+  });
+
   it("no screen of either phone says Cancel", () => {
     for (const rel of [
       "features/deviceLink/components/LinkAcceptStep.tsx",

@@ -124,7 +124,16 @@ export default function LinkAcceptStep({
 
   let body: React.ReactNode;
   if (!state || state.kind === "connecting") {
-    body = <Working styles={styles} theme={theme} label="Connecting to your other phone…" />;
+    // The other phone may have gone before it answered: the way out is here too, and it
+    // leaves on this phone alone, writing nothing.
+    body = (
+      <>
+        <Working styles={styles} theme={theme} label="Connecting to your other phone…" />
+        <TouchableOpacity onPress={back} activeOpacity={0.7}>
+          <Text style={styles.back}>Back</Text>
+        </TouchableOpacity>
+      </>
+    );
   } else if (state.kind === "show-code") {
     body = (
       <>
