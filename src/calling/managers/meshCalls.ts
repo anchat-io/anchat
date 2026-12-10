@@ -258,6 +258,12 @@ const wireAsk = (a: VetoAsk) => ({
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
+/** Why this phone does not take a person as a party, or null when it does. */
+type SeatVerdict = "not_contact" | "blocked" | null;
+
+/** The calls whose judgements are kept at once (the live one, and rings around it). */
+const MAX_JUDGED_CALLS = 8;
+
 export class MeshCalls {
   readonly handler: MeshCallHandler;
   private readonly ring: MeshRing;
@@ -271,6 +277,12 @@ export class MeshCalls {
     rebinding: boolean;
   } | null = null;
   private session: Session | null = null;
+  /**
+   * Each person's judgement (`seatAcceptable`) per call, made once: the ring's judgement is the
+   * join's, and a join or a roster judges from here, never from the database on the way to
+   * media. A block made mid-call replaces it (`noteBlocked`), as does nothing else.
+   */
+  private readonly verdicts = new Map<string, Map<string, SeatVerdict>>();
   /** Rings opened here, by call, not answered yet. */
   private readonly rings = new Map<string, HeldRing>();
   /** Answers waiting for a ring's sealed deposit to open (a ring seated from its push). */
@@ -348,6 +360,10 @@ export class MeshCalls {
     if (!mine.ok) {
       throw mine.why === "unpaid" ? new AddNeedsPaidTierError() : new CallAddRefusedError();
     }
+    // This device's own check judged each invitee as a seat is judged: their seats are
+    // admitted from it, not read again on the way to the ring.
+    const judged = this.verdictsOf(call.callId);
+    for (const u of invitees) if (!judged.has(u)) judged.set(u, null);
     if (call.mesh) return this.addTo(call, invitees, mine.cert);
     return this.escalate(call, invitees, mine.cert);
   }
@@ -365,7 +381,10 @@ export class MeshCalls {
     if (!peer || invitees.includes(peer)) throw new CallAddRefusedError();
     // A 1:1 peer this phone would refuse as a party (a block made mid-call, no contact any
     // more) is no group call's first pair: nothing is created.
-    if ((await this.seatAcceptable(peer)) !== null) throw new CallAddRefusedError();
+    // Judged beside the veto round, not before it; nothing is created until it is in.
+    // MUTATION: awaited after the create — a refused peer becomes the call's first pair.
+    const peerJudged = this.seatAcceptable(peer, origin.callId);
+    peerJudged.catch(() => undefined);
     const peerDevice = signaling.boundDeviceOf(origin.callId);
     if (!peerDevice) throw new Error("[MeshCalls] the 1:1 call is bound to no device of the peer");
     // 1. The peer's veto, over the 1:1 call.
@@ -378,12 +397,16 @@ export class MeshCalls {
     await this.veto.ask(ask, [peer], (_p, a) =>
       signaling.sendOriginGroupEvent(origin.callId, "group.veto-ask", wireAsk(a)),
     );
+    if ((await peerJudged) !== null) throw new CallAddRefusedError();
     if (!this.host.isLive(origin)) throw new Error("[MeshCalls] the call ended during the add");
     // 2. The call, this device's seat joined and the peer's ringing. The invitees' seats are
     // added only when they are rung (step 5): a seat's 30 s ring window starts at
     // its creation, and the peer's join can take up to ESCALATION_JOIN_WAIT_MS. MUTATION: the
     // invitees' seats in the create — they ring for as little as 20 s before the reaper's MISSED.
     const callId = newGroupCallId();
+    // The peer and the invitees were judged for this call just now (on the 1:1 call's
+    // judgements): the escalation's roster is admitted from them.
+    for (const [u, v] of this.verdictsOf(origin.callId)) this.verdictsOf(callId).set(u, v);
     const mine = drawSeat();
     const peerSeat = drawSeat();
     const inviteeSeats = invitees.map(userId => ({ userId, seat: drawSeat() }));
@@ -485,7 +508,7 @@ export class MeshCalls {
     // ring (seconds: a door read, a handshake, a deposit per device) lets it join.
     // MUTATION: sent after the ring — a party's stale roster in the ring window and the
     // invitee's join meet a seat nobody here can name.
-    await this.sendRoster(session, "forced");
+    void this.sendRoster(session, "forced");
     const rung = await this.ringAll(session, inviteeSeats, cert);
     return { callId, rung };
   }
@@ -686,8 +709,10 @@ export class MeshCalls {
       "add",
     );
     await this.applyState(call, state);
-    // The roster before the ring (as in the escalation's step 5).
-    await this.sendRoster(session, "forced");
+    // The roster before the ring (as in the escalation's step 5), not waited for: the ring
+    // takes longer than its relay, and the invitee's join waits for neither.
+    // MUTATION: awaited — the ring leaves only once every party's roster frame went.
+    void this.sendRoster(session, "forced");
     const rung = await this.ringAll(session, drawn, cert);
     return { callId: call.callId, rung };
   }
@@ -847,20 +872,47 @@ export class MeshCalls {
     const self = this.host.getUserId();
     for (const s of ring.body.roster) {
       if (s.user_id === self) continue;
-      if ((await this.seatAcceptable(s.user_id)) !== null) return false;
+      if ((await this.seatAcceptable(s.user_id, ring.callId)) !== null) return false;
     }
     return true;
   }
 
   /**
-   * Whether this phone takes `userId` as a party of its call: an active contact, no block
-   * either way. Null when it does; why not otherwise. The ring's judgement and every roster's.
+   * Whether this phone takes `userId` as a party of call `callId`: an active contact, no
+   * block either way. Null when it does; why not otherwise. The ring's judgement and every
+   * roster's, made once per call and person (`verdicts`).
+   * MUTATION: read again each time — a join waits on the database before its pair.
    */
-  private async seatAcceptable(userId: string): Promise<"not_contact" | "blocked" | null> {
+  private async seatAcceptable(userId: string, callId: string): Promise<SeatVerdict> {
+    const known = this.verdictsOf(callId);
+    if (known.has(userId)) return known.get(userId)!;
     const { judge } = this.host.groupCalls();
-    if (!(await judge.isActiveContact(userId))) return "not_contact";
-    if (await judge.blockedEitherWay(userId)) return "blocked";
-    return null;
+    const [contact, blocked] = await Promise.all([
+      judge.isActiveContact(userId),
+      judge.blockedEitherWay(userId),
+    ]);
+    const verdict: SeatVerdict = !contact ? "not_contact" : blocked ? "blocked" : null;
+    // A block noted while this read ran stands over what the read found.
+    if (!known.has(userId)) known.set(userId, verdict);
+    return known.get(userId)!;
+  }
+
+  private verdictsOf(callId: string): Map<string, SeatVerdict> {
+    let known = this.verdicts.get(callId);
+    if (!known) {
+      known = new Map();
+      this.verdicts.set(callId, known);
+      // Calls rung and never ended here leave theirs: the oldest go.
+      while (this.verdicts.size > MAX_JUDGED_CALLS) {
+        this.verdicts.delete(this.verdicts.keys().next().value as string);
+      }
+    }
+    return known;
+  }
+
+  /** `userId` was blocked (either way): every call's judgement of them is "blocked" now. */
+  noteBlocked(userId: string): void {
+    for (const known of this.verdicts.values()) known.set(userId, "blocked");
   }
 
   /**
@@ -911,7 +963,7 @@ export class MeshCalls {
         logger.warn("call.mesh.seat_refused", { why: "removed_not_host", source });
         continue;
       } else {
-        const why = await this.seatAcceptable(s.user_id);
+        const why = await this.seatAcceptable(s.user_id, session.callId);
         if (why) {
           session.out.set(s.seat_id, "refused");
           logger.warn("call.mesh.seat_refused", { why, source });
@@ -1203,6 +1255,8 @@ export class MeshCalls {
    */
   async ended(call: Call, opts: { fromServer?: boolean }): Promise<void> {
     const session = this.session?.callId === call.callId ? this.session : null;
+    this.verdicts.delete(call.callId);
+    if (call.mesh?.originCallId) this.verdicts.delete(call.mesh.originCallId);
     const ringingInvitees = session ? this.ringingUsers(session) : [];
     // Started first, while the call's signaling still holds the rings it sent.
     const cancelling =
@@ -1791,7 +1845,7 @@ export class MeshCalls {
    * phone's call, and a party held is let go. True when refused.
    */
   private async refusedNow(session: Session, userId: string): Promise<boolean> {
-    const why = await this.seatAcceptable(userId);
+    const why = await this.seatAcceptable(userId, session.callId);
     if (why === null) return false;
     logger.warn("call.mesh.seat_refused", { why, source: "judged_again" });
     for (const [seatId, e] of session.roster) {
@@ -1809,6 +1863,7 @@ export class MeshCalls {
    * phone's media.
    */
   async partyBlocked(callId: string, userId: string): Promise<void> {
+    this.noteBlocked(userId);
     const follow = await this.inTurn(async () => {
       const call = this.host.getCurrentCall();
       const session = this.session;

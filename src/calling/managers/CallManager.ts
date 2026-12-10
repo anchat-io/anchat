@@ -2109,9 +2109,11 @@ export class CallManager extends EventEmitter {
   ): Promise<void> {
     const self = this.config.userId;
     if (self !== blockerUserId && (scope === "CALLS" || self !== blockedUserId)) return;
+    const peer = self === blockerUserId ? blockedUserId : blockerUserId;
+    // Every group call's judgement of the person, a ring's not answered yet included.
+    this.mesh.noteBlocked(peer);
     const call = this.currentCall;
     if (!call || call.isGroupCall) return;
-    const peer = self === blockerUserId ? blockedUserId : blockerUserId;
     // A group call goes on with the others: the person blocked is out of this phone's call.
     if (call.mesh) {
       await this.mesh.partyBlocked(call.callId, peer);
