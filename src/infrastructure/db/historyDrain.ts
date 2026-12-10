@@ -57,8 +57,10 @@ import {
   stopHistoryKeySettle,
 } from "@/infrastructure/keychain/historyKeySettle";
 import {
+  deviceLockDeferred,
   historyMayOpenNow,
   historyOpenHeld,
+  onLockHoldsReleased,
   noteHistoryOpening,
   onHistoryHeld,
   onHistoryHoldsReleased,
@@ -293,17 +295,27 @@ function startDeviceLockEvents(): () => void {
   if (stopLockEvents === null) {
     const stopEvents = onDeviceLockEvents(
       () => {
-        stopHistoryKeySettle();
-        lockAllHistoryVaults("device");
-        // An excursion the app started ends with the lock: an unlock heard while the user is
-        // still in the picker opens nothing behind (`appExcursion.ts`).
-        endAppExcursion("device_locked");
-        logger.info("atrest.device_locked", {});
+        // A send the user started is still in flight: the vault stays open for it, in the
+        // background time the OS grants, and the lock is carried out when it is done or its
+        // bound is hit (`holdHistoryThroughLock`). Nothing in flight: at once.
+        if (deviceLockDeferred()) {
+          if (!deviceLockPending) logger.info("atrest.device_lock_held", {});
+          deviceLockPending = true;
+          return;
+        }
+        lockDeviceNow();
       },
       () => {
+        // Unlocked before the sends were done: the lock that waited for them is moot.
+        deviceLockPending = false;
         unlockRegisteredVaults("device_unlocked");
       },
     );
+    const offLockHolds = onLockHoldsReleased(() => {
+      if (!deviceLockPending) return;
+      deviceLockPending = false;
+      lockDeviceNow();
+    });
     // A history key the Keystore held back at a read now handed over (`historyKeySettle.ts`).
     const offReadable = onHistoryKeyReadable(() => unlockRegisteredVaults(UNLOCK_SETTLE_TRIGGER));
     // Background, not inactive: an iPhone's Control Centre, notification shade, Face ID or
@@ -318,6 +330,7 @@ function startDeviceLockEvents(): () => void {
       if (AppState.currentState === "background") closeNowForBackground();
     });
     stopLockEvents = () => {
+      offLockHolds();
       stopEvents();
       offReadable();
       appState.remove();
@@ -338,6 +351,19 @@ function startDeviceLockEvents(): () => void {
 }
 
 const BACKGROUND_HOLD_TRIGGER = "background_hold";
+
+/** A device lock waiting for the sends in flight at it (`deviceLockDeferred`). */
+let deviceLockPending = false;
+
+/** The device locked: every vault closes, its keys zeroed and its text dropped. */
+function lockDeviceNow(): void {
+  stopHistoryKeySettle();
+  lockAllHistoryVaults("device");
+  // An excursion the app started ends with the lock: an unlock heard while the user is still in
+  // the picker opens nothing behind (`appExcursion.ts`).
+  endAppExcursion("device_locked");
+  logger.info("atrest.device_locked", {});
+}
 
 /**
  * The app left the foreground: every vault closes, its keys zeroed, so none is in the memory of a

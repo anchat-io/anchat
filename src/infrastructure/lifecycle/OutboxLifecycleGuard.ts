@@ -57,7 +57,18 @@ import {
   onBackgroundTimeExpired,
 } from "anchat-background-task";
 import { logger } from "@/infrastructure/logger";
-import { historyOpeningSettled, holdHistoryOpen } from "@/infrastructure/db/historyBackgroundHold";
+import {
+  historyOpeningSettled,
+  holdHistoryOpen,
+  holdHistoryThroughLock,
+  setDeviceLockDeferrer,
+} from "@/infrastructure/db/historyBackgroundHold";
+import {
+  userSendsDelivered,
+  userSendsInFlight,
+  userSendsPreparing,
+  whenUserSendsPrepared,
+} from "./userSends";
 import type { OutboxFlusher } from "@/infrastructure/sync/OutboxFlusher";
 
 /**
@@ -122,6 +133,9 @@ export class OutboxLifecycleGuard {
    */
   private endingTask: string | null = null;
   private offExpired: (() => void) | null = null;
+  /** The round run at a device lock for the sends in flight (`holdThroughLock`). */
+  private lockRound: Promise<void> | null = null;
+  private readonly lockDeferrer = () => this.holdThroughLock();
   /** Work that will queue rows when it settles, by name (`holdWhilePreparing`). */
   private readonly preparing = new Map<Promise<void>, string>();
 
@@ -138,6 +152,7 @@ export class OutboxLifecycleGuard {
     if (this.subscription) return;
     this.subscription = AppState.addEventListener("change", this.handleChange);
     this.offQueued = this.flusher.onQueued(this.handleQueued);
+    setDeviceLockDeferrer(this.lockDeferrer);
     this.offExpired = onBackgroundTimeExpired(taskId => {
       if (this.chainHold?.taskId !== taskId) return;
       logger.warn("outbox.background_time_expired", { held_history: true });
@@ -156,6 +171,7 @@ export class OutboxLifecycleGuard {
     }
     this.offExpired?.();
     this.offExpired = null;
+    setDeviceLockDeferrer(null);
     // Stopped (the stack goes): nothing it held keeps the vault open.
     this.releaseChainHold();
     this.takeLeavingHold()?.();
@@ -279,6 +295,75 @@ export class OutboxLifecycleGuard {
    * One round. True when no round should follow it: it reached its deadline with
    * rows still due, it got no background time, or its preparing work outlasted it.
    */
+  /**
+   * Asked at a device lock (the screen off, a screensaver, the keyguard): when a send the user
+   * started is in flight (`userSends.ts`), the vault is held open through the lock for it and a
+   * round sends it, in background time the OS grants and bounded by it (iOS's deadline less the
+   * margin, its expiry report; Android's round window, inside its service's limit). True when
+   * held; the lock is carried out when the round lets go. Nothing in flight: false, at once.
+   */
+  holdThroughLock(): boolean {
+    if (this.lockRound) return true;
+    if (!userSendsInFlight()) return false;
+    const release = holdHistoryThroughLock("sends-at-lock");
+    this.lockRound = this.runLockRound(release).finally(() => {
+      this.lockRound = null;
+    });
+    return true;
+  }
+
+  private async runLockRound(release: () => void): Promise<void> {
+    let taskId: string | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const offExpired = onBackgroundTimeExpired(id => {
+      if (id === taskId) {
+        logger.warn("outbox.background_time_expired", { at_lock: true });
+        release();
+      }
+    });
+    const started = Date.now();
+    try {
+      try {
+        taskId = await beginBackgroundTime("outbox-at-lock");
+      } catch {
+        taskId = null;
+      }
+      // No time: nothing keeps the app from being suspended or frozen, so nothing is held.
+      if (!taskId) {
+        logger.info("outbox.lock_hold_without_time", {});
+        return;
+      }
+      let windowMs = this.backgroundTimeoutMs;
+      const seconds = await backgroundSecondsRemaining();
+      if (typeof seconds === "number") {
+        windowMs = Math.min(windowMs, seconds * 1000 - BACKGROUND_EXPIRY_MARGIN_MS);
+      }
+      if (windowMs <= 0) return;
+      timer = setTimeout(release, windowMs);
+      // The taps' own work first (it writes the rows), then the rows it queued.
+      await whenUserSendsPrepared(windowMs);
+      const left = windowMs - (Date.now() - started);
+      if (left <= 0) return;
+      const result = await this.flusher.drainDue(left);
+      if (result.drained && !userSendsPreparing()) userSendsDelivered();
+      logger.info("outbox.flush_at_lock", {
+        drained: result.drained,
+        due: result.due,
+        waiting: result.waiting,
+        elapsed_ms: Date.now() - started,
+      });
+    } catch (err) {
+      logger.warn("outbox.flush_at_lock_failed", {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      clearTimeout(timer);
+      offExpired();
+      release();
+      if (taskId) endBackgroundTime(taskId);
+    }
+  }
+
   private takeLeavingHold(): (() => void) | null {
     const hold = this.leavingHold;
     this.leavingHold = null;
@@ -416,6 +501,8 @@ export class OutboxLifecycleGuard {
       // find it dead, or waiting for a reconnect its stopped timers never ran.
       if (queued) this.flusher.checkConnection();
       const result = await this.flusher.drainDue(Math.max(0, windowMs - (Date.now() - started)));
+      // Nothing left due or in flight: the sends the user started are delivered.
+      if (result.drained && !userSendsPreparing()) userSendsDelivered();
       logger.info(queued ? "outbox.flush_queued_in_background" : "outbox.flush_before_background", {
         prev,
         next,

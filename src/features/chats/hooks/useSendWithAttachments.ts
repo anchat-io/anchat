@@ -15,6 +15,8 @@
  * message is written it is taken back by deleting it.
  */
 
+import { trackUserSend } from "@/infrastructure/lifecycle/userSends";
+import { forgetRawAttachmentKeys, rememberRawAttachmentKey } from "@/shared/sendAttachmentKeys";
 import { claimPresealedUploads, releaseTakenPresealedUpload } from "@/shared/presealedMemos";
 import { requestOwedPay } from "@/data/attachments/owedOwnCopies";
 import { useCallback, useRef, useState } from "react";
@@ -168,8 +170,20 @@ async function descriptorOf(
   sealed: SealedAttachment,
   item: SendItem,
   size: { width?: number; height?: number },
+  heldKeys: string[],
 ): Promise<SendDescriptor> {
   const { directCrypto } = getLocalFirstInfra();
+  // The raw keys are this send's for as long as it runs: the message is written from them, not
+  // from the vault (`sendAttachmentKeys.ts`).
+  const sealedKey = await directCrypto.sealAttachmentKey(sealed.encryptionKey);
+  rememberRawAttachmentKey(sealedKey, sealed.encryptionKey);
+  heldKeys.push(sealedKey);
+  let sealedThumbKey: string | undefined;
+  if (sealed.thumbnailEncryptionKey) {
+    sealedThumbKey = await directCrypto.sealAttachmentKey(sealed.thumbnailEncryptionKey);
+    rememberRawAttachmentKey(sealedThumbKey, sealed.thumbnailEncryptionKey);
+    heldKeys.push(sealedThumbKey);
+  }
   return {
     attachment_type: item.type,
     attachment_id: sealed.id,
@@ -177,13 +191,11 @@ async function descriptorOf(
     local_uri: sealed.localUri,
     upload_status: "PENDING",
     has_thumbnail: sealed.hasThumbnail,
-    encryption_key: await directCrypto.sealAttachmentKey(sealed.encryptionKey),
+    encryption_key: sealedKey,
     file_size: sealed.size,
     file_hash: sealed.fileHash,
     mime_type: sealed.mimeType,
-    thumbnail_encryption_key: sealed.thumbnailEncryptionKey
-      ? await directCrypto.sealAttachmentKey(sealed.thumbnailEncryptionKey)
-      : undefined,
+    thumbnail_encryption_key: sealedThumbKey,
     metadata: {
       width: size.width || sealed.width,
       height: size.height || sealed.height,
@@ -249,114 +261,128 @@ export function useSendWithAttachments({
         userId,
         items.filter(i => i.type === "AUDIO").map(i => i.uri),
       );
-      try {
-        // Tier gates — from what this device holds, no network (storageQuota):
-        // the quota here, each file's cap at its seal. The server's
-        // TIER_GATE is the enforcement of both.
-        const infra = getLocalFirstInfra();
-        const tier = (await subscriptionService.resolveTier(userId)).tier;
-        await assertWithinStorageQuota(userId, quotaBytes, {
-          db: infra.db,
-          tierOf: async () => tier,
-        });
-        if (preparingRef.current) {
-          logger.warn("attachment.send_already_preparing");
-          return;
-        }
-        preparingRef.current = true;
-        setIsUploading(true);
-        setUploadProgress(0);
-        setError(null);
-        const abort = new AbortController();
-        abortControllerRef.current = abort;
-        // Keep the screen awake while a video is compressed and sealed.
-        await activateKeepAwakeAsync("attachment-upload");
+      // The sealed forms of its attachments' keys, held raw until it settles.
+      const heldKeys: string[] = [];
+      // A send the user started, from the tap: a device lock waits for it, in the background
+      // time the OS grants (`userSends.ts`).
+      return trackUserSend(
+        (async () => {
+          try {
+            // Tier gates — from what this device holds, no network (storageQuota):
+            // the quota here, each file's cap at its seal. The server's
+            // TIER_GATE is the enforcement of both.
+            const infra = getLocalFirstInfra();
+            const tier = (await subscriptionService.resolveTier(userId)).tier;
+            await assertWithinStorageQuota(userId, quotaBytes, {
+              db: infra.db,
+              tierOf: async () => tier,
+            });
+            if (preparingRef.current) {
+              logger.warn("attachment.send_already_preparing");
+              return;
+            }
+            preparingRef.current = true;
+            setIsUploading(true);
+            setUploadProgress(0);
+            setError(null);
+            const abort = new AbortController();
+            abortControllerRef.current = abort;
+            // Keep the screen awake while a video is compressed and sealed.
+            await activateKeepAwakeAsync("attachment-upload");
 
-        const manager = getAttachmentManager();
-        const descriptors: SendDescriptor[] = [];
-        let written = false;
-        try {
-          for (let i = 0; i < items.length; i++) {
-            const item = items[i];
-            // This item's share of the whole, drawn as it goes: the compressor's own progress,
-            // then the seal (COMPRESS_SHARE).
-            const at = (fraction: number) =>
-              setUploadProgress(Math.round(((i + fraction) / items.length) * 100));
-            const prepared = await compressed(item, p =>
-              at(COMPRESS_SHARE * Math.min(Math.max(p, 0), 1)),
-            );
-            at(COMPRESS_SHARE);
-            let sealed: SealedAttachment | null;
+            const manager = getAttachmentManager();
+            const descriptors: SendDescriptor[] = [];
+            let written = false;
             try {
-              // This seal owns the claimed upload from here.
-              const presealed = claimed.get(item.uri) ?? null;
-              claimed.delete(item.uri);
-              sealed = await manager.sealForUpload({
-                presealed,
-                accountId: userId,
-                uri: prepared.uri,
-                type: KIND_OF[item.type],
-                filename: item.filename,
-                mimeType: item.mimeType,
-                tier,
-                maxFileBytes: maxFileBytes(tier),
-                abortSignal: abort.signal,
-              });
-            } finally {
-              // The compressor's copy is spent once the file is sealed.
-              if (prepared.uri !== item.uri)
-                await manager.discardCompressed(prepared.uri, item.uri);
-            }
-            if (!sealed) {
-              await discardUnsentAttachments(descriptors, userId);
-              return; // cancelled: nothing was written
-            }
-            descriptors.push(
-              await descriptorOf(sealed, item, {
-                // The file that was sealed, not the one that was picked.
-                width: prepared.width ?? item.width,
-                height: prepared.height ?? item.height,
-              }),
-            );
-            setUploadProgress(Math.round(((i + 1) / items.length) * 100));
-          }
+              for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                // This item's share of the whole, drawn as it goes: the compressor's own progress,
+                // then the seal (COMPRESS_SHARE).
+                const at = (fraction: number) =>
+                  setUploadProgress(Math.round(((i + fraction) / items.length) * 100));
+                const prepared = await compressed(item, p =>
+                  at(COMPRESS_SHARE * Math.min(Math.max(p, 0), 1)),
+                );
+                at(COMPRESS_SHARE);
+                let sealed: SealedAttachment | null;
+                try {
+                  // This seal owns the claimed upload from here.
+                  const presealed = claimed.get(item.uri) ?? null;
+                  claimed.delete(item.uri);
+                  sealed = await manager.sealForUpload({
+                    presealed,
+                    accountId: userId,
+                    uri: prepared.uri,
+                    type: KIND_OF[item.type],
+                    filename: item.filename,
+                    mimeType: item.mimeType,
+                    tier,
+                    maxFileBytes: maxFileBytes(tier),
+                    abortSignal: abort.signal,
+                  });
+                } finally {
+                  // The compressor's copy is spent once the file is sealed.
+                  if (prepared.uri !== item.uri)
+                    await manager.discardCompressed(prepared.uri, item.uri);
+                }
+                if (!sealed) {
+                  await discardUnsentAttachments(descriptors, userId);
+                  return; // cancelled: nothing was written
+                }
+                descriptors.push(
+                  await descriptorOf(
+                    sealed,
+                    item,
+                    {
+                      // The file that was sealed, not the one that was picked.
+                      width: prepared.width ?? item.width,
+                      height: prepared.height ?? item.height,
+                    },
+                    heldKeys,
+                  ),
+                );
+                setUploadProgress(Math.round(((i + 1) / items.length) * 100));
+              }
 
-          // Synchronously before the send, whose first act is the paint: one render.
-          handedOver?.();
-          const sent = await sendMessage(content ?? placeholderText(items), items[0].type, {
-            replyTo: metadata?.replyTo,
-            attachments: descriptors,
-          });
-          if (!sent || !sent.message_id) throw new Error("the message was not written");
-          written = true;
-          // An own copy owed by this send (the vault closed during it) can be paid now that its
-          // message row is there (`owedOwnCopies.ts`).
-          requestOwedPay(userId);
-          // Written: the pickers' copies are spent (the account keeps its own).
-          for (const item of items) await manager.discardPicked(item.uri);
-        } catch (err) {
-          // A message that was not written leaves nothing behind on this phone.
-          if (!written) {
-            await discardUnsentAttachments(descriptors, userId).catch(cleanupErr =>
-              logger.error("attachment.unsent_cleanup_failed", cleanupErr),
-            );
+              // Synchronously before the send, whose first act is the paint: one render.
+              handedOver?.();
+              const sent = await sendMessage(content ?? placeholderText(items), items[0].type, {
+                replyTo: metadata?.replyTo,
+                attachments: descriptors,
+              });
+              if (!sent || !sent.message_id) throw new Error("the message was not written");
+              written = true;
+              // An own copy owed by this send (the vault closed during it) can be paid now that its
+              // message row is there (`owedOwnCopies.ts`).
+              requestOwedPay(userId);
+              // Written: the pickers' copies are spent (the account keeps its own).
+              for (const item of items) await manager.discardPicked(item.uri);
+            } catch (err) {
+              // A message that was not written leaves nothing behind on this phone.
+              if (!written) {
+                await discardUnsentAttachments(descriptors, userId).catch(cleanupErr =>
+                  logger.error("attachment.unsent_cleanup_failed", cleanupErr),
+                );
+              }
+              setError(err instanceof Error ? err.message : "Failed to prepare attachment");
+              throw err;
+            } finally {
+              abortControllerRef.current = null;
+              releaseUploadKeepAwake();
+              setIsUploading(false);
+              preparingRef.current = false;
+            }
+          } finally {
+            // Claimed and never handed to a seal (refused, cancelled, failed first): released.
+            for (const taken of claimed.values()) {
+              void releaseTakenPresealedUpload(taken).catch(err =>
+                logger.warn("voicememo.presealed_release_failed", { error: String(err) }),
+              );
+            }
+            forgetRawAttachmentKeys(heldKeys);
           }
-          setError(err instanceof Error ? err.message : "Failed to prepare attachment");
-          throw err;
-        } finally {
-          abortControllerRef.current = null;
-          releaseUploadKeepAwake();
-          setIsUploading(false);
-          preparingRef.current = false;
-        }
-      } finally {
-        // Claimed and never handed to a seal (refused, cancelled, failed first): released.
-        for (const taken of claimed.values()) {
-          void releaseTakenPresealedUpload(taken).catch(err =>
-            logger.warn("voicememo.presealed_release_failed", { error: String(err) }),
-          );
-        }
-      }
+        })(),
+      );
     },
     [conversationId, userId, sendMessage],
   );

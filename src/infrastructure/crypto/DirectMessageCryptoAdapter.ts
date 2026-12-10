@@ -15,6 +15,7 @@
  * exists to refuse.
  */
 
+import { rawAttachmentKeyOf } from "@/shared/sendAttachmentKeys";
 import type { ServerTime } from "@/infrastructure/time/ServerClock";
 import type { RecentRosterReads } from "./RecentRosterReads";
 import type { LapsedCopyRechecks } from "./LapsedCopyRechecks";
@@ -186,8 +187,14 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
     return config.history.sealText(rawHex);
   }
 
-  /** `HistoryLockedError` while the device is locked: the caller waits for the unlock. */
+  /**
+   * `HistoryLockedError` while the device is locked: the caller waits for the unlock. A key a
+   * running send sealed a moment ago is answered from memory (`sendAttachmentKeys.ts`), vault or
+   * not: the send already holds it.
+   */
   async openAttachmentKey(sealed: string): Promise<string> {
+    const held = rawAttachmentKeyOf(sealed);
+    if (held !== undefined) return held;
     const config = await this.config();
     return config.history.openText(sealed, "attachment key");
   }

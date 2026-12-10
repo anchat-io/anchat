@@ -16,6 +16,11 @@ import { AppState } from "react-native";
 const holds = new Set<symbol>();
 const releasedListeners = new Set<() => void>();
 const heldListeners = new Set<() => void>();
+/** Holds that a device lock waits for too (`holdHistoryThroughLock`): a subset of `holds`. */
+const lockHolds = new Set<symbol>();
+const lockReleasedListeners = new Set<() => void>();
+/** Asked at a device lock whether a send the user started is in flight, and if so held for it. */
+let deviceLockDeferrer: (() => boolean) | null = null;
 
 /** Hold the vault open for `name`'s work. Returns the release (idempotent). */
 export function holdHistoryOpen(name: string): () => void {
@@ -25,8 +30,54 @@ export function holdHistoryOpen(name: string): () => void {
   if (first) for (const cb of [...heldListeners]) cb();
   return () => {
     if (!holds.delete(hold)) return;
+    // A lock that waited for this hold is carried out first, then the background's rule.
+    if (lockHolds.delete(hold) && lockHolds.size === 0) {
+      for (const cb of [...lockReleasedListeners]) cb();
+    }
     if (holds.size === 0) for (const cb of [...releasedListeners]) cb();
   };
+}
+
+/**
+ * Hold the vault open through a device lock (the screen off, a screensaver, the keyguard) for
+ * `name`'s work: the sends the user started before it, which every step of needs the history (a
+ * row's ratchet state, its planned event, an attachment's key). Taken only in background time
+ * the OS grants, and bounded by it; the lock is carried out when the last one is let go
+ * (`onLockHoldsReleased`). Also a hold behind (`holdHistoryOpen`). Returns the release.
+ */
+export function holdHistoryThroughLock(name: string): () => void {
+  const release = holdHistoryOpen(name);
+  // The symbol `holdHistoryOpen` made is the last one added.
+  const hold = [...holds].pop()!;
+  lockHolds.add(hold);
+  return release;
+}
+
+/** Whether a device lock waits now (`holdHistoryThroughLock`). */
+export function historyHeldThroughLock(): boolean {
+  return lockHolds.size > 0;
+}
+
+/** Hear the last hold a device lock waits for being let go. Returns the unsubscribe. */
+export function onLockHoldsReleased(cb: () => void): () => void {
+  lockReleasedListeners.add(cb);
+  return () => {
+    lockReleasedListeners.delete(cb);
+  };
+}
+
+/**
+ * Who is asked at a device lock (the outbox guard): true when it holds the vault through the
+ * lock for sends in flight, false when nothing is in flight and the lock goes at once.
+ */
+export function setDeviceLockDeferrer(deferrer: (() => boolean) | null): void {
+  deviceLockDeferrer = deferrer;
+}
+
+/** Asked by the lock (`historyDrain.ts`): whether it waits for sends in flight. */
+export function deviceLockDeferred(): boolean {
+  if (lockHolds.size > 0) return true;
+  return deviceLockDeferrer?.() === true;
 }
 
 /** Whether any work holds the vault open now. */
