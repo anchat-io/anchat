@@ -1667,20 +1667,61 @@ describe("in the call", () => {
       expect(asks()).toBe(2);
     });
 
-    it("a roster that lacks a seat this phone can name is answered to its sender alone, each time", async () => {
+    it("a roster that lacks a seat this phone can name is answered to its sender alone, once per version", async () => {
       const t = await inCall();
-      t.answers.heartbeat = [wire(3, base)];
+      t.answers.heartbeat = [wire(3, base), wire(4, base)];
       t.ticks[0]!.onTick();
       await flush();
       const before = t.sealed.length;
-      // a's roster lacks c (ringing): answered to a, every time it comes.
+      // a's roster lacks c (ringing): answered to a alone, and not again at this version.
       for (let i = 0; i < 2; i++) {
         await t.calls.onGroupEvent(rosterOf("a", [[seatOfUser("a"), "a"]]));
         await flush();
       }
-      const answers = t.sealed.slice(before).filter(x => x.data.type === "group.roster");
-      // MUTATION: the version guard — the second is not answered; broadcast — c is sent one.
-      expect(answers.map(x => x.to)).toEqual(["a", "a"]);
+      const answers = () =>
+        t.sealed
+          .slice(before)
+          .filter(x => x.data.type === "group.roster")
+          .map(x => x.to);
+      // MUTATION: broadcast — c is sent one; answered every time — see the next case.
+      expect(answers()).toEqual(["a"]);
+      // The call moved: what a lacks is owed again.
+      t.ticks[0]!.onTick();
+      await flush();
+      await t.calls.onGroupEvent(rosterOf("a", [[seatOfUser("a"), "a"]]));
+      await flush();
+      expect(answers()).toEqual(["a", "a"]);
+    });
+
+    it("two phones that each refused someone do not answer each other for ever", async () => {
+      const t = await inCall();
+      const Y = "f".repeat(32);
+      const X = "e".repeat(32);
+      const both = wire(3, [...base, seat(Y, "joined", 3), seat(X, "joined", 4)]);
+      t.answers.heartbeat = [both];
+      // This phone names y; it refused x (blocked). a refused y, and names x.
+      await t.calls.onGroupEvent(rosterOf("a", [[Y, "y"]]));
+      t.judge.blockedEitherWay.mockImplementation(
+        async (u: string) => u === "blocked" || u === "x",
+      );
+      t.ticks[0]!.onTick();
+      await flush();
+      const before = t.sealed.length;
+      const fromA = rosterOf("a", [
+        [seatOfUser("a"), "a"],
+        [seatOfUser("b"), "b"],
+        [seatOfUser("c"), "c"],
+        [X, "x"],
+      ]);
+      // a's rosters keep lacking y (a refuses it), whatever this phone answers.
+      for (let i = 0; i < 4; i++) {
+        await t.calls.onGroupEvent(fromA);
+        await flush();
+      }
+      // MUTATION: answered every time — a and this phone ping-pong without end.
+      expect(
+        t.sealed.slice(before).filter(x => x.data.type === "group.roster").length,
+      ).toBeLessThanOrEqual(1);
     });
 
     it("a roster from a sender held as rung is not answered, and nothing throws", async () => {

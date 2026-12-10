@@ -207,6 +207,12 @@ interface Session {
   unpaired: Map<string, { joinSeq: number; beats: number; attempts: number }>;
   /** The parties that said they left (`group.leave`), under the join they said it of. */
   saidLeft: Map<string, { joinSeq: number; beats: number }>;
+  /**
+   * The seats this phone's rosters carried to each party since the call's version last
+   * moved: an answer goes only with a seat not sent to that party yet, so two phones whose
+   * rosters stay apart (each refused someone) never answer each other for ever.
+   */
+  rosterSent: Map<string, Set<string>>;
   /** When each wake of the last hour asked for a beat (`WAKE_BEATS_PER_HOUR`). */
   wakes: number[];
   /**
@@ -427,6 +433,7 @@ export class MeshCalls {
       unnamedBeats: 0,
       unpaired: new Map(),
       saidLeft: new Map(),
+      rosterSent: new Map(),
       wakes: [],
       out: new Map(),
       conversationId: origin.conversationId,
@@ -551,6 +558,7 @@ export class MeshCalls {
       unnamedBeats: 0,
       unpaired: new Map(),
       saidLeft: new Map(),
+      rosterSent: new Map(),
       wakes: [],
       out: new Map(),
       conversationId: origin.conversationId,
@@ -983,6 +991,7 @@ export class MeshCalls {
       unnamedBeats: 0,
       unpaired: new Map(),
       saidLeft: new Map(),
+      rosterSent: new Map(),
       wakes: [],
       out: new Map(),
       conversationId: ring.conversationId,
@@ -1284,10 +1293,17 @@ export class MeshCalls {
       if (lacking) {
         // Sealed only to a party joined here: one held as rung has no join to seal to.
         // MUTATION: sent anyway — a roster from a party still ringing here throws.
-        if (this.requireSignaling().meshOf(session.callId)?.party(evt.from)?.joinSeq != null) {
-          void this.sendRoster(session, "answer", evt.from);
+        const sent = session.rosterSent.get(evt.from);
+        if (this.requireSignaling().meshOf(session.callId)?.party(evt.from)?.joinSeq == null) {
+          logger.info("call.mesh.roster_answer_skipped", { why: "not_joined" });
+        } else if (this.rosterWire(session).every(w => sent?.has(w.seat_id))) {
+          // Everything this phone would send, it sent them already at this version: this is
+          // their answer, or a roster that will stay apart from ours. Never answered again.
+          // MUTATION: answered every time — two phones that each refused someone answer each
+          // other for ever.
+          logger.info("call.mesh.roster_answer_skipped", { why: "sent" });
         } else {
-          logger.info("call.mesh.roster_answer_skipped", {});
+          void this.sendRoster(session, "answer", evt.from);
         }
       }
       return session.last ? this.reconcile(call, session, session.last) : null;
@@ -1535,6 +1551,8 @@ export class MeshCalls {
       const session = this.session;
       if (!session || session.callId !== state.callId) return null;
       if (!isNewer(session.last?.version, state)) return null;
+      // A new version may name what a party lacks anew: answers are owed again.
+      if (session.last && state.version !== session.last.version) session.rosterSent.clear();
       session.last = state;
       await this.recordSession(session, state);
       return this.reconcile(call, session, state);
@@ -1761,6 +1779,12 @@ export class MeshCalls {
     const seats = this.rosterWire(session);
     const data = { type: "group.roster", body: { version, seats } };
     logger.info("call.mesh.roster_sent", { why, version, seats: seats.length });
+    const recipients = to ? [to] : mesh.partyIds().filter(u => mesh.party(u)?.joinSeq != null);
+    for (const r of recipients) {
+      const sent = session.rosterSent.get(r) ?? new Set<string>();
+      for (const w of seats) sent.add(w.seat_id);
+      session.rosterSent.set(r, sent);
+    }
     try {
       if (to) await mesh.send(to, data);
       else await mesh.broadcast(data);
