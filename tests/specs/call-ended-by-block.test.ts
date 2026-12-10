@@ -293,3 +293,16 @@ describe("a calls-only block", () => {
     expect(endReason(t.ended)).toBe(CallEndReason.CALLS_BLOCKED_BY_YOU);
   });
 });
+
+describe("a group call", () => {
+  it("goes on: the person blocked is taken out of this phone's call, nothing ends", async () => {
+    const t = setup({ direction: CallDirection.OUTGOING, state: CallState.CONNECTED });
+    t.call.mesh = { originCallId: "c0", ringConversationId: null, ringId: null };
+    const mesh = (t.manager as unknown as { mesh: { partyBlocked: jest.Mock } }).mesh;
+    mesh.partyBlocked = jest.fn(async () => undefined);
+    await t.manager.endedByBlock("me", "bob", "USER", { fromServer: false });
+    // MUTATION: ended as a 1:1 call — a block of one party ends the call for this phone.
+    expect(t.ended).not.toHaveBeenCalled();
+    expect(mesh.partyBlocked).toHaveBeenCalledWith("c1", "bob");
+  });
+});

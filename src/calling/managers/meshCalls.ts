@@ -1611,6 +1611,7 @@ export class MeshCalls {
     session: Session,
     state: GroupCallState,
   ): Promise<(() => Promise<void>) | null> {
+    const lateRefused: string[] = [];
     const { actions, showing } = reconcileMesh({
       selfSeatId: session.seat.seatId,
       roster: session.roster,
@@ -1645,6 +1646,15 @@ export class MeshCalls {
         return () => this.host.endCallInternal(action.reason, { fromServer: true });
       }
       if (action.kind === "rebind") return () => this.rebind(call, session, false, "silent");
+      if (action.kind === "joined" && (await this.refusedNow(session, action.userId))) {
+        // Judged again at every join (a re-bind included): a person blocked since their seat
+        // was admitted is out of this phone's call, drawn with no name.
+        // MUTATION: a join taken as admitted — a person blocked mid-call re-binds and is a
+        // party again.
+        lateRefused.push(action.seatId);
+        showing.delete(action.userId);
+        continue;
+      }
       await this.act(call, session, action);
     }
     session.showing = showing;
@@ -1655,8 +1665,45 @@ export class MeshCalls {
         session.out.set(seat.seatId, "removed");
     }
     // Every live seat is drawn: the ones this phone shows nobody on, as tiles with no name.
-    this.handler.showUnnamed(actions.flatMap(a => (a.kind === "unnamed" ? [a.seatId] : [])));
+    this.handler.showUnnamed([
+      ...actions.flatMap(a => (a.kind === "unnamed" ? [a.seatId] : [])),
+      ...lateRefused,
+    ]);
     return null;
+  }
+
+  /**
+   * Whether `userId` is refused now (`seatAcceptable`): every seat of theirs goes out of this
+   * phone's call, and a party held is let go. True when refused.
+   */
+  private async refusedNow(session: Session, userId: string): Promise<boolean> {
+    const why = await this.seatAcceptable(userId);
+    if (why === null) return false;
+    logger.warn("call.mesh.seat_refused", { why, source: "judged_again" });
+    for (const [seatId, e] of session.roster) {
+      if (e.userId === userId && !session.out.has(seatId)) session.out.set(seatId, "refused");
+    }
+    if (this.handler.heldParties().has(userId)) await this.handler.partyLeft(userId, true, null);
+    return true;
+  }
+
+  /**
+   * `userId` was blocked (either way) while in this call: their seats go out of this phone's
+   * call now — their pair closed, their tile one with no name — and the call goes on with the
+   * others. A seat of theirs added later is refused at its admission, as before.
+   * MUTATION: only later adds refused — a person blocked mid-call keeps receiving this
+   * phone's media.
+   */
+  async partyBlocked(callId: string, userId: string): Promise<void> {
+    const follow = await this.inTurn(async () => {
+      const call = this.host.getCurrentCall();
+      const session = this.session;
+      if (!call || !session || session.callId !== callId) return null;
+      if (!(await this.refusedNow(session, userId))) return null;
+      session.showing.delete(userId);
+      return session.last ? this.reconcile(call, session, session.last) : null;
+    });
+    if (follow) await follow();
   }
 
   /** A party's "I left" holds while its seat shows that join; gone or joined again, it goes. */

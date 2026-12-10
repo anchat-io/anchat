@@ -2098,6 +2098,11 @@ export class CallManager extends EventEmitter {
     const call = this.currentCall;
     if (!call || call.isGroupCall) return;
     const peer = self === blockerUserId ? blockedUserId : blockerUserId;
+    // A group call goes on with the others: the person blocked is out of this phone's call.
+    if (call.mesh) {
+      await this.mesh.partyBlocked(call.callId, peer);
+      return;
+    }
     if ((call.callerId === self ? call.calleeId : call.callerId) !== peer) return;
     if (scope === "CALLS" && call.callerId !== blockedUserId) return;
     await this.endCallInternal(this.blockEndReason({ blockerUserId, scope }), opts);

@@ -1517,6 +1517,44 @@ describe("in the call", () => {
     expect(t.sealed.filter(s => s.data.type === "group.veto-answer")).toEqual([]);
   });
 
+  it("a person blocked mid-call is out of this phone's call at once: no pair, a tile with no name", async () => {
+    const t = await inCall();
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    t.judge.blockedEitherWay.mockImplementation(async (u: string) => u === "a");
+    await t.calls.partyBlocked(CALL, "a");
+    // MUTATION: only later adds refused — a keeps receiving this phone's media.
+    expect(t.webrtc.closePeerConnection).toHaveBeenCalledWith("a");
+    expect(t.calls.handler.heldParties().has("a")).toBe(false);
+    expect(t.current()?.participants.get(`unnamed:${seatOfUser("a")}`)?.meshStatus).toBe("unnamed");
+    // c still rings: the call goes on.
+    expect(t.ended).toEqual([]);
+  });
+
+  it("a join is judged again: a person blocked since admission who joins is not a party", async () => {
+    const t = await inCall();
+    t.judge.blockedEitherWay.mockImplementation(async (u: string) => u === "c");
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "joined", 3),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    // MUTATION: the join taken as admitted — c is a party again.
+    expect(t.calls.handler.heldParties().has("c")).toBe(false);
+    expect(t.current()?.participants.get(`unnamed:${seatOfUser("c")}`)?.meshStatus).toBe("unnamed");
+  });
+
   describe("every roster is judged seat by seat", () => {
     const rosterFrom = (from: string, seats: Array<[string, string]>): GroupCallEvent => ({
       callId: CALL,
