@@ -1689,9 +1689,10 @@ describe("the quota is checked at the tap from local state", () => {
       )
       .run(id, `msg-${id}`, bytes, status);
   };
-  // Only the fresh read: the check reaches nothing else, so it cannot reach the network.
+  // Only the read connection's read: the check reaches nothing else, so it cannot reach the
+  // network, and it takes no turn on the write lane.
   const deps = () => ({
-    db: { getAllFresh: f.db.getAllFresh.bind(f.db) },
+    db: { getAll: f.db.getAll.bind(f.db) },
     tierOf: async () => "FREE" as const,
   });
 

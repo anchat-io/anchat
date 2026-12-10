@@ -33,7 +33,13 @@ export class StorageQuotaExceededError extends Error {
 }
 
 interface StorageQuotaDeps {
-  db: Pick<LocalDb, "getAllFresh">;
+  /**
+   * The read connection, not the write lane: this is the first thing a tap waits on, and a
+   * fresh read queues behind every write turn ahead of it (sync pages, the outbox), so nothing
+   * was compressed, sealed or drawn until that queue drained. A sum a moment behind the last
+   * commit decides the same: it is the early line, the server's gate is the real one.
+   */
+  db: Pick<LocalDb, "getAll">;
   /** The tier of this account, from local data (never the server). */
   tierOf: (userId: string) => Promise<Tier>;
 }
@@ -51,7 +57,7 @@ export async function assertWithinStorageQuota(
   const tier = await deps.tierOf(userId);
   const limit = getStorageQuotaBytes(tier);
   if (limit === null) return;
-  const rows = await deps.db.getAllFresh<{ total: number | null }>(
+  const rows = await deps.db.getAll<{ total: number | null }>(
     // The canonical LOCAL table is message_attachments (file_size); the bare
     // `attachments` table is never populated locally. What the network released
     // (`unpinned_at`) no longer counts, as on the server (quota = pinned bytes):
