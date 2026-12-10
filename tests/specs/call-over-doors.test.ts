@@ -1061,6 +1061,24 @@ describe("a 1:1 call over doors", () => {
     expect(t.doors.carried.filter(c => c.ring?.phase === "start")).toHaveLength(2);
   });
 
+  it("a hang-up after the warm read, before the ring, sends nothing and leaves no context", async () => {
+    const t = await setup();
+    t.caller.warmLink(CALL, BOB);
+    // The teardown, as CallManager runs it: the end, then the context cleared.
+    await t.caller.sendEnd({
+      callId: CALL,
+      conversationId: DM,
+      enderId: ALICE,
+      reason: CallEndReason.LOCAL_HANGUP,
+      duration: 0,
+      timestamp: 2,
+    });
+    t.caller.clearPeer(CALL);
+    expect(t.doors.carried).toEqual([]);
+    expect(mockRingWords).toEqual([]);
+    expect(t.caller.hasCallContext(CALL)).toBe(false);
+  });
+
   it("a failed warm read is not kept: the ring reads the door again", async () => {
     const t = await setup();
     t.doors.failNextLink = true;

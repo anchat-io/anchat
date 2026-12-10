@@ -911,7 +911,16 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
    * read is not kept: the ring reads again (`linkOf`).
    */
   warmLink(callId: string, calleeId: string): void {
-    void this.linkOf(this.context(callId), calleeId).catch(() => undefined);
+    const fresh = !this.calls.has(callId);
+    const ctx = this.context(callId);
+    if (fresh) {
+      // The caller's context from its first moment: a hang-up before the ring takes the caller's
+      // way (nothing rung, nothing to end), never a callee's decline.
+      // MUTATION: left unset — a hang-up before the ring is read as a callee's, and sends.
+      ctx.role = "caller";
+      ctx.peerUserId = calleeId;
+    }
+    void this.linkOf(ctx, calleeId).catch(() => undefined);
   }
 
   /** A party's door and devices, read once per call. */
