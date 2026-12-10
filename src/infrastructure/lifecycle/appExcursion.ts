@@ -1,11 +1,16 @@
 /**
- * An excursion the app itself starts: a system picker, the camera, the share sheet, a
- * permission prompt, a link opened outside, the system settings.
+ * An excursion the app itself starts to get a result back: a system picker (photos, videos,
+ * documents), the camera, the share sheet, a permission prompt.
  *
  * On Android each of them takes the app to the background (another activity is in front), and
  * the history vault closes there (`historyDrain.ts`): the chat came back from a photo picker
- * drawn as skeletons while it opened again. An excursion the app started holds the vault open
+ * drawn as skeletons while it opened again. Such an excursion keeps an already-open vault open
  * (`historyBackgroundHold.ts`) until the user is back, so nothing closes and no text is dropped.
+ * It never opens one.
+ *
+ * A LAUNCH into another app (a link in the browser, the system settings, the legal pages) is no
+ * such excursion: nothing comes back from it, the user may stay there, and the vault closes at
+ * once as at any leave; the return reads the key again.
  *
  * Bounded, never forgotten:
  *  - the app's return (`active`) ends it;
@@ -46,6 +51,15 @@ const EXPIRY_MARGIN_MS = 3_000;
 export type ExcursionKind =
   "picker" | "camera" | "share" | "permission" | "browser" | "settings" | "document";
 
+/** The hand-offs that come back with a result: only these hold the vault. */
+const HELD_KINDS: ReadonlySet<ExcursionKind> = new Set([
+  "picker",
+  "camera",
+  "document",
+  "permission",
+  "share",
+]);
+
 interface Excursion {
   kind: ExcursionKind;
   startedAt: number;
@@ -71,6 +85,9 @@ export function inAppExcursion(): boolean {
  * first runs is the same excursion.
  */
 export function beginAppExcursion(kind: ExcursionKind): void {
+  // A launch into another app holds nothing: the vault closes at the leave.
+  // MUTATION: launch kinds held — a link left open in the browser keeps the key in memory.
+  if (!HELD_KINDS.has(kind)) return;
   if (current) return;
   // Only from the foreground: a hand-off made while the app is behind (answered from a
   // notification) is no excursion of the app's, and holds nothing.

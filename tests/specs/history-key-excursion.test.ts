@@ -1,9 +1,10 @@
 /**
- * An excursion the app itself starts (a picker, the camera, the share sheet, a permission
- * prompt, a link opened outside, the system settings) keeps the history vault open until the
- * user is back: the chat comes back as it was, never as skeletons. Bounded: the screen going off
- * closes it at once, and an excursion the user never comes back from ends with the background
- * time the OS grants, at most `EXCURSION_MAX_MS`.
+ * An excursion the app itself starts to get a result back (a picker, the camera, the share
+ * sheet, a permission prompt) keeps an open history vault open until the user is back: the chat
+ * comes back as it was, never as skeletons. Bounded: the screen going off or a lock closes it at
+ * once, and an excursion the user never comes back from ends with the background time the OS
+ * grants, at most `EXCURSION_MAX_MS`. A launch into another app (a link in the browser, the
+ * system settings) holds nothing: the vault closes at the leave, and the return reads it again.
  *
  * The REAL vault, wiring, excursion and hold; the native module is the stub, AppState a switch,
  * the OS's background time a mock. The last section reads every hand-off in the source.
@@ -141,6 +142,7 @@ afterEach(async () => {
 
 describe("an excursion the app starts keeps the vault open until the user is back", () => {
   it("picker opened, return: the vault stays open, nothing is dropped", async () => {
+    // MUTATION: the picker treated as a leave — the chat comes back as placeholder rows.
     const vault = await wiredOpenVault();
     beginAppExcursion("picker");
     await appGoes("background");
@@ -157,6 +159,7 @@ describe("an excursion the app starts keeps the vault open until the user is bac
   });
 
   it("picker opened, then the screen off: closed at once", async () => {
+    // MUTATION: the hold survives the lock — the key in memory with the screen off.
     const vault = await wiredOpenVault();
     beginAppExcursion("picker");
     await appGoes("background");
@@ -168,6 +171,7 @@ describe("an excursion the app starts keeps the vault open until the user is bac
   });
 
   it("picker opened, the user never comes back: closed within the bound", async () => {
+    // MUTATION: no cap — renewed task after task while the OS gives time.
     const vault = await wiredOpenVault();
     beginAppExcursion("picker");
     await appGoes("background");
@@ -180,6 +184,8 @@ describe("an excursion the app starts keeps the vault open until the user is bac
     expect(inAppExcursion()).toBe(false);
     expect(vault.isOpen()).toBe(false);
     expect(closes).toEqual(["background"]);
+    // The cap is two minutes.
+    expect(EXCURSION_MAX_MS).toBe(2 * 60 * 1000);
     // Held in OS time all along, and none of it kept after.
     expect(mockBackground.begins).toBeGreaterThan(1);
     expect(mockBackground.held.size).toBe(0);
@@ -251,21 +257,38 @@ describe("an excursion is the app's own, and ends with what ends it", () => {
     expect(inAppExcursion()).toBe(false);
   });
 
-  it("a launch (a link opened in another app) answers in front and is not ended by it", async () => {
+  for (const kind of ["browser", "settings"] as const) {
+    it(`a launch into another app (${kind}) holds nothing: closed at the leave, read at the return`, async () => {
+      const vault = await wiredOpenVault();
+      await runAppHandOff(kind, async () => true, { launch: true });
+      beginAppExcursion(kind);
+      // MUTATION: launch kinds held — the key stays in memory while the user is in the browser.
+      expect(inAppExcursion()).toBe(false);
+      await appGoes("background");
+      expect(vault.isOpen()).toBe(false);
+      expect(closes).toEqual(["background"]);
+      await appGoes("active");
+      expect(vault.isOpen()).toBe(true);
+    });
+  }
+
+  it("a lock during a picker closes at once, the excursion ended with it", async () => {
     const vault = await wiredOpenVault();
-    await runAppHandOff("browser", async () => true, { launch: true });
-    // MUTATION: ended at its answer — the app then leaves and the vault closes behind it.
-    expect(inAppExcursion()).toBe(true);
+    beginAppExcursion("picker");
     await appGoes("background");
-    expect(vault.isOpen()).toBe(true);
-    await appGoes("active");
+    stub.__keyguard(true);
+    stub.__screen(false);
+    expect(vault.isOpen()).toBe(false);
     expect(inAppExcursion()).toBe(false);
+    stub.__screen(true);
+    stub.__keyguard(false);
+    await flush();
   });
 
   it("past the grace, an excursion behind holds only with OS time", async () => {
     const vault = await wiredOpenVault();
     mockBackground.refuse = true;
-    beginAppExcursion("browser");
+    beginAppExcursion("picker");
     await appGoes("background");
     jest.advanceTimersByTime(EXCURSION_LEAVE_GRACE_MS);
     await flush();
