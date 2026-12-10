@@ -773,12 +773,14 @@ export class MeshCalls {
     const self = this.host.getUserId();
     const roster = this.rosterWire(session);
     const everyone = roster.map(r => r.user_id);
-    const rung: string[] = [];
-    for (const { userId, seat } of invitees) {
-      const ringTiming = newRingTiming();
-      timing.invitees.push(ringTiming);
-      try {
-        await signaling.ringIntoMesh({
+    // Every invitee at once: each one's door read and devices beside the others'. Whom it rang
+    // keeps the invitees' order.
+    // MUTATION: one invitee after another — the second person rings after the first one's ring.
+    const results = await Promise.allSettled(
+      invitees.map(({ userId, seat }) => {
+        const ringTiming = newRingTiming();
+        timing.invitees.push(ringTiming);
+        return signaling.ringIntoMesh({
           callId: session.callId,
           invitee: userId,
           seatId: seat.seatId,
@@ -790,14 +792,20 @@ export class MeshCalls {
           partyUserIds: everyone.filter(u => u !== userId && u !== self),
           timing: ringTiming,
         });
-        rung.push(userId);
-      } catch (err) {
-        // Its seat rings on the server until its window ends (MISSED): the tile says so.
-        logger.warn("call.mesh.ring_failed", {
-          error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
-        });
+      }),
+    );
+    const rung: string[] = [];
+    results.forEach((result, i) => {
+      if (result.status === "fulfilled") {
+        rung.push(invitees[i]!.userId);
+        return;
       }
-    }
+      const err = result.reason;
+      // Its seat rings on the server until its window ends (MISSED): the tile says so.
+      logger.warn("call.mesh.ring_failed", {
+        error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
+      });
+    });
     return rung;
   }
 

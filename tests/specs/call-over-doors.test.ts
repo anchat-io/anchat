@@ -101,6 +101,8 @@ class Doors {
   readonly ringKeys = new Set<string>();
   /** When set, the next ring start waits here before it lands (a slow deposit). */
   holdRing: Promise<void> | null = null;
+  /** A device's ring seal `r` waits here before it is made (a slow seal), by device. */
+  readonly holdSeal = new Map<string, Promise<void>>();
   /** When set, the next ring END waits here before it lands (a slow deposit). */
   holdEnd: Promise<void> | null = null;
   /** The next `door.keys` read fails (a lost socket). */
@@ -145,6 +147,11 @@ class Doors {
         fields: Omit<RingFields, "ringDepositId">,
         ringDepositId: string,
       ) => {
+        const held = fields.phase === "start" ? net.holdSeal.get(device.deviceId) : undefined;
+        if (held) {
+          net.holdSeal.delete(device.deviceId);
+          await held;
+        }
         // A seal of its own fields: distinct per device (the mailbox) and per phase.
         const r = new Uint8Array(797);
         r.set(new TextEncoder().encode(`${device.deviceId}|${fields.phase}|${ringDepositId}`), 13);
@@ -647,14 +654,62 @@ describe("a 1:1 call over doors", () => {
     expect(reject.handshake).toBe(false);
   });
 
-  it("a hang-up while the ring is placed stops it, and ends every device it rang", async () => {
+  it("a ring to two devices deposits both before either answers", async () => {
     const t = await setup();
     let release: () => void = () => {};
     t.doors.holdRing = new Promise<void>(r => (release = r));
     t.caller.setPeer(CALL, BOB);
     const ringing = t.caller.sendInviteToUser(BOB, invite);
-    await until(() => t.doors.holdRing === null, "the first ring in flight");
+    // The phone's deposit hangs; the tablet's lands meanwhile.
+    // MUTATION: one device after another — the tablet waits for the phone's deposit.
+    await until(
+      () => t.doors.carried.some(c => c.to === tablet.deviceId && c.ring?.phase === "start"),
+      "the tablet rung while the phone's deposit hangs",
+    );
+    expect(t.doors.carried.some(c => c.to === phone.deviceId)).toBe(false);
+    release();
+    await ringing;
+    expect(
+      t.doors.carried
+        .filter(c => c.ring?.phase === "start")
+        .map(c => c.to)
+        .sort(),
+    ).toEqual([phone.deviceId, tablet.deviceId].sort());
+  });
 
+  it("a non-retryable refusal on one device ends the ring, the other's deposit is ended", async () => {
+    const t = await setup();
+    t.doors.refuseRing.set(
+      phone.deviceId,
+      new RpcError({
+        code: "CALL_DECLINED_BY_RECIPIENT" as never,
+        message: "calls off",
+        retryable: false,
+      }),
+    );
+    t.caller.setPeer(CALL, BOB);
+    // MUTATION: refusals counted per device only — the tablet rang, so the call rings on.
+    await expect(t.caller.sendInviteToUser(BOB, invite)).rejects.toMatchObject({
+      code: "CALL_DECLINED_BY_RECIPIENT",
+    });
+    const starts = t.doors.carried.filter(c => c.ring?.phase === "start").map(c => c.to);
+    const ends = t.doors.carried.filter(c => c.ring?.phase === "end").map(c => c.to);
+    expect(starts).toEqual([tablet.deviceId]);
+    // MUTATION: the rung device left ringing beside the refusal.
+    expect(ends).toEqual([tablet.deviceId]);
+  });
+
+  it("a hang-up during a concurrent ring ends every device rung, none rings on", async () => {
+    const t = await setup();
+    let release: () => void = () => {};
+    t.doors.holdRing = new Promise<void>(r => (release = r));
+    t.caller.setPeer(CALL, BOB);
+    const ringing = t.caller.sendInviteToUser(BOB, invite);
+    // The phone's deposit is on its way; the tablet's has landed.
+    await until(
+      () => t.doors.holdRing === null && t.doors.carried.some(c => c.to === tablet.deviceId),
+      "both rings out",
+    );
     // The teardown, as CallManager runs it: the end frame, then the context cleared.
     await t.caller.sendEnd({
       callId: CALL,
@@ -668,12 +723,36 @@ describe("a 1:1 call over doors", () => {
     release();
     // MUTATION: a follow-up `sendCancel` after this — the context is gone, and it throws.
     await expect(ringing).resolves.toBeUndefined();
-
     const starts = t.doors.carried.filter(c => c.ring?.phase === "start").map(c => c.to);
     const ends = t.doors.carried.filter(c => c.ring?.phase === "end").map(c => c.to);
-    // MUTATION: the loop only stops on an end it never sees — the tablet is rung after the hang-up.
+    expect(starts.sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
+    // MUTATION: nothing ends the phone — it landed after the hang-up's end went to the tablet.
+    expect(ends.sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
+    expect(t.caller.hasCallContext(CALL)).toBe(false);
+  });
+
+  it("a hang-up before a device's deposit leaves it unrung; every device rung is ended", async () => {
+    const t = await setup();
+    let release: () => void = () => {};
+    t.doors.holdSeal.set(tablet.deviceId, new Promise<void>(r => (release = r)));
+    t.caller.setPeer(CALL, BOB);
+    const ringing = t.caller.sendInviteToUser(BOB, invite);
+    await until(() => t.doors.carried.some(c => c.to === phone.deviceId), "the phone rung");
+    await t.caller.sendEnd({
+      callId: CALL,
+      conversationId: DM,
+      enderId: ALICE,
+      reason: CallEndReason.LOCAL_HANGUP,
+      duration: 0,
+      timestamp: 2,
+    });
+    t.caller.clearPeer(CALL);
+    release();
+    await expect(ringing).resolves.toBeUndefined();
+    const starts = t.doors.carried.filter(c => c.ring?.phase === "start").map(c => c.to);
+    const ends = t.doors.carried.filter(c => c.ring?.phase === "end").map(c => c.to);
+    // MUTATION: the hang-up read after the deposits — the tablet rings after the hang-up.
     expect(starts).toEqual([phone.deviceId]);
-    // MUTATION: nothing ends the phone — it was rung while the hang-up's end went to nobody.
     expect(ends).toEqual([phone.deviceId]);
     expect(t.caller.hasCallContext(CALL)).toBe(false);
   });

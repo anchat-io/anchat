@@ -421,10 +421,16 @@ export class MeshSignaling {
    * refused here by name instead. MUTATION: sealed anyway — "a ring's end with no
    * ring's session is refused, never sent as a handshake" fails.
    */
+  /** The next frame counter value of this call, taken now (`sealEvent` under it later). */
+  takeFrameNumber(): number {
+    return this.seq.take();
+  }
+
   async sealEvent<T extends CallEvent["type"]>(
     targets: readonly RatchetTarget[],
     type: T,
     body: Extract<CallEvent, { type: T }>["body"],
+    taken?: number,
   ): Promise<Record<string, unknown>> {
     for (const target of targets) {
       const held = this.store.devicesOf(target.userId).includes(target.deviceId);
@@ -434,7 +440,7 @@ export class MeshSignaling {
         throw new MeshNoRingSessionError(type);
       }
     }
-    const event = { call_id: this.callId, n: this.seq.take(), type, body } as CallEvent;
+    const event = { call_id: this.callId, n: taken ?? this.seq.take(), type, body } as CallEvent;
     encodeCallEvent(event);
     const { frame } = await this.crypto().seal(
       this.store,

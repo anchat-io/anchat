@@ -98,6 +98,7 @@ import {
 } from "@/infrastructure/delivery/doorKeeper";
 import {
   NoDeviceRungError,
+  type CallDevice,
   type CallLink,
   type CallOverDoors,
   type CallRoute,
@@ -127,6 +128,7 @@ import {
   newRingTiming,
   ringViaOf,
   stopwatch,
+  type DeviceRingTiming,
   type RingTiming,
   type RingVia,
 } from "./callTiming";
@@ -970,46 +972,73 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     };
     const roster = new Map((await crypto.targetsFor(input.invitee)).map(t => [t.deviceId, t]));
     const rung: string[] = [];
-    let onRoster = 0;
+    // Every device at once (the 1:1 ring's way): each counter value taken here, in device
+    // order, before anything is awaited; the seals run in turn on the call's sessions.
+    // MUTATION: one device after another — a person's second device rings seconds after the first.
+    const attempts: Array<Promise<void>> = [];
     for (const device of link.devices) {
       const target = roster.get(device.deviceId);
       if (!target) continue;
-      onRoster++;
       const times = newDeviceRingTiming();
       timing.per_device.push(times);
-      const watch = stopwatch();
-      try {
-        const depositId = doors.newDepositId();
-        const r = await doors.sealRingFor(device, key, { ...fields, phase: "start" }, depositId);
-        times.seal_ms = watch.lap();
-        // The call handshake: its seal claims the device's call key (the server round trip).
-        const frame = await mesh.sealEvent([target], "group.seat", {
-          call_id: input.callId,
-          seat_id: input.seatId,
-          seat_secret: input.seatSecret,
-          media: input.media,
-          started_at_ms: input.startedAtMs,
-          origin_call_id: null,
-          r_hash: ringHash(r),
-          roster: input.roster,
-          adder_tier_cert: input.adderTierCert,
-        });
-        times.claim_ms = watch.lap();
-        const envelope = parseCallFrame(frame).envelopes.get(device.deviceId)?.envelope;
-        if (!envelope) throw new Error("[CallSignaling] the ring's seal carries no envelope");
-        await doors.send(link, device, envelope, {
-          kind: "stored",
-          depositId,
-          ring: { r, phase: "start" },
-        });
-        times.deposit_ms = watch.lap();
-        rung.push(device.deviceId);
-      } catch (err) {
-        // A refusal by name is the same for every device of the person: it ends the ring.
-        if (err instanceof RpcError && !err.retryable) throw err;
-        // The server's code and reason, as the 1:1 ring says them (a limit reads as one).
-        logger.warn("call.mesh.ring_device_failed", ringFailureFields(err));
+      const n = mesh.takeFrameNumber();
+      attempts.push(
+        (async () => {
+          const watch = stopwatch();
+          const depositId = doors.newDepositId();
+          const r = await doors.sealRingFor(device, key, { ...fields, phase: "start" }, depositId);
+          times.seal_ms = watch.lap();
+          // The call handshake: its seal claims the device's call key (the server round trip).
+          const frame = await mesh.sealEvent(
+            [target],
+            "group.seat",
+            {
+              call_id: input.callId,
+              seat_id: input.seatId,
+              seat_secret: input.seatSecret,
+              media: input.media,
+              started_at_ms: input.startedAtMs,
+              origin_call_id: null,
+              r_hash: ringHash(r),
+              roster: input.roster,
+              adder_tier_cert: input.adderTierCert,
+            },
+            n,
+          );
+          times.claim_ms = watch.lap();
+          const envelope = parseCallFrame(frame).envelopes.get(device.deviceId)?.envelope;
+          if (!envelope) throw new Error("[CallSignaling] the ring's seal carries no envelope");
+          await doors.send(link, device, envelope, {
+            kind: "stored",
+            depositId,
+            ring: { r, phase: "start" },
+          });
+          times.deposit_ms = watch.lap();
+          rung.push(device.deviceId);
+        })(),
+      );
+    }
+    const onRoster = attempts.length;
+    let refusal: RpcError | null = null;
+    for (const result of await Promise.allSettled(attempts)) {
+      if (result.status === "fulfilled") continue;
+      const err = result.reason;
+      // A refusal by name is the same for every device of the person: it ends the ring.
+      if (err instanceof RpcError && !err.retryable) {
+        refusal ??= err;
+        continue;
       }
+      // The server's code and reason, as the 1:1 ring says them (a limit reads as one).
+      logger.warn("call.mesh.ring_device_failed", ringFailureFields(err));
+    }
+    if (refusal) {
+      // The devices that rang beside the refusal are ended: none rings on for a ring refused.
+      // MUTATION: left ringing — the person's other device rings for 30 s into nothing.
+      if (rung.length > 0) {
+        this.meshRung.set(input.invitee, { fields, devices: rung });
+        await this.cancelMeshRings(input.callId, [input.invitee]);
+      }
+      throw refusal;
     }
     if (rung.length === 0) throw new NoDeviceRungError(link.devices.length);
     this.meshRung.set(input.invitee, { fields, devices: rung });
@@ -1334,15 +1363,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     };
     ctx.ringFields = fields;
     const roster = new Map((await crypto.targetsFor(recipientUserId)).map(t => [t.deviceId, t]));
+    // Every device at once: its ring seal, its call handshake (the seal claims the device's call
+    // key; seals on one call's sessions run in turn, `CallSessionStore.exclusive`) and its
+    // deposit. A second device no longer rings after the first one's round trips. Each frame's
+    // counter value is taken here, in device order, before anything is awaited.
+    // MUTATION: one device after another — a person's second device rings seconds after the first.
+    const attempts: Array<Promise<"rung" | "hung_up">> = [];
     let refused = 0;
-    // The ring budget's refusals apart from every other failure: when it is the only thing that
-    // kept every device from ringing, the call ends as that limit, said.
-    let overBudget = 0;
-    let otherFailures = 0;
-    let budgetRetryAfter: number | null = null;
     for (const device of link.devices) {
-      // Hung up while the ring is being placed: no further device is rung.
-      if (ctx.ended) break;
       const target = roster.get(device.deviceId);
       if (!target) {
         // Behind the door but not on the roster this device verified: not addressed.
@@ -1351,57 +1379,49 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       }
       const times = newDeviceRingTiming();
       timing.per_device.push(times);
-      const watch = stopwatch();
-      try {
-        const depositId = doors.newDepositId();
-        const r = await doors.sealRingFor(device, key, { ...fields, phase: "start" }, depositId);
-        times.seal_ms = watch.lap();
-        // The call handshake: its seal claims the device's call key (the server round trip).
-        const envelope = await this.sealEvent(
-          ctx,
-          payload.callId,
-          "call.ring",
-          {
-            media,
-            started_at_ms: payload.timestamp,
-            sdp_offer: payload.sdpOffer ?? "",
-            r_hash: ringHash(r),
-          },
-          [target],
-        );
-        times.claim_ms = watch.lap();
-        await doors.send(link, device, envelope.get(device.deviceId)!, {
-          kind: "stored",
-          depositId,
-          ring: { r, phase: "start" },
-        });
-        times.deposit_ms = watch.lap();
-        ctx.rung.push(device.deviceId);
-      } catch (err) {
-        // Every failure says what the server named: its code and reason, never only "RpcError"
-        // (a ring budget read as a generic failure).
-        // MUTATION: the class name alone — the ring budget is unreadable in the log again.
-        logger.warn("call.ring_device_failed", ringFailureFields(err));
-        // A refusal by name (`CALL_DECLINED_BY_RECIPIENT`, `RING_NEEDS_CONTACT`) is the same for
-        // every device of the person: it ends the ring, as the old `call.start` did.
-        if (err instanceof RpcError && !err.retryable) throw err;
-        refused++;
-        const budget = ringBudgetRefusal(err);
-        if (budget) {
-          overBudget++;
-          if (budget.retryAfterSeconds !== null) {
-            budgetRetryAfter = Math.max(budgetRetryAfter ?? 0, budget.retryAfterSeconds);
-          }
-        } else {
-          otherFailures++;
+      attempts.push(
+        this.ringDevice(ctx, link, device, target, key, fields, payload, ctx.seq.take(), times),
+      );
+    }
+    const results = await Promise.allSettled(attempts);
+    // The ring budget's refusals apart from every other failure: when it is the only thing that
+    // kept every device from ringing, the call ends as that limit, said.
+    let overBudget = 0;
+    let otherFailures = 0;
+    let budgetRetryAfter: number | null = null;
+    // A refusal by name (`CALL_DECLINED_BY_RECIPIENT`, `RING_NEEDS_CONTACT`) is the same for
+    // every device of the person: it ends the ring, as the old `call.start` did.
+    let refusal: RpcError | null = null;
+    for (const result of results) {
+      if (result.status === "fulfilled") continue;
+      const err = result.reason;
+      // Every failure says what the server named: its code and reason, never only "RpcError"
+      // (a ring budget read as a generic failure).
+      // MUTATION: the class name alone — the ring budget is unreadable in the log again.
+      logger.warn("call.ring_device_failed", ringFailureFields(err));
+      if (err instanceof RpcError && !err.retryable) {
+        refusal ??= err;
+        continue;
+      }
+      refused++;
+      const budget = ringBudgetRefusal(err);
+      if (budget) {
+        overBudget++;
+        if (budget.retryAfterSeconds !== null) {
+          budgetRetryAfter = Math.max(budgetRetryAfter ?? 0, budget.retryAfterSeconds);
         }
+      } else {
+        otherFailures++;
       }
     }
-    if (ctx.ended) {
-      // The hang-up's own end went to the devices rung before it; the ones rung while it was
-      // being sent are ended here. MUTATION: left out — a device rung after the hang-up rings on.
+    if (ctx.ended || refusal) {
+      // A hang-up: its own end went to the devices rung before it; the ones rung while it was
+      // being sent are ended here. A refusal: the devices that rang meanwhile are ended, and the
+      // ring fails by the refusal's name.
+      // MUTATION: left out — a device rung after the hang-up, or beside a refusal, rings on.
       const left = ctx.rung.filter(d => !ctx.ringEndedFor.has(d));
       if (left.length > 0) await this.sendRingEnd(ctx, payload.callId, "call.cancel", {}, left);
+      if (refusal && !ctx.ended) throw refusal;
       logger.info("call.ring_stopped_by_hang_up", { rung: ctx.rung.length });
       return;
     }
@@ -1412,6 +1432,56 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       throw new NoDeviceRungError(link.devices.length);
     }
     if (ctx.waiting.length > 0) await this.flushWaiting(payload.callId);
+  }
+
+  /**
+   * One device's ring: `r` (phase start), the call handshake carrying `call.ring` with the
+   * offer under the counter value `n`, and the stored deposit. A hang-up while it is being
+   * sealed stops it before the deposit: nothing is rung after the hang-up.
+   */
+  private async ringDevice(
+    ctx: CallContext,
+    link: CallLink,
+    device: CallDevice,
+    target: RatchetTarget,
+    key: string,
+    fields: Omit<RingFields, "ringDepositId" | "phase">,
+    payload: CallInvitePayload,
+    n: number,
+    times: DeviceRingTiming,
+  ): Promise<"rung" | "hung_up"> {
+    const doors = this.doors();
+    const watch = stopwatch();
+    const depositId = doors.newDepositId();
+    const r = await doors.sealRingFor(device, key, { ...fields, phase: "start" }, depositId);
+    times.seal_ms = watch.lap();
+    // The call handshake: its seal claims the device's call key (the server round trip).
+    const envelope = await this.sealEvent(
+      ctx,
+      payload.callId,
+      "call.ring",
+      {
+        media: fields.media,
+        started_at_ms: payload.timestamp,
+        sdp_offer: payload.sdpOffer ?? "",
+        r_hash: ringHash(r),
+      },
+      [target],
+      ctx.store,
+      n,
+    );
+    times.claim_ms = watch.lap();
+    // Hung up while the ring was being sealed: this device is not rung.
+    // MUTATION: read after the deposit — a device rings after the hang-up's end went out.
+    if (ctx.ended) return "hung_up";
+    await doors.send(link, device, envelope.get(device.deviceId)!, {
+      kind: "stored",
+      depositId,
+      ring: { r, phase: "start" },
+    });
+    times.deposit_ms = watch.lap();
+    ctx.rung.push(device.deviceId);
+    return "rung";
   }
 
   /** Members and devices a group frame did not reach — never silent. */
@@ -1702,10 +1772,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     body: CallEventBodies[T],
     targets: readonly RatchetTarget[],
     store: CallSessionStore = ctx.store,
+    taken?: number,
   ): Promise<Map<string, Uint8Array>> {
+    if (taken !== undefined && targets.length !== 1) {
+      throw new Error("[CallSignaling] a counter value taken ahead seals one device");
+    }
     const out = new Map<string, Uint8Array>();
     for (const target of targets) {
-      const event = { call_id: callId, n: ctx.seq.take(), type, body } as CallEvent;
+      const event = { call_id: callId, n: taken ?? ctx.seq.take(), type, body } as CallEvent;
       // Checked as the receiver will read it: a frame the receiver refuses is never sent.
       encodeCallEvent(event);
       const { frame } = await this.callCrypto().seal(
