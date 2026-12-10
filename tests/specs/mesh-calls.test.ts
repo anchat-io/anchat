@@ -628,6 +628,29 @@ describe("the origin peer's side", () => {
     expect(t.ticks.map(x => x.ms)).toEqual([HEARTBEAT_MS]);
   });
 
+  it("the handed roster is judged: a blocked third person is not taken, the seat is", async () => {
+    const t = setup("b");
+    t.answers.join = [
+      wire(2, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("e"), "ringing", 0),
+      ]),
+    ];
+    const evt = seatEvent();
+    (evt.body as { roster: unknown[] }).roster = [
+      { seat_id: seatOfUser("a"), user_id: "a", device_id: "a-dev" },
+      { seat_id: seatOfUser("b"), user_id: "b", device_id: "b-dev" },
+      { seat_id: seatOfUser("e"), user_id: "blocked", device_id: null },
+    ];
+    await t.calls.onGroupEvent(evt);
+    expect(t.kit.seats.join).toHaveBeenCalled();
+    expect(t.current()?.callId).toBe(CALL);
+    // MUTATION: the handed roster taken whole — the blocked person is rung here.
+    expect(t.calls.handler.heldParties().has("blocked")).toBe(false);
+    expect(t.current()?.participants.has("blocked")).toBe(false);
+  });
+
   it("takes no seat an unpaid adder hands it, and stays in the 1:1 call", async () => {
     const t = setup("b");
     t.judge.paidCertOf.mockReturnValue(false);
@@ -1214,6 +1237,102 @@ describe("in the call", () => {
     });
     // MUTATION: answered whatever the call — an oracle on whom this account calls contacts.
     expect(t.sealed.filter(s => s.data.type === "group.veto-answer")).toEqual([]);
+  });
+
+  describe("every roster is judged seat by seat", () => {
+    const rosterFrom = (from: string, seats: Array<[string, string]>): GroupCallEvent => ({
+      callId: CALL,
+      from,
+      type: "group.roster",
+      body: {
+        version: 3,
+        seats: seats.map(([seat_id, user_id]) => ({ seat_id, user_id, device_id: null })),
+      },
+    });
+    const withSeat = (extra: string, state = "joined", joinSeq = 3) =>
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "ringing", 0),
+        seat(extra, state, joinSeq),
+      ]);
+
+    it("a roster naming a blocked person: no party, no tile, no ask for it at the next beat", async () => {
+      const t = await inCall();
+      const x = "e".repeat(32);
+      t.answers.heartbeat = [withSeat(x), withSeat(x)];
+      t.ticks[0]!.onTick();
+      await flush();
+      await t.calls.onGroupEvent(rosterFrom("a", [[x, "blocked"]]));
+      // MUTATION: the judge skipped — the blocked person is a party here.
+      expect(t.calls.handler.heldParties().has("blocked")).toBe(false);
+      expect(t.current()?.participants.has("blocked")).toBe(false);
+      const before = t.sealed.filter(s => s.data.type === "group.roster").length;
+      t.ticks[0]!.onTick();
+      await flush();
+      // MUTATION: the seat left out of `out` — every beat asks for a roster about it.
+      expect(t.sealed.filter(s => s.data.type === "group.roster").length).toBe(before);
+    });
+
+    it("a person who is no active contact is refused the same way", async () => {
+      const t = await inCall();
+      const x = "e".repeat(32);
+      t.answers.heartbeat = [withSeat(x)];
+      t.ticks[0]!.onTick();
+      await flush();
+      await t.calls.onGroupEvent(rosterFrom("a", [[x, "stranger"]]));
+      expect(t.calls.handler.heldParties().has("stranger")).toBe(false);
+      expect(t.judge.isActiveContact).toHaveBeenCalledWith("stranger");
+    });
+
+    it("a seat naming this account that is not this device's own is refused", async () => {
+      const t = await inCall();
+      const x = "e".repeat(32);
+      t.answers.heartbeat = [withSeat(x)];
+      t.ticks[0]!.onTick();
+      await flush();
+      await t.calls.onGroupEvent(rosterFrom("a", [[x, "b"]]));
+      // MUTATION: accepted — this phone reconciles its own account as a party.
+      expect(t.calls.handler.heldParties().has("b")).toBe(false);
+      const sent = t.sealed.filter(s => s.data.type === "group.roster");
+      for (const r of sent) {
+        const seats = (r.data.body as { seats: Array<{ seat_id: string }> }).seats;
+        expect(seats.map(s => s.seat_id)).not.toContain(x);
+      }
+    });
+
+    it("a person admitted, then blocked, then named on a new seat: the first stay goes on", async () => {
+      const t = await inCall();
+      // c (ringing, admitted with the hand-over) is blocked mid-call, then added again elsewhere.
+      t.judge.blockedEitherWay.mockImplementation(async (u: string) => u === "c");
+      const x = "e".repeat(32);
+      t.answers.heartbeat = [withSeat(x, "ringing", 0)];
+      await t.calls.onGroupEvent(rosterFrom("a", [[x, "c"]]));
+      t.ticks[0]!.onTick();
+      await flush();
+      // MUTATION: known seats judged again, new ones skipped — the old stay goes, the new comes.
+      expect(t.calls.handler.heldParties().get("c")).toMatchObject({ joinSeq: null });
+      expect(t.calls.handler.heldParties().size).toBe(2);
+    });
+
+    it("a refused seat is never on a roster this phone sends", async () => {
+      const t = await inCall();
+      const x = "e".repeat(32);
+      t.answers.heartbeat = [withSeat(x)];
+      await t.calls.onGroupEvent(rosterFrom("a", [[x, "blocked"]]));
+      // A roster that lacks a seat this phone can name is answered: the refused one is not on it.
+      const unknown = "f".repeat(32);
+      t.answers.heartbeat = [withSeat(unknown, "ringing", 0)];
+      t.ticks[0]!.onTick();
+      await flush();
+      const sent = t.sealed.filter(s => s.data.type === "group.roster");
+      expect(sent.length).toBeGreaterThan(0);
+      for (const r of sent) {
+        const seats = (r.data.body as { seats: Array<{ seat_id: string }> }).seats;
+        // MUTATION: sent — the others learn a person this phone keeps out.
+        expect(seats.map(s => s.seat_id)).not.toContain(x);
+      }
+    });
   });
 
   it("a seat the roster does not name asks for the rosters; a roster that names it rings its tile", async () => {

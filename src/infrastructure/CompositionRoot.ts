@@ -5225,8 +5225,10 @@ export async function createLocalFirstInfra(
   const groupCalls: GroupCallKit = {
     seats: groupCallSeats,
     judge: {
+      // On the WRITE connection, as the ring's judge reads (`CallSignaling.freshRecords`): a
+      // party's seat is judged on a relation the user may have changed a moment ago.
       isActiveContact: async userId => {
-        const contact = await readContact(db, userId);
+        const contact = await readContact({ get: (sql, args) => db.getFresh(sql, args) }, userId);
         return contact?.state === "active" && contact.doors_from_peer.length > 0;
       },
       hasRingKey: async userId => (await peerRingKey(db, userId)) !== null,

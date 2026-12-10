@@ -72,20 +72,21 @@ export function endReasonOf(own: LeftReason | null, callEnded: boolean): CallEnd
 /**
  * The actions for `state` against what this phone holds (`held`, by user id, the
  * others only) and the roster (`roster`, by seat id). `selfSeatId` is this
- * device's own seat. `dropped` are the seats this phone took out of its call
- * because the device on them was removed from its roster: the
- * server still holds them (a removed device keeps its cap and may beat on), and
- * they are nobody's to show or to pair with here, whatever the server says of them.
+ * device's own seat. `out` are the seats this phone took out of its call (the
+ * device on them was removed from its roster, or this phone refused the person a
+ * roster named on them): the server still holds them (a removed device keeps its
+ * cap and may beat on), and they are nobody's to show or to pair with here,
+ * whatever the server says of them.
  */
 export function reconcileMesh(input: {
   selfSeatId: string;
   roster: ReadonlyMap<string, RosterEntry>;
   held: ReadonlyMap<string, HeldParty>;
   state: GroupCallState;
-  dropped?: ReadonlySet<string>;
+  out?: ReadonlyMap<string, unknown>;
 }): MeshAction[] {
   const { selfSeatId, roster, held, state } = input;
-  const dropped = input.dropped ?? new Set<string>();
+  const out = input.out ?? new Map<string, unknown>();
   const own = state.seats.find(s => s.seatId === selfSeatId);
   if (!own || state.ended) {
     return [{ kind: "end", reason: endReasonOf(own?.leftReason ?? null, state.ended) }];
@@ -103,8 +104,8 @@ export function reconcileMesh(input: {
   let unknown = false;
   for (const seat of state.seats) {
     if (seat.seatId === selfSeatId) continue;
-    // MUTATION: a dropped seat reconciled — the removed device's next beat puts its tile back.
-    if (dropped.has(seat.seatId)) continue;
+    // MUTATION: a seat out reconciled — the removed device's next beat puts its tile back.
+    if (out.has(seat.seatId)) continue;
     const entry = roster.get(seat.seatId);
     if (!entry) {
       // A gone seat the roster no longer names (a person added again sits on a new

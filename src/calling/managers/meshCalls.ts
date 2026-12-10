@@ -177,10 +177,12 @@ interface Session {
   /** The version this phone last re-sent its roster at. */
   rosterSentAt: number;
   /**
-   * The seats this phone took out of its call because the device on them was removed from its
-   * roster: never reconciled again, whatever the server says of them.
+   * The seats out of this phone's call, and why: the device on them was removed from its
+   * roster, or this phone refused the person a roster named on it (`admitSeats`). Never
+   * reconciled, never paired with, never on a roster this phone sends, whatever the server
+   * says of them.
    */
-  dropped: Set<string>;
+  out: Map<string, SeatOut>;
   /** For the history: the DM the entry hangs on, when its part began, who rang this device. */
   conversationId: string | null;
   startedAtIso: string;
@@ -188,6 +190,9 @@ interface Session {
   /** The 1:1 call it grew from (an origin party's), for the veto asks. */
   originCallId: string | null;
 }
+
+/** Why a seat is out of this phone's call. */
+export type SeatOut = "device_removed" | "refused";
 
 /** A ring this device opened and holds, not answered yet. */
 interface HeldRing {
@@ -369,20 +374,22 @@ export class MeshCalls {
       throw new EscalationLapsedError();
     }
     // 4. Both origin seats joined: the 1:1 connection is the group call's first pair.
-    this.session = {
+    const session: Session = {
       callId,
       media,
       seat: mine,
       joinSeq: mineNow.joinSeq,
-      roster: rosterMap(roster),
+      roster: new Map(),
       last: null,
       rosterSentAt: 0,
-      dropped: new Set<string>(),
+      out: new Map(),
       conversationId: origin.conversationId,
       startedAtIso: new Date(origin.startedAt).toISOString(),
       addedBy: null,
       originCallId: origin.callId,
     };
+    await this.admitSeats(session, roster, "escalation");
+    this.session = session;
     const call = await this.handler.adoptFromDirect(this.host.direct(), origin, callId, invitees, {
       self: mineNow.joinSeq,
       peer: peerSeatNow.joinSeq,
@@ -390,14 +397,16 @@ export class MeshCalls {
     this.startHeartbeat(call);
     await this.applyState(call, state);
     // 5. Only now are the invitees' seats made and rung, as an add to a live call is.
-    const session = this.session;
     const added = await kit.seats.add(
       callId,
       mine,
       inviteeSeats.map(i => i.seat),
     );
-    for (const i of inviteeSeats)
-      setRoster(session.roster, i.seat.seatId, { userId: i.userId, deviceId: null });
+    await this.admitSeats(
+      session,
+      inviteeSeats.map(i => ({ seat_id: i.seat.seatId, user_id: i.userId, device_id: null })),
+      "add",
+    );
     await this.applyState(call, added);
     const rung = await this.ringAll(session, inviteeSeats, cert);
     await this.sendRoster(session, true);
@@ -478,7 +487,25 @@ export class MeshCalls {
     const kit = this.host.groupCalls();
     const callId = String(body.call_id);
     const seat: HeldSeat = { seatId: String(body.seat_id), secret: String(body.seat_secret) };
-    const roster = rosterMap(body.roster as GroupRosterSeat[]);
+    // The handed roster is judged seat by seat, as every roster is: a person this phone would
+    // not take is out of its call, never rung from here.
+    // MUTATION: the roster taken whole — a modified adder brings a blocked person in.
+    const session: Session = {
+      callId,
+      media: body.media === "VIDEO" ? "VIDEO" : "AUDIO",
+      seat,
+      joinSeq: 0,
+      roster: new Map(),
+      last: null,
+      rosterSentAt: 0,
+      out: new Map(),
+      conversationId: origin.conversationId,
+      startedAtIso: new Date(origin.startedAt).toISOString(),
+      addedBy: null,
+      originCallId: origin.callId,
+    };
+    await this.admitSeats(session, (body.roster as GroupRosterSeat[]) ?? [], "origin");
+    const roster = session.roster;
     const adderSeatId = [...roster].find(([, e]) => e.userId === adder)?.[0];
     if (!adderSeatId) {
       logger.warn("call.mesh.origin_seat_dropped", { why: "the adder is not on its roster" });
@@ -501,20 +528,8 @@ export class MeshCalls {
       await this.leaveQuietly(callId, seat.seatId);
       return;
     }
-    this.session = {
-      callId,
-      media: body.media === "VIDEO" ? "VIDEO" : "AUDIO",
-      seat,
-      joinSeq: mine.joinSeq,
-      roster,
-      last: null,
-      rosterSentAt: 0,
-      dropped: new Set<string>(),
-      conversationId: origin.conversationId,
-      startedAtIso: new Date(origin.startedAt).toISOString(),
-      addedBy: null,
-      originCallId: origin.callId,
-    };
+    session.joinSeq = mine.joinSeq;
+    this.session = session;
     const rung = [...roster]
       .filter(([id, e]) => e.userId !== adder && seatOf(state, id)?.state === "ringing")
       .map(([, e]) => e.userId)
@@ -557,8 +572,11 @@ export class MeshCalls {
       session.seat,
       drawn.map(d => d.seat),
     );
-    for (const d of drawn)
-      setRoster(session.roster, d.seat.seatId, { userId: d.userId, deviceId: null });
+    await this.admitSeats(
+      session,
+      drawn.map(d => ({ seat_id: d.seat.seatId, user_id: d.userId, device_id: null })),
+      "add",
+    );
     await this.applyState(call, state);
     const rung = await this.ringAll(session, drawn, cert);
     await this.sendRoster(session, true);
@@ -720,10 +738,68 @@ export class MeshCalls {
     const self = this.host.getUserId();
     for (const s of ring.body.roster) {
       if (s.user_id === self) continue;
-      if (!(await judge.isActiveContact(s.user_id))) return false;
-      if (await judge.blockedEitherWay(s.user_id)) return false;
+      if ((await this.seatAcceptable(s.user_id)) !== null) return false;
     }
     return true;
+  }
+
+  /**
+   * Whether this phone takes `userId` as a party of its call: an active contact, no block
+   * either way. Null when it does; why not otherwise. The ring's judgement and every roster's.
+   */
+  private async seatAcceptable(userId: string): Promise<"not_contact" | "blocked" | null> {
+    const { judge } = this.host.groupCalls();
+    if (!(await judge.isActiveContact(userId))) return "not_contact";
+    if (await judge.blockedEitherWay(userId)) return "blocked";
+    return null;
+  }
+
+  /**
+   * The only writer of a session's roster. Each seat a roster names (`seats`, from `source`) is
+   * judged here, as the ring judges its own:
+   *   - a seat out of this phone's call stays out;
+   *   - a seat known for the same person teaches its device, if it was not known;
+   *   - a seat known for another person is a conflict: the first stays;
+   *   - a seat naming this account that is not this device's own seat is refused;
+   *   - any other person must be an active contact with no block either way, or the seat is
+   *     refused: out of this phone's call (no tile, no pair, no session here).
+   * A refusal names no one in the log.
+   * MUTATION: the judge skipped — a modified party's roster brings a blocked person into a
+   * call where they receive this phone's media.
+   */
+  private async admitSeats(
+    session: Session,
+    seats: readonly GroupRosterSeat[],
+    source: "escalation" | "origin" | "add" | "ring" | "roster",
+  ): Promise<void> {
+    const self = this.host.getUserId();
+    for (const s of seats) {
+      if (session.out.has(s.seat_id)) continue;
+      const known = session.roster.get(s.seat_id);
+      if (known) {
+        if (known.userId !== s.user_id) {
+          logger.warn("call.mesh.roster_conflict", {});
+          continue;
+        }
+        if (known.deviceId === null && s.device_id !== null) known.deviceId = s.device_id;
+        continue;
+      }
+      if (s.user_id === self) {
+        if (s.seat_id !== session.seat.seatId) {
+          session.out.set(s.seat_id, "refused");
+          logger.warn("call.mesh.seat_refused", { why: "own_account", source });
+          continue;
+        }
+      } else {
+        const why = await this.seatAcceptable(s.user_id);
+        if (why) {
+          session.out.set(s.seat_id, "refused");
+          logger.warn("call.mesh.seat_refused", { why, source });
+          continue;
+        }
+      }
+      setRoster(session.roster, s.seat_id, { userId: s.user_id, deviceId: s.device_id });
+    }
   }
 
   /**
@@ -826,20 +902,23 @@ export class MeshCalls {
     if (mine?.state !== "joined")
       throw new Error("[MeshCalls] the join's answer shows the seat not joined");
     this.rings.delete(call.callId);
-    this.session = {
+    const session: Session = {
       callId: call.callId,
       media: ring.media,
       seat: ring.seat,
       joinSeq: mine.joinSeq,
-      roster: rosterMap(ring.roster),
+      roster: new Map(),
       last: null,
       rosterSentAt: 0,
-      dropped: new Set<string>(),
+      out: new Map(),
       conversationId: ring.conversationId,
       startedAtIso: new Date(ring.startedAtMs).toISOString(),
       addedBy: ring.from,
       originCallId: null,
     };
+    await this.admitSeats(session, ring.roster, "ring");
+    if (!this.host.isLive(call)) return;
+    this.session = session;
     // This device is the one on its seat now: the roster it sends says so.
     const own = this.session.roster.get(ring.seat.seatId);
     if (own) own.deviceId = await signaling.selfDeviceId();
@@ -1058,16 +1137,8 @@ export class MeshCalls {
     const lacking = (session.last?.seats ?? []).some(
       s => s.state !== "gone" && session.roster.has(s.seatId) && !theirs.has(s.seatId),
     );
-    for (const s of evt.body.seats as GroupRosterSeat[]) {
-      const known = session.roster.get(s.seat_id);
-      if (known && known.userId !== s.user_id) {
-        logger.warn("call.mesh.roster_conflict", {});
-        continue;
-      }
-      if (!known)
-        setRoster(session.roster, s.seat_id, { userId: s.user_id, deviceId: s.device_id });
-      else if (known.deviceId === null && s.device_id !== null) known.deviceId = s.device_id;
-    }
+    await this.admitSeats(session, evt.body.seats as GroupRosterSeat[], "roster");
+    if (this.session !== session) return;
     if (lacking) await this.sendRoster(session, false);
     if (session.last) await this.reconcile(call, session, session.last);
   }
@@ -1136,10 +1207,13 @@ export class MeshCalls {
     const session = this.session;
     if (!call || !session || session.callId !== callId) return;
     if (!this.handler.heldParties().has(userId)) return;
+    let dropped = 0;
     for (const [seatId, entry] of session.roster) {
-      if (entry.userId === userId) session.dropped.add(seatId);
+      if (entry.userId !== userId) continue;
+      session.out.set(seatId, "device_removed");
+      dropped += 1;
     }
-    logger.warn("call.mesh.party_device_removed", { dropped_seats: session.dropped.size });
+    logger.warn("call.mesh.party_device_removed", { dropped_seats: dropped });
     await this.handler.partyLeft(userId, true, null);
     if (this.handler.heldParties().size === 0 && this.host.isLive(call)) {
       await this.host.endCallInternal(CallEndReason.PEER_DEVICE_REMOVED);
@@ -1191,7 +1265,7 @@ export class MeshCalls {
       roster: session.roster,
       held: this.handler.heldParties(),
       state,
-      dropped: session.dropped,
+      out: session.out,
     });
     for (const action of actions) {
       if (action.kind === "end") {
@@ -1289,11 +1363,13 @@ export class MeshCalls {
   private rosterWire(session: Session): GroupRosterSeat[] {
     const held = this.handler.heldParties();
     const self = this.host.getUserId();
-    return [...session.roster].map(([seatId, e]) => ({
-      seat_id: seatId,
-      user_id: e.userId,
-      device_id: e.userId === self ? e.deviceId : (held.get(e.userId)?.deviceId ?? e.deviceId),
-    }));
+    return [...session.roster]
+      .filter(([seatId]) => !session.out.has(seatId))
+      .map(([seatId, e]) => ({
+        seat_id: seatId,
+        user_id: e.userId,
+        device_id: e.userId === self ? e.deviceId : (held.get(e.userId)?.deviceId ?? e.deviceId),
+      }));
   }
 
   /** The parties joined in `state`, with the device the roster names (or none yet). */
@@ -1301,7 +1377,7 @@ export class MeshCalls {
     const self = this.host.getUserId();
     return state.seats.flatMap(s => {
       const e = session.roster.get(s.seatId);
-      if (!e || e.userId === self || s.state !== "joined") return [];
+      if (!e || e.userId === self || s.state !== "joined" || session.out.has(s.seatId)) return [];
       return [{ userId: e.userId, deviceId: e.deviceId, joinSeq: s.joinSeq }];
     });
   }
@@ -1487,13 +1563,6 @@ export class MeshCalls {
     if (!signaling) throw new Error("[MeshCalls] no signaling");
     return signaling;
   }
-}
-
-/** A roster as this phone holds it: seat → person; a person sits on one seat (the newest). */
-function rosterMap(seats: readonly GroupRosterSeat[]): Map<string, RosterEntry> {
-  const roster = new Map<string, RosterEntry>();
-  for (const s of seats) setRoster(roster, s.seat_id, { userId: s.user_id, deviceId: s.device_id });
-  return roster;
 }
 
 /** Put `entry` on `seatId`; a person added again leaves the seat they had. */
