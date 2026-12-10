@@ -91,7 +91,22 @@ export function addOutcome(
  */
 export type AddFailure = "premium" | "full" | "cant_be_added" | "refused" | "unreachable";
 
+/**
+ * This phone's own check refused the add before anything was sent: the call is full, or
+ * it is not connected now (ending, reconnecting, not answered yet). Each says its own text.
+ */
+export class CallCannotTakeError extends Error {
+  readonly code = "GROUP_CALL_CANNOT_TAKE";
+  constructor(readonly cause: "full" | "not_in_call") {
+    super(`GROUP_CALL_CANNOT_TAKE: this call cannot take more people (${cause})`);
+    this.name = "CallCannotTakeError";
+  }
+}
+
 export function addFailureOf(err: unknown): AddFailure {
+  // MUTATION: one error for both causes — a full call and one not connected both say
+  // "Check your connection".
+  if (err instanceof CallCannotTakeError) return err.cause === "full" ? "full" : "refused";
   // The veto round said no (this phone's own check, a party's veto, a party that
   // did not answer): one opaque "Can't be added" — never a connection problem,
   // never which party or why. An unpaid adder is refused by the same round.

@@ -35,7 +35,7 @@ import {
 import { P2PCallHandler, GroupCallHandler, SignalingHandler } from "./handlers";
 import { MeshCalls, type AddBlocked } from "./meshCalls";
 import type { MeshInbound } from "@/calling/mesh/MeshSignaling";
-import type { AddAnswer } from "@/calling/mesh/addPicker";
+import { CallCannotTakeError, type AddAnswer } from "@/calling/mesh/addPicker";
 import { meshCallTitle } from "@/calling/mesh/meshParticipants";
 import { AppState, Platform, type AppStateStatus } from "react-native";
 import { CallAudioController } from "../audio/CallAudioController";
@@ -2101,9 +2101,8 @@ export class CallManager extends EventEmitter {
    */
   async addToCall(invitees: readonly string[]): Promise<AddAnswer> {
     const call = this.currentCall;
-    if (!call || this.mesh.addBlocked(call) !== null) {
-      throw new Error("this call cannot take more people");
-    }
+    const blocked = call ? this.mesh.addBlocked(call) : "not_in_call";
+    if (!call || blocked !== null) throw new CallCannotTakeError(blocked ?? "not_in_call");
     const answer = await this.mesh.add(call, invitees);
     const now = this.currentCall;
     if (now?.mesh) this.showMeshName(now);

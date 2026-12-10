@@ -32,6 +32,7 @@ import {
   CANT_BE_ADDED,
   NOBODY_ADDABLE,
   addFailureOf,
+  CallCannotTakeError,
   addOutcome,
   pickerRows,
   slotsLeft,
@@ -134,6 +135,14 @@ describe("Add and its picker", () => {
     expect(addFailureOf(err("NOT_CONNECTED"))).toBe("unreachable");
     expect(addFailureOf(new EscalationLapsedError())).toBe("unreachable");
     expect(addFailureOf(new Error("socket"))).toBe("unreachable");
+  });
+
+  it("a call this phone cannot add to says why: full, or not able to take them now", () => {
+    // MUTATION: one error for both — both said "Check your connection and try again."
+    const full = ADD_FAILURE_TEXT[addFailureOf(new CallCannotTakeError("full"))];
+    const notNow = ADD_FAILURE_TEXT[addFailureOf(new CallCannotTakeError("not_in_call"))];
+    expect(`${full.title}. ${full.body}`).toBe("Call is full. A call holds up to 4 people.");
+    expect(`${notNow.title}. ${notNow.body}`).toBe("Couldn't add. This call can't take them now.");
   });
 });
 
