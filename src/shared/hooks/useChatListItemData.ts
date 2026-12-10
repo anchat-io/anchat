@@ -109,6 +109,9 @@ export function chatListPreview(
   // The history is locked: the preview waits for the unlock, which
   // reads the list again. Not a failure, so not "Message unavailable".
   if (item.previewLocked) return "🔒 Unlock to read";
+  // The history is opening again (the app is back): nothing yet, as before any preview opens,
+  // and never "locked". The opening reads the list again.
+  if (item.previewOpening) return "";
 
   if (item.decryptionFailed) {
     const isGroup = item.conversation.conversation_type === "GROUP";

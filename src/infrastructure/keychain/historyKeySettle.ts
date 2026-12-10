@@ -41,6 +41,7 @@ import { historyKeyProbe, onDeviceLockChange } from "anchat-device-key";
 import { logger } from "@/infrastructure/logger";
 import { emitHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
 import { findHistoryVault } from "@/data/crypto/v2/historyVault";
+import { historyMayOpenNow } from "@/infrastructure/db/historyBackgroundHold";
 
 /** The waits between asks while a root stays pending. */
 export const UNLOCK_SETTLE_WAITS_MS: readonly number[] = [
@@ -233,9 +234,9 @@ async function askAgain(): Promise<void> {
   if (vaultRoots.length > 0) {
     if (readableListeners.size > 0) {
       for (const cb of [...readableListeners]) cb();
-    } else if (AppState.currentState !== "background") {
+    } else if (historyMayOpenNow()) {
       // A vault registered with no wiring on it: asked to open here, its refusal said by name.
-      // Never behind: the app's return opens it.
+      // Never behind with no background time held: the app's return opens it.
       for (const rootId of vaultRoots) {
         findHistoryVault(rootId)
           ?.unlock()

@@ -84,6 +84,7 @@ import {
 } from "./messageListState";
 import { createReadCoalescer } from "./readCoalescer";
 import { HISTORY_UNLOCKED_TOPIC, isHistoryLocked } from "./historyLocked";
+import { messagesWithoutText, onDecryptedTextDropped } from "./decryptedText";
 import {
   ABOVE_ALL,
   JUMP_CONTEXT_ABOVE,
@@ -222,6 +223,9 @@ function writeWindowCache(
  * (they are JS-runtime singletons), so without this one account's message
  * bodies stay resident in memory across a login as another account.
  */
+// Decrypted text: dropped with the rest when the history vault closes (`decryptedText.ts`).
+onDecryptedTextDropped(() => clearMessageCaches());
+
 export function clearMessageCaches(): void {
   decryptCache.clear();
   windowCache.clear();
@@ -1040,6 +1044,16 @@ export function useMessages({
     const offUnlocked = infra.emitter.on(HISTORY_UNLOCKED_TOPIC, () => {
       void scheduleFetch("history-unlocked");
     });
+    // The vault closed and the decrypted text goes (`decryptedText.ts`): the rows shown draw as
+    // waiting now, and the vault's opening reads the window again (above).
+    const offDropped = onDecryptedTextDropped(() => {
+      setList(prev => ({
+        db: messagesWithoutText(prev.db),
+        placeholders: new Map(
+          [...prev.placeholders].map(([id, m]) => [id, messagesWithoutText([m])[0]]),
+        ),
+      }));
+    });
     // The account's suspension was laid or lifted: which own sends
     // it holds is read with the window (`send_hold`), so read the window again.
     const offSuspension = infra.emitter.on("account_suspension_changed", () => {
@@ -1065,6 +1079,7 @@ export function useMessages({
       offReactions();
       offUsers();
       offUnlocked();
+      offDropped();
       offSuspension();
       offParticipants();
     };

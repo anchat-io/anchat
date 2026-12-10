@@ -391,6 +391,15 @@ export class HistoryVault {
     this.closedFor(reason);
   }
 
+  /**
+   * The vault could not be read again (the OS refused for a reason that is not the lock, past
+   * its retries): a vault that was only reopening is said locked, so what waited for it ends and
+   * the screens say locked. The next trigger reads again.
+   */
+  confirmLocked(): void {
+    if (this.keys === null && this.reopening) this.closedFor("device");
+  }
+
   private closedFor(reason: HistoryLockReason): void {
     this.reopening = reason === "background";
     for (const cb of this.lockedListeners) cb(reason);

@@ -11,6 +11,7 @@
  * bottom of this file for the recommended bootstrap sequence.
  */
 
+import { historyClosed } from "@/infrastructure/db/historyClosed";
 import type { IntroToken } from "@/data/crypto/v2/introToken";
 import { GroupLogControlInbox } from "@/infrastructure/grouplog/control";
 import { groupKeyTrustWanted } from "@/infrastructure/grouplog/keyTrust";
@@ -507,12 +508,7 @@ import {
   releaseMediaAccount,
   setMediaAccount,
 } from "@/shared/mediaPaths";
-import {
-  dropMediaKey,
-  holdDerivedMediaKey,
-  holdMediaKeyLocked,
-  PlainMediaError,
-} from "@/shared/plainMedia";
+import { dropMediaKey, holdDerivedMediaKey, PlainMediaError } from "@/shared/plainMedia";
 import { openAtRestLayout } from "@/infrastructure/db/atRestLayout";
 import { DbKeyError } from "@/infrastructure/db/dbKey";
 import { drainHistory, wireHistoryVault } from "@/infrastructure/db/historyDrain";
@@ -1463,19 +1459,8 @@ export async function createLocalFirstInfra(
     reportHistoryKeyPosture(signedInRootIdOf(mediaAccount));
     unwireHistory = wireHistoryVault(vault, {
       holdMediaKey: key => holdDerivedMediaKey(mediaAccount, key),
-      // The device locked: the media key is dropped, and so is the decrypted text
-      // the chat keeps in memory (the history is not read again until the unlock).
-      // The app only out of the foreground: the key is dropped and what needs it waits for the
-      // return; the text the chat shows is kept, so the return shows it as it was while the vault
-      // opens again (a lock while away drops it then).
-      mediaLocked: reason => {
-        if (reason === "background") {
-          holdMediaKeyLocked(mediaAccount, "reopening");
-          return;
-        }
-        holdMediaKeyLocked(mediaAccount);
-        void import("@/presentation/hooks/useMessages").then(m => m.clearMessageCaches());
-      },
+      // The vault closed: the media key and the decrypted text go (`historyClosed.ts`).
+      mediaLocked: reason => historyClosed(mediaAccount, reason),
       drain: () => drainHistory(db, vault),
       // The history key gone or wrong at an unlock after the open: the open's own refusal,
       // on the same screen (remove the account and add it again).

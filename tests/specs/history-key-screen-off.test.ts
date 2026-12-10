@@ -351,7 +351,9 @@ describe("the Android module (source)", () => {
     expect(receiver).toMatch(
       /Intent\.ACTION_SCREEN_ON -> \{\s*val keyguard = [^\n]+\n\s*emitLock\(keyguard\.isDeviceLocked\)\s*\}/,
     );
-    expect(receiver).toMatch(/Intent\.ACTION_USER_PRESENT -> emitLock\(false\)\n/);
+    expect(receiver).toMatch(
+      /Intent\.ACTION_USER_PRESENT -> \{\s*dreaming = false\s*emitLock\(false\)\s*\}/,
+    );
   });
 
   it("no state between broadcasts: every lock and every unlock is sent", () => {

@@ -70,7 +70,11 @@ import {
   registerHistoryVault,
 } from "@/data/crypto/v2/historyVault";
 import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
-import { unlockRegisteredVaults, wireHistoryVault } from "@/infrastructure/db/historyDrain";
+import {
+  UNAVAILABLE_RETRY_MS,
+  unlockRegisteredVaults,
+  wireHistoryVault,
+} from "@/infrastructure/db/historyDrain";
 import {
   UNLOCK_SETTLE_SLOW_MS,
   UNLOCK_SETTLE_WAITS_MS,
@@ -341,21 +345,31 @@ describe("2. every native outcome in every phase", () => {
       expect(a.vault.isOpen()).toBe(false);
     });
 
-    it.each(failures)("2.3 %s: an ERROR exactly once, never a wait", async (code, failure) => {
-      const a = await wiredVault("root-a");
-      lockPhone();
-      stub.__failHistoryRead(code);
-      await unlockPhone(false);
-      const errors = said("error", "atrest.vault_unlock_failed");
-      expect(errors).toHaveLength(1);
-      expect(errors[0][1]).toMatchObject({ trigger: "device_unlocked", code: failure });
-      expect(jest.getTimerCount()).toBe(0);
-      expect(a.vault.isOpen()).toBe(false);
-      // A key gone is the account's refusal; one the OS did not hand over is not.
-      expect(a.keyRefused).toHaveBeenCalledTimes(code === "HISTORY_KEY_LOST" ? 1 : 0);
-      await tick(60_000);
-      expect(said("error", "atrest.vault_unlock_failed")).toHaveLength(1);
-    });
+    it.each(failures)(
+      "2.3 %s: an ERROR, never a lock's wait; one the OS did not hand over is asked again a few times",
+      async (code, failure) => {
+        const a = await wiredVault("root-a");
+        lockPhone();
+        stub.__failHistoryRead(code);
+        await unlockPhone(false);
+        const errors = said("error", "atrest.vault_unlock_failed");
+        expect(errors).toHaveLength(1);
+        expect(errors[0][1]).toMatchObject({ trigger: "device_unlocked", code: failure });
+        const lost = code === "HISTORY_KEY_LOST";
+        // A key gone: no retry. One the OS did not hand over: the bounded retries.
+        expect(jest.getTimerCount()).toBe(lost ? 0 : 1);
+        expect(a.vault.isOpen()).toBe(false);
+        // A key gone is the account's refusal; one the OS did not hand over is not.
+        expect(a.keyRefused).toHaveBeenCalledTimes(lost ? 1 : 0);
+        for (const waitMs of UNAVAILABLE_RETRY_MS) await tick(waitMs);
+        await tick(60_000);
+        expect(said("error", "atrest.vault_unlock_failed")).toHaveLength(
+          lost ? 1 : 1 + UNAVAILABLE_RETRY_MS.length,
+        );
+        expect(said("error", "atrest.vault_reopen_failed")).toHaveLength(lost ? 0 : 1);
+        expect(jest.getTimerCount()).toBe(0);
+      },
+    );
 
     it("2.4 readable: open, no error", async () => {
       const a = await wiredVault("root-a");
@@ -408,10 +422,17 @@ describe("2. every native outcome in every phase", () => {
         const errors = said("error", "atrest.vault_unlock_failed");
         expect(errors).toHaveLength(1);
         expect(errors[0][1]).toMatchObject({ trigger: "unlock_settling", code: failure });
-        expect(a.keyRefused).toHaveBeenCalledTimes(code === "HISTORY_KEY_LOST" ? 1 : 0);
-        expect(jest.getTimerCount()).toBe(0);
+        const lost = code === "HISTORY_KEY_LOST";
+        expect(a.keyRefused).toHaveBeenCalledTimes(lost ? 1 : 0);
+        // One the OS did not hand over is asked again a few times, then said once more.
+        expect(jest.getTimerCount()).toBe(lost ? 0 : 1);
+        for (const waitMs of UNAVAILABLE_RETRY_MS) await tick(waitMs);
         await tick(60_000);
-        expect(said("error", "atrest.vault_unlock_failed")).toHaveLength(1);
+        expect(said("error", "atrest.vault_unlock_failed")).toHaveLength(
+          lost ? 1 : 1 + UNAVAILABLE_RETRY_MS.length,
+        );
+        expect(said("error", "atrest.vault_reopen_failed")).toHaveLength(lost ? 0 : 1);
+        expect(jest.getTimerCount()).toBe(0);
       },
     );
 

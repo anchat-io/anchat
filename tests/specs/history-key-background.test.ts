@@ -33,18 +33,43 @@ jest.mock("react-native", () => ({
   },
 }));
 
-const mockBackground = { refuse: false, begins: 0, held: new Set<string>() };
+/**
+ * The OS's background time: `refuse` (the round's ask throws), `nullId` (no OS module: `null`),
+ * `refuseAfter` (asks granted before it, refused from it on), `seconds` (what iOS says remains),
+ * and `expire(id)`, iOS's expiry report.
+ */
+const mockBackground = {
+  refuse: false,
+  nullId: false,
+  refuseAfter: Infinity,
+  seconds: null as number | null,
+  begins: 0,
+  held: new Set<string>(),
+  expiredListeners: new Set<(id: string) => void>(),
+  expire(id: string) {
+    this.held.delete(id);
+    for (const cb of [...this.expiredListeners]) cb(id);
+  },
+};
 jest.mock("anchat-background-task", () => ({
   beginBackgroundTime: async () => {
-    if (mockBackground.refuse) throw Object.assign(new Error("denied"), { code: "E_BG_DENIED" });
+    if (mockBackground.refuse || mockBackground.begins >= mockBackground.refuseAfter) {
+      throw Object.assign(new Error("denied"), { code: "E_BG_DENIED" });
+    }
+    if (mockBackground.nullId) return null;
     mockBackground.begins += 1;
     const id = `bg-${mockBackground.begins}`;
     mockBackground.held.add(id);
     return id;
   },
   endBackgroundTime: (id: string) => void mockBackground.held.delete(id),
-  backgroundSecondsRemaining: async () => null,
+  backgroundSecondsRemaining: async () => mockBackground.seconds,
+  onBackgroundTimeExpired: (cb: (id: string) => void) => {
+    mockBackground.expiredListeners.add(cb);
+    return () => mockBackground.expiredListeners.delete(cb);
+  },
 }));
+jest.mock("@/shared/hooks", () => ({ useAuthUser: () => ({ userId: "me" }) }));
 jest.mock("expo-file-system/legacy", () => require("../helpers/nodeFs").nodeFs());
 jest.mock("@/infrastructure/logger", () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
@@ -65,7 +90,8 @@ import {
   type HistoryKeySource,
   type HistoryLockReason,
 } from "@/data/crypto/v2/historyVault";
-import { wireHistoryVault } from "@/infrastructure/db/historyDrain";
+import { UNAVAILABLE_RETRY_MS, wireHistoryVault } from "@/infrastructure/db/historyDrain";
+import { historyClosed } from "@/infrastructure/db/historyClosed";
 import { openAtRestLayout } from "@/infrastructure/db/atRestLayout";
 import { holdHistoryOpen } from "@/infrastructure/db/historyBackgroundHold";
 import {
@@ -83,7 +109,23 @@ import {
   readSealedMedia,
   sealMediaFile,
 } from "@/shared/plainMedia";
-import { shownPreviewOf, type ConversationSummary } from "@/presentation/hooks/useSummaries";
+import {
+  PREVIEW_LOCKED,
+  PREVIEW_REOPENING,
+  decryptLastMessage,
+  summaryPreviewCache,
+  type ConversationSummary,
+} from "@/presentation/hooks/useSummaries";
+import { decryptedFromCache, rememberDecrypted } from "@/presentation/hooks/useMessages";
+import {
+  messagesWithoutText,
+  onDecryptedTextDropped,
+  summariesWithoutText,
+} from "@/presentation/hooks/decryptedText";
+import type { DecryptedMessage } from "@/presentation/hooks/useMessages.types";
+import { chatListPreview } from "@/shared/hooks/useChatListItemData";
+import { setLocalFirstInfra } from "@/infrastructure/infraSingleton";
+import { BACKGROUND_EXPIRY_MARGIN_MS } from "@/infrastructure/lifecycle/OutboxLifecycleGuard";
 import { realPath, removeNodeFsRoot } from "../helpers/nodeFs";
 
 const ROOT = "root-bg";
@@ -94,6 +136,7 @@ const stub = deviceKey as unknown as {
   __keyguard: (locked: boolean) => void;
   __userPresent: () => void;
   __holdHistoryReads: () => () => void;
+  __failHistoryRead: (code: string | null) => void;
   __historyCalls: () => { reads: number; probes: number };
   __historyKeys: () => Map<string, string>;
   __resetHistory: () => void;
@@ -150,7 +193,8 @@ async function wiredOpenVault(): Promise<Wired> {
     holdMediaKey: mediaKey => holdDerivedMediaKey(ACCOUNT, mediaKey),
     mediaLocked: reason => {
       closes.push(reason);
-      holdMediaKeyLocked(ACCOUNT, reason === "background" ? "reopening" : "locked");
+      // What the composition root wires: the media key and the decrypted text go.
+      historyClosed(ACCOUNT, reason);
     },
     drain: async () => ({ outcome: "drained", values: 0, batches: 0, refused: 0 }),
     keyRefused: () => {
@@ -176,6 +220,11 @@ beforeEach(async () => {
   stub.__resetHistory();
   mockAppState.currentState = "active";
   mockBackground.refuse = false;
+  mockBackground.nullId = false;
+  mockBackground.refuseAfter = Infinity;
+  mockBackground.seconds = null;
+  mockBackground.begins = 0;
+  mockBackground.held.clear();
   setMediaAccount(ACCOUNT);
   await FileSystem.deleteAsync(mediaRootFor(ACCOUNT), { idempotent: true });
   for (const dir of ["attachments", "avatars"]) {
@@ -364,6 +413,351 @@ describe("work set going before the app left", () => {
   });
 });
 
+describe("sending and receiving go on for the whole background time the OS grants", () => {
+  type Result = { drained: boolean; due: number; waiting: number };
+  const DRAINED: Result = { drained: true, due: 0, waiting: 0 };
+
+  /**
+   * A flusher whose every round tries to send the planned events queued (each opens from the
+   * history, as `DepositScheduler.eventOf` does): sent when it opens, kept waiting when the vault
+   * is closed (`HISTORY_LOCKED`, nothing lost). `hang`: the round waits on the network until
+   * `finish` is called.
+   */
+  function fakeOutbox(vault: HistoryVault) {
+    const queuedListeners = new Set<() => void>();
+    const outbox: string[] = [];
+    const sent: string[] = [];
+    const rounds: { finish: (r: Result) => void }[] = [];
+    let hang = false;
+    const trySend = () => {
+      for (const planned of [...outbox]) {
+        try {
+          sent.push(vault.openText(planned, "kept delivery"));
+          outbox.splice(outbox.indexOf(planned), 1);
+        } catch (err) {
+          if (!(err instanceof HistoryLockedError)) throw err;
+        }
+      }
+    };
+    const flusher = {
+      onQueued: (fn: () => void) => {
+        queuedListeners.add(fn);
+        return () => queuedListeners.delete(fn);
+      },
+      kick: jest.fn(),
+      checkConnection: jest.fn(),
+      drainDue: () =>
+        new Promise<Result>(finish => {
+          trySend();
+          if (hang) rounds.push({ finish });
+          else finish(outbox.length === 0 ? DRAINED : { drained: false, due: 0, waiting: 1 });
+        }),
+    };
+    return {
+      flusher,
+      outbox,
+      sent,
+      rounds,
+      trySend,
+      hangRounds: (on: boolean) => {
+        hang = on;
+      },
+      /** A row queued (`outbox_changed`), its planned event sealed now. */
+      queue: (text: string) => {
+        outbox.push(vault.sealText(text));
+        for (const fn of [...queuedListeners]) fn();
+      },
+    };
+  }
+
+  let guard: OutboxLifecycleGuard | null = null;
+  const startGuard = (
+    flusher: unknown,
+    opts: ConstructorParameters<typeof OutboxLifecycleGuard>[1] = {},
+  ) => {
+    guard = new OutboxLifecycleGuard(flusher as never, opts);
+    guard.start();
+    return guard;
+  };
+  const settleAll = async () => {
+    for (let i = 0; i < 5; i += 1) {
+      await settle();
+      await flush();
+    }
+  };
+
+  afterEach(() => {
+    guard?.stop();
+    guard = null;
+  });
+
+  it("a message queued 20 s after leaving, inside the granted time, is sent", async () => {
+    const { vault } = await wiredOpenVault();
+    const out = fakeOutbox(vault);
+    startGuard(out.flusher);
+    await appGoes("background");
+    await settleAll();
+    // Nothing to send at leaving: the round gave its time back, and the vault closed.
+    expect(vault.isOpen()).toBe(false);
+
+    // 20 s later a row is queued behind (a join request's grants, a reply): its round gets time
+    // of its own, holds the vault open again, and sends.
+    out.queue("queued twenty seconds after leaving");
+    await settleAll();
+    expect(out.sent).toEqual(["queued twenty seconds after leaving"]);
+    expect(out.outbox).toHaveLength(0);
+    // Its time over, the vault closes again.
+    expect(vault.isOpen()).toBe(false);
+  });
+
+  it("mail pulled inside the window is opened and processed as in front", async () => {
+    const { vault } = await wiredOpenVault();
+    const out = fakeOutbox(vault);
+    out.hangRounds(true);
+    let processed = 0;
+    vault.onUnlocked(() => {
+      processed += 1;
+    });
+    startGuard(out.flusher);
+    await appGoes("background");
+    await settleAll();
+    expect(out.rounds).toHaveLength(1);
+    // A push pulls a message while the round holds the time: it opens at once (acks, receipts,
+    // group keys go on as in front), never parked sealed.
+    const arrived = vault.sealText("pulled inside the window");
+    expect(arrived.startsWith(INBOX_PREFIX)).toBe(false);
+    expect(vault.openText(arrived, "kept delivery")).toBe("pulled inside the window");
+    expect(processed).toBe(0);
+    out.rounds[0].finish(DRAINED);
+    await settleAll();
+    expect(vault.isOpen()).toBe(false);
+    // After it: the held-sealed path.
+    const later = vault.sealText("pulled after the window");
+    expect(later.startsWith(INBOX_PREFIX)).toBe(true);
+  });
+
+  it("chained rounds keep the vault open between them, and close it when the chain ends", async () => {
+    const { vault, closes } = await wiredOpenVault();
+    const out = fakeOutbox(vault);
+    out.hangRounds(true);
+    startGuard(out.flusher);
+    await appGoes("background");
+    await settleAll();
+    out.queue("second");
+    out.rounds[0].finish(DRAINED);
+    await settleAll();
+    // The chained round runs: the vault never closed between the two.
+    expect(out.rounds).toHaveLength(2);
+    expect(closes).toEqual([]);
+    expect(out.sent).toEqual(["second"]);
+    out.rounds[1].finish(DRAINED);
+    await settleAll();
+    expect(closes).toEqual(["background"]);
+  });
+
+  it("a later round the OS refuses lets the vault go", async () => {
+    const { vault } = await wiredOpenVault();
+    const out = fakeOutbox(vault);
+    out.hangRounds(true);
+    mockBackground.refuseAfter = 1;
+    startGuard(out.flusher);
+    await appGoes("background");
+    await settleAll();
+    expect(vault.isOpen()).toBe(true);
+    out.queue("refused");
+    out.rounds[0].finish({ drained: false, due: 0, waiting: 1 });
+    await settleAll();
+    expect(vault.isOpen()).toBe(false);
+    // Nothing lost: it waits for the return.
+    expect(out.outbox).toHaveLength(1);
+    await appGoes("active");
+    out.trySend();
+    expect(out.sent).toContain("refused");
+  });
+
+  it("a round with no OS module (`null` time) holds nothing", async () => {
+    const { vault } = await wiredOpenVault();
+    const out = fakeOutbox(vault);
+    out.hangRounds(true);
+    mockBackground.nullId = true;
+    startGuard(out.flusher);
+    await appGoes("background");
+    await settleAll();
+    expect(vault.isOpen()).toBe(false);
+  });
+
+  it("a hold released while inactive closes nothing; the background then closes at once", async () => {
+    const { vault } = await wiredOpenVault();
+    const out = fakeOutbox(vault);
+    startGuard(out.flusher);
+    await appGoes("inactive");
+    await settleAll();
+    expect(vault.isOpen()).toBe(true);
+    await appGoes("background");
+    await settleAll();
+    expect(vault.isOpen()).toBe(false);
+    expect(said("atrest.background_close_held")).toBe(0);
+  });
+
+  it("the OS's expiry ends the hold mid-round: the vault closes, the send waits, nothing lost", async () => {
+    const { vault } = await wiredOpenVault();
+    const out = fakeOutbox(vault);
+    out.hangRounds(true);
+    // Sealed while the vault is open (the history form): opens only with the vault.
+    const sealedWhileOpen = vault.sealText("sealed before the expiry");
+    startGuard(out.flusher);
+    await appGoes("background");
+    await settleAll();
+    expect(vault.isOpen()).toBe(true);
+    mockBackground.expire("bg-1");
+    await settleAll();
+    expect(vault.isOpen()).toBe(false);
+    // A row the round still tries meets the closed vault and waits.
+    out.outbox.push(sealedWhileOpen);
+    out.trySend();
+    expect(out.outbox).toEqual([sealedWhileOpen]);
+    await appGoes("active");
+    out.trySend();
+    expect(out.sent).toEqual(["sealed before the expiry"]);
+    out.rounds[0].finish(DRAINED);
+    await settleAll();
+  });
+
+  it("the screen going off in the window closes the vault at once, whatever is held", async () => {
+    const { vault } = await wiredOpenVault();
+    const out = fakeOutbox(vault);
+    out.hangRounds(true);
+    startGuard(out.flusher);
+    await appGoes("background");
+    await settleAll();
+    expect(vault.isOpen()).toBe(true);
+    stub.__screen(false);
+    expect(vault.isOpen()).toBe(false);
+    out.rounds[0].finish(DRAINED);
+    await settleAll();
+    stub.__screen(true);
+    await flush();
+  });
+
+  it("leaving again after the hold ended, the chain still running: a new hold, the vault stays open", async () => {
+    const { vault } = await wiredOpenVault();
+    const out = fakeOutbox(vault);
+    out.hangRounds(true);
+    startGuard(out.flusher);
+    await appGoes("background");
+    await settleAll();
+    mockBackground.expire("bg-1");
+    await settleAll();
+    expect(vault.isOpen()).toBe(false);
+    await appGoes("active");
+    expect(vault.isOpen()).toBe(true);
+    // Left again while the first round still waits on the network.
+    await appGoes("background");
+    await settleAll();
+    expect(vault.isOpen()).toBe(true);
+    out.rounds[0].finish(DRAINED);
+    await settleAll();
+    expect(out.rounds.length).toBeGreaterThanOrEqual(2);
+    for (const r of out.rounds.slice(1)) r.finish(DRAINED);
+    await settleAll();
+    expect(vault.isOpen()).toBe(false);
+  });
+
+  describe("on a clock", () => {
+    beforeEach(() => {
+      jest.useFakeTimers({ doNotFake: ["nextTick", "queueMicrotask", "setImmediate"] });
+    });
+    afterEach(() => {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    });
+
+    it("the hold ends a margin before iOS's deadline, even with the round still waiting", async () => {
+      const { vault } = await wiredOpenVault();
+      const out = fakeOutbox(vault);
+      out.hangRounds(true);
+      mockBackground.seconds = 10;
+      startGuard(out.flusher);
+      await appGoes("background");
+      await settleAll();
+      const capMs = 10_000 - BACKGROUND_EXPIRY_MARGIN_MS;
+      jest.advanceTimersByTime(capMs - 1);
+      await settleAll();
+      expect(vault.isOpen()).toBe(true);
+      jest.advanceTimersByTime(1);
+      await settleAll();
+      expect(vault.isOpen()).toBe(false);
+      out.rounds[0].finish(DRAINED);
+      await settleAll();
+    });
+
+    it("all the chain's holds together stay within its budget", async () => {
+      const { vault } = await wiredOpenVault();
+      const out = fakeOutbox(vault);
+      out.hangRounds(true);
+      startGuard(out.flusher, { backgroundTimeoutMs: 25_000, backgroundBudgetMs: 8_000 });
+      await appGoes("background");
+      await settleAll();
+      jest.advanceTimersByTime(8_000);
+      await settleAll();
+      expect(vault.isOpen()).toBe(false);
+      out.rounds[0].finish(DRAINED);
+      await settleAll();
+    });
+
+    it("a quick background, active, background drops the read the return asked", async () => {
+      const { vault } = await wiredOpenVault();
+      await appGoes("background");
+      const release = stub.__holdHistoryReads();
+      await appGoes("active");
+      await appGoes("background");
+      release();
+      await settleAll();
+      expect(vault.isOpen()).toBe(false);
+      await appGoes("active");
+      await settleAll();
+      expect(vault.isOpen()).toBe(true);
+    });
+
+    it("a read the OS refuses once, then answers: the vault opens on its retry", async () => {
+      const { vault } = await wiredOpenVault();
+      await appGoes("background");
+      stub.__failHistoryRead("HISTORY_KEY_UNAVAILABLE");
+      await appGoes("active");
+      await settleAll();
+      expect(vault.isOpen()).toBe(false);
+      expect(vault.isReopening()).toBe(true);
+      stub.__failHistoryRead(null);
+      jest.advanceTimersByTime(UNAVAILABLE_RETRY_MS[0]);
+      await settleAll();
+      expect(vault.isOpen()).toBe(true);
+    });
+
+    it("a read the OS keeps refusing: an ERROR, the waiters end, and the vault says locked", async () => {
+      const { vault, lockedTopic } = await wiredOpenVault();
+      await appGoes("background");
+      const picked = `${FileSystem.cacheDirectory}stuck.jpg`;
+      await FileSystem.writeAsStringAsync(picked, "eA==", { encoding: "base64" });
+      const sealing = sealMediaFile(picked, `${mediaRootFor(ACCOUNT)}attachments/s.jpg`).catch(
+        e => e,
+      );
+      stub.__failHistoryRead("HISTORY_KEY_UNAVAILABLE");
+      await appGoes("active");
+      await settleAll();
+      for (const waitMs of UNAVAILABLE_RETRY_MS) {
+        jest.advanceTimersByTime(waitMs);
+        await settleAll();
+      }
+      expect(
+        jest.mocked(logger.error).mock.calls.filter(([e]) => e === "atrest.vault_reopen_failed"),
+      ).toHaveLength(1);
+      expect(vault.isReopening()).toBe(false);
+      expect(lockedTopic()).toBe(1);
+      expect(await sealing).toMatchObject({ code: "media.locked" });
+    });
+  });
+});
+
 describe("a call is not affected", () => {
   it("the picture-in-picture window's picture, opened behind, waits for the return, never refused", async () => {
     await wiredOpenVault();
@@ -430,63 +824,124 @@ describe("what waits for the return", () => {
   });
 });
 
-describe("no flash on the return, and a real lock still shows", () => {
-  const row = (id: string, preview: string | null, locked = false) =>
+describe("the decrypted text goes with the vault; the return shows a skeleton, never locked", () => {
+  const message = (id: string, text: string, extra: Partial<DecryptedMessage> = {}) =>
     ({
-      conversation: { conversation_id: id },
-      lastMessageDecrypted: preview,
-      decryptionFailed: false,
-      previewLocked: locked,
-    }) as unknown as ConversationSummary;
-
-  it("a read while reopening is named so; the list keeps the preview it showed", async () => {
-    const { vault } = await wiredOpenVault();
-    const sealed = vault.sealText("hello");
-    await appGoes("background");
-    let err: unknown = null;
-    try {
-      vault.openText(sealed, "own copy");
-    } catch (e) {
-      err = e;
-    }
-    expect(err).toBeInstanceOf(HistoryLockedError);
-    expect((err as HistoryLockedError).reopening).toBe(true);
-
-    const shown = [row("c1", "hello"), row("c2", null, true)];
-    expect(shownPreviewOf(shown, "c1")).toEqual({
-      lastMessageDecrypted: "hello",
+      message_id: id,
+      content_type: "TEXT",
+      encryption_version: 2,
+      decrypted_content: text,
+      ...extra,
+    }) as unknown as DecryptedMessage;
+  const summary = (id: string, extra: Partial<ConversationSummary> = {}) =>
+    ({
+      conversation: { conversation_id: id, conversation_type: "DIRECT" },
+      lastMessage: { sender_id: "me", content_type: "TEXT", encrypted_content: "x" },
+      lastMessageDecrypted: "secret preview",
       decryptionFailed: false,
       previewLocked: false,
+      participants: [],
+      creationParked: false,
+      ...extra,
+    }) as unknown as ConversationSummary;
+
+  afterEach(() => {
+    setLocalFirstInfra(null);
+    summaryPreviewCache.clear();
+  });
+
+  it("after the background close, the caches and a mounted screen hold no plaintext", async () => {
+    await wiredOpenVault();
+    rememberDecrypted("m1", null, "secret body");
+    summaryPreviewCache.set("m1:", "secret preview");
+    let mountedDropped = 0;
+    const off = onDecryptedTextDropped(() => {
+      mountedDropped += 1;
     });
-    // A row that already showed locked stays locked; one never shown has nothing to keep.
-    expect(shownPreviewOf(shown, "c2")?.previewLocked).toBe(true);
-    expect(shownPreviewOf(shown, "c3")).toBeNull();
-  });
-
-  it("the media key waits while reopening, and the chat's text is kept (closes say why)", async () => {
-    const { closes, lockedTopic } = await wiredOpenVault();
-    await appGoes("background");
-    expect(closes).toEqual(["background"]);
-    // No HISTORY_LOCKED for the background: nothing re-renders "locked".
-    expect(lockedTopic()).toBe(0);
-  });
-
-  it("a device that is really locked: the error says locked, and the list hears it", async () => {
-    const { vault, lockedTopic } = await wiredOpenVault();
-    const sealed = vault.sealText("hello");
-    await appGoes("background");
-    stub.__screen(false);
-    expect(vault.isReopening()).toBe(false);
-    expect(lockedTopic()).toBe(1);
-    let err: unknown = null;
     try {
-      vault.openText(sealed, "own copy");
-    } catch (e) {
-      err = e;
+      await appGoes("background");
+      expect(decryptedFromCache("m1", null)).toBeUndefined();
+      expect(summaryPreviewCache.size).toBe(0);
+      expect(mountedDropped).toBe(1);
+    } finally {
+      off();
     }
-    expect((err as HistoryLockedError).reopening).toBe(false);
+  });
+
+  it("a device lock drops it too (the screen off)", async () => {
+    await wiredOpenVault();
+    rememberDecrypted("m2", null, "secret body");
+    summaryPreviewCache.set("m2:", "secret preview");
+    stub.__screen(false);
+    expect(decryptedFromCache("m2", null)).toBeUndefined();
+    expect(summaryPreviewCache.size).toBe(0);
     stub.__screen(true);
     await flush();
+  });
+
+  it("a mounted chat's rows lose their text and draw as waiting; a server notice stays", () => {
+    const rows = messagesWithoutText([
+      message("a", "hello", { linkPreview: { url: "u" } as never }),
+      message("n", "", { content_type: "SYSTEM", encryption_version: 0 }),
+    ]);
+    expect(rows[0].decrypted_content).toBe("");
+    expect(rows[0].linkPreview).toBeUndefined();
+    // The skeleton: MessageBubble's `isDecryptPending` reads `decrypt_locked`.
+    expect(rows[0].decrypt_locked).toBe(true);
+    expect(rows[1].decrypt_locked).toBeUndefined();
+  });
+
+  it("the list's rows lose their previews and show an empty line, never 'Unlock to read'", () => {
+    const [opening, locked] = summariesWithoutText([
+      summary("c1"),
+      summary("c2", { lastMessageDecrypted: null, previewLocked: true }),
+    ]);
+    expect(opening.lastMessageDecrypted).toBeNull();
+    expect(opening.previewOpening).toBe(true);
+    expect(chatListPreview(opening, false, "me")).toBe("");
+    // A row already shown locked (the device really locked) stays locked.
+    expect(chatListPreview(locked, false, "me")).toBe("🔒 Unlock to read");
+  });
+
+  it("on the return: a preview read while the vault opens is an empty line, then the text", async () => {
+    const { vault } = await wiredOpenVault();
+    const sealed = vault.sealText("hello again");
+    setLocalFirstInfra({
+      encryption: { decryptMessage: async (c: string) => vault.openText(c, "own copy") },
+    } as never);
+    await appGoes("background");
+    mockAppState.currentState = "active";
+    // The list reads before the vault's read answers.
+    await expect(decryptLastMessage(sealed, "c1", "me", "me")).resolves.toBe(PREVIEW_REOPENING);
+    for (const fn of [...mockAppState.listeners]) fn("active");
+    await flush();
+    await expect(decryptLastMessage(sealed, "c1", "me", "me")).resolves.toBe("hello again");
+  });
+
+  it("a device that is really locked still says locked", async () => {
+    const { vault, lockedTopic } = await wiredOpenVault();
+    const sealed = vault.sealText("hello");
+    setLocalFirstInfra({
+      encryption: { decryptMessage: async (c: string) => vault.openText(c, "own copy") },
+    } as never);
+    await appGoes("background");
+    stub.__screen(false);
+    expect(lockedTopic()).toBe(1);
+    await expect(decryptLastMessage(sealed, "c1", "me", "me")).resolves.toBe(PREVIEW_LOCKED);
+    stub.__screen(true);
+    await flush();
+  });
+
+  it("a return over the keyguard (the read says locked) says locked", async () => {
+    const { vault } = await wiredOpenVault();
+    const sealed = vault.sealText("hello");
+    setLocalFirstInfra({
+      encryption: { decryptMessage: async (c: string) => vault.openText(c, "own copy") },
+    } as never);
+    await appGoes("background");
+    stub.__keyguard(true);
+    await appGoes("active");
+    await expect(decryptLastMessage(sealed, "c1", "me", "me")).resolves.toBe(PREVIEW_LOCKED);
   });
 });
 
@@ -618,26 +1073,5 @@ describe("the sources", () => {
       /opened\.fill\(0\)\s*\n\s*requireScreenOn\(\)\s*\n\s*return@AsyncFunction true/,
     );
     expect(probeBody).toMatch(/deviceUnlockedForKeystore\(\)\.also \{ requireScreenOn\(\) \}/);
-  });
-
-  it("the composition root: the background keeps the chat's text and says no HISTORY_LOCKED", () => {
-    const root = read("src/infrastructure/CompositionRoot.ts");
-    const wiring = root.slice(root.indexOf("mediaLocked: reason => {"));
-    expect(wiring.slice(0, wiring.indexOf("},\n"))).toMatch(
-      /if \(reason === "background"\) \{\s*holdMediaKeyLocked\(mediaAccount, "reopening"\);\s*return;\s*\}\s*holdMediaKeyLocked\(mediaAccount\);\s*void import\("@\/presentation\/hooks\/useMessages"\)\.then\(m => m\.clearMessageCaches\(\)\)/,
-    );
-    expect(root).toMatch(
-      /vault\.onLocked\(reason => \{\s*if \(reason === "device"\) emitter\.emit\(HISTORY_LOCKED, \{ rootId: vault\.rootId \}\);/,
-    );
-  });
-
-  it("the chat list keeps a reopening row's preview and reads again at a lock", () => {
-    const src = read("src/presentation/hooks/useSummaries.ts");
-    expect(src).toMatch(/return err\.reopening \? PREVIEW_REOPENING : PREVIEW_LOCKED;/);
-    expect(src).toMatch(
-      /if \(decrypted === PREVIEW_REOPENING\) \{\s*const kept = shownPreviewOf\(summariesRef\.current, s\.conversation\.conversation_id\);\s*if \(kept\) \{\s*Object\.assign\(s, kept\);\s*return;/,
-    );
-    expect(src).toMatch(/infra\.emitter\.on\(HISTORY_LOCKED_TOPIC, debouncedReload\)/);
-    expect(src).toContain("offLocked();");
   });
 });

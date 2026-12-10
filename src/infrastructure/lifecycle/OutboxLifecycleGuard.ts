@@ -54,10 +54,20 @@ import {
   backgroundSecondsRemaining,
   beginBackgroundTime,
   endBackgroundTime,
+  onBackgroundTimeExpired,
 } from "anchat-background-task";
 import { logger } from "@/infrastructure/logger";
-import { holdHistoryOpen } from "@/infrastructure/db/historyBackgroundHold";
+import { historyOpeningSettled, holdHistoryOpen } from "@/infrastructure/db/historyBackgroundHold";
 import type { OutboxFlusher } from "@/infrastructure/sync/OutboxFlusher";
+
+/**
+ * How long before iOS's deadline a round stops, and lets the history vault go: the expiry report
+ * may never reach JavaScript before the app is suspended, so the round bounds itself first.
+ */
+export const BACKGROUND_EXPIRY_MARGIN_MS = 3_000;
+
+/** How long a round waits for the vault's read when its hold opened it again. */
+const HISTORY_OPENING_BOUND_MS = 2_000;
 
 interface OutboxLifecycleGuardOptions {
   /** How long to drain without background time (Android, or iOS refused). Default 5000ms. */
@@ -85,12 +95,20 @@ export class OutboxLifecycleGuard {
   /** A write was queued while the app was not active and a drain was running. */
   private queuedDuringDrain = false;
   /**
-   * The drain's hold on the history vault (`historyBackgroundHold.ts`): every send opens its
-   * planned event from the history, which closes when the app leaves the foreground. Taken as the
-   * drain starts, so the close waits for it; let go when it ends, or as soon as a round gets no
-   * background time (the OS may then suspend or freeze the app, and the vault must be closed).
+   * The history vault held open for the drains (`historyBackgroundHold.ts`): every send opens its
+   * planned event from the history, and mail that arrives meanwhile is opened as in front, so it
+   * stays open for exactly as long as the OS grants background time to the drains, across every
+   * round they chain (`backgroundBudgetMs`). Each round with time takes a hold before it lets the
+   * previous one go; the hold ends at the round's window (a margin before iOS's deadline), at the
+   * OS's expiry report, when a round gets no time, or when the chain ends. Then the vault closes.
+   *
+   * `leavingHold`: taken at once when the app leaves, before any time is asked for, so the close
+   * at leaving waits for the round that asks; handed to that round, let go if none takes it.
    */
-  private releaseHistory: (() => void) | null = null;
+  private leavingHold: (() => void) | null = null;
+  /** The hold of the round running now, and its OS task (`onExpire` names it). */
+  private chainHold: { taskId: string; release: () => void } | null = null;
+  private offExpired: (() => void) | null = null;
   /** Work that will queue rows when it settles, by name (`holdWhilePreparing`). */
   private readonly preparing = new Map<Promise<void>, string>();
 
@@ -107,6 +125,11 @@ export class OutboxLifecycleGuard {
     if (this.subscription) return;
     this.subscription = AppState.addEventListener("change", this.handleChange);
     this.offQueued = this.flusher.onQueued(this.handleQueued);
+    this.offExpired = onBackgroundTimeExpired(taskId => {
+      if (this.chainHold?.taskId !== taskId) return;
+      logger.warn("outbox.background_time_expired", { held_history: true });
+      this.releaseChainHold();
+    });
   }
 
   stop(): void {
@@ -118,6 +141,11 @@ export class OutboxLifecycleGuard {
       this.offQueued();
       this.offQueued = null;
     }
+    this.offExpired?.();
+    this.offExpired = null;
+    // Stopped (the stack goes): nothing it held keeps the vault open.
+    this.releaseChainHold();
+    this.takeLeavingHold()?.();
   }
 
   /**
@@ -195,30 +223,41 @@ export class OutboxLifecycleGuard {
    * behind, or work prepared behind, waits for the foreground.
    */
   private drain(round: DrainRound): void {
+    // Leaving: the vault is held from now, so the close at leaving waits for the round that asks
+    // for time (handed to it), whether a drain runs now or this one is chained after it.
+    if (round.kind === "leaving" && !this.leavingHold && !this.chainHold) {
+      this.leavingHold = holdHistoryOpen("outbox-drain");
+    }
     if (this.draining) {
       this.queuedDuringDrain = true;
       return;
     }
-    this.releaseHistory = holdHistoryOpen("outbox-drain");
     this.draining = (async () => {
       let next: DrainRound | null = round;
       while (next) {
         this.queuedDuringDrain = false;
         const stalled = await this.drainOnce(next);
         const kind: DrainRound["kind"] | null =
-          stalled || this.lastState === "active"
+          this.lastState === "active"
             ? null
-            : this.preparing.size > 0
-              ? "preparing"
-              : this.queuedDuringDrain
-                ? "queued"
-                : null;
+            : // The app left again while this ran: a leaving round of its own, with its hold.
+              this.leavingHold
+              ? "leaving"
+              : stalled
+                ? null
+                : this.preparing.size > 0
+                  ? "preparing"
+                  : this.queuedDuringDrain
+                    ? "queued"
+                    : null;
         next = kind ? { prev: this.lastState, next: this.lastState, kind } : null;
       }
     })().finally(() => {
       this.draining = null;
-      this.releaseHistory?.();
-      this.releaseHistory = null;
+      // The chain is over: its time is given back, and so is the vault. A leaving hold no round
+      // took (the app came back first) goes too.
+      this.releaseChainHold();
+      this.takeLeavingHold()?.();
     });
   }
 
@@ -226,9 +265,28 @@ export class OutboxLifecycleGuard {
    * One round. True when no round should follow it: it reached its deadline with
    * rows still due, it got no background time, or its preparing work outlasted it.
    */
+  private takeLeavingHold(): (() => void) | null {
+    const hold = this.leavingHold;
+    this.leavingHold = null;
+    return hold;
+  }
+
+  /** A round got no background time: nothing keeps the app running, so no vault is held. */
+  private letHistoryGo(kind: DrainRound["kind"]): void {
+    if (kind === "leaving") this.takeLeavingHold()?.();
+    this.releaseChainHold();
+  }
+
+  private releaseChainHold(): void {
+    const held = this.chainHold;
+    this.chainHold = null;
+    held?.release();
+  }
+
   private async drainOnce({ prev, next, kind }: DrainRound): Promise<boolean> {
     const queued = kind !== "leaving";
     const preparing = kind === "preparing";
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
     const budgetLeft = this.backgroundBudgetMs - this.heldMs;
     if (queued && budgetLeft <= 0) {
       logger.info("outbox.background_budget_spent", { held_ms: this.heldMs });
@@ -242,11 +300,11 @@ export class OutboxLifecycleGuard {
     let taskId: string | null = null;
     try {
       taskId = await beginBackgroundTime(preparing ? "outbox-preparing" : "outbox-drain");
-      if (!taskId) this.releaseHistory?.();
+      // No time held (`null`: no OS module): nothing keeps the app from being suspended or
+      // frozen, so the history vault is not held open for this round.
+      if (!taskId) this.letHistoryGo(kind);
     } catch (err) {
-      // No time held: nothing keeps the app from being suspended or frozen, so the history
-      // vault is not held open for this drain.
-      this.releaseHistory?.();
+      this.letHistoryGo(kind);
       // Behind, an ordinary answer: a process woken by a push, with no screen
       // of its own, is refused on every write it queues.
       const fields = { queued, kind, err: err instanceof Error ? err.message : String(err) };
@@ -258,9 +316,29 @@ export class OutboxLifecycleGuard {
       // MUTATION: chained on — a refused round starts another that asks again.
       if (queued) return true;
     }
-    const windowMs = taskId
+    let windowMs = taskId
       ? Math.min(this.backgroundTimeoutMs, Math.max(0, budgetLeft))
       : this.flushTimeoutMs;
+    if (taskId) {
+      // iOS says how long it gives: the round ends, and lets the vault go, a margin before it.
+      const seconds = await backgroundSecondsRemaining();
+      if (typeof seconds === "number") {
+        windowMs = Math.min(windowMs, Math.max(0, seconds * 1000 - BACKGROUND_EXPIRY_MARGIN_MS));
+      }
+      // This round's hold, taken before the previous one goes (the vault stays open between
+      // rounds of the chain); bounded by a timer at the window's end as well as by the chain's,
+      // so it never outlasts the time the OS granted even if the round still waits on the network.
+      const hold =
+        (kind === "leaving" ? this.takeLeavingHold() : null) ?? holdHistoryOpen("outbox-drain");
+      const previous = this.chainHold;
+      this.chainHold = { taskId, release: hold };
+      previous?.release();
+      holdTimer = setTimeout(() => {
+        if (this.chainHold?.release === hold) this.releaseChainHold();
+      }, windowMs);
+      // A hold taken behind opens the vault with a read: the sends wait for its answer, briefly.
+      await historyOpeningSettled(HISTORY_OPENING_BOUND_MS);
+    }
     try {
       if (preparing) {
         // Nothing to hold where there is no time to ask for (`null`: no OS module).
@@ -302,6 +380,7 @@ export class OutboxLifecycleGuard {
       });
       return false;
     } finally {
+      clearTimeout(holdTimer);
       if (taskId) {
         endBackgroundTime(taskId);
         this.heldMs += Date.now() - started;

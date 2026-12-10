@@ -22,6 +22,8 @@ interface NativeAnchatBackgroundTask {
   end?(id: string): boolean;
   /** iOS only. */
   remainingSeconds?(): Promise<number>;
+  /** iOS: the `onExpire` report of a task iOS ended at its deadline. */
+  addListener?(event: "onExpire", cb: (e: { id?: unknown }) => void): { remove(): void };
 }
 
 /** The headless task that holds Android's time (AnchatBackgroundTimeService.TASK_NAME). */
@@ -99,4 +101,19 @@ export async function backgroundSecondsRemaining(): Promise<number | "foreground
   if (!native?.remainingSeconds) return null;
   const seconds = await native.remainingSeconds();
   return Number.isFinite(seconds) && seconds < 1e6 ? seconds : "foreground";
+}
+
+/**
+ * Hear iOS end a task at its deadline (`onExpire`, sent by the module's expiration handler, which
+ * has already ended it): the work that held it learns its time is over. Only a report, and only if
+ * JavaScript still runs before the suspension; a holder bounds itself as well. Nothing off iOS.
+ * Returns the unsubscribe.
+ */
+export function onBackgroundTimeExpired(cb: (id: string) => void): () => void {
+  if (Platform.OS !== "ios") return () => undefined;
+  if (native === undefined) native = loadNative();
+  const sub = native?.addListener?.("onExpire", e => {
+    if (typeof e?.id === "string") cb(e.id);
+  });
+  return () => sub?.remove();
 }

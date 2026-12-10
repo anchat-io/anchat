@@ -49,6 +49,7 @@ jest.mock("anchat-background-task", () => ({
   },
   endBackgroundTime: (id: string) => void mockBackground.held.delete(id),
   backgroundSecondsRemaining: async () => null,
+  onBackgroundTimeExpired: () => () => undefined,
 }));
 
 jest.mock("@/infrastructure/logger", () => ({

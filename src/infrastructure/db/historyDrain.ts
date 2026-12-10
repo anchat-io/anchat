@@ -43,6 +43,7 @@ import {
   HistoryValueError,
   INBOX_PREFIX,
   registeredHistoryVaults,
+  findHistoryVault,
   forgetHistoryVault,
   lockAllHistoryVaults,
   type HistoryLockReason,
@@ -55,7 +56,13 @@ import {
   restartHistoryKeySettle,
   stopHistoryKeySettle,
 } from "@/infrastructure/keychain/historyKeySettle";
-import { historyOpenHeld, onHistoryHoldsReleased } from "./historyBackgroundHold";
+import {
+  historyMayOpenNow,
+  historyOpenHeld,
+  noteHistoryOpening,
+  onHistoryHeld,
+  onHistoryHoldsReleased,
+} from "./historyBackgroundHold";
 import type { SqlArg } from "./types";
 
 /** The long-lived history columns, each with its key column (the partial indexes of 0319). */
@@ -275,15 +282,16 @@ let stopLockEvents: (() => void) | null = null;
 /**
  * The device's lock and unlock, for every registered vault: a lock zeroes their
  * keys, an unlock reads them again (the read is the fact; the event is the trigger).
- * The app leaving the foreground closes them too (`closeForBackground`), and its return reads
- * them again (`wireHistoryVault`). One native subscription however many stacks are up.
+ * The app leaving the foreground closes them too (`closeForBackground`), unless work holds them
+ * open in background time the OS granted (`historyBackgroundHold.ts`): the first hold taken behind
+ * reads them again, the last let go closes them. The return to the front reads them again
+ * (`wireHistoryVault`). One native subscription however many stacks are up.
  */
 function startDeviceLockEvents(): () => void {
   lockEventUsers += 1;
   if (stopLockEvents === null) {
     const stopEvents = onDeviceLockEvents(
       () => {
-        backgroundClose?.cancel();
         stopHistoryKeySettle();
         lockAllHistoryVaults("device");
         logger.info("atrest.device_locked", {});
@@ -298,13 +306,19 @@ function startDeviceLockEvents(): () => void {
     // passcode prompt and system sheets leave the app inactive and in front.
     const appState = AppState.addEventListener("change", state => {
       if (state === "background") closeForBackground();
-      else if (state === "active") backgroundClose?.cancel();
+    });
+    const offHeld = onHistoryHeld(() => {
+      if (AppState.currentState === "background") unlockRegisteredVaults(BACKGROUND_HOLD_TRIGGER);
+    });
+    const offReleased = onHistoryHoldsReleased(() => {
+      if (AppState.currentState === "background") closeNowForBackground();
     });
     stopLockEvents = () => {
-      backgroundClose?.cancel();
       stopEvents();
       offReadable();
       appState.remove();
+      offHeld();
+      offReleased();
     };
   }
   let released = false;
@@ -319,86 +333,116 @@ function startDeviceLockEvents(): () => void {
   };
 }
 
-/** The close waiting for work that holds the vault open (`historyBackgroundHold.ts`). */
-let backgroundClose: { cancel: () => void } | null = null;
+const BACKGROUND_HOLD_TRIGGER = "background_hold";
 
 /**
  * The app left the foreground: every vault closes, its keys zeroed, so none is in the memory of a
  * process the OS then suspends or freezes (it may lock the phone with no event this process
  * hears). After the other listeners of the same change (the outbox's drain at leaving takes its
- * hold in one), at once unless work holds the vault open, else when the last hold is released.
+ * hold in one), at once unless work holds the vault open; then the last hold let go closes it.
  * Coming back reads the key again (the read is the fact).
  */
 function closeForBackground(): void {
-  backgroundClose?.cancel();
-  let cancelled = false;
-  let offReleased: (() => void) | null = null;
-  const close = () => {
-    offReleased?.();
-    if (cancelled || backgroundClose !== handle) return;
-    backgroundClose = null;
-    if (AppState.currentState === "active") return;
-    stopHistoryKeySettle();
-    lockAllHistoryVaults("background");
-    logger.info("atrest.background_locked", {});
-  };
-  const handle = {
-    cancel: () => {
-      cancelled = true;
-      offReleased?.();
-      if (backgroundClose === handle) backgroundClose = null;
-    },
-  };
-  backgroundClose = handle;
   void Promise.resolve().then(() => {
-    if (cancelled) return;
-    if (!historyOpenHeld()) {
-      close();
+    if (AppState.currentState !== "background") return;
+    if (historyOpenHeld()) {
+      logger.info("atrest.background_close_held", {});
       return;
     }
-    logger.info("atrest.background_close_held", {});
-    offReleased = onHistoryHoldsReleased(close);
+    closeNowForBackground();
   });
 }
 
+function closeNowForBackground(): void {
+  stopHistoryKeySettle();
+  lockAllHistoryVaults("background");
+  logger.info("atrest.background_locked", {});
+}
+
 const UNLOCK_SETTLE_TRIGGER = "unlock_settling";
+const UNAVAILABLE_RETRY_TRIGGER = "unavailable_retry";
+
+/**
+ * A read the OS refused for a reason that is neither the lock nor a gone or wrong key
+ * (`atrest.history_key_unavailable`) is asked again after these waits; past them the vault is
+ * said locked (`confirmLocked`: what waited for it ends, and the screens say locked) and the
+ * failure is an ERROR with its cause. The next trigger asks again from the first wait.
+ */
+export const UNAVAILABLE_RETRY_MS: readonly number[] = [500, 2_000, 5_000];
+const unavailableRetries = new WeakMap<HistoryVault, number>();
+const retryTimers = new WeakMap<HistoryVault, ReturnType<typeof setTimeout>>();
 
 /**
  * Ask every registered vault to open (an unlock event, the app coming to the
  * front). A vault that answers "locked" stays closed until the next trigger; one that answers
  * "pending" is asked again shortly (`historyKeySettle.ts`), and its opening is the signal
  * everything that waits for the unlock hears (`HISTORY_UNLOCKED`, `onHistoryVaultUnlocked`). A
- * key that is gone or wrong is
- * the account's refusal, routed where the open routes it (`keyRefused`); a key the OS
- * did not hand over for another reason is logged by name and the vault stays closed
- * (the next trigger asks again).
+ * key that is gone or wrong is the account's refusal, routed where the open routes it
+ * (`keyRefused`); a key the OS did not hand over for another reason is asked again a few times
+ * (`UNAVAILABLE_RETRY_MS`).
  */
 export function unlockRegisteredVaults(trigger: string): void {
-  // Behind, nothing is opened: the app's return reads the key (`app_active`). A device unlocked
-  // while the app is not in front, or a settle answer that lands then, leaves the vaults closed.
-  if (AppState.currentState === "background") {
+  // Behind, nothing is opened unless work holds the vault open in granted time: the app's return
+  // reads the key (`app_active`). A device unlocked while the app is not in front, or a settle
+  // answer that lands then, leaves the vaults closed.
+  if (!historyMayOpenNow()) {
     logger.info("atrest.vault_unlock_deferred", { trigger });
     return;
   }
   // A new trigger asks now: the waits start again from the shortest.
   if (trigger !== UNLOCK_SETTLE_TRIGGER) restartHistoryKeySettle();
-  for (const vault of registeredHistoryVaults()) {
-    if (vault.isOpen()) continue;
-    vault.unlock().then(
-      outcome => logger.info("atrest.vault_unlock", { trigger, outcome }),
-      err => {
-        logger.error("atrest.vault_unlock_failed", {
-          trigger,
-          code: err instanceof HistoryKeyError ? err.code : null,
-          message: (err as Error)?.message ?? String(err),
-        });
-        if (err instanceof HistoryKeyError && err.code !== "atrest.history_key_unavailable") {
-          const refuse = keyRefusals.get(vault);
-          // A vault registered and never wired (no stack on it): said by name, never dropped.
-          if (refuse) refuse(err);
-          else logger.error("atrest.vault_refusal_unrouted", { trigger, code: err.code });
-        }
-      },
-    );
+  noteHistoryOpening(
+    Promise.all(registeredHistoryVaults().map(vault => unlockVault(vault, trigger))),
+  );
+}
+
+function unlockVault(vault: HistoryVault, trigger: string): Promise<unknown> {
+  if (vault.isOpen()) return Promise.resolve();
+  if (trigger !== UNAVAILABLE_RETRY_TRIGGER) {
+    // A new trigger starts the retries again.
+    unavailableRetries.delete(vault);
+    clearTimeout(retryTimers.get(vault));
+    retryTimers.delete(vault);
   }
+  return vault.unlock().then(
+    outcome => {
+      if (outcome === "open") unavailableRetries.delete(vault);
+      logger.info("atrest.vault_unlock", { trigger, outcome });
+    },
+    err => {
+      logger.error("atrest.vault_unlock_failed", {
+        trigger,
+        code: err instanceof HistoryKeyError ? err.code : null,
+        message: (err as Error)?.message ?? String(err),
+      });
+      if (!(err instanceof HistoryKeyError)) return;
+      if (err.code === "atrest.history_key_unavailable") {
+        retryUnavailable(vault, err);
+        return;
+      }
+      const refuse = keyRefusals.get(vault);
+      // A vault registered and never wired (no stack on it): said by name, never dropped.
+      if (refuse) refuse(err);
+      else logger.error("atrest.vault_refusal_unrouted", { trigger, code: err.code });
+    },
+  );
+}
+
+function retryUnavailable(vault: HistoryVault, err: HistoryKeyError): void {
+  const tries = unavailableRetries.get(vault) ?? 0;
+  if (tries >= UNAVAILABLE_RETRY_MS.length) {
+    unavailableRetries.delete(vault);
+    logger.error("atrest.vault_reopen_failed", { tries, message: err.message });
+    vault.confirmLocked();
+    return;
+  }
+  unavailableRetries.set(vault, tries + 1);
+  retryTimers.set(
+    vault,
+    setTimeout(() => {
+      retryTimers.delete(vault);
+      if (findHistoryVault(vault.rootId) !== vault || !historyMayOpenNow()) return;
+      unlockVault(vault, UNAVAILABLE_RETRY_TRIGGER);
+    }, UNAVAILABLE_RETRY_MS[tries]),
+  );
 }

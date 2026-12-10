@@ -438,7 +438,11 @@ class AnchatDeviceKeyModule : Module() {
               val keyguard = c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
               emitLock(keyguard.isDeviceLocked)
             }
-            Intent.ACTION_USER_PRESENT -> emitLock(false)
+            // The user is in: no dream shows (a DREAMING_STOPPED missed must not hold the key back).
+            Intent.ACTION_USER_PRESENT -> {
+              dreaming = false
+              emitLock(false)
+            }
             // A screensaver (a dream, on a charger) can lock the phone with the screen on and
             // no SCREEN_OFF: it starts as a lock, and the key is not handed over during it.
             Intent.ACTION_DREAMING_STARTED -> {
