@@ -354,6 +354,9 @@ export class MeshCalls {
     const kit = this.host.groupCalls();
     const peer = origin.direction === "OUTGOING" ? origin.calleeId : origin.callerId;
     if (!peer || invitees.includes(peer)) throw new CallAddRefusedError();
+    // A 1:1 peer this phone would refuse as a party (a block made mid-call, no contact any
+    // more) is no group call's first pair: nothing is created.
+    if ((await this.seatAcceptable(peer)) !== null) throw new CallAddRefusedError();
     const peerDevice = signaling.boundDeviceOf(origin.callId);
     if (!peerDevice) throw new Error("[MeshCalls] the 1:1 call is bound to no device of the peer");
     // 1. The peer's veto, over the 1:1 call.
@@ -442,6 +445,13 @@ export class MeshCalls {
       originCallId: origin.callId,
     };
     await this.admitSeats(session, roster, "escalation");
+    if (session.out.has(peerSeat.seatId)) {
+      // Refused since the check above: the escalation stops here, nothing adopted.
+      // MUTATION: adopted anyway — the 1:1 connection becomes a pair with someone refused.
+      logger.warn("call.mesh.escalation_refused", {});
+      await this.leaveQuietly(callId, mine.seatId);
+      throw new CallAddRefusedError();
+    }
     this.session = session;
     const call = await this.handler.adoptFromDirect(this.host.direct(), origin, callId, invitees, {
       self: mineNow.joinSeq,
@@ -566,6 +576,12 @@ export class MeshCalls {
       addedBy: null,
       originCallId: origin.callId,
     };
+    // This device's own seat is its own whatever the handed roster says of it.
+    // MUTATION: not pinned — a roster naming another person on it makes this phone a stranger here.
+    session.roster.set(seat.seatId, {
+      userId: this.host.getUserId(),
+      deviceId: await this.requireSignaling().selfDeviceId(),
+    });
     await this.admitSeats(session, (body.roster as GroupRosterSeat[]) ?? [], "origin");
     const roster = session.roster;
     const adderSeatId = [...roster].find(([, e]) => e.userId === adder)?.[0];
@@ -587,6 +603,17 @@ export class MeshCalls {
     if (!this.host.isLive(origin) || mine?.state !== "joined" || theirs?.state !== "joined") {
       // The adder gave up, or this call ended meanwhile: the 1:1 call goes on.
       logger.info("call.mesh.origin_seat_lapsed", {});
+      await this.leaveQuietly(callId, seat.seatId);
+      return;
+    }
+    // The host is the person who placed the 1:1 call: this phone when it called, the adder
+    // when the adder called. An adder that named itself host of a call it did not place is
+    // claiming a right it does not have: the seat is refused, the 1:1 call goes on. A call with
+    // no host (an older adder) lets nobody remove.
+    // MUTATION: the host taken as the server answered it — a modified callee removes anyone.
+    const host = origin.direction === "OUTGOING" ? seat.seatId : adderSeatId;
+    if (state.hostSeatId !== null && state.hostSeatId !== host) {
+      logger.warn("call.mesh.origin_seat_dropped", { why: "host_not_the_caller" });
       await this.leaveQuietly(callId, seat.seatId);
       return;
     }

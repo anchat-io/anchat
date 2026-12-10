@@ -518,6 +518,15 @@ describe("the escalation of a 1:1 call", () => {
     expect(t.signaling.ringIntoMesh).not.toHaveBeenCalled();
   });
 
+  it("a 1:1 peer this phone would refuse is no first pair: nothing created", async () => {
+    const t = setup();
+    peerAgrees(t);
+    t.judge.blockedEitherWay.mockImplementation(async (u: string) => u === "b");
+    // MUTATION: adopted anyway — a blocked peer becomes the group call's first pair.
+    await expect(t.calls.add(t.current()!, ["c"])).rejects.toBeInstanceOf(CallAddRefusedError);
+    expect(t.ops.filter(o => o.op === "create")).toEqual([]);
+  });
+
   it("this device's own check refuses an invitee it could not ring: nothing is asked", async () => {
     const t = setup();
     await expect(t.calls.add(t.current()!, ["blocked"])).rejects.toBeInstanceOf(
@@ -656,6 +665,77 @@ describe("the origin peer's side", () => {
     // MUTATION: the handed roster taken whole — the blocked person is rung here.
     expect(t.calls.handler.heldParties().has("blocked")).toBe(false);
     expect(t.current()?.participants.has("blocked")).toBe(false);
+  });
+
+  it("refuses a seat whose call names as host someone who did not place the 1:1 call", async () => {
+    // This phone (a) called b; b escalates and names its own seat the host.
+    const t = setup("a");
+    const forged = (host: string | null) =>
+      wire(
+        2,
+        [
+          seat(seatOfUser("a"), "joined", 2),
+          seat(seatOfUser("b"), "joined", 1),
+          seat(seatOfUser("c"), "ringing", 0),
+        ],
+        host ? { host_seat_id: host } : {},
+      );
+    const fromB: GroupCallEvent = {
+      callId: "c1",
+      from: "b",
+      type: "group.seat",
+      body: {
+        call_id: CALL,
+        seat_id: seatOfUser("a"),
+        seat_secret: "1".repeat(64),
+        media: "VIDEO",
+        started_at_ms: 1_000,
+        origin_call_id: "c1",
+        r_hash: null,
+        roster: [
+          { seat_id: seatOfUser("a"), user_id: "a", device_id: "a-dev" },
+          { seat_id: seatOfUser("b"), user_id: "b", device_id: "b-dev" },
+          { seat_id: seatOfUser("c"), user_id: "c", device_id: null },
+        ],
+        adder_tier_cert: "cert-of-b",
+      },
+    };
+    t.answers.join = [forged(seatOfUser("b"))];
+    t.answers.leave = [wire(3, [])];
+    await t.calls.onGroupEvent(fromB);
+    // MUTATION: the server's host taken as it is — a modified callee can remove anyone.
+    expect(t.current()?.callId).toBe("c1");
+    expect(t.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("a"));
+    // The caller named host, or no host at all (an older adder): the seat is taken.
+    for (const host of [seatOfUser("a"), null]) {
+      const u = setup("a");
+      u.answers.join = [forged(host)];
+      await u.calls.onGroupEvent(fromB);
+      expect(u.current()?.callId).toBe(CALL);
+    }
+  });
+
+  it("its own seat is its own whatever the handed roster names on it", async () => {
+    const t = setup("b");
+    t.answers.join = [
+      wire(2, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "ringing", 0),
+      ]),
+    ];
+    const evt = seatEvent();
+    (evt.body as { roster: Array<Record<string, unknown>> }).roster[1] = {
+      seat_id: seatOfUser("b"),
+      user_id: "c",
+      device_id: null,
+    };
+    await t.calls.onGroupEvent(evt);
+    expect(t.current()?.callId).toBe(CALL);
+    const roster = (t.calls as unknown as { session: { roster: Map<string, { userId: string }> } })
+      .session.roster;
+    // MUTATION: not pinned — this phone's own seat is someone else's here.
+    expect(roster.get(seatOfUser("b"))?.userId).toBe("b");
   });
 
   it("takes no seat an unpaid adder hands it, and stays in the 1:1 call", async () => {
