@@ -92,17 +92,16 @@ describe("the removed phone", () => {
       },
     }).actions;
 
-  it("its own seat removed ends its part by that name, with its own text", () => {
-    // MUTATION: read as a plain leave — the removed person reads "Call Ended".
+  it("its own seat removed ends its part by that name, and reads as any other end", () => {
+    // MUTATION: read as a plain leave — the removal is lost from the end's reason.
     expect(end({ state: "gone", leftReason: "LEFT", removed: true })).toEqual([
       { kind: "end", reason: CallEndReason.REMOVED_FROM_CALL },
     ]);
     expect(end({ state: "gone", leftReason: "LEFT" })).toEqual([
       { kind: "end", reason: CallEndReason.LOCAL_HANGUP },
     ]);
-    expect(callEndedText(false, CallEndReason.REMOVED_FROM_CALL)).toBe(
-      "You were removed from the call",
-    );
+    // The text is the plain one: the removed person is not told how it ended.
+    expect(callEndedText(false, CallEndReason.REMOVED_FROM_CALL)).toBe("Call Ended");
   });
 });
 
