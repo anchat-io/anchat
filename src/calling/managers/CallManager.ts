@@ -83,6 +83,7 @@ import {
   getCallerName,
   getCalleeName,
   isIncomingRinging,
+  callKind,
   isDepartingTile,
   nativeCallIdOf,
   ringIsCall,
@@ -1954,6 +1955,19 @@ export class CallManager extends EventEmitter {
    * answered was ended by the other side (the user's own Decline is routed apart,
    * `declineFromNativeSurface`), so it is the caller's ring end.
    */
+  /**
+   * Android: the app was swiped away from Recents during the call (its media service heard it).
+   * The call ends as the user's hang-up: a group call's leave and frames go (owed when the
+   * network is down), a 1:1 call's end frames go. A call still ringing here is left to its ring.
+   * MUTATION: ignored — the call runs on headless, the microphone open, until the others give up.
+   */
+  async endedByTaskRemoval(): Promise<void> {
+    const call = this.currentCall;
+    if (!call || !this.isLive(call) || isIncomingRinging(call)) return;
+    logger.info("call.ended_by_task_removal", { kind: callKind(call) });
+    await this.endCall();
+  }
+
   async endedOnNativeSurface(callId: string): Promise<void> {
     const call = this.currentCall;
     if (!call || nativeCallIdOf(call) !== callId) return;

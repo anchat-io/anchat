@@ -53,6 +53,17 @@ class CallMediaForegroundService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  /**
+   * The app was swiped away from Recents during the call. The service is not stopped with the
+   * task (`stopWithTask` defaults to false), so the process and its JavaScript live on: the
+   * call is ended there as a hang-up (CallManager.endedByTaskRemoval), which sends its leave and
+   * stops this service. Not stopped here: the leave must go out first.
+   */
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    CallTaskRemoved.dispatch()
+    super.onTaskRemoved(rootIntent)
+  }
+
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val video = intent?.getBooleanExtra(EXTRA_VIDEO, false) ?: false
     createChannel()

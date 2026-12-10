@@ -67,6 +67,7 @@ type NativeModuleWithEvents = IAnchatNtfy & {
   ): { remove(): void };
   addListener(event: "onCallTick", listener: (e: { at: number }) => void): { remove(): void };
   addListener(event: "onCallLaunchChanged", listener: () => void): { remove(): void };
+  addListener(event: "onCallTaskRemoved", listener: () => void): { remove(): void };
   addListener(
     event: "onKeyguardChanged",
     listener: (e: { locked: boolean }) => void,
@@ -204,6 +205,16 @@ export async function dismissNtfyTypeNotifications(types: readonly string[]): Pr
 export function addNtfyCallPushListener(listener: (e: NtfyCallPushEvent) => void): () => void {
   if (!nativeModule) return () => {};
   const sub = nativeModule.addListener("onCallPush", listener);
+  return () => sub.remove();
+}
+
+/**
+ * Hear the app's task swiped away while a call's media service runs (Android). The call is to
+ * end as a hang-up. A no-op disposer where the module is absent (iOS has no such event).
+ */
+export function addNtfyCallTaskRemovedListener(listener: () => void): () => void {
+  if (!nativeModule) return () => {};
+  const sub = nativeModule.addListener("onCallTaskRemoved", listener);
   return () => sub.remove();
 }
 

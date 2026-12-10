@@ -36,6 +36,7 @@ import { logger } from "@/infrastructure/logger";
 import { AppState } from "react-native";
 import {
   addNtfyCallPushListener,
+  addNtfyCallTaskRemovedListener,
   cancelNtfyCallNotification,
   consumePendingNtfyCallAction,
   armNtfyPipOverlay,
@@ -67,6 +68,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
   private static instance: CallKeepService | null = null;
 
   private removePushListener: (() => void) | null = null;
+  private removeTaskListener: (() => void) | null = null;
   private managerListenerAttached = false;
   private initialized = false;
 
@@ -94,6 +96,17 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
 
     this.removePushListener = addNtfyCallPushListener(e => {
       void this.handleCallPush(e);
+    });
+    // Swiped away from Recents during a call: the call ends as a hang-up. Straight to the
+    // manager, not through a screen: the Activity, and every screen with it, is gone.
+    // MUTATION: not heard — the call runs on with no screen and an open microphone.
+    this.removeTaskListener = addNtfyCallTaskRemovedListener(() => {
+      void (async () => {
+        const { peekCallManager } = await import("../managers/CallManager");
+        await peekCallManager()?.endedByTaskRemoval();
+      })().catch((err: unknown) =>
+        logger.warn("call.task_removed_end_failed", { error: String(err) }),
+      );
     });
 
     // No VoIP token on Android — push identity is the ntfy topic, registered
@@ -747,6 +760,8 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
   cleanup(): void {
     this.removePushListener?.();
     this.removePushListener = null;
+    this.removeTaskListener?.();
+    this.removeTaskListener = null;
     this.initialized = false;
     this.managerListenerAttached = false;
     this.presentedCallIds.clear();

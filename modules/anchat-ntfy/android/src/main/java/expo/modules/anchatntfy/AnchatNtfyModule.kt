@@ -76,7 +76,18 @@ class AnchatNtfyModule : Module() {
       "onCallTick",
       "onCallLaunchChanged",
       "onKeyguardChanged",
+      "onCallTaskRemoved",
     )
+
+    // The task swiped away during a call (CallMediaForegroundService.onTaskRemoved).
+    OnStartObserving("onCallTaskRemoved") {
+      CallTaskRemoved.listener = {
+        this@AnchatNtfyModule.sendEvent("onCallTaskRemoved", emptyMap<String, Any>())
+      }
+    }
+    OnStopObserving("onCallTaskRemoved") {
+      CallTaskRemoved.listener = null
+    }
 
     // Process-level visibility for the app lock (AppVisibility): observed from
     // module creation so the value is right whenever JS first asks.
