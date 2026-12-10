@@ -624,6 +624,8 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   private mesh: MeshSignaling | null = null;
   /** The doors of the group call's parties, read once per party per call. */
   private meshLinks = new Map<string, Promise<CallLink>>();
+  /** The group rings being placed now, by invitee: whether an end came for one meanwhile. */
+  private readonly meshRinging = new Map<string, { callId: string; cancelled: boolean }>();
   /**
    * Door reads started for an add to the 1:1 call they are keyed by, before it became a group
    * call (`warmMeshLinks`): the group call it becomes takes them (`handOverToMesh`).
@@ -1093,6 +1095,30 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   async ringIntoMesh(input: MeshRingInput): Promise<number> {
     const mesh = this.meshOf(input.callId);
     if (!mesh) throw new Error("[CallSignaling] no group call to ring into");
+    // Held as a ring end in flight (`trackRingEnd`): an end of the call meanwhile keeps the
+    // sessions until this ring has ended the devices it rang after it.
+    const flight = { callId: input.callId, cancelled: false };
+    this.meshRinging.set(input.invitee, flight);
+    const run = this.ringIntoMeshRun(input, mesh, flight);
+    void this.trackRingEnd(
+      input.callId,
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    try {
+      return await run;
+    } finally {
+      if (this.meshRinging.get(input.invitee) === flight) this.meshRinging.delete(input.invitee);
+    }
+  }
+
+  private async ringIntoMeshRun(
+    input: MeshRingInput,
+    mesh: MeshSignaling,
+    flight: { cancelled: boolean },
+  ): Promise<number> {
     const doors = this.doors();
     const timing = input.timing ?? newRingTiming();
     const key = await doors.requireRingKey(input.invitee);
@@ -1184,6 +1210,17 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       }
       throw refusal;
     }
+    if (flight.cancelled || this.mesh !== mesh) {
+      // The call ended (or this ring was cancelled) while the ring was being placed: the end
+      // found no ring to end, so the devices rung since are ended here.
+      // MUTATION: left out — a device rung after the end rings on for its 30 s.
+      if (rung.length > 0) {
+        this.meshRung.set(input.invitee, { fields, devices: rung });
+        await this.sendMeshRingEnds(mesh, [input.invitee]);
+      }
+      logger.info("call.mesh.ring_stopped_by_end", { rung: rung.length });
+      return rung.length;
+    }
     if (rung.length === 0) throw new NoDeviceRungError(link.devices.length);
     this.meshRung.set(input.invitee, { fields, devices: rung });
     // Rung: how many of the devices behind the door, and how many of those on the roster. A ring
@@ -1213,7 +1250,12 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     for (const invitee of invitees) {
       const rung = this.meshRung.get(invitee);
       this.meshRung.delete(invitee);
-      if (!rung) continue;
+      if (!rung) {
+        // Its ring still being placed: it ends what it rang once it is (`ringIntoMesh`).
+        const ringing = this.meshRinging.get(invitee);
+        if (ringing?.callId === mesh.callId) ringing.cancelled = true;
+        continue;
+      }
       try {
         const key = await doors.requireRingKey(invitee);
         const link = await this.meshLink(invitee);

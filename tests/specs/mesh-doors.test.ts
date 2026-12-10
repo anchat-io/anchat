@@ -79,6 +79,8 @@ class Doors {
   readonly lastRingFields = new Map<Uint8Array, Carried["ring"]>();
   /** When set, the next ring END waits here before it lands (a slow deposit). */
   holdEnd: Promise<void> | null = null;
+  /** A ring START to this device waits here before it lands (a slow deposit), by device. */
+  readonly holdStart = new Map<string, Promise<void>>();
   /** A ring START to one of these devices is refused with its error. */
   readonly refuseRing = new Map<string, Error>();
   /** The door each person's link is read through now (a default one when unset). */
@@ -145,6 +147,11 @@ class Doors {
         const ring = route.kind === "stored" ? route.ring : undefined;
         const refused = ring?.phase === "start" ? this.refuseRing.get(device.deviceId) : undefined;
         if (refused) throw refused;
+        const heldStart = ring?.phase === "start" ? this.holdStart.get(device.deviceId) : undefined;
+        if (heldStart) {
+          this.holdStart.delete(device.deviceId);
+          await heldStart;
+        }
         if (ring?.phase === "end" && this.holdEnd) {
           const hold = this.holdEnd;
           this.holdEnd = null;
@@ -339,6 +346,27 @@ describe("a group call over doors", () => {
     t.adder.forgetWarmedForAdd(origin);
     t.adder.warmMeshLinks(origin, [BOB]);
     expect(t.doors.reads.get(BOB)).toBe(2);
+  });
+
+  it("a call ended while a group ring is placed ends every device rung, the ones after the end too", async () => {
+    const t = await setup();
+    let release: () => void = () => {};
+    t.doors.holdStart.set(phone.deviceId, new Promise<void>(r => (release = r)));
+    const ringing = ringBob(t.adder);
+    await until(
+      () => t.doors.carried.some(c => c.to === tablet.deviceId && c.ring?.phase === "start"),
+      "the tablet rung while the phone's deposit hangs",
+    );
+    // The call ends here, as MeshCalls ends it: the rings cancelled, then the call cleared.
+    await t.adder.cancelMeshRings(CALL, [BOB]);
+    t.adder.clearPeer(CALL);
+    release();
+    await ringing;
+    const starts = t.doors.carried.filter(c => c.ring?.phase === "start").map(c => c.to);
+    const ends = t.doors.carried.filter(c => c.ring?.phase === "end").map(c => c.to);
+    expect(starts.sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
+    // MUTATION: no sweep after the end — the end found no ring, and both phones ring on.
+    expect(ends.sort()).toEqual([phone.deviceId, tablet.deviceId].sort());
   });
 
   it("a device whose ring is refused logs the server's code and reason", async () => {
