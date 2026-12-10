@@ -25,6 +25,7 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { dismissErasedAccountNotifications } from "@/services/erasedChatNotifications";
 import { eraseAccountFiles } from "./eraseAccountFiles";
+import { eraseOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
 import { armAccountErase, settleOwedAccountErase } from "./owedAccountErase";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { clearCallStoreForAccountChange } from "@/calling/state/callStore";
@@ -896,6 +897,16 @@ async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntr
       // MUTATION: not called — the forgotten account's notifications stay, and a tap opens
       // nothing it held.
       await dismissErasedAccountNotificationsHere();
+    }
+
+    // The plaintext sources of own copies a send could not write (`owedOwnCopies.ts`): gone at
+    // every logout, a plain one too; nothing pays them once the account is not open.
+    if (userId) {
+      try {
+        await eraseOwedOwnCopies(userId);
+      } catch (error) {
+        teardownLog.error("logout.owed_copies_erase_failed", error);
+      }
     }
 
     // Forget also drops the file-based caches (attachments, persistent file

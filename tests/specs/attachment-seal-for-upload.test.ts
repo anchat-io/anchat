@@ -227,8 +227,21 @@ import {
   setMediaAccount,
   isErasablePath,
   mediaRootFor,
+  owedOwnCopiesDirFor,
 } from "@/shared/mediaPaths";
-import { deriveMediaKey, holdMediaKey, writeSealedMedia } from "@/shared/plainMedia";
+import {
+  deriveMediaKey,
+  holdMediaKey,
+  holdMediaKeyLocked,
+  writeSealedMedia,
+} from "@/shared/plainMedia";
+import {
+  OWED_MAX_AGE_MS,
+  eraseOwedOwnCopies,
+  isOwnCopyOwed,
+} from "@/data/attachments/owedOwnCopies";
+import { discardUnsentAttachments } from "@/data/attachments/outgoingFiles";
+import { eraseAccountFiles } from "@/features/settings/services/eraseAccountFiles";
 import persistentCache from "@/shared/persistentCache";
 
 const manager = AttachmentManager.getInstance();
@@ -608,5 +621,173 @@ describe("uploadSealed sends each sealed file as a stored file, in parts", () =>
         type: "document",
       }),
     );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe("the sender's own copy never holds the send back: owed while the vault is closed", () => {
+  const owedDir = () => owedOwnCopiesDirFor("alice");
+  const pay = (held: (id: string) => Promise<boolean> = async () => true) =>
+    manager.payOwedOwnCopies("alice", held);
+
+  afterEach(async () => {
+    await eraseOwedOwnCopies("alice");
+  });
+
+  it("the phone locked during the send: the upload is sealed and goes, the own copy is owed", async () => {
+    holdMediaKeyLocked("alice", "locked");
+    const sealed = (await seal())!;
+    // The recipients' file: sealed under the file's own key alone, no vault needed.
+    const stream = disk(outgoingFilePathFor("alice", sealed.id));
+    expect(Buffer.from(decryptBytes(fromHex(sealed.encryptionKey), stream)).toString()).toBe(PLAIN);
+    // The own copy: not written, owed, its source kept in the account's own documents.
+    expect(existsSync(realPath(sealed.localUri))).toBe(false);
+    expect(isOwnCopyOwed(sealed.id)).toBe(true);
+    expect(readFileSync(realPath(`${owedDir()}${sealed.id}.src`)).toString()).toBe(PLAIN);
+    expect(isErasablePath(`${owedDir()}${sealed.id}.src`, "alice")).toBe(true);
+  });
+
+  it("the vault closed for the background: owed at once, never a wait for the return", async () => {
+    holdMediaKeyLocked("alice", "reopening");
+    // MUTATION: the own copy waits for the vault's reopening — the send waits with it.
+    const answer = await Promise.race([
+      seal(),
+      new Promise<"waited">(r => setTimeout(() => r("waited"), 2_000)),
+    ]);
+    expect(answer).not.toBe("waited");
+    expect(isOwnCopyOwed((answer as { id: string }).id)).toBe(true);
+  });
+
+  it("the next opening writes it from the kept source, then deletes both", async () => {
+    holdMediaKeyLocked("alice", "locked");
+    const sealed = (await seal())!;
+    holdMediaKey("alice", WRAP_KEY);
+    expect(await pay()).toBe(1);
+    expect(
+      Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), disk(sealed.localUri))).toString(),
+    ).toBe(PLAIN);
+    expect(filesUnder(owedDir())).toEqual([]);
+    expect(isOwnCopyOwed(sealed.id)).toBe(false);
+  });
+
+  it("an opening that cannot write it yet leaves it owed for the next", async () => {
+    holdMediaKeyLocked("alice", "locked");
+    const sealed = (await seal())!;
+    expect(await pay()).toBe(0);
+    expect(isOwnCopyOwed(sealed.id)).toBe(true);
+    holdMediaKey("alice", WRAP_KEY);
+    expect(await pay()).toBe(1);
+  });
+
+  it("survives a restart: what is on disk is paid, whatever this process remembers", async () => {
+    // As a previous process left it: a source and its record, nothing in memory.
+    const id = "restart-1";
+    const localUri = `${sentAttachmentsDirFor("alice")}${id}_photo.jpg`;
+    put(`${owedDir()}${id}.src`, PLAIN);
+    put(
+      `${owedDir()}${id}.json`,
+      JSON.stringify({ attachmentId: id, localUri, kind: "image", owedAt: Date.now() }),
+    );
+    expect(await pay()).toBe(1);
+    expect(Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), disk(localUri))).toString()).toBe(
+      PLAIN,
+    );
+  });
+
+  it("a video's own thumbnail is made when its copy is paid", async () => {
+    put(PICKED, "video-bytes");
+    holdMediaKeyLocked("alice", "locked");
+    const sealed = (await seal({ type: "video", filename: "clip.mp4" }))!;
+    expect(existsSync(realPath(sentThumbnailPathFor("alice", sealed.id)))).toBe(false);
+    holdMediaKey("alice", WRAP_KEY);
+    await pay();
+    const own = disk(sentThumbnailPathFor("alice", sealed.id));
+    expect(Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), own)).toString()).toBe("frame-bytes");
+  });
+
+  it("a file (a document) is owed and paid the same way", async () => {
+    holdMediaKeyLocked("alice", "locked");
+    const sealed = (await seal({ type: "file", filename: "doc.pdf" }))!;
+    expect(isOwnCopyOwed(sealed.id)).toBe(true);
+    holdMediaKey("alice", WRAP_KEY);
+    expect(await pay()).toBe(1);
+    expect(existsSync(realPath(sealed.localUri))).toBe(true);
+  });
+
+  it("a leftover whose message is gone goes after the bound; a young one waits for its row", async () => {
+    holdMediaKeyLocked("alice", "locked");
+    const sealed = (await seal())!;
+    holdMediaKey("alice", WRAP_KEY);
+    expect(await pay(async () => false)).toBe(0);
+    expect(isOwnCopyOwed(sealed.id)).toBe(true);
+    const record = JSON.parse(readFileSync(realPath(`${owedDir()}${sealed.id}.json`)).toString());
+    put(
+      `${owedDir()}${sealed.id}.json`,
+      JSON.stringify({ ...record, owedAt: Date.now() - OWED_MAX_AGE_MS - 1 }),
+    );
+    await pay(async () => false);
+    expect(filesUnder(owedDir())).toEqual([]);
+    expect(isOwnCopyOwed(sealed.id)).toBe(false);
+  });
+
+  it("a send that was not written, or was cancelled, owes nothing", async () => {
+    holdMediaKeyLocked("alice", "locked");
+    const sealed = (await seal())!;
+    await discardUnsentAttachments(
+      [{ attachment_id: sealed.id, local_uri: sealed.localUri }],
+      "alice",
+    );
+    expect(filesUnder(owedDir())).toEqual([]);
+    expect(isOwnCopyOwed(sealed.id)).toBe(false);
+  });
+
+  it("every erase deletes what is owed: the account's files, and a plain logout", async () => {
+    holdMediaKeyLocked("alice", "locked");
+    const a = (await seal())!;
+    await eraseAccountFiles("alice");
+    expect(filesUnder(owedDir())).toEqual([]);
+    expect(isOwnCopyOwed(a.id)).toBe(false);
+    put(PICKED, PLAIN);
+    const b = (await seal())!;
+    await eraseOwedOwnCopies("alice");
+    expect(filesUnder(owedDir())).toEqual([]);
+    expect(isOwnCopyOwed(b.id)).toBe(false);
+  });
+
+  it("until it is paid the bubble and the collage draw their loading state, never a broken file (sources)", () => {
+    const src = (p: string) => readFileSync(`${__dirname}/../../src/${p}`, "utf8");
+    const bubble = src("ui/AttachmentBubble/AttachmentBubble.tsx");
+    expect(bubble).toMatch(/attachment\.local_uri && !ownCopyOwed/);
+    expect(bubble).toMatch(/isFromUser && \(isUploading \|\| ownCopyOwed\)/);
+    const grid = src("ui/AttachmentGrid/AttachmentGrid.tsx");
+    expect(grid).toMatch(/attachment\.local_uri &&\s*!ownCopyOwed &&/);
+    expect(grid).toMatch(/tile\?\.kind === "loading" \|\| ownCopyOwed/);
+  });
+
+  it("every erase path reaches it (sources)", () => {
+    const src = (p: string) => readFileSync(`${__dirname}/../../src/${p}`, "utf8");
+    // The account's files: Forget, duress (appLockDestruct → logoutAndForget), a removed
+    // device, Vanish and the owed erase all erase through `eraseAccountFiles`.
+    expect(src("features/settings/services/eraseAccountFiles.ts")).toMatch(
+      /await quietly\(\(\) => eraseOwedOwnCopies\(accountId\)\);/,
+    );
+    const teardown = src("features/settings/services/accountTeardown.ts");
+    expect(teardown).toMatch(
+      /if \(forgetSeed\) \{[\s\S]{0,400}if \(userId\) await eraseAccountFiles\(userId\);/,
+    );
+    // A plain logout too: nothing pays them once the account is not open.
+    expect(teardown).toMatch(/if \(userId\) \{\s*try \{\s*await eraseOwedOwnCopies\(userId\);/);
+    expect(src("features/settings/services/vanishUserService.ts")).toMatch(
+      /await eraseAccountFiles\(userId\);/,
+    );
+    expect(src("features/settings/services/owedAccountErase.ts")).toMatch(
+      /await eraseAccountFiles\(userId\);/,
+    );
+    for (const path of [
+      "features/auth/appLock/appLockDestruct.ts",
+      "providers/DeviceRemovedGate.tsx",
+    ]) {
+      expect(src(path)).toMatch(/forgetSeed: true/);
+    }
   });
 });

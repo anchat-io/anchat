@@ -15,6 +15,7 @@
  * its running nor what it removes says anything.
  */
 
+import { eraseOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
 import { eraseNotificationDirectory, listNotificationDirectoryAccounts } from "anchat-notify";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system/legacy";
@@ -171,6 +172,9 @@ export async function eraseAccountFiles(accountId: string): Promise<void> {
   // The in-memory stores of paths into the directory about to go.
   await quietly(async () => releaseAccountMemory(accountId));
   await quietly(() => FileSystem.deleteAsync(mediaRootFor(accountId), { idempotent: true }));
+  // The plaintext sources of own copies a send could not write (under `outgoing/`, named
+  // first so the in-memory record goes too: `owedOwnCopies.ts`).
+  await quietly(() => eraseOwedOwnCopies(accountId));
   // The sealed files of its queued uploads, in the documents
   // directory: they hold what the account was about to send.
   await quietly(() => FileSystem.deleteAsync(outgoingRootFor(accountId), { idempotent: true }));

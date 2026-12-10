@@ -351,6 +351,18 @@ export function stagedShareDirFor(accountId: string): string {
   return `${outgoingRootFor(accountId)}share/`;
 }
 
+/**
+ * The sender's own copies of attachments that could not be written when they were sent (the
+ * vault closed: `owedOwnCopies.ts`): the plaintext each copy is to be sealed from, and its
+ * record, until the next opening of the vault pays it. Beside the staged shares and for the same
+ * reasons: the documents directory (it must survive a restart and the OS's cache clearing),
+ * excluded from backup, the ACCOUNT's (erased with it by `outgoingRootFor`), and never directly
+ * under `outgoing/<account>/`, whose files are ciphertext only.
+ */
+export function owedOwnCopiesDirFor(accountId: string): string {
+  return `${outgoingRootFor(accountId)}owed/`;
+}
+
 /** One staged shared file of `accountId`: the attachment id, then the file's own name. */
 export function stagedSharePathFor(accountId: string, attachmentId: string, name: string): string {
   return `${stagedShareDirFor(accountId)}${safeName(attachmentId)}_${safeName(name)}`;

@@ -165,7 +165,8 @@ describe("what the bubble and the viewer ask", () => {
     const manager = read("src/data/attachments/AttachmentManager.ts");
     // MUTATION: the own thumbnail not kept — the pending video is a bare icon.
     expect(manager).toMatch(
-      /if \(options\.type === "video"\) \{\s*await this\.keepOwnThumbnail\(accountId, attachmentId, thumbnailUri\);/,
+      // With the vault closed it is made when the own copy is paid (`owedOwnCopies.ts`).
+      /if \(options\.type === "video" && mediaKeyHeldFor\(accountId\)\) \{\s*await this\.keepOwnThumbnail\(accountId, attachmentId, thumbnailUri\);/,
     );
     expect(manager).toMatch(
       /await this\.discard\(sentThumbnailPathFor\(accountId, sealed\.id\)\);/,
@@ -198,14 +199,20 @@ describe("what the bubble and the viewer ask", () => {
     expect(bubble).not.toMatch(/UploadProgressRing/);
     expect(read("src/ui/DocumentBubble/DocumentBubble.tsx")).not.toMatch(/UploadProgressRing/);
     // The loading placeholder never covers an own copy that can be drawn.
-    expect(bubble).toMatch(/if \(!shownUri && \(isLoading \|\| \(isFromUser && isUploading\)\)\)/);
+    // An own copy still owed draws the same loading state as an upload.
+    expect(bubble).toMatch(
+      /if \(!shownUri && \(isLoading \|\| \(isFromUser && \(isUploading \|\| ownCopyOwed\)\)\)\)/,
+    );
   });
 
   it("a collage tile this device sent is its own copy at once, with nothing over it while it uploads", () => {
     const grid = read("src/ui/AttachmentGrid/AttachmentGrid.tsx");
     // MUTATION: the tile waits for its load behind a spinner.
     expect(grid).toMatch(/const imageUri = loadedUri \?\? ownCopy;/);
-    expect(grid).toMatch(/const isLoading = !imageUri && tile\?\.kind === "loading";/);
+    // An own copy still owed (`owedOwnCopies.ts`) draws loading too.
+    expect(grid).toMatch(
+      /const isLoading = !imageUri && \(tile\?\.kind === "loading" \|\| ownCopyOwed\);/,
+    );
     // MUTATION: the clock or the spinner back on a tile.
     expect(grid).not.toMatch(/upload_status === "PENDING" && \(/);
     expect(grid).not.toMatch(/ActivityIndicator color="#FFFFFF"/);

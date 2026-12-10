@@ -302,6 +302,24 @@ function mediaKey(): Uint8Array {
 }
 
 /**
+ * `now`: the key held at this moment or `media.locked`, never a wait for the vault's reopening
+ * (the sender's own copy of an attachment, owed instead: `owedOwnCopies.ts`).
+ */
+export interface NowOrWait {
+  now?: boolean;
+}
+
+/** Whether the open account `accountId`'s media key is held now (its vault is open). */
+export function mediaKeyHeldFor(accountId: string): boolean {
+  return (
+    heldKey !== null &&
+    heldKey.accountId === accountId &&
+    activeMediaAccount() === accountId &&
+    typeof heldKey.key !== "string"
+  );
+}
+
+/**
  * A COPY of the held key, as `mediaKey`, waiting while the vault is only reopening (the app out
  * of the foreground): what was set going then finishes when the app is back, never refused for
  * it. Ends as `mediaKey` answers once the state changes (held, locked, or the stack gone).
@@ -364,9 +382,9 @@ export function openAccountBytes(accountId: string, sealed: Uint8Array): Uint8Ar
  * picture (`media.key_unavailable`); a locked device is `media.locked`. Always a
  * fresh array the caller owns: every caller goes through `withKey`, which zeroes it.
  */
-async function keyFor(path: string): Promise<Uint8Array> {
+async function keyFor(path: string, opts: NowOrWait = {}): Promise<Uint8Array> {
   const root = pickerRootIdOf(path);
-  if (root === null) return heldMediaKey();
+  if (root === null) return opts.now ? mediaKey() : heldMediaKey();
   let historyKey: Uint8Array | null;
   try {
     historyKey = await nativeHistoryKeySource.read(root);
@@ -517,12 +535,18 @@ export async function writeSealedMediaAtomic(path: string, base64: string): Prom
  * again (the plaintext is never written); any other file is read as it is. The
  * result carries the plaintext's size and SHA-256.
  */
-export async function sealMediaFile(fromUri: string, mediaPath: string): Promise<SealedFileInfo> {
+export async function sealMediaFile(
+  fromUri: string,
+  mediaPath: string,
+  opts: NowOrWait = {},
+): Promise<SealedFileInfo> {
   requireMediaPath(mediaPath);
-  return withKey(await keyFor(mediaPath), async to => {
+  return withKey(await keyFor(mediaPath, opts), async to => {
     try {
       return isSealedMediaPath(fromUri)
-        ? await withKey(await keyFor(fromUri), from => reencryptFile(fromUri, mediaPath, from, to))
+        ? await withKey(await keyFor(fromUri, opts), from =>
+            reencryptFile(fromUri, mediaPath, from, to),
+          )
         : await encryptFile(fromUri, mediaPath, to);
     } catch (err) {
       throw unsealFailure(err);
@@ -537,9 +561,13 @@ export async function sealMediaFile(fromUri: string, mediaPath: string): Promise
  * there for an envelope and refuse it). File to file; the source is left to its
  * writer, which deletes it.
  */
-export async function sealPlaintextFile(plainUri: string, mediaPath: string): Promise<number> {
+export async function sealPlaintextFile(
+  plainUri: string,
+  mediaPath: string,
+  opts: NowOrWait = {},
+): Promise<number> {
   requireMediaPath(mediaPath);
-  const sealed = await withKey(await keyFor(mediaPath), key =>
+  const sealed = await withKey(await keyFor(mediaPath, opts), key =>
     encryptFile(plainUri, mediaPath, key),
   );
   return sealed.sealedBytes;

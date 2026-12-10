@@ -179,6 +179,10 @@ describe("files are written decrypted only through the gate", () => {
     // writeSealedMedia. (The login picker's avatar copies, sealed under their
     // root's key, are written by the gate: `writeSealedMediaAtomic`.)
     "data/attachments/AttachmentManager.ts",
+    // The sender's own copies owed while the vault was closed: copies the source the copy will
+    // be sealed from into the account's `owed/` directory, and reads and writes each one's JSON
+    // record; the copy itself is sealed through the gate (`sealMediaFile`).
+    "data/attachments/owedOwnCopies.ts",
     // The relayed download (it took the read from storageTransfer.ts):
     // reads back the JSON a refused download left in its file (the gateway's
     // words, at most 64 KiB), writes and reads the object's size beside its parts

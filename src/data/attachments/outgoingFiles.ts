@@ -16,6 +16,7 @@ import {
   outgoingThumbnailPathFor,
   pendingAvatarCopyPathFor,
 } from "@/shared/mediaPaths";
+import { discardOwedOwnCopy } from "./owedOwnCopies";
 
 /**
  * Delete the sealed file (and the sealed thumbnail) of each attachment of
@@ -50,6 +51,8 @@ export async function discardUnsentAttachments(
   );
   for (const a of attachments) {
     if (a.local_uri) await FileSystem.deleteAsync(a.local_uri, { idempotent: true });
+    // An own copy owed for it (the vault was closed): its kept source too.
+    await discardOwedOwnCopy(accountId, a.attachment_id);
   }
 }
 

@@ -42,7 +42,12 @@ import Animated, {
   FadeOut,
 } from "react-native-reanimated";
 import { isTransportDown } from "@/shared/transportDown";
-import React, { useMemo, useState, useEffect, useRef } from "react";
+import React, { useMemo, useState, useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  isOwnCopyOwed,
+  onOwedOwnCopiesChanged,
+  owedOwnCopiesEpoch,
+} from "@/data/attachments/owedOwnCopies";
 import { getJwtSessionManager } from "@/infrastructure/auth";
 import { InteractionManager, Platform, Pressable, Text, View } from "react-native";
 import { Spinner } from "@/ui/motion";
@@ -126,9 +131,14 @@ export function AttachmentBubble({
   // Sealed here and not stored yet: PENDING until the outbox takes it on.
   const awaitingUpload = uploadStatus === "PENDING" || isUploading;
   const uploadFailed = uploadStatus === "FAILED";
-  // The sender's own sealed copy, drawn while the file is not stored.
+  // The sender's own sealed copy, drawn while the file is not stored. One owed (the vault was
+  // closed at the send, `owedOwnCopies.ts`) is not there yet: drawn loading until it is paid.
+  const owedEpoch = useSyncExternalStore(onOwedOwnCopiesChanged, owedOwnCopiesEpoch);
+  const ownCopyOwed = owedEpoch >= 0 && isOwnCopyOwed(attachment.attachment_id);
   const ownCopy =
-    (awaitingUpload || uploadFailed) && attachment.local_uri ? attachment.local_uri : null;
+    (awaitingUpload || uploadFailed) && attachment.local_uri && !ownCopyOwed
+      ? attachment.local_uri
+      : null;
   const [showVideoPlayer, setShowVideoPlayer] = useState(false);
   const [thumbnailUri, setThumbnailUri] = useState<string | null>(null);
   // The sender's own sealed thumbnail of a video it sent, when this
@@ -845,7 +855,7 @@ export function AttachmentBubble({
 
     // Show image
     // Show loading optimistically while uploading for user's own messages
-    if (!shownUri && (isLoading || (isFromUser && isUploading))) {
+    if (!shownUri && (isLoading || (isFromUser && (isUploading || ownCopyOwed)))) {
       return (
         <View style={[styles.image, styles.loadingContainer]}>
           <View style={styles.shimmerBackground}>

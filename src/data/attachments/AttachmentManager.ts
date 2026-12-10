@@ -37,10 +37,13 @@ import { storedFileIdOf } from "@/shared/storedFile";
 import persistentCache from "@/shared/persistentCache";
 import {
   isSealedMediaPath,
+  mediaKeyHeldFor,
+  PlainMediaError,
   sealFileForUpload,
   sealMediaFile,
   sealPlaintextFile,
 } from "@/shared/plainMedia";
+import { discardOwedOwnCopy, oweOwnCopy, payOwedOwnCopies } from "./owedOwnCopies";
 import {
   deleteStoredFile,
   storedFileTransport,
@@ -308,18 +311,18 @@ export class AttachmentManager {
         // A video's bubble draws its thumbnail from the sender's own copy while
         // the upload waits, and after it: it was made here and then
         // only uploaded, so the sender's pending video showed a bare icon.
-        if (options.type === "video") {
+        // With the vault closed it is made again when the own copy is paid.
+        if (options.type === "video" && mediaKeyHeldFor(accountId)) {
           await this.keepOwnThumbnail(accountId, attachmentId, thumbnailUri);
         }
       }
-      // The sender's own copy, sealed under the account's media key at rest, file to file from the same source.
+      // The sender's own copy, sealed under the account's media key at rest, file to file from
+      // the same source. The send never waits for it: with the vault closed (the phone locked
+      // during the send, the app's background time over) the media key is not held, and the
+      // copy is owed instead, written from a kept source at the next opening
+      // (`owedOwnCopies.ts`). The upload above is sealed under the file's own key and goes as it is.
       stillOpen();
-      try {
-        await ensureDir(sentAttachmentsDirFor(accountId));
-        await sealMediaFile(options.uri, sealed.localUri);
-      } catch (err) {
-        throw new AttachmentNotSavedError("the sender's own copy could not be written", err);
-      }
+      await this.writeOrOweOwnCopy(accountId, sealed, options.uri);
       if (cancelled()) return await this.dropSealed(sealed, accountId, thumbnailUri);
       return sealed;
     } catch (err) {
@@ -569,6 +572,69 @@ export class AttachmentManager {
     }
   }
 
+  /**
+   * The sender's own copy: written now when the media key is held, owed otherwise (and when the
+   * vault closes between the check and the write). A write that fails for another reason is
+   * `AttachmentNotSavedError`, as before.
+   */
+  private async writeOrOweOwnCopy(
+    accountId: string,
+    sealed: SealedAttachment,
+    sourceUri: string,
+  ): Promise<void> {
+    if (mediaKeyHeldFor(accountId)) {
+      try {
+        await ensureDir(sentAttachmentsDirFor(accountId));
+        await sealMediaFile(sourceUri, sealed.localUri, { now: true });
+        return;
+      } catch (err) {
+        if (!(err instanceof PlainMediaError && err.code === "media.locked")) {
+          throw new AttachmentNotSavedError("the sender's own copy could not be written", err);
+        }
+        await this.discard(sealed.localUri);
+      }
+    }
+    try {
+      await oweOwnCopy(
+        accountId,
+        { attachmentId: sealed.id, localUri: sealed.localUri, kind: sealed.type },
+        sourceUri,
+      );
+    } catch (err) {
+      throw new AttachmentNotSavedError("the sender's own copy could not be kept for later", err);
+    }
+  }
+
+  /**
+   * Pay what `accountId` owes of its own copies (`owedOwnCopies.ts`): at each opening of its
+   * vault. `attachmentHeld` says whether an attachment's message is still held.
+   */
+  public payOwedOwnCopies(
+    accountId: string,
+    attachmentHeld: (attachmentId: string) => Promise<boolean>,
+  ): Promise<number> {
+    return payOwedOwnCopies(accountId, {
+      attachmentHeld,
+      now: () => Date.now(),
+      sealOwnCopy: async (fromUri, localUri) => {
+        if (activeMediaAccount() !== accountId) {
+          throw new AttachmentAccountChangedError();
+        }
+        await ensureDir(sentAttachmentsDirFor(accountId));
+        await sealMediaFile(fromUri, localUri, { now: true });
+      },
+      ownVideoThumbnail: async (fromUri, attachmentId) => {
+        const thumbnailUri = await this.thumbnailOrNothing(fromUri, "video", accountId);
+        if (!thumbnailUri) return;
+        try {
+          await this.keepOwnThumbnail(accountId, attachmentId, thumbnailUri);
+        } finally {
+          await this.discard(thumbnailUri);
+        }
+      },
+    });
+  }
+
   /** The sender's own sealed thumbnail of a video; not essential, so a failure is said and costs it. */
   private async keepOwnThumbnail(
     accountId: string,
@@ -577,7 +643,7 @@ export class AttachmentManager {
   ): Promise<void> {
     const path = sentThumbnailPathFor(accountId, attachmentId);
     try {
-      await sealPlaintextFile(thumbnailUri, path);
+      await sealPlaintextFile(thumbnailUri, path, { now: true });
     } catch (err) {
       logger.warn("attachment.own_thumbnail_not_kept", {
         error: err instanceof Error ? err.message : String(err),
@@ -620,6 +686,13 @@ export class AttachmentManager {
     await this.discard(outgoingThumbnailPathFor(accountId, sealed.id));
     await this.discard(sentThumbnailPathFor(accountId, sealed.id));
     await this.discard(sealed.localUri);
+    try {
+      await discardOwedOwnCopy(accountId, sealed.id);
+    } catch (err) {
+      logger.warn("attachment.owed_copy_discard_failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     if (thumbnailUri) await this.discard(thumbnailUri);
     return null;
   }

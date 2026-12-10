@@ -28,6 +28,11 @@ import { cidOf, loadTileUri } from "./loadTileUri";
 import { onConnectionRestored } from "@/shared/connectionRestored";
 import { attachmentCapsArrived } from "@/data/repositories/AttachmentRepository";
 import { shownUriOf, TileLoads, tileSignature } from "./tileLoads";
+import {
+  isOwnCopyOwed,
+  onOwedOwnCopiesChanged,
+  owedOwnCopiesEpoch,
+} from "@/data/attachments/owedOwnCopies";
 import { MediaViewer, type MediaViewerItem } from "@/ui/MediaViewer";
 import { PrivacyShield } from "@/features/touchReveal";
 
@@ -205,6 +210,8 @@ export function AttachmentGrid({
 
   const layout = getGridLayout();
 
+  const owedEpoch = useSyncExternalStore(onOwedOwnCopiesChanged, owedOwnCopiesEpoch);
+
   const renderAttachment = (attachment: AttachmentMetadata, index: number) => {
     const attachmentId = attachment.attachment_id || `temp-${index}`;
     // A tile this device sent is drawn from the sender's own copy at once, while
@@ -213,8 +220,12 @@ export function AttachmentGrid({
     // changes under a drawn tile (the stored id lands), the tile keeps its
     // picture while it loads again (`shownUriOf`), so the same uri stays on
     // the same element from the tap to sent.
+    // One owed (the vault was closed at the send, `owedOwnCopies.ts`) is not there yet: the
+    // tile draws loading until it is paid.
+    const ownCopyOwed = owedEpoch >= 0 && isOwnCopyOwed(attachment.attachment_id);
     const ownCopy =
       attachment.local_uri &&
+      !ownCopyOwed &&
       (attachment.upload_status === "PENDING" ||
         attachment.upload_status === "UPLOADING" ||
         attachment.upload_status === "FAILED")
@@ -223,7 +234,7 @@ export function AttachmentGrid({
     const tile = tiles.stateOf(attachmentId);
     const loadedUri = shownUriOf(tile);
     const imageUri = loadedUri ?? ownCopy;
-    const isLoading = !imageUri && tile?.kind === "loading";
+    const isLoading = !imageUri && (tile?.kind === "loading" || ownCopyOwed);
     // Two facts, two looks: the transport being down (waits, no tap needed) and a
     // load that failed (tap to try again, unless nothing can change it).
     const isWaiting = !imageUri && tile?.kind === "waiting";

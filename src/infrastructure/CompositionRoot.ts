@@ -1478,6 +1478,26 @@ export async function createLocalFirstInfra(
     const unwireUnlockEvent = vault.onUnlocked(() =>
       emitter.emit(HISTORY_UNLOCKED, { rootId: vault.rootId }),
     );
+    // The sender's own copies a send could not write while the vault was closed: paid at every
+    // opening, and now if it is open (`owedOwnCopies.ts`).
+    const payOwedOwnCopies = () => {
+      void import("@/data/attachments/AttachmentManager")
+        .then(m =>
+          m
+            .getAttachmentManager()
+            .payOwedOwnCopies(
+              mediaAccount,
+              async attachmentId =>
+                (await db.getFresh<{ held: number }>(
+                  "SELECT 1 AS held FROM message_attachments WHERE attachment_id = ?",
+                  [attachmentId],
+                )) !== null,
+            ),
+        )
+        .catch(err => logger.warn("attachment.own_copies_pay_failed", { error: String(err) }));
+    };
+    const unwireOwedOwnCopies = vault.onUnlocked(payOwedOwnCopies);
+    if (vault.isOpen()) payOwedOwnCopies();
     // And its lock (`HISTORY_LOCKED`): a render that listed history reads again and says "locked".
     // Only for a device lock (or a read that answered locked): when the background time ends, or
     // a closed vault is about to be read again, the screens drop their text and draw as waiting
@@ -1489,6 +1509,7 @@ export async function createLocalFirstInfra(
     const unwireVault = unwireHistory;
     unwireHistory = () => {
       unwireUnlockEvent();
+      unwireOwedOwnCopies();
       unwireLockEvent();
       unwireVault();
     };
