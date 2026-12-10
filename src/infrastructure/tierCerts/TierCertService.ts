@@ -246,19 +246,36 @@ export class TierCertService {
   /**
    * Keep a certificate of another account that reached this device (carried in a
    * link, or by a door's profile). Verified first: nothing unproven is stored.
-   * Returns whether it was valid and kept; a certificate that does not verify is
+   * Returns whether it was valid (kept, or held back until its start behind one
+   * valid now: see `keep`); a certificate that does not verify is
    * ignored by name in the log and never throws (a stranger's bytes are not an
    * error of ours). A missing pin does throw: that is the build's defect.
    */
   async remember(cert: TierCert): Promise<boolean> {
     const key = this.deps.tierKey();
-    const verdict = verifyTierCert(cert, key, receivedAt(cert, this.deps.now()));
+    const now = this.deps.now();
+    const verdict = verifyTierCert(cert, key, receivedAt(cert, now));
     if (!verdict.ok) {
       logger.warn("tier_cert.remember_refused", { reason: verdict.reason });
       return false;
     }
-    await this.deps.repo.put(rowOf(cert));
+    await this.keep(cert, now, key);
     return true;
+  }
+
+  /**
+   * Store a verified certificate, unless it has not started yet at `nowMs` (it came
+   * within the skew) and the one held for its account is valid at `nowMs`. The
+   * table keeps one row per account and every reader judges at its own time, so
+   * the longer-lived renewal would otherwise read as no certificate at all until
+   * its start. The next delivery brings it again once it has started.
+   */
+  private async keep(cert: TierCert, nowMs: number, key: Uint8Array): Promise<void> {
+    if (receivedAt(cert, nowMs) > nowMs && (await this.readValid(cert.userId, nowMs, key))) {
+      logger.info("tier_cert.kept_current_until_start", {});
+      return;
+    }
+    await this.deps.repo.put(rowOf(cert));
   }
 
   /**

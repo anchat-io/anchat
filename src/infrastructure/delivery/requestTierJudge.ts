@@ -54,8 +54,9 @@ export interface RequestTierJudgeDeps extends IncomingRequestDeps {
   /** `door.profile` through the contact door held of the peer (the request's reply door). */
   profiles: { read(peerUserId: string): Promise<DoorProfileReading> };
   /**
-   * Verify a certificate under the build's pinned key at now and keep it
-   * (`TierCertService.remember`): false when it does not verify. Throws when no key is pinned.
+   * Verify a certificate under the build's pinned key at now, its start allowed the
+   * clock skew, and keep it (`TierCertService.remember`): false when it does not
+   * verify. Throws when no key is pinned.
    */
   verifyCert(cert: TierCert): Promise<boolean>;
 }

@@ -248,6 +248,26 @@ describe("another account's certificate on arrival", () => {
   });
 });
 
+describe("a renewal that has not started yet", () => {
+  it("does not replace a certificate valid now; one that has started does", async () => {
+    const { svc, state } = rig();
+    const held = cert("a", "PREMIUM", { fromMs: T0 - DAY });
+    expect(await svc.remember(held)).toBe(true);
+    const renewal = cert("a", "VIP", { fromMs: T0 + 2000 });
+    // MUTATION: storing a renewal that starts within the skew over the held one (it lives longer)
+    // leaves the friend with no certificate valid now until its start: no proven tier.
+    expect(await svc.remember(renewal)).toBe(true);
+    expect((await svc.certsFor(["a"], T0)).certs).toEqual([held]);
+    // With nothing valid held, the not-yet-started one is kept as before.
+    expect(await svc.remember(cert("b", "VIP", { fromMs: T0 + 2000 }))).toBe(true);
+    expect((await repo.get("b"))!.tier).toBe("VIP");
+    // Once it has started, the next delivery replaces the held one.
+    state.now = T0 + 2000;
+    expect(await svc.remember(renewal)).toBe(true);
+    expect((await svc.certsFor(["a"], T0 + 2000)).certs).toEqual([renewal]);
+  });
+});
+
 describe("certsFor", () => {
   it("returns what verifies at the link's time, names the rest absent, keeps request order", async () => {
     const { svc } = rig();
