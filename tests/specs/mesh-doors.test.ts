@@ -267,6 +267,16 @@ describe("a group call over doors", () => {
     });
   });
 
+  it("an invitee's door warmed at the add is the one the ring goes through, read once", async () => {
+    const t = await setup();
+    t.adder.warmMeshLinks(CALL, [BOB]);
+    // MUTATION: the warm dropped — the door is read only by the ring.
+    expect(t.doors.reads.get(BOB)).toBe(1);
+    await ringBob(t.adder);
+    expect(t.doors.reads.get(BOB)).toBe(1);
+    expect(t.doors.carried.filter(c => c.ring?.phase === "start")).toHaveLength(2);
+  });
+
   it("a device whose ring is refused logs the server's code and reason", async () => {
     const t = await setup();
     const { logger } = await import("@/infrastructure/logger");

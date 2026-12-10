@@ -1351,10 +1351,13 @@ export class CallManager extends EventEmitter {
 
   /**
    * The person can be rung from here: they handed this account a ring key. Throws
-   * `RING_KEY_MISSING` before the camera, the connection or the offer is made.
+   * `RING_KEY_MISSING` before the camera, the connection or the offer is made. Ringable, their
+   * door is read at once, not awaited (`CallSignaling.warmLink`): the ring finds it read once the
+   * offer is made. No key is claimed before the ring.
    */
-  async requireRingable(calleeId: string): Promise<void> {
+  async requireRingable(callId: string, calleeId: string): Promise<void> {
     await getLocalFirstInfra().callDoors.requireRingKey(calleeId);
+    this.signaling?.warmLink(callId, calleeId);
   }
 
   // ===========================================================================

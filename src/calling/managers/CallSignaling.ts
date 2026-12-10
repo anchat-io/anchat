@@ -597,6 +597,11 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   /** The doors of the group call's parties, read once per party per call. */
   private meshLinks = new Map<string, Promise<CallLink>>();
   /**
+   * Door reads started for an add to the 1:1 call they are keyed by, before it became a group
+   * call (`warmMeshLinks`): the group call it becomes takes them (`handOverToMesh`).
+   */
+  private readonly warmedForAdd = new Map<string, Map<string, Promise<CallLink>>>();
+  /**
    * The rings this device sent into the group call it is in (the adder's side), by
    * invitee: their `r` fields and the devices rung, for the ring's end.
    */
@@ -665,6 +670,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
    * can be seated meanwhile — whose sessions must not go with this one's.
    */
   clearPeer(callId: string): void {
+    this.warmedForAdd.delete(callId);
     const mesh = this.mesh?.callId === callId ? this.mesh : null;
     // The call is over here at once (no frame of it is opened any more); only its sessions wait.
     if (mesh) this.mesh = null;
@@ -754,6 +760,11 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     }
     this.calls.delete(originCallId);
     const mesh = this.openMesh(meshCallId, ctx.store);
+    // The invitees' doors read when the add was tapped are the group call's.
+    for (const [userId, link] of this.warmedForAdd.get(originCallId) ?? []) {
+      this.meshLinks.set(userId, link);
+    }
+    this.warmedForAdd.delete(originCallId);
     const peer = ctx.peerUserId;
     const early = ctx.groupEarly.splice(0);
     void mesh
@@ -842,6 +853,37 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       (userId, joinSeq) => this.emit("mesh_unannounced", { callId: meshCallId, userId, joinSeq }),
     );
     return this.mesh;
+  }
+
+  /**
+   * The doors of the people being added to `callId` (the group call, or the 1:1 call it grows
+   * from), read now, not awaited: the ring finds them read. No key is claimed. A failed read is
+   * not kept, as `meshLink`'s is not.
+   */
+  warmMeshLinks(callId: string, invitees: readonly string[]): void {
+    if (this.mesh?.callId === callId) {
+      for (const userId of invitees) void this.meshLink(userId).catch(() => undefined);
+      return;
+    }
+    const held = this.warmedForAdd.get(callId) ?? new Map<string, Promise<CallLink>>();
+    this.warmedForAdd.set(callId, held);
+    for (const userId of invitees) {
+      if (held.has(userId)) continue;
+      const link = this.doors().openLink(userId);
+      held.set(userId, link);
+      link.catch(() => {
+        if (held.get(userId) === link) held.delete(userId);
+      });
+    }
+  }
+
+  /**
+   * The callee's door of the 1:1 call `callId`, read now, not awaited (the call was tapped):
+   * the ring finds it read, beside the camera and the connection. No key is claimed. A failed
+   * read is not kept: the ring reads again (`linkOf`).
+   */
+  warmLink(callId: string, calleeId: string): void {
+    void this.linkOf(this.context(callId), calleeId).catch(() => undefined);
   }
 
   /** A party's door and devices, read once per call. */

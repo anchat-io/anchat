@@ -368,6 +368,10 @@ export class MeshCalls {
     if (!mine.ok) {
       throw mine.why === "unpaid" ? new AddNeedsPaidTierError() : new CallAddRefusedError();
     }
+    // This phone may add them: their doors are read now, beside the veto round and the seats,
+    // not after them. Never before the check: a person this phone may not add gets no door read.
+    // MUTATION: started before `adderMayAdd` — a refused add still reads the person's door.
+    this.host.getSignaling()?.warmMeshLinks(call.callId, invitees);
     // This device's own check judged each invitee as a seat is judged: their seats are
     // admitted from it, not read again on the way to the ring.
     const judged = this.verdictsOf(call.callId);

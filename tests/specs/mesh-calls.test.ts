@@ -190,6 +190,7 @@ function setup(self = "a", opts: { peer?: string; origin?: Partial<Call>; idle?:
       },
     ),
     ringIntoMesh: jest.fn(async () => 1),
+    warmMeshLinks: jest.fn(),
     cancelMeshRings: jest.fn(async () => undefined),
     tellOwnDevicesMeshTaken: jest.fn(async () => undefined),
     forgetMeshRing: jest.fn(),
@@ -520,6 +521,29 @@ describe("the escalation of a 1:1 call", () => {
     await expect(t.calls.add(t.current()!, ["c"])).rejects.toBeInstanceOf(CallAddRefusedError);
     expect(t.ops).toEqual([]);
     expect(t.signaling.ringIntoMesh).not.toHaveBeenCalled();
+  });
+
+  it("the invitees' doors are read once this phone may add them, before the veto's answer", async () => {
+    const t = setup();
+    // How many frames had gone over the 1:1 call when the doors were read.
+    const framesAtWarm: number[] = [];
+    t.signaling.warmMeshLinks.mockImplementation(() => framesAtWarm.push(t.origin.length));
+    peerAgrees(t, false);
+    await expect(t.calls.add(t.current()!, ["c"])).rejects.toBeInstanceOf(CallAddRefusedError);
+    // MUTATION: no warm — the door is read only after the veto, the create and the join.
+    expect(t.signaling.warmMeshLinks).toHaveBeenCalledWith("c1", ["c"]);
+    expect(framesAtWarm).toEqual([0]);
+  });
+
+  it("an invitee this phone may not add gets no door read", async () => {
+    const t = setup();
+    peerAgrees(t);
+    await expect(t.calls.add(t.current()!, ["stranger"])).rejects.toBeInstanceOf(
+      CallAddRefusedError,
+    );
+    // MUTATION: the warm started before `adderMayAdd` — a refused add reads the person's door.
+    expect(t.signaling.warmMeshLinks).not.toHaveBeenCalled();
+    expect(t.origin).toEqual([]);
   });
 
   it("a 1:1 peer this phone would refuse is no first pair: nothing created", async () => {

@@ -105,6 +105,8 @@ class Doors {
   readonly holdSeal = new Map<string, Promise<void>>();
   /** When set, the next ring END waits here before it lands (a slow deposit). */
   holdEnd: Promise<void> | null = null;
+  /** Every `door.keys` read made, by the person whose door it read. */
+  readonly linkReads: string[] = [];
   /** The next `door.keys` read fails (a lost socket). */
   failNextLink = false;
   /** No door of the account's own (every own-door call seal failed). */
@@ -125,6 +127,7 @@ class Doors {
       },
       openLink: async (userId: string, opts: { own?: boolean } = {}): Promise<CallLink> => {
         if (opts.own && net.noOwnDoor) throw new Error("NO_DOOR_FOR_CALL");
+        net.linkReads.push(userId);
         if (net.failNextLink) {
           net.failNextLink = false;
           throw new Error("door.keys: socket closed");
@@ -984,6 +987,30 @@ describe("a 1:1 call over doors", () => {
       expect(mesh.isRemoved(BOB, phone.deviceId)).toBe(true);
       expect(mesh.isRemoved(BOB, tablet.deviceId)).toBe(false);
     });
+  });
+
+  it("the door is read once when warmed at the tap, and the ring follows on it", async () => {
+    const t = await setup();
+    t.caller.warmLink(CALL, BOB);
+    // MUTATION: the warm read dropped — nothing is read until the ring.
+    expect(t.doors.linkReads).toEqual([BOB]);
+    t.caller.setPeer(CALL, BOB);
+    await t.caller.sendInviteToUser(BOB, invite);
+    // MUTATION: a second read in ring() — the warm bought nothing.
+    expect(t.doors.linkReads).toEqual([BOB]);
+    expect(t.doors.carried.filter(c => c.ring?.phase === "start")).toHaveLength(2);
+  });
+
+  it("a failed warm read is not kept: the ring reads the door again", async () => {
+    const t = await setup();
+    t.doors.failNextLink = true;
+    t.caller.warmLink(CALL, BOB);
+    await new Promise(r => setTimeout(r, 0));
+    t.caller.setPeer(CALL, BOB);
+    // MUTATION: the rejected read cached — the ring fails on the warm's lost socket.
+    await t.caller.sendInviteToUser(BOB, invite);
+    expect(t.doors.linkReads).toEqual([BOB, BOB]);
+    expect(t.doors.carried.filter(c => c.ring?.phase === "start")).toHaveLength(2);
   });
 
   it("a door read that failed is read again by the next frame, not kept for the call", async () => {

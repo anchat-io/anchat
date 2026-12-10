@@ -269,7 +269,7 @@ export class P2PCallHandler {
 
       // Who can be rung, before the camera, the connection or the offer: no ring key
       // (`RING_KEY_MISSING`) or no door (`AWAITING_DOOR`) is "Can't call right now".
-      await this.manager.requireRingable(calleeId);
+      await this.manager.requireRingable(callId, calleeId);
       timing.permissions_ms = watch.lap();
       if (!isStillCurrent()) return;
 

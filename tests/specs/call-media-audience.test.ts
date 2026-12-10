@@ -180,6 +180,7 @@ function setup(self = "a", opts: { peer?: string; origin?: Partial<Call>; idle?:
       },
     ),
     ringIntoMesh: jest.fn(async () => 1),
+    warmMeshLinks: jest.fn(),
     cancelMeshRings: jest.fn(async () => undefined),
     tellOwnDevicesMeshTaken: jest.fn(async () => undefined),
     forgetMeshRing: jest.fn(),
