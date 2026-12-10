@@ -372,6 +372,16 @@ export class MeshCallHandler {
     this.publishState();
   }
 
+  /** `userIds` are being added to this call: their tiles say so until they are rung. */
+  showAdding(userIds: readonly string[]): void {
+    this.screen.setAdding(userIds);
+  }
+
+  /** The add of `userIds` is over: a tile still "adding" (nobody rang it) goes. */
+  dropAdding(userIds: readonly string[]): void {
+    this.screen.dropAdding(userIds);
+  }
+
   /** `userId` is rung into this call (a seat ringing, whose the roster says). */
   async partyRung(mesh: MeshSignaling, userId: string): Promise<void> {
     await mesh.partyJoined({ userId, deviceId: null, joinSeq: null });

@@ -218,14 +218,22 @@ export interface CallParticipant {
 }
 
 /**
- * What a mesh tile says beyond its media: rung, its pair's state, or — for a
- * moment before the tile leaves — that a rung person did not answer or declined.
+ * What a mesh tile says beyond its media: being added (this phone's Add is on its way to the
+ * server), rung, its pair's state, or — for a moment before the tile leaves — that a rung
+ * person did not answer or declined.
  * `unnamed`: someone is in the call on a seat this phone shows nobody on (its
  * roster cannot name it, or it refused the person): a tile with no name and no
  * picture, never paired.
  */
 export type MeshTileStatus =
-  "ringing" | "no_answer" | "declined" | "connecting" | "connected" | "reconnecting" | "unnamed";
+  | "adding"
+  | "ringing"
+  | "no_answer"
+  | "declined"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "unnamed";
 
 /** The participant key of the tile of seat `seatId` that this phone shows nobody on. */
 export function unnamedTileKey(seatId: string): string {

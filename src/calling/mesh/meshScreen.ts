@@ -91,6 +91,48 @@ export class MeshScreen {
   }
 
   /**
+   * `userIds` are being added (this phone's Add is on its way): a tile each, "adding", until
+   * the server's answer rings them (`setStatus` "ringing") or the add fails (`dropAdding`).
+   * Someone already shown keeps their tile. Names are read from the local db.
+   */
+  setAdding(userIds: readonly string[]): void {
+    const call = this.current();
+    if (!call) return;
+    for (const userId of userIds) {
+      if (call.participants.has(userId)) continue;
+      const born = meshParticipant(userId, {}, "adding", Date.now());
+      call.participants.set(userId, born);
+      this.host.emit("call:participant_joined", { call, participant: born });
+      void this.host.resolveUserProfile(userId).then(profile => {
+        const live = this.current();
+        const shown = live?.participants.get(userId);
+        // Gone meanwhile (the add failed, the call ended): no tile is born again.
+        if (!live || !shown) return;
+        const named = {
+          ...shown,
+          displayName: profile.displayName,
+          avatarUrl: profile.avatarUrl,
+          avatarEncryptionKey: profile.avatarEncryptionKey,
+          isUserAvatar: profile.isUserAvatar,
+        };
+        live.participants.set(userId, named);
+        this.host.emit("call:participant_joined", { call: live, participant: named });
+      });
+    }
+  }
+
+  /** The tiles of `userIds` still "adding" go: the add is over, and nothing rang them. */
+  dropAdding(userIds: readonly string[]): void {
+    const call = this.current();
+    if (!call) return;
+    for (const userId of userIds) {
+      if (call.participants.get(userId)?.meshStatus !== "adding") continue;
+      call.participants.delete(userId);
+      this.host.emit("call:participant_left", { call, userId });
+    }
+  }
+
+  /**
    * The tiles of the seats this phone shows nobody on are exactly `seatIds`: one is born
    * for each new one, and one whose seat is gone or named now goes.
    */

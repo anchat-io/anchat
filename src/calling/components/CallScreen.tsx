@@ -377,9 +377,12 @@ export function CallScreen({
     [manager, handleScreenTap],
   );
   const [addOpen, setAddOpen] = useState(false);
+  // An add already on its way: Add is off until it is over (one add at a time).
+  const addInProgress = useCallStore((state: CallStore) => state.addInProgress);
   const addSlots = slotsLeft(meshTiles, isMesh);
   const canOfferAdd = !isGroupCall && call.callState === "CONNECTED" && manager !== null;
   const handleAdd = useCallback(async () => {
+    if (addInProgress) return;
     if (addSlots === 0) {
       showAlert(ADD_FAILURE_TEXT.full.title, ADD_FAILURE_TEXT.full.body);
       return;
@@ -398,7 +401,7 @@ export function CallScreen({
       return;
     }
     setAddOpen(true);
-  }, [addSlots, userId]);
+  }, [addInProgress, addSlots, userId]);
 
   // For group calls as a participant (not host), find the host's stream
   // The host is the caller (callerId) for incoming group calls
@@ -614,8 +617,11 @@ export function CallScreen({
     isActive: boolean = false,
     isDestructive: boolean = false,
     accessibilityLabel?: string,
+    disabled: boolean = false,
   ) => (
     <TouchableOpacity
+      disabled={disabled}
+      accessibilityState={{ disabled }}
       style={[
         styles.controlButton,
         buttonSizeStyle,
@@ -687,14 +693,15 @@ export function CallScreen({
               SWITCH_CAMERA_LABEL,
             )}
 
-          {/* Add people: greyed when the call holds 4 */}
+          {/* Add people: greyed when the call holds 4, off while an add is on its way */}
           {canOfferAdd &&
             renderControlButton(
               "person.badge.plus",
               () => void handleAdd(),
-              addSlots === 0,
+              addSlots === 0 || addInProgress,
               false,
               "Add people to the call",
+              addInProgress,
             )}
 
           {/* End call button */}

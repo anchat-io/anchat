@@ -717,7 +717,6 @@ export class MeshCalls {
     const session = this.sessionOf(call);
     const mesh = this.requireSignaling().meshOf(call.callId);
     if (!session || !mesh) throw new Error("[MeshCalls] no seat in this call to add from");
-    const kit = this.host.groupCalls();
     const inCall = new Set(
       (session.last?.seats ?? [])
         .filter(s => s.state !== "gone")
@@ -733,6 +732,26 @@ export class MeshCalls {
     ) {
       throw new CallAddRefusedError();
     }
+    // The invitees' tiles at once, "adding", until the server's answer rings them; gone with
+    // the add's failure, or if nothing rang them.
+    // MUTATION: no tile until the server's answer — seconds with no sign the add is running.
+    this.handler.showAdding(invitees);
+    try {
+      return await this.addToMesh(call, session, mesh, invitees, cert, timing);
+    } finally {
+      this.handler.dropAdding(invitees);
+    }
+  }
+
+  private async addToMesh(
+    call: Call,
+    session: Session,
+    mesh: MeshSignaling,
+    invitees: readonly string[],
+    cert: string,
+    timing: AddTiming,
+  ): Promise<AddAnswer> {
+    const kit = this.host.groupCalls();
     const parties = mesh.partyIds().filter(u => mesh.party(u)?.joinSeq !== null);
     const ask: VetoAsk = {
       askId: newAskId(),

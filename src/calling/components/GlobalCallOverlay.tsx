@@ -1011,6 +1011,11 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
         wire().on(manager, "call:participant_joined", syncMeshTiles);
         wire().on(manager, "call:participant_left", syncMeshTiles);
         wire().on(manager, "call:state_changed", syncMeshTiles);
+        // An add on its way: the call screen's Add is off until it is over.
+        useCallStore.getState().setAddInProgress(manager.isAdding());
+        wire().on(manager, "call:add_progress", ({ running }: { running: boolean }) =>
+          useCallStore.getState().setAddInProgress(running),
+        );
 
         // Listen for video consent request (participant receives this from host)
         wire().on(manager, "call:video_consent_request", (payload: any) => {

@@ -160,6 +160,49 @@ describe("one call per tap sequence (single flight)", () => {
   });
 });
 
+describe("one add at a time (single flight)", () => {
+  /** A live call whose add (the veto round, the seats, the rings) is held open. */
+  function adding() {
+    const { m } = manager();
+    m.setCurrentCall(callWith("bob", CallState.CONNECTED));
+    let release: () => void = () => undefined;
+    const add = jest.fn(
+      (_call: Call, invitees: readonly string[]) =>
+        new Promise<{ callId: string; rung: string[] }>(resolve => {
+          release = () => resolve({ callId: "g1", rung: [...invitees] });
+        }),
+    );
+    (m as unknown as { mesh: unknown }).mesh = { addBlocked: () => null, add };
+    const progress: boolean[] = [];
+    m.on("call:add_progress", ({ running }: { running: boolean }) => progress.push(running));
+    return { m, add, progress, release: () => release() };
+  }
+
+  it("a second Add while one runs makes no second create", async () => {
+    const t = adding();
+    const first = t.m.addToCall(["carol"]);
+    const second = t.m.addToCall(["carol"]);
+    // MUTATION: no single flight — the second Add escalates the call again.
+    expect(t.add).toHaveBeenCalledTimes(1);
+    expect(second).toBe(first);
+    expect(t.m.isAdding()).toBe(true);
+    t.release();
+    expect(await first).toEqual({ callId: "g1", rung: ["carol"] });
+    expect(t.m.isAdding()).toBe(false);
+    expect(t.progress).toEqual([true, false]);
+  });
+
+  it("an Add of other people while one runs is refused; after it, the next goes", async () => {
+    const t = adding();
+    const first = t.m.addToCall(["carol"]);
+    expect(await refusal(t.m.addToCall(["dave"]))).toBe("GROUP_CALL_CANNOT_TAKE");
+    t.release();
+    await first;
+    void t.m.addToCall(["dave"]);
+    expect(t.add).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("the ring budget, said and named", () => {
   it("ends RING_LIMITED; the callee's no stays DECLINED; anything else ERROR", () => {
     expect(endReasonOfSetupFailure("RING_BUDGET_SPENT")).toBe(CallEndReason.RING_LIMITED);

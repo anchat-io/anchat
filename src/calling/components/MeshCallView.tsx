@@ -27,6 +27,7 @@ import { UNNAMED_TILE_TEXT } from "../mesh/unnamedTile";
 
 /** What a tile says under the name; nothing for a pair that is up. */
 export const MESH_STATUS_TEXT: Record<MeshTileStatus, string | null> = {
+  adding: "Adding…",
   ringing: "Ringing…",
   no_answer: "Didn't answer",
   declined: "Declined",

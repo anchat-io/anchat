@@ -1793,6 +1793,38 @@ describe("in the call", () => {
       expect(t.calls.handler.heldParties().has("d")).toBe(false);
     }
 
+    it("an add draws its invitee's tile at once, Adding…, then Ringing… at the server's answer", async () => {
+      const t = await inCall();
+      let answerAdd: () => void = () => {};
+      t.kit.seats.add.mockImplementationOnce(async (...args: unknown[]) => {
+        t.ops.push({ op: "add", args });
+        const fresh = args[2] as Array<{ seatId: string }>;
+        await new Promise<void>(r => (answerAdd = r));
+        const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+        return parseGroupCallState(wire(3, [...base, seat(fresh[0]!.seatId, "ringing", 0)]), "add");
+      });
+      const agree = aAgrees(t);
+      const adding = t.calls.add(t.current()!, ["d"]);
+      await flush();
+      // MUTATION: no tile until the server's answer — seconds with no sign of the add.
+      expect(t.current()?.participants.get("d")?.meshStatus).toBe("adding");
+      for (let i = 0; i < 50 && !t.ops.some(o => o.op === "add"); i++) await flush();
+      answerAdd();
+      await adding;
+      clearInterval(agree);
+      expect(t.current()?.participants.get("d")?.meshStatus).toBe("ringing");
+    });
+
+    it("an add that fails takes its Adding… tile away", async () => {
+      const t = await inCall();
+      t.answers.add = [new RpcError({ code: "SERVER_ERROR" as never, message: "boom" })];
+      const agree = aAgrees(t);
+      await expect(t.calls.add(t.current()!, ["d"])).rejects.toBeInstanceOf(RpcError);
+      clearInterval(agree);
+      // MUTATION: the tile left — "Adding…" for a person nobody rings.
+      expect(t.current()?.participants.has("d")).toBe(false);
+    });
+
     it("a person added again: a stale roster in the ring window never takes the new seat out", async () => {
       const t = await inCall();
       await dLeft(t);

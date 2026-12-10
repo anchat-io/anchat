@@ -124,6 +124,9 @@ interface CallStoreState {
    */
   meshTiles: MeshTile[];
 
+  /** This phone's Add is on its way (`CallManager.addToCall`): the screen's Add is off. */
+  addInProgress: boolean;
+
   // Video consent state (for participants)
   // When host grants video permission, participant must consent before enabling camera
   pendingVideoConsent: boolean;
@@ -201,6 +204,7 @@ interface CallStoreActions {
   // Speaking state (voice activity)
   setSpeakingState: (userId: string, isSpeaking: boolean) => void;
   setMeshTiles: (tiles: MeshTile[]) => void;
+  setAddInProgress: (running: boolean) => void;
 
   setIsCallHost: (isHost: boolean) => void;
 
@@ -249,6 +253,7 @@ const initialState: CallStoreState = {
   groupParticipants: new Map(),
   speakingParticipants: new Map(),
   meshTiles: [],
+  addInProgress: false,
   pendingVideoConsent: false,
   videoConsentAnswer: new Map(),
   isCallHost: false,
@@ -328,6 +333,7 @@ export const useCallStore = create<CallStore>()(
             groupParticipants: new Map(),
             speakingParticipants: new Map(),
             meshTiles: [],
+            addInProgress: false,
           });
         }
         // Derive from the call object's LIVE flag, not the static callType —
@@ -581,6 +587,10 @@ export const useCallStore = create<CallStore>()(
 
     setMeshTiles: tiles => {
       set({ meshTiles: tiles });
+    },
+
+    setAddInProgress: running => {
+      set({ addInProgress: running });
     },
 
     setSpeakingState: (userId, isSpeaking) => {

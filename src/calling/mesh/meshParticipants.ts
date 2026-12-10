@@ -41,6 +41,7 @@ export function ownTileAvatar(
 }
 
 const CONNECTION_OF: Record<MeshTileStatus, ParticipantConnectionState> = {
+  adding: ParticipantConnectionState.CONNECTING,
   ringing: ParticipantConnectionState.CONNECTING,
   no_answer: ParticipantConnectionState.DISCONNECTED,
   declined: ParticipantConnectionState.DISCONNECTED,

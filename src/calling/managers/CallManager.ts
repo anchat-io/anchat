@@ -180,6 +180,8 @@ export class CallManager extends EventEmitter {
   private webrtcManager: WebRTCManager | null = null;
   private sfuClient: SFUClient | null = null;
   private signaling: CallSignaling | null = null;
+  /** The add on its way (`addToCall`), and whom it adds. */
+  private addRunning: { invitees: string[]; promise: Promise<AddAnswer> } | null = null;
   private currentCall: Call | null = null;
   /** The 1:1 start being placed, until it painted or was refused (`initiateCall`'s single flight). */
   private outgoingStart: { calleeId: string; promise: Promise<Call> } | null = null;
@@ -2161,9 +2163,40 @@ export class CallManager extends EventEmitter {
 
   /**
    * Ring `invitees` into the live call, after the veto round: escalates a 1:1
-   * call, adds to a group call.
+   * call, adds to a group call. One add at a time: asked again while one runs, the same
+   * people are that add (its promise), anyone else is refused (`not_in_call`). While it runs,
+   * `call:add_progress` says so (the screen's Add is off).
+   * MUTATION: no single flight — a second Add escalates the same 1:1 call again, loses to the
+   * first (`origin_call_escalated`) and says "couldn't add".
    */
-  async addToCall(invitees: readonly string[]): Promise<AddAnswer> {
+  addToCall(invitees: readonly string[]): Promise<AddAnswer> {
+    const running = this.addRunning;
+    if (running) {
+      const same =
+        running.invitees.length === invitees.length &&
+        invitees.every(u => running.invitees.includes(u));
+      if (same) return running.promise;
+      return Promise.reject(new CallCannotTakeError("not_in_call"));
+    }
+    const promise = this.runAdd(invitees);
+    const entry = { invitees: [...invitees], promise };
+    this.addRunning = entry;
+    this.emit("call:add_progress", { running: true });
+    const done = () => {
+      if (this.addRunning !== entry) return;
+      this.addRunning = null;
+      this.emit("call:add_progress", { running: false });
+    };
+    promise.then(done, done);
+    return promise;
+  }
+
+  /** Whether an add of this phone's is on its way now (`addToCall`). */
+  isAdding(): boolean {
+    return this.addRunning !== null;
+  }
+
+  private async runAdd(invitees: readonly string[]): Promise<AddAnswer> {
     const call = this.currentCall;
     const blocked = call ? this.mesh.addBlocked(call) : "not_in_call";
     if (!call || blocked !== null) throw new CallCannotTakeError(blocked ?? "not_in_call");

@@ -147,6 +147,23 @@ describe("Add and its picker", () => {
   });
 });
 
+describe("an add on its way", () => {
+  it("its invitee's tile says Adding…, and takes a place in the call", () => {
+    expect(src("calling/components/MeshCallView.tsx")).toContain('adding: "Adding…",');
+    // MUTATION: an adding tile left out of the count — a second add over-fills the call.
+    expect(slotsLeft([{ status: "connected" }, { status: "adding" }], true)).toBe(1);
+  });
+
+  it("the call screen's Add is off while an add runs, told by the manager", () => {
+    const screen = src("calling/components/CallScreen.tsx");
+    // MUTATION: Add left on — a second tap starts a second add.
+    expect(screen).toMatch(/if \(addInProgress\) return;/);
+    expect(screen).toMatch(/"Add people to the call",\s*addInProgress,/);
+    const overlay = src("calling/components/GlobalCallOverlay.tsx");
+    expect(overlay).toMatch(/"call:add_progress"[\s\S]{0,120}setAddInProgress\(running\)/);
+  });
+});
+
 describe("names", () => {
   it("calls the escalated call by the people in it, never by this account", () => {
     const c = call({
