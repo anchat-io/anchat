@@ -192,7 +192,10 @@ describe("a tap on the empty part of the conversation closes the keyboard", () =
 
   it("it wraps the list itself", () => {
     const at = chat.indexOf(wrapper);
-    expect(chat.slice(at + wrapper.length).trimStart()).toMatch(/^\{renderMessageContent\(\)\}/);
+    // Inside the list's own provider of the history's openings (`historyOpenings.ts`), if any.
+    expect(chat.slice(at + wrapper.length).trimStart()).toMatch(
+      /^(<HistoryOpeningsContext\.Provider value=\{historyOpenings\}>\s*)?\{renderMessageContent\(\)\}/,
+    );
   });
 
   it("the list keeps handled taps, so a bubble's tap is the bubble's", () => {
