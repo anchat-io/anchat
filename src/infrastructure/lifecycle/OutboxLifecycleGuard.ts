@@ -57,6 +57,7 @@ import {
   onBackgroundTimeExpired,
 } from "anchat-background-task";
 import { logger } from "@/infrastructure/logger";
+import { forgetSendCapsulesAtTimeEnd } from "@/shared/sendCapsules";
 import {
   historyHeldThroughLock,
   historyOpeningSettled,
@@ -165,6 +166,7 @@ export class OutboxLifecycleGuard {
       if (this.chainHold?.taskId !== taskId) return;
       logger.warn("outbox.background_time_expired", { held_history: true });
       this.releaseChainHold();
+      this.backgroundTimeEnded();
     });
   }
 
@@ -301,7 +303,19 @@ export class OutboxLifecycleGuard {
       this.endPendingTask();
       this.releaseChainHold();
       this.takeLeavingHold()?.();
+      this.backgroundTimeEnded();
     });
+  }
+
+  /**
+   * The background time the drains held is over (the chain ended and gave it back, the OS's
+   * expiry, a round that got none): nothing keeps the process running, so what the sends on their
+   * way kept in memory goes (`sendCapsules.ts`). Their rows go at the unlock. In front, the
+   * process runs on its own: nothing goes.
+   */
+  private backgroundTimeEnded(): void {
+    if (this.lastState === "active") return;
+    forgetSendCapsulesAtTimeEnd();
   }
 
   /**
@@ -435,6 +449,7 @@ export class OutboxLifecycleGuard {
   private letHistoryGo(kind: DrainRound["kind"]): void {
     if (kind === "leaving") this.takeLeavingHold()?.();
     this.releaseChainHold();
+    this.backgroundTimeEnded();
   }
 
   private releaseChainHold(): void {

@@ -13,6 +13,7 @@
 
 import { GATED_WHILE_SUSPENDED, HELD_BY_SUSPENSION } from "@/shared/suspensionOps";
 import { generateUUID } from "@/shared/uuid";
+import { forgetSendCapsulesOnRow, sendCapsulesHeld } from "@/shared/sendCapsules";
 import type { SqlArg, Tx, TxOptions } from "@/infrastructure/db";
 import { OUTBOX_SETTLED_TOPIC } from "@/infrastructure/db/changeEmitter";
 import {
@@ -530,6 +531,10 @@ export async function closeUnsentRelationRows(
     );
   }
   if (closed.length === 0) return { closed, marked };
+  await forgetSendCapsulesOf(
+    tx,
+    closed.map(r => r.outbox_id),
+  );
   const ids = JSON.stringify(closed.map(r => r.outbox_id));
   await tx.execute(`DELETE FROM deposit_jobs WHERE outbox_id IN (SELECT value FROM json_each(?))`, [
     ids,
@@ -554,9 +559,10 @@ const SUPERSEDED_INFLIGHT = (r: string) =>
  * end of such a row's hand-back, whichever hand-back it is. True when it closed it.
  */
 async function closeIfSupersededInflight(
-  t: Pick<Tx, "execute">,
+  t: Pick<Tx, "execute" | "getAll">,
   outboxId: string,
 ): Promise<boolean> {
+  await forgetSendCapsulesOf(t, [outboxId], SUPERSEDED_INFLIGHT("outbox"));
   const res = await t.execute(
     `UPDATE outbox SET status = 'FAILED', terminal = 1, next_attempt_at = NULL,
                        payload = ${SETTLED_PAYLOAD_SQL}
@@ -566,6 +572,26 @@ async function closeIfSupersededInflight(
   if (res.rowsAffected === 0) return false;
   await t.execute(`DELETE FROM deposit_jobs WHERE outbox_id = ?`, [outboxId]);
   return true;
+}
+
+/**
+ * Rows settle (sent, or refused for good): what the sends on their way kept in memory of what
+ * they carry goes with them (`sendCapsules.ts`), read from their payloads before the settle
+ * erases a body. Nothing is read while nothing is kept.
+ */
+async function forgetSendCapsulesOf(
+  t: Pick<Tx, "getAll">,
+  outboxIds: readonly string[],
+  /** Only the rows this settles (a conditional close). */
+  where = "1",
+): Promise<void> {
+  if (sendCapsulesHeld() === 0 || outboxIds.length === 0) return;
+  const rows = await t.getAll<{ payload: string | null }>(
+    `SELECT payload FROM outbox
+      WHERE outbox_id IN (SELECT value FROM json_each(?)) AND ${where}`,
+    [JSON.stringify(outboxIds)],
+  );
+  for (const row of rows) if (row.payload) forgetSendCapsulesOnRow(row.payload);
 }
 
 /**
@@ -1435,13 +1461,14 @@ export class OutboxRepository implements IOutboxRepository {
    * door keeps it until it settles again (`BODY_ERASABLE`).
    */
   async markSynced(outboxId: string, tx?: Tx, opts?: TxOptions): Promise<void> {
-    await this.settle(tx, opts, t =>
-      t.execute(
+    await this.settle(tx, opts, async t => {
+      await forgetSendCapsulesOf(t, [outboxId]);
+      return t.execute(
         `UPDATE outbox SET status = 'SYNCED', synced_at = ?, payload = ${SETTLED_PAYLOAD_SQL}
           WHERE outbox_id = ?`,
         [new Date().toISOString(), outboxId],
-      ),
-    );
+      );
+    });
   }
 
   /**
@@ -1478,14 +1505,15 @@ export class OutboxRepository implements IOutboxRepository {
   async markFailed(outboxId: string, reason: string, tx?: Tx): Promise<number> {
     // Refused for good: never sent again, so its body goes with the settle. The
     // compensations that follow read the message's row and the payload's ids, never the body.
-    return this.settle(tx, undefined, t =>
-      t.execute(
+    return this.settle(tx, undefined, async t => {
+      await forgetSendCapsulesOf(t, [outboxId]);
+      return t.execute(
         `UPDATE outbox SET status = 'FAILED', failed_reason = ?, terminal = 1,
                            payload = ${SETTLED_PAYLOAD_SQL}
           WHERE outbox_id = ?`,
         [reason, outboxId],
-      ),
-    );
+      );
+    });
   }
 
   /** Same contract as `markFailed`, for a row that ran out of attempts (`isParkedRow`). */

@@ -57,6 +57,7 @@ import {
 } from "./queuedUploadJob";
 import { uploadMetaOp } from "./uploadMeta";
 import { mintCapsOf, ownCopyWithCaps, type CapsIntoSendDeps } from "./capsIntoSend";
+import { forgetSendCapsules } from "@/shared/sendCapsules";
 import { encodeRowCaps, type FetchCaps } from "@/data/crypto/v2/fetchCaps";
 import { attachmentRowToDescriptor } from "@/shared/attachmentDescriptor";
 
@@ -809,6 +810,8 @@ async function complete(
     }
     await deps.outbox.markSynced(row.outbox_id, tx);
   });
+  // The copy without the caps is on no row now: what was kept of it for the send goes.
+  forgetSendCapsules([queued.seal.self_sealed]);
 
   // After the commit: the sealed files are spent, and the cache can find the
   // sender's own copy by the file id. Neither can undo the commit.
@@ -910,6 +913,8 @@ async function completeIntoDmSend(
     await keepOwnCaps(tx, caps, deps);
     await deps.outbox.markSynced(row.outbox_id, tx);
   });
+  // The copy without the caps is on no row now: what was kept of it for the send goes.
+  forgetSendCapsules([queuedCopy]);
   return rows;
 }
 

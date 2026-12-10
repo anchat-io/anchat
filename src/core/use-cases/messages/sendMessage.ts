@@ -9,6 +9,7 @@
 import { mintVersionId } from "@/data/crypto/v2/boundPlaintext";
 import { requireSendableBody } from "@/data/crypto/v2/messageBody";
 import { generateUUID } from "@/shared/uuid";
+import { releaseTapCapsulesWhen } from "@/shared/sendCapsules";
 import { WIRE_MESSAGE_MAX_ATTACHMENTS } from "@/data/crypto/v2/wireSizes.gen";
 import type { LocalDb, Tx } from "@/infrastructure/db";
 import type { IEncryptionService } from "@/infrastructure/crypto/EncryptionService";
@@ -366,12 +367,6 @@ export async function sendTextMessage(
     linkPreview: input.linkPreview ?? undefined,
     attachmentKeys: keysForBody,
   });
-  const selfSealed = await deps.directCrypto.sealForSelf(
-    input.text,
-    input.linkPreview ?? undefined,
-    keysForBody,
-  );
-
   // The attachments' upload is a job of its own, ahead of the message's. Its
   // files are named here, before the transaction, so a descriptor that cannot be
   // queued fails the tap and not half of it.
@@ -397,9 +392,19 @@ export async function sendTextMessage(
     }
   }
 
+  // Kept in memory for the send on its way (`sendCapsules.ts`): its row is sent from it, vault or
+  // not, until the row settles or the background time ends. A tap that writes nothing lets it go
+  // at once.
+  const selfSealed = await deps.directCrypto.sealForSelf(
+    input.text,
+    input.linkPreview ?? undefined,
+    keysForBody,
+    { tap: true },
+  );
+
   // Atomic local persistence. No sessions or chain are stepped here, so there is
   // no state to race for and nothing to retry (the seal has both: `queuedSend`).
-  await deps.db.runInTransaction(async tx => {
+  const persisted = deps.db.runInTransaction(async tx => {
     // Erased from this device while the send was being prepared:
     // the send fails where the user sees it, rather than leaving one row of
     // a conversation that no longer exists here.
@@ -604,6 +609,7 @@ export async function sendTextMessage(
       ),
     });
   }, SEND_TEXT_TX);
+  await releaseTapCapsulesWhen(persisted, [selfSealed]);
 
   logger.info("sendTextMessage.persisted", {
     messageId,

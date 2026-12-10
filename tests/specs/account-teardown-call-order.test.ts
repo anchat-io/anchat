@@ -60,6 +60,7 @@ function setup() {
   const statuses: string[] = [];
   const waitingErased: string[] = [];
   const coverAtErase: boolean[] = [];
+  const capsulesForgotten: number[] = [];
 
   const fakeInfra = {
     groupLog: {
@@ -223,6 +224,11 @@ function setup() {
   jest.doMock("@/shared/presealedMemos", () => ({
     erasePresealedUploads: async (userId: string) =>
       void waitingErased.push(`presealed:${userId}@${order.length}`),
+  }));
+  // What the sends on their way keep of their plaintext: when it is forgotten, as above.
+  jest.doMock("@/shared/sendCapsules", () => ({
+    ...jest.requireActual("@/shared/sendCapsules"),
+    forgetAllSendCapsules: () => void capsulesForgotten.push(order.length),
   }));
   jest.doMock("@/features/settings/services/vanishUserService", () => ({
     vanishUserAccount: async () => void order.push("vanishUserAccount"),
@@ -399,6 +405,7 @@ function setup() {
     statuses,
     waitingErased,
     coverAtErase,
+    capsulesForgotten,
   };
 }
 
@@ -585,6 +592,34 @@ describe("what waits for the vault is erased first by every teardown that takes 
     await t.logout(false);
     expect(t.waitingErased.length).toBeGreaterThanOrEqual(2);
     expect(t.waitingErased[0].startsWith("owed:u1@")).toBe(true);
+  });
+});
+
+describe("what the sends on their way keep in memory goes first, in every teardown", () => {
+  /**
+   * The plaintext a send keeps for its way past a lock (`sendCapsules.ts`) is not the next
+   * account's, and a duress erase leaves none of it behind: forgotten before any step, the
+   * network ones included.
+   * MUTATION: forgotten beside the wipe, or not at all — a send's plaintext outlives its account.
+   */
+  for (const [name, run] of [
+    ["a Forget", (t: ReturnType<typeof setup>) => t.logout(true)],
+    ["a duress Forget", (t: ReturnType<typeof setup>) => t.silentLogout(true)],
+    ["a plain logout", (t: ReturnType<typeof setup>) => t.logout(false)],
+    ["a removal's erase", (t: ReturnType<typeof setup>) => t.removal()],
+  ] as const) {
+    it(name, async () => {
+      const t = setup();
+      await run(t);
+      expect(t.capsulesForgotten[0]).toBe(0);
+    });
+  }
+
+  it("a vanish, before it is signed and sent", async () => {
+    const t = setup();
+    t.signing("signed");
+    await expect(t.vanish()).rejects.toThrow("didn't confirm");
+    expect(t.capsulesForgotten[0]).toBe(0);
   });
 });
 

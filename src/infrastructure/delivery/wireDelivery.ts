@@ -44,6 +44,7 @@ import {
 } from "./interfaces";
 import { MailboxPuller, mailboxWakeTopic, type MailboxPullerDeps } from "./MailboxPuller";
 import { bindPlaneOf } from "./planeOf";
+import { keepSendCapsule, sendCapsuleOf } from "@/shared/sendCapsules";
 import { MailboxCatchUp } from "./mailboxCatchUp";
 import type { GroupDepositSealer } from "./groupDeposit";
 
@@ -285,7 +286,7 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
     pool,
     addressed: input.addressed,
     introTokens: input.introTokens,
-    ownSeal: input.ownSeal,
+    ownSeal: plannedEventsKept(input.ownSeal),
     selfSealContext: input.selfSealContext,
     selfUserId: input.selfUserId,
     selfDeviceId: input.selfDeviceId,
@@ -647,5 +648,21 @@ export function notWiredDirectory(): DirectoryRuntime {
     },
     // A start that was refused started nothing: there is nothing to stop.
     stop: async () => undefined,
+  };
+}
+
+/**
+ * The scheduler's own seal: the planned event a row hands on is kept in memory until the row
+ * settles (`sendCapsules.ts`), and each pass opens it from there first, vault or not. What the
+ * mailbox keeps of what arrives is sealed by the plain one, and kept nowhere else.
+ */
+export function plannedEventsKept(ownSeal: OwnSeal): OwnSeal {
+  return {
+    seal: async bytes => {
+      const sealed = await ownSeal.seal(bytes);
+      keepSendCapsule(sealed, bytes);
+      return sealed;
+    },
+    open: async sealed => sendCapsuleOf(sealed) ?? ownSeal.open(sealed),
   };
 }

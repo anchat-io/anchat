@@ -3913,8 +3913,9 @@ export async function createLocalFirstInfra(
         return withStorageAuthRetry(() => mintFileFetchCaps(input.fileId, input.count));
       },
       openOwnCopy: sealed => directCrypto.openOwn(sealed),
+      // The send on its way is sent from this copy, vault or not (`sendCapsules.ts`).
       sealOwnCopy: body =>
-        directCrypto.sealForSelf(body.text, body.linkPreview, body.attachmentKeys),
+        directCrypto.sealForSelf(body.text, body.linkPreview, body.attachmentKeys, {}),
     },
     upload: async input =>
       (await import("@/data/attachments/AttachmentManager")).getAttachmentManager().uploadSealed({

@@ -36,6 +36,7 @@ import { DM_EDIT_OP, dmEditPayload } from "@/core/use-cases/dm/editDm";
 import { GRP_EDIT_OP, grpEditPayload } from "@/core/use-cases/groups/grpPlanners";
 import { isPrivateGroupIn } from "@/core/use-cases/groups/privateGroup";
 import { canEditMessage } from "@/shared/messageHelpers";
+import { releaseTapCapsulesWhen } from "@/shared/sendCapsules";
 
 interface EditMessageInput {
   messageId: string;
@@ -104,12 +105,15 @@ export async function editMessage(
     // The seal checks the version it makes against this one.
     encryptionVersion = await deps.groupCrypto.sendVersionFor(msg.conversation_id);
   }
-  const selfSealed = await deps.directCrypto.sealForSelf(input.newText);
+  // Kept in memory for the edit on its way, as a send's copy is (`sendCapsules.ts`).
+  const selfSealed = await deps.directCrypto.sealForSelf(input.newText, undefined, undefined, {
+    tap: true,
+  });
 
   // No session or chain is stepped here: nothing to race for, nothing to retry
   // (the seal has both: the deposit scheduler's for a DM, `sealQueuedSend` for
   // a group).
-  await deps.db.runInTransaction(async tx => {
+  const written = deps.db.runInTransaction(async tx => {
     // An edit is new text: in a read-only room it is the group's owner's and
     // admins' alone, as a send is (the server refuses it, `ROOM_READ_ONLY`).
     // Nothing is written. Read in the transaction, as this device holds the
@@ -190,6 +194,7 @@ export async function editMessage(
       ),
     });
   });
+  await releaseTapCapsulesWhen(written, [selfSealed]);
   logger.info("editMessage.queued", {
     messageId: input.messageId,
     direct: isDirect,

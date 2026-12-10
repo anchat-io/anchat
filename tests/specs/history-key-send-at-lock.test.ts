@@ -217,11 +217,11 @@ import { outgoingFilePathFor, setMediaAccount } from "@/shared/mediaPaths";
 import { adoptRecordedVoiceMemo, dropMediaKey, holdDerivedMediaKey } from "@/shared/plainMedia";
 import { claimPresealedUploads, erasePresealedUploads } from "@/shared/presealedMemos";
 import {
-  forgetAllRawAttachmentKeys,
-  forgetRawAttachmentKeys,
-  rawAttachmentKeyOf,
-  rememberRawAttachmentKey,
-} from "@/shared/sendAttachmentKeys";
+  forgetAllSendCapsules,
+  keepSendCapsule,
+  releaseTapCapsules,
+  sendCapsuleOf,
+} from "@/shared/sendCapsules";
 import { nativeHistoryKeySource } from "@/infrastructure/keychain/historyKeyNative";
 import {
   HistoryLockedError,
@@ -549,6 +549,7 @@ function tap(conversationId: string, text: string, files: File[] = []): Promise<
     files.filter(f => f.type === "audio").map(f => f.uri),
   );
   const held: string[] = [];
+  let written = false;
   return trackUserSend(
     (async () => {
       try {
@@ -564,13 +565,12 @@ function tap(conversationId: string, text: string, files: File[] = []): Promise<
             presealed: f.type === "audio" ? (claimed.get(f.uri) ?? null) : undefined,
           }))!;
           claimed.delete(f.uri);
-          const key = await adapter.sealAttachmentKey(sealed.encryptionKey);
-          rememberRawAttachmentKey(key, sealed.encryptionKey);
+          const forSend = { tag: sealed.id, tap: true };
+          const key = await adapter.sealAttachmentKey(sealed.encryptionKey, forSend);
           held.push(key);
           let thumb: string | undefined;
           if (sealed.thumbnailEncryptionKey) {
-            thumb = await adapter.sealAttachmentKey(sealed.thumbnailEncryptionKey);
-            rememberRawAttachmentKey(thumb, sealed.thumbnailEncryptionKey);
+            thumb = await adapter.sealAttachmentKey(sealed.thumbnailEncryptionKey, forSend);
             held.push(thumb);
           }
           expect(disk(outgoingFilePathFor(ACCOUNT, sealed.id)).length).toBeGreaterThan(0);
@@ -598,9 +598,10 @@ function tap(conversationId: string, text: string, files: File[] = []): Promise<
           },
           writeDeps() as never,
         );
+        written = true;
         return messageId;
       } finally {
-        forgetRawAttachmentKeys(held);
+        releaseTapCapsules(held, written);
       }
     })(),
   );
@@ -968,15 +969,14 @@ describe("bounded, and nothing held without a send", () => {
           tier: "FREE",
           maxFileBytes: MAX_FILE_BYTES.FREE,
         }))!;
-        const sealedKey = await adapter.sealAttachmentKey(sealed.encryptionKey);
-        rememberRawAttachmentKey(sealedKey, sealed.encryptionKey);
+        const sealedKey = await adapter.sealAttachmentKey(sealed.encryptionKey, { tap: true });
         try {
           await slowGate;
           // The vault closed meanwhile: the message is written from the held key.
           // MUTATION: the key opened from the history — HISTORY_LOCKED, "not written".
           expect(await adapter.openAttachmentKey(sealedKey)).toBe(sealed.encryptionKey);
         } finally {
-          forgetRawAttachmentKeys([sealedKey]);
+          releaseTapCapsules([sealedKey], false);
         }
       })(),
     );
@@ -1043,9 +1043,9 @@ describe("the hold's own bookkeeping", () => {
   });
 
   it("every raw key held goes at a teardown", () => {
-    rememberRawAttachmentKey("sealed-a", "raw-a");
-    forgetAllRawAttachmentKeys();
-    expect(rawAttachmentKeyOf("sealed-a")).toBeUndefined();
+    keepSendCapsule("sealed-a", new TextEncoder().encode("raw-a"));
+    forgetAllSendCapsules();
+    expect(sendCapsuleOf("sealed-a")).toBeUndefined();
   });
 });
 
@@ -1101,11 +1101,11 @@ describe("every send the user starts is tracked from its tap (sources: hooks no 
     nothingAwaitedBefore(callback(hook, "sendMultipleAttachments"), "await sendItems(");
     const items = callback(hook, "sendItems");
     nothingAwaitedBefore(items, "return trackUserSend(");
-    expect(hook).toMatch(/rememberRawAttachmentKey\(sealedKey, sealed\.encryptionKey\);/);
+    expect(hook).toMatch(/sealAttachmentKey\(sealed\.encryptionKey, forSend\);/);
     // The last statement of the `finally` that closes the tracked work.
     // MUTATION: forgotten outside it — a failed send keeps its raw keys.
     expect(items).toMatch(
-      /\} finally \{(?:(?!\} finally \{)[^])*forgetRawAttachmentKeys\(heldKeys\);\s*\}\s*\}\)\(\),\s*\);/,
+      /\} finally \{(?:(?!\} finally \{)[^])*releaseTapCapsules\(heldKeys, written\);\s*\}\s*\}\)\(\),\s*\);/,
     );
   });
 
@@ -1127,7 +1127,7 @@ describe("every send the user starts is tracked from its tap (sources: hooks no 
   it("a teardown forgets the sends in memory before anything in it waits", () => {
     const teardown = src("features/settings/services/accountTeardown.ts");
     expect(teardown).toMatch(
-      /function forgetSendsInMemory\(\): void \{\s*forgetAllRawAttachmentKeys\(\);\s*resetUserSends\(\);\s*\}/,
+      /function forgetSendsInMemory\(\): void \{\s*forgetAllSendCapsules\(\);\s*resetUserSends\(\);\s*\}/,
     );
     expect(teardown).toMatch(
       /async function eraseWaitingForTheVault\(userId: string\): Promise<void> \{\s*(\/\/[^\n]*\n\s*)*forgetSendsInMemory\(\);/,

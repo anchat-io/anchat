@@ -16,7 +16,7 @@
  */
 
 import { trackUserSend } from "@/infrastructure/lifecycle/userSends";
-import { forgetRawAttachmentKeys, rememberRawAttachmentKey } from "@/shared/sendAttachmentKeys";
+import { releaseTapCapsules } from "@/shared/sendCapsules";
 import { claimPresealedUploads, releaseTakenPresealedUpload } from "@/shared/presealedMemos";
 import { requestOwedPay } from "@/data/attachments/owedOwnCopies";
 import { useCallback, useRef, useState } from "react";
@@ -173,15 +173,14 @@ async function descriptorOf(
   heldKeys: string[],
 ): Promise<SendDescriptor> {
   const { directCrypto } = getLocalFirstInfra();
-  // The raw keys are this send's for as long as it runs: the message is written from them, not
-  // from the vault (`sendAttachmentKeys.ts`).
-  const sealedKey = await directCrypto.sealAttachmentKey(sealed.encryptionKey);
-  rememberRawAttachmentKey(sealedKey, sealed.encryptionKey);
+  // The raw keys are this send's: the message is written from them, not from the vault, and the
+  // upload reads them until it settles (`sendCapsules.ts`, by the attachment's id).
+  const forSend = { tag: sealed.id, tap: true };
+  const sealedKey = await directCrypto.sealAttachmentKey(sealed.encryptionKey, forSend);
   heldKeys.push(sealedKey);
   let sealedThumbKey: string | undefined;
   if (sealed.thumbnailEncryptionKey) {
-    sealedThumbKey = await directCrypto.sealAttachmentKey(sealed.thumbnailEncryptionKey);
-    rememberRawAttachmentKey(sealedThumbKey, sealed.thumbnailEncryptionKey);
+    sealedThumbKey = await directCrypto.sealAttachmentKey(sealed.thumbnailEncryptionKey, forSend);
     heldKeys.push(sealedThumbKey);
   }
   return {
@@ -261,8 +260,9 @@ export function useSendWithAttachments({
         userId,
         items.filter(i => i.type === "AUDIO").map(i => i.uri),
       );
-      // The sealed forms of its attachments' keys, held raw until it settles.
+      // The sealed forms of its attachments' keys, held raw by the tap until it settles.
       const heldKeys: string[] = [];
+      let written = false;
       // A send the user started, from the tap: a device lock waits for it, in the background
       // time the OS grants (`userSends.ts`).
       return trackUserSend(
@@ -292,7 +292,6 @@ export function useSendWithAttachments({
 
             const manager = getAttachmentManager();
             const descriptors: SendDescriptor[] = [];
-            let written = false;
             try {
               for (let i = 0; i < items.length; i++) {
                 const item = items[i];
@@ -379,7 +378,8 @@ export function useSendWithAttachments({
                 logger.warn("voicememo.presealed_release_failed", { error: String(err) }),
               );
             }
-            forgetRawAttachmentKeys(heldKeys);
+            // Written: kept for the upload until its row settles. Not: no row carries them.
+            releaseTapCapsules(heldKeys, written);
           }
         })(),
       );

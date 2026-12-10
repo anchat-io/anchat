@@ -22,6 +22,7 @@
  * port does network I/O that has no business inside one.
  */
 
+import type { ForSend } from "@/shared/sendCapsules";
 import type { Tx } from "@/infrastructure/db";
 import type { SessionPlaintext } from "@/data/crypto/v2/boundPlaintext";
 import type {
@@ -186,6 +187,8 @@ export interface DirectMessageCrypto {
     text: string,
     linkPreview?: Record<string, unknown>,
     attachmentKeys?: Record<string, { key: string; thumbnailKey?: string; name?: string }>,
+    /** A send's own copy: its plaintext kept in memory until the send settles (`sendCapsules.ts`). */
+    forSend?: ForSend,
   ): Promise<string>;
 
   /** Read back a row this device sealed. Throws; an unreadable row is not empty. */
@@ -204,7 +207,11 @@ export interface DirectMessageCrypto {
    * the app, so a raw file key there would undo for the FILE exactly what sealing
    * does for the message. Sealed under the same Keychain-held key as everything else.
    */
-  sealAttachmentKey(rawHex: string): Promise<string>;
+  sealAttachmentKey(
+    rawHex: string,
+    /** A send's file key: kept in memory until the send settles (`sendCapsules.ts`). */
+    forSend?: ForSend,
+  ): Promise<string>;
 
   /** The raw file key again, for the download path. Throws if it will not open. */
   openAttachmentKey(sealed: string): Promise<string>;
@@ -279,6 +286,4 @@ export interface DirectMessageCrypto {
 
 /** None, one this build cannot read, or the active one by its id — three facts, never folded. */
 export type ActiveSession =
-  | { kind: "none" }
-  | { kind: "unreadable" }
-  | { kind: "active"; sessionId: string };
+  { kind: "none" } | { kind: "unreadable" } | { kind: "active"; sessionId: string };

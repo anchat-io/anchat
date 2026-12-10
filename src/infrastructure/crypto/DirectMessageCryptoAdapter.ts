@@ -15,7 +15,7 @@
  * exists to refuse.
  */
 
-import { rawAttachmentKeyOf } from "@/shared/sendAttachmentKeys";
+import { keepSendCapsule, sendCapsuleOf, type ForSend } from "@/shared/sendCapsules";
 import type { ServerTime } from "@/infrastructure/time/ServerClock";
 import type { RecentRosterReads } from "./RecentRosterReads";
 import type { LapsedCopyRechecks } from "./LapsedCopyRechecks";
@@ -173,28 +173,40 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
     return this.resolved;
   }
 
+  /**
+   * `forSend`: the copy a send on its way hands on (the tap's, an edit's, the one the upload
+   * puts the fetch caps into): its plaintext is kept in memory until the send settles, and
+   * `openOwn` answers from there first (`sendCapsules.ts`), vault or not.
+   */
   async sealForSelf(
     text: string,
     linkPreview?: Record<string, unknown>,
     attachmentKeys?: Record<string, { key: string; thumbnailKey?: string; name?: string }>,
+    forSend?: ForSend,
   ): Promise<string> {
     const config = await this.config();
-    return config.history.sealText(encodeMessageBody({ text, linkPreview, attachmentKeys }));
+    const body = encodeMessageBody({ text, linkPreview, attachmentKeys });
+    const sealed = config.history.sealText(body);
+    if (forSend) keepSendCapsule(sealed, new TextEncoder().encode(body), forSend);
+    return sealed;
   }
 
-  async sealAttachmentKey(rawHex: string): Promise<string> {
+  /** `forSend`: a send's file key, kept as `sealForSelf` keeps its copy. */
+  async sealAttachmentKey(rawHex: string, forSend?: ForSend): Promise<string> {
     const config = await this.config();
-    return config.history.sealText(rawHex);
+    const sealed = config.history.sealText(rawHex);
+    if (forSend) keepSendCapsule(sealed, new TextEncoder().encode(rawHex), forSend);
+    return sealed;
   }
 
   /**
    * `HistoryLockedError` while the device is locked: the caller waits for the unlock. A key a
-   * running send sealed a moment ago is answered from memory (`sendAttachmentKeys.ts`), vault or
-   * not: the send already holds it.
+   * send on its way sealed is answered from memory (`sendCapsules.ts`), vault or not: the send
+   * already holds it.
    */
   async openAttachmentKey(sealed: string): Promise<string> {
-    const held = rawAttachmentKeyOf(sealed);
-    if (held !== undefined) return held;
+    const held = sendCapsuleOf(sealed);
+    if (held !== undefined) return textOfCapsule(held);
     const config = await this.config();
     return config.history.openText(sealed, "attachment key");
   }
@@ -204,6 +216,9 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
     linkPreview?: Record<string, unknown>;
     attachmentKeys?: Record<string, { key: string; thumbnailKey?: string; name?: string }>;
   }> {
+    // A copy a send on its way sealed: from memory, vault or not (`sendCapsules.ts`).
+    const held = sendCapsuleOf(sealed);
+    if (held !== undefined) return decodeMessageBody(textOfCapsule(held));
     // The config load is OUTSIDE the catch below: a Keychain that is not
     // readable yet (before first unlock, before provisioning) rejects here and
     // reaches the caller as what it is, a failure to retry.
@@ -697,5 +712,14 @@ export class FirstContactNotHandshakeError extends DirectMessageCryptoError {
   constructor(deviceId: string) {
     super(`a first contact to ${deviceId} found a session already held`);
     this.name = "FirstContactNotHandshakeError";
+  }
+}
+
+/** A capsule's text, its bytes zeroed once read (each read is a copy of its own). */
+function textOfCapsule(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder().decode(bytes);
+  } finally {
+    bytes.fill(0);
   }
 }
