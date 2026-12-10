@@ -120,6 +120,33 @@ export function addFailureOf(err: unknown): AddFailure {
 }
 
 /**
+ * The sheet's Add: the sheet closes at once and the add runs behind it — the veto round, the
+ * server's seats and the rings take seconds, and the sheet held the screen dark meanwhile, the
+ * others out of sight. The added people's tiles say "Ringing…" as the server's answer lands; a
+ * refusal or a notice is said when the add is over.
+ * MUTATION: closed after the add — the screen stays covered until every ring went out.
+ */
+export async function addInBackground(input: {
+  invitees: readonly string[];
+  add: (invitees: readonly string[]) => Promise<AddAnswer>;
+  nameOf: (userId: string) => string;
+  close: () => void;
+  tell: (title: string, body?: string) => void;
+  failed: (failure: AddFailure, err: unknown) => void;
+}): Promise<void> {
+  const invitees = [...input.invitees];
+  input.close();
+  try {
+    const outcome = addOutcome(await input.add(invitees), input.nameOf);
+    if (outcome.notice) input.tell("Not everyone was added", outcome.notice);
+  } catch (err) {
+    const failure = addFailureOf(err);
+    input.failed(failure, err);
+    input.tell(ADD_FAILURE_TEXT[failure].title, ADD_FAILURE_TEXT[failure].body);
+  }
+}
+
+/**
  * The 1:1 call's other party did not take its seat in time: the
  * group call was left, nobody was rung, and the 1:1 call goes on.
  */

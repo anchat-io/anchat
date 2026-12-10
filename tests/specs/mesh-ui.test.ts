@@ -32,6 +32,7 @@ import {
   CANT_BE_ADDED,
   NOBODY_ADDABLE,
   addFailureOf,
+  addInBackground,
   CallCannotTakeError,
   addOutcome,
   pickerRows,
@@ -319,7 +320,7 @@ describe("the wiring", () => {
     expect(screen).toMatch(/!canAddToCall\(tier\)[\s\S]*ADD_FAILURE_TEXT\.premium/);
     const sheet = src("calling/components/AddToCallSheet.tsx");
     expect(sheet).toContain("manager.listAddable()");
-    expect(sheet).toContain("manager.addToCall(selected)");
+    expect(sheet).toContain("add: ids => manager.addToCall(ids)");
     expect(sheet).not.toMatch(/\bTextInput\b/);
   });
 
@@ -572,5 +573,51 @@ describe("this phone's own tile and the history entry", () => {
     expect(screen).toMatch(/\{call\.callable && \(\s*<TouchableOpacity/);
     expect(screen).toMatch(/if \(!call\.callable\) return;/);
     expect(screen).toMatch(/if \(!call\.callable\) \{/);
+  });
+});
+
+describe("the Add sheet", () => {
+  it("closes at once and adds behind it; a refusal is said when the add is over", async () => {
+    const steps: string[] = [];
+    let finish!: (a: { callId: string; rung: string[] }) => void;
+    const running = addInBackground({
+      invitees: ["c"],
+      add: () => {
+        steps.push("add");
+        return new Promise(r => (finish = r));
+      },
+      nameOf: id => id,
+      close: () => steps.push("close"),
+      tell: () => steps.push("tell"),
+      failed: () => steps.push("failed"),
+    });
+    // MUTATION: closed after the add — the screen stays dark until every ring went out.
+    expect(steps).toEqual(["close", "add"]);
+    finish({ callId: "g1", rung: ["c"] });
+    await running;
+    expect(steps).toEqual(["close", "add"]);
+
+    const told: string[] = [];
+    await addInBackground({
+      invitees: ["c"],
+      add: async () => {
+        throw new CallCannotTakeError("full");
+      },
+      nameOf: id => id,
+      close: () => told.push("close"),
+      tell: (title, body) => told.push(`${title}. ${body}`),
+      failed: () => undefined,
+    });
+    expect(told).toEqual(["close", "Call is full. A call holds up to 4 people."]);
+  });
+
+  it("the sheet closes through it, with no spinner held over the call", () => {
+    const sheet = readFileSync(
+      join(__dirname, "..", "..", "src", "calling", "components", "AddToCallSheet.tsx"),
+      "utf8",
+    );
+    expect(sheet).toContain("addInBackground({");
+    expect(sheet).toContain("close: onClose,");
+    expect(sheet).not.toContain("await manager.addToCall");
   });
 });

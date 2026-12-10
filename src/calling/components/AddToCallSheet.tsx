@@ -10,7 +10,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text } from "react-native";
-import { BusyLabel, Spinner } from "@/ui/motion";
+import { Spinner } from "@/ui/motion";
 import { showAlert } from "@/shared/alert";
 import { AppModal } from "@/ui/AppModal/AppModal";
 import { IconSymbol, UserAvatar } from "@/ui";
@@ -23,8 +23,7 @@ import type { CallManager } from "../managers/CallManager";
 import {
   ADD_FAILURE_TEXT,
   NOBODY_ADDABLE,
-  addFailureOf,
-  addOutcome,
+  addInBackground,
   pickerRows,
   toggleSelection,
   type PickerFriend,
@@ -47,7 +46,6 @@ export function AddToCallSheet({ visible, userId, manager, slots, onClose }: Add
   const { friends } = useFriends({ userId });
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [selected, setSelected] = useState<string[]>([]);
-  const [sending, setSending] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -91,20 +89,18 @@ export function AddToCallSheet({ visible, userId, manager, slots, onClose }: Add
     [known],
   );
 
-  const send = useCallback(async () => {
+  // The sheet closes at once; the add runs behind it (`addInBackground`).
+  const send = useCallback(() => {
     if (selected.length === 0) return;
-    setSending(true);
-    try {
-      const outcome = addOutcome(await manager.addToCall(selected), nameOf);
-      if (outcome.notice) showAlert("Not everyone was added", outcome.notice);
-      onClose();
-    } catch (err) {
-      const failure = addFailureOf(err);
-      logger.warn("call.mesh.add_failed", { failure, error: String(err) });
-      showAlert(ADD_FAILURE_TEXT[failure].title, ADD_FAILURE_TEXT[failure].body);
-    } finally {
-      setSending(false);
-    }
+    void addInBackground({
+      invitees: selected,
+      add: ids => manager.addToCall(ids),
+      nameOf,
+      close: onClose,
+      tell: (title, body) => showAlert(title, body),
+      failed: (failure, err) =>
+        logger.warn("call.mesh.add_failed", { failure, error: String(err) }),
+    });
   }, [selected, manager, nameOf, onClose]);
 
   return (
@@ -150,18 +146,14 @@ export function AddToCallSheet({ visible, userId, manager, slots, onClose }: Add
         />
       )}
       <Pressable
-        style={[styles.addButton, (selected.length === 0 || sending) && styles.addDisabled]}
-        disabled={selected.length === 0 || sending}
-        onPress={() => void send()}
+        style={[styles.addButton, selected.length === 0 && styles.addDisabled]}
+        disabled={selected.length === 0}
+        onPress={send}
         accessibilityRole="button"
       >
-        {/* The label turns into the app's spinner while the add runs, the button
-            keeping its size. */}
-        <BusyLabel busy={sending} tone="onPrimary">
-          <Text style={styles.addText}>
-            {`Add${selected.length > 0 ? ` (${selected.length})` : ""}`}
-          </Text>
-        </BusyLabel>
+        <Text style={styles.addText}>
+          {`Add${selected.length > 0 ? ` (${selected.length})` : ""}`}
+        </Text>
       </Pressable>
     </AppModal>
   );
