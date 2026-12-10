@@ -50,6 +50,14 @@ import { MeshScreen } from "@/calling/mesh/meshScreen";
 import { serializeSdpForWire } from "../utils/sdpUtils";
 import { CallState, isDepartingTile, type Call, type MeshTileStatus } from "../../types/CallTypes";
 import type { LeftReason } from "@/calling/mesh/groupCallWire";
+import {
+  judgeOffer,
+  mLinesFollow,
+  offerPlace,
+  offerWireSeq,
+  type OfferPlace,
+  type OfferVerdict,
+} from "@/calling/mesh/offerNumber";
 import type { WebRTCManager } from "../WebRTCManager";
 import type { CallSignaling } from "../CallSignaling";
 
@@ -80,6 +88,13 @@ export class MeshCallHandler {
   private readonly negotiation: MeshNegotiation;
   private selfJoinSeq = 1;
   private call: Call | null = null;
+  /** This side's next connection number with each person (`offerNumber`). */
+  private readonly nextConn = new Map<string, number>();
+  /**
+   * The last offer applied from each person, under the join it came on: later offers are
+   * judged against it (`judgeOffer`), whichever pair is open now.
+   */
+  private readonly lastOffer = new Map<string, OfferPlace & { joinSeq: number }>();
   private readonly noAnswerTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly media: MeshMedia;
   /** Each party's remote stream, while its pair holds it. */
@@ -301,6 +316,10 @@ export class MeshCallHandler {
     if (this.droppedFor(userId, "offer")) return;
     this.setStatus(userId, "connecting");
     const pair = await this.pairs.open(userId, "offerer", joinSeq);
+    // A new connection: its offers carry its own number, so the other side can tell
+    // them from a connection of this side's that came before.
+    pair.conn = this.nextConn.get(userId) ?? 0;
+    this.nextConn.set(userId, pair.conn + 1);
     const offer = await webrtc.createOffer(userId);
     await this.sendOffer(pair, offer, false);
   }
@@ -316,11 +335,12 @@ export class MeshCallHandler {
     restart: boolean,
   ): Promise<void> {
     pair.offerSeq += 1;
-    pair.outstandingOffer = pair.offerSeq;
+    const offerSeq = offerWireSeq(pair.conn, pair.offerSeq);
+    pair.outstandingOffer = offerSeq;
     pair.outstandingRestart = restart;
     await this.sendPairFrame(pair.userId, "call.mesh.offer", {
       sdp: wire(offer),
-      offerSeq: pair.offerSeq,
+      offerSeq,
     });
   }
 
@@ -456,11 +476,22 @@ export class MeshCallHandler {
     switch (data.type) {
       case "call.mesh.offer": {
         const offerSeq = typeof data.offerSeq === "number" ? data.offerSeq : null;
+        const verdict = offerSeq === null ? "first" : this.judgeOfferFrom(from, joinSeq, offerSeq);
+        if (verdict === "stale") {
+          // An older connection's offer, or one this connection already passed.
+          // MUTATION: applied — the newer connection refuses it and the pair breaks.
+          logger.info("call.mesh.frame_dropped", {
+            callId: call.callId,
+            reason: "an offer of an older connection",
+            offerSeq,
+          });
+          return;
+        }
         return this.onOffer(
           from,
           joinSeq,
           String(data.sdp),
-          epoch === "newer" || (pair !== undefined && this.isFreshConnection(pair, offerSeq)),
+          epoch === "newer" || (pair !== undefined && this.isFreshConnection(pair, verdict)),
           offerSeq,
         );
       }
@@ -478,22 +509,45 @@ export class MeshCallHandler {
   }
 
   /**
+   * Whether an offer (`sdp`, as the frame carries it) may be applied to the connection
+   * this phone holds with `from`: its m-lines follow those the connection has. True when
+   * there is no connection or nothing set on it yet.
+   */
+  private offerFits(webrtc: WebRTCManager, from: string, sdp: string): boolean {
+    const held = webrtc.getPeerConnection(from)?.remoteDescription?.sdp;
+    if (typeof held !== "string" || held.length === 0) return true;
+    let next: unknown;
+    try {
+      next = (JSON.parse(sdp) as { sdp?: unknown }).sdp;
+    } catch {
+      return true;
+    }
+    return typeof next !== "string" || mLinesFollow(held, next);
+  }
+
+  /** `seq` judged against the last offer applied from `from` under the same join. */
+  private judgeOfferFrom(from: string, joinSeq: number, seq: number): OfferVerdict {
+    const last = this.lastOffer.get(from);
+    return judgeOffer(last && last.joinSeq === joinSeq ? last : null, seq);
+  }
+
+  /**
    * Whether an offer under the join this pair runs on comes from a NEW connection of the
    * party's (a repair), so it opens a fresh connection here rather than renegotiating the
    * old one. Only on a frame admitted from the party's joined device (`MeshSignaling`):
    * the new connection ends at the same device.
-   *   - this side answers, and the offer's number is not above the last one received:
-   *     their numbering started again, so their connection is new;
-   *   - this side offers, and the pair has connected: an answerer never offers on a pair
-   *     that connected (it asks), so this offer is of a new connection.
+   *   - its number names a newer connection of theirs than the last offer applied;
+   *   - none of theirs applied yet, this side offers, and the pair has connected: an
+   *     answerer never offers on a pair that connected (it asks), so this offer is of a
+   *     new connection.
    * MUTATION: applied to the old connection — a repair never sets up.
    */
-  private isFreshConnection(pair: Pair, offerSeq: number | null): boolean {
-    if (pair.role === "answerer" && offerSeq !== null && offerSeq <= pair.remoteOfferSeq) {
-      logger.info("call.mesh.fresh_offer", { why: "numbering" });
+  private isFreshConnection(pair: Pair, verdict: OfferVerdict): boolean {
+    if (verdict === "fresh") {
+      logger.info("call.mesh.fresh_offer", { why: "connection" });
       return true;
     }
-    if (pair.role === "offerer" && pair.connectedOnce) {
+    if (verdict === "first" && pair.role === "offerer" && pair.connectedOnce) {
       logger.info("call.mesh.fresh_offer", { why: "answerer_offered" });
       return true;
     }
@@ -523,6 +577,8 @@ export class MeshCallHandler {
   end(): void {
     for (const t of this.noAnswerTimers) clearTimeout(t);
     this.noAnswerTimers.clear();
+    this.nextConn.clear();
+    this.lastOffer.clear();
     this.negotiation.clear();
     this.remoteStreams.clear();
     this.media.detach();
@@ -534,12 +590,20 @@ export class MeshCallHandler {
     from: string,
     joinSeq: number,
     sdp: string,
-    fresh: boolean,
+    freshByNumber: boolean,
     offerSeq: number | null,
   ): Promise<void> {
     const webrtc = this.host.getWebRTCManager();
     if (!webrtc) return;
     if (this.droppedFor(from, "offer_in")) return;
+    let fresh = freshByNumber;
+    if (!fresh && !this.offerFits(webrtc, from, sdp)) {
+      // The backstop: an offer whose m-lines do not follow the connection's is another
+      // connection's, whatever its number said. The platform refuses it on this one.
+      // MUTATION: applied — "the order of m-lines in subsequent offer doesn't match".
+      logger.info("call.mesh.fresh_offer", { why: "m_lines" });
+      fresh = true;
+    }
     if (fresh) {
       // A first offer, or one under a newer join of theirs: a new connection.
       await this.pairs.open(from, "answerer", joinSeq);
@@ -547,7 +611,7 @@ export class MeshCallHandler {
     }
     const pair = this.pairs.get(from);
     if (!pair) return;
-    if (offerSeq !== null) pair.remoteOfferSeq = Math.max(pair.remoteOfferSeq, offerSeq);
+    if (offerSeq !== null) this.lastOffer.set(from, { ...offerPlace(offerSeq), joinSeq });
     // This side's own offer is out: the two offers collided. Perfect
     // negotiation decides, by the pair's fixed roles: the polite side (the
     // answerer) rolls its offer back and answers theirs; the impolite side

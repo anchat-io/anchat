@@ -63,23 +63,22 @@ export interface Pair {
   /** The peer asked for an offer while this side's own was still out: made once it is answered. */
   renegotiateOwed: boolean;
   /**
-   * The number of this side's last offer on the pair (`offerSeq` on the wire).
-   * The answer names the offer it answers (`answersOffer`), and is applied only
-   * to that one (`MeshCallHandler.onAnswer`).
+   * This side's connection number with the person, for the offers it makes on this pair
+   * (`offerNumber`): a pair set up again under the same join is a new connection.
+   */
+  conn: number;
+  /**
+   * The number of this side's last offer on the pair, within its connection. On the wire
+   * it is `offerWireSeq(conn, offerSeq)`; the answer names the offer it answers
+   * (`answersOffer`), and is applied only to that one (`MeshCallHandler.onAnswer`).
    */
   offerSeq: number;
-  /** The offer of this side's that is out and not answered yet, by its number. */
+  /** The offer of this side's that is out and not answered yet, by its wire number. */
   outstandingOffer: number | null;
   /** Whether that offer is an ICE restart: rolled back by a polite collision, it is made again. */
   outstandingRestart: boolean;
   /** Recoveries since the pair's negotiation last succeeded (bounded). */
   recoveries: number;
-  /**
-   * The highest `offerSeq` received on this pair. A party numbers the offers of each
-   * connection from 1: an offer at or below this one comes from a connection of theirs
-   * that is new (a repair), not from the one this pair runs on.
-   */
-  remoteOfferSeq: number;
 }
 
 /** What the pairs tell their owner. */
@@ -276,11 +275,11 @@ export class MeshPairs {
       reconnectTimer: null,
       pendingIce: [],
       renegotiateOwed: false,
+      conn: 0,
       offerSeq: 0,
       outstandingOffer: null,
       outstandingRestart: false,
       recoveries: 0,
-      remoteOfferSeq: 0,
     };
   }
 }

@@ -43,6 +43,7 @@ import {
   type MeshHost,
 } from "@/calling/managers/handlers/MeshCallHandler";
 import { P2PCallHandler } from "@/calling/managers/handlers/P2PCallHandler";
+import { offerWireSeq } from "@/calling/mesh/offerNumber";
 import { MeshSignaling } from "@/calling/mesh/MeshSignaling";
 import { CallSessionStore } from "@/core/use-cases/calls/callSessions";
 import { meshSendBudget } from "@/calling/media/videoSenderPolicy";
@@ -676,17 +677,80 @@ describe("a pair repaired, and the offers that open a fresh connection", () => {
     t.handler.end();
   });
 
-  it("an answerer whose party's numbering starts again opens a fresh connection", async () => {
+  it("an offer of a newer connection opens a fresh one; a late offer of the older is dropped", async () => {
     const t = await joinedAt3();
     await t.handler.onFrame(offerOf("d", 5, 1));
     await t.handler.onFrame(offerOf("d", 5, 2));
-    await t.handler.onFrame(offerOf("d", 5, 3));
     expect(t.webrtc.created).toEqual(["d"]);
-    // d repaired: its new connection's first offer is number 1 again.
-    await t.handler.onFrame(offerOf("d", 5, 1));
+    // d repaired: its new connection (1) numbers its first offer 1 within it.
+    await t.handler.onFrame(offerOf("d", 5, offerWireSeq(1, 1)));
     // MUTATION: applied to the old connection — the repair never sets up.
     expect(t.webrtc.closed).toEqual(["d"]);
     expect(t.webrtc.created).toEqual(["d", "d"]);
+    const applied = t.webrtc.handleRemoteOffer.mock.calls.length;
+    // The old connection's third offer, numbered above the new one's within its own
+    // connection, arrives late. It is dropped: the pair survives, nothing applied to it.
+    // MUTATION: judged by number alone — applied to the new connection, which refuses it.
+    await t.handler.onFrame(offerOf("d", 5, 3));
+    expect(t.webrtc.handleRemoteOffer.mock.calls.length).toBe(applied);
+    expect(t.webrtc.created).toEqual(["d", "d"]);
+    expect(t.webrtc.closed).toEqual(["d"]);
+    // The new connection's next offer is a renegotiation of it, applied.
+    await t.handler.onFrame(offerOf("d", 5, offerWireSeq(1, 2)));
+    expect(t.webrtc.handleRemoteOffer.mock.calls.length).toBe(applied + 1);
+    expect(t.webrtc.created).toEqual(["d", "d"]);
+    t.handler.end();
+  });
+
+  it("an offer already passed in this connection is dropped", async () => {
+    const t = await joinedAt3();
+    await t.handler.onFrame(offerOf("d", 5, 1));
+    await t.handler.onFrame(offerOf("d", 5, 2));
+    await t.handler.onFrame(offerOf("d", 5, 1));
+    expect(t.webrtc.handleRemoteOffer).toHaveBeenCalledTimes(2);
+    expect(t.webrtc.created).toEqual(["d"]);
+    t.handler.end();
+  });
+
+  it("an offer whose m-lines do not follow the connection's opens a fresh connection", async () => {
+    const t = await joinedAt3();
+    const sdpOf = (...lines: string[]) =>
+      [
+        "v=0",
+        ...lines.flatMap(l => {
+          const [kind, mid] = l.split(":");
+          return [`m=${kind} 9 UDP/TLS/RTP/SAVPF 0`, `a=mid:${mid}`];
+        }),
+      ].join("\r\n");
+    await t.handler.onFrame(offerOf("d", 5, 1));
+    t.webrtc.pcs.get("d")!.remoteDescription = { sdp: sdpOf("audio:0", "video:1") };
+    const reordered = offerOf("d", 5, 2);
+    reordered.data.sdp = JSON.stringify({ type: "offer", sdp: sdpOf("video:0", "audio:1") });
+    // MUTATION: no m-line check — the platform refuses it and the pair breaks.
+    await t.handler.onFrame(reordered);
+    expect(t.webrtc.created).toEqual(["d", "d"]);
+    // One that keeps the order and adds at the end is the same connection's.
+    t.webrtc.pcs.get("d")!.remoteDescription = { sdp: sdpOf("audio:0", "video:1") };
+    const grown = offerOf("d", 5, 3);
+    grown.data.sdp = JSON.stringify({
+      type: "offer",
+      sdp: sdpOf("audio:0", "video:1", "video:2"),
+    });
+    await t.handler.onFrame(grown);
+    expect(t.webrtc.created).toEqual(["d", "d"]);
+    t.handler.end();
+  });
+
+  it("this side numbers a new connection's offers in their own connection", async () => {
+    const t = await joinedAt3();
+    await t.handler.repair("a", "offer");
+    expect(t.sent.at(-1)!.data.offerSeq).toBe(1);
+    t.webrtc.emit("connection:state_changed", { peerId: "a", state: "failed" });
+    // The pair lost and set up again: a new connection, numbered above the first.
+    (t.handler as unknown as { pairs: { close(u: string): void } }).pairs.close("a");
+    await t.handler.repair("a", "offer");
+    // MUTATION: the connection left out — the new offer is 1 again, read as the old one's.
+    expect(t.sent.at(-1)!.data.offerSeq).toBe(offerWireSeq(1, 1));
     t.handler.end();
   });
 
@@ -696,6 +760,16 @@ describe("a pair repaired, and the offers that open a fresh connection", () => {
     // Not connected yet: the offer is a collision on this pair, applied as today.
     await t.handler.onFrame(offerOf("a", 1, 1));
     expect(t.webrtc.created).toEqual(["a"]);
+    t.webrtc.emit("connection:state_changed", { peerId: "a", state: "connected" });
+    // A newer connection of a's: fresh.
+    await t.handler.onFrame(offerOf("a", 1, offerWireSeq(1, 1)));
+    expect(t.webrtc.created).toEqual(["a", "a"]);
+    t.handler.end();
+  });
+
+  it("an offerer's first offer from the party after the pair connected opens a fresh one", async () => {
+    const t = await joinedAt3();
+    await t.handler.repair("a", "offer");
     t.webrtc.emit("connection:state_changed", { peerId: "a", state: "connected" });
     // Connected once: an answerer never offers on it, so this is a new connection of a's.
     // MUTATION: `connectedOnce` dropped — applied to the old connection.
