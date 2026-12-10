@@ -95,6 +95,9 @@ export function subscribeCallScreenshotDecision(listener: () => void): () => voi
   return () => decisionListeners.delete(listener);
 }
 
+/** The longest the block may hold Android's in-app ring off the screen. */
+export const RING_BLOCK_WAIT_MS = 300;
+
 /**
  * Whether Android's in-app ring (a Modal: its own window, which copies the Activity's
  * FLAG_SECURE only when it is created) may open now for `callId`: once the guard decided for
@@ -104,6 +107,9 @@ export function subscribeCallScreenshotDecision(listener: () => void): () => voi
  * While the phone is locked, or the app is not in front (`noActivity`: no Activity the block
  * could land on, and the request may never settle), the ring waits for nothing: it opens at
  * once, and the block is asserted again when the app comes to the front.
+ * Whatever the block does, the ring waits at most `RING_BLOCK_WAIT_MS` (`waitedMs`, since the
+ * ring was first drawn here): a `prevent` that never settles, or a guard that never decided
+ * (it failed to load), does not hide a ring. The block lands a moment later.
  * Other platforms draw no in-app ring window.
  * MUTATION: opened at once — a screenshot of the ring of a protected call.
  */
@@ -113,10 +119,13 @@ export function ringModalMayShow(input: {
   decision: CallScreenshotDecision | null;
   capture: ScreenCaptureState;
   noActivity: boolean;
+  waitedMs: number;
 }): boolean {
   if (input.os !== "android") return true;
   // MUTATION: gated while locked — a block request that never settles hides the ring for good.
   if (input.noActivity) return true;
+  // MUTATION: no bound — a block that never settles is a ring nobody sees.
+  if (input.waitedMs >= RING_BLOCK_WAIT_MS) return true;
   if (input.decision?.callId !== input.callId) return false;
   if (!input.decision.active) return true;
   return input.capture.applied || !input.capture.pending;

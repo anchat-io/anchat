@@ -32,6 +32,7 @@ import { usePlainMediaSweep } from "@/features/settings/hooks/usePlainMediaSweep
 import { usePendingVanishRetry } from "@/features/auth/appLock/usePendingVanishRetry";
 import { DuressHoldCover } from "@/features/auth/appLock/DuressHoldCover";
 import { logger } from "@/infrastructure/logger";
+import { CallScreenshotGuardBoundary } from "@/features/screenshotBlock/components/CallScreenshotGuardBoundary";
 
 // GlobalCallOverlay requires react-native-webrtc which needs a development build
 // Lazy load to prevent crash in Expo Go
@@ -316,10 +317,17 @@ export default function RootLayout() {
           {/* Only load in development builds (not Expo Go) since it requires native modules */}
           {/* Uses Portal + FullWindowOverlay internally - no wrapper needed here */}
           {!isExpoGo && (
-            <Suspense fallback={null}>
-              <GlobalCallOverlay />
-              <CallScreenshotGuard />
-            </Suspense>
+            <>
+              <Suspense fallback={null}>
+                <GlobalCallOverlay />
+              </Suspense>
+              {/* Its own: a guard that fails takes no incoming call with it. */}
+              <CallScreenshotGuardBoundary>
+                <Suspense fallback={null}>
+                  <CallScreenshotGuard />
+                </Suspense>
+              </CallScreenshotGuardBoundary>
+            </>
           )}
           {/* Rolls back optimistic local state for outbox ops the server
               permanently rejects (e.g. TIER_GATE'd DM create). */}

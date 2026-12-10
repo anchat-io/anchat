@@ -17,6 +17,7 @@ import React, {
 import {
   blockFailedNotice,
   callScreenshotDecision,
+  RING_BLOCK_WAIT_MS,
   ringModalMayShow,
   subscribeCallScreenshotDecision,
 } from "@/features/screenshotBlock/callScreenshotGuard";
@@ -282,6 +283,25 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
   // direction=INCOMING is the pre-pickup phase. Replaces the legacy
   // parallel `incomingCall` callStore field (dropped in v(B) refactor).
   const isIncoming = !!currentCall && isIncomingRinging(currentCall);
+  // Android's in-app ring waits for Screenshot Block at most RING_BLOCK_WAIT_MS, timed per call
+  // from when it is first ringing here (`ringModalMayShow`).
+  const ringingCallId =
+    Platform.OS === "android" && currentCall && isIncoming ? currentCall.callId : null;
+  const [ringWait, setRingWait] = useState<{ callId: string; since: number; over: boolean } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!ringingCallId) {
+      setRingWait(null);
+      return;
+    }
+    setRingWait({ callId: ringingCallId, since: Date.now(), over: false });
+    const timer = setTimeout(
+      () => setRingWait(w => (w?.callId === ringingCallId ? { ...w, over: true } : w)),
+      RING_BLOCK_WAIT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [ringingCallId]);
   const isMinimized = useCallStore((state: CallStore) => state.isMinimized);
   // The mini player rescues a live call that is not on screen, so it is derived
   // from exactly that — one value, read by BOTH the render and the slide-in
@@ -1692,6 +1712,12 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
         decision: screenshotDecision,
         capture: captureState,
         noActivity: keyguardLocked || !appActive,
+        waitedMs:
+          ringWait?.callId !== currentCall.callId
+            ? 0
+            : ringWait.over
+              ? RING_BLOCK_WAIT_MS
+              : Date.now() - ringWait.since,
       })
     ) {
       return null;

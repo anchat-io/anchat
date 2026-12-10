@@ -42,6 +42,7 @@ import {
   pipOffNotice,
   ringModalMayShow,
   pipNoticeOpen,
+  RING_BLOCK_WAIT_MS,
 } from "@/features/screenshotBlock/callScreenshotGuard";
 import { ERROR_CODES } from "@/shared/errorMessages";
 import { logger } from "@/infrastructure/logger";
@@ -143,7 +144,10 @@ describe("the wiring", () => {
 
   it("is mounted beside the call overlay", () => {
     const layout = readFileSync(join(ROOT, "src/app/_layout.tsx"), "utf8");
-    expect(layout).toMatch(/<GlobalCallOverlay \/>\s*<CallScreenshotGuard \/>/);
+    // Beside it, each in a Suspense of its own: the guard's chunk failing takes no call with it.
+    expect(layout).toMatch(
+      /<GlobalCallOverlay \/>\s*<\/Suspense>[\s\S]{0,200}<CallScreenshotGuardBoundary>\s*<Suspense fallback=\{null\}>\s*<CallScreenshotGuard \/>/,
+    );
   });
 
   it("the Settings info says chats and calls; the group's text is untouched", () => {
@@ -212,6 +216,7 @@ describe("a call whose people are not known, and the in-app ring", () => {
         decision: { callId: "c1", active: true, needed: true, read: true },
         capture: idle,
         noActivity: false,
+        waitedMs: 0,
         ...over,
       });
     // MUTATION: opened at once — the dialog's window is made before FLAG_SECURE lands.
@@ -238,6 +243,7 @@ describe("a call whose people are not known, and the in-app ring", () => {
         decision: { callId: "c1", active: true, needed: true, read: true },
         capture: pending,
         noActivity: true,
+        waitedMs: 0,
         ...over,
       });
     // MUTATION: gated while locked — a request that never settles with no Activity hides it.
@@ -245,6 +251,57 @@ describe("a call whose people are not known, and the in-app ring", () => {
     expect(locked({ decision: null })).toBe(true);
     // The same ring with the app in front waits for the block, as before.
     expect(locked({ noActivity: false })).toBe(false);
+  });
+
+  it("the ring opens at 300 ms with `prevent` still pending", () => {
+    const pending = { applied: false, pending: true, failed: false };
+    const may = (waitedMs: number) =>
+      ringModalMayShow({
+        os: "android",
+        callId: "c1",
+        decision: { callId: "c1", active: true, needed: true, read: true },
+        capture: pending,
+        noActivity: false,
+        waitedMs,
+      });
+    expect(RING_BLOCK_WAIT_MS).toBe(300);
+    expect(may(0)).toBe(false);
+    expect(may(RING_BLOCK_WAIT_MS - 1)).toBe(false);
+    // MUTATION: the bound removed — a prevent that never settles hides the ring for good.
+    expect(may(RING_BLOCK_WAIT_MS)).toBe(true);
+  });
+
+  it("the ring opens with no decision ever published", () => {
+    const may = (waitedMs: number) =>
+      ringModalMayShow({
+        os: "android",
+        callId: "c1",
+        decision: null,
+        capture: { applied: false, pending: false, failed: false },
+        noActivity: false,
+        waitedMs,
+      });
+    expect(may(0)).toBe(false);
+    // MUTATION: `decision?.callId !== callId` answering false for ever — a guard that failed to
+    // load hides every ring.
+    expect(may(RING_BLOCK_WAIT_MS)).toBe(true);
+  });
+
+  it("the overlay times each ring's wait, and the guard fails apart from the overlay", () => {
+    const overlay = readFileSync(
+      join(ROOT, "src/calling/components/GlobalCallOverlay.tsx"),
+      "utf8",
+    );
+    // A timer per ringing call that redraws the ring at the bound.
+    expect(overlay).toMatch(/setTimeout\([\s\S]*?over: true[\s\S]*?RING_BLOCK_WAIT_MS,\s*\)/);
+    expect(overlay).toMatch(/waitedMs:/);
+    const layout = readFileSync(join(ROOT, "src/app/_layout.tsx"), "utf8");
+    const overlayAt = layout.indexOf("<GlobalCallOverlay />");
+    const guardAt = layout.indexOf("<CallScreenshotGuard />");
+    // MUTATION: one Suspense for both — a guard whose chunk fails takes every incoming call.
+    const between = layout.slice(overlayAt, guardAt);
+    expect(between).toContain("</Suspense>");
+    expect(between).toContain("<CallScreenshotGuardBoundary>");
   });
 
   it("the ring is told when the phone is locked or the app is not in front", () => {
@@ -322,6 +379,7 @@ describe("a block that did not turn on is said, with its code", () => {
         decision: needed,
         capture: screenCaptureState(),
         noActivity: false,
+        waitedMs: 0,
       }),
     ).toBe(true);
     releaseScreenCaptureBlock("call:f");
