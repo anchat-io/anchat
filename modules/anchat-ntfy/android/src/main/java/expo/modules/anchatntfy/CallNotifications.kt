@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import expo.modules.anchatnotify.PushTagStore
 import expo.modules.anchatnotify.RingSeal
+import expo.modules.anchatnotify.RingTrace
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
@@ -238,18 +239,27 @@ object CallNotifications {
    *    caller its key was not made for) → `ring.unopened`, nothing posted.
    *
    * Never throws; nothing it logs names an account, a caller or a call.
+   *
+   * What a ring (phase start) came to is also traced ([RingTrace], names only) for the app to log
+   * at its next start or foreground: a ring dropped here looks to the app like a push that
+   * never came.
    */
   fun handleRingWake(ctx: Context, logTag: String, wake: JSONObject) {
     try {
       handleRing(ctx, logTag, wake)
     } catch (e: Exception) {
       Log.w(logTag, "ring.unopened: ${e.javaClass.simpleName}")
+      if (wake.optString("type") == WakeComposer.TYPE_RING) RingTrace.append(ctx, "ring.unopened", "error")
     }
   }
 
   private fun handleRing(ctx: Context, logTag: String, wake: JSONObject) {
     val type = wake.optString("type")
     val start = type == WakeComposer.TYPE_RING
+    // A ring's outcome, traced; a ring's end is no ring and is not.
+    fun trace(outcome: String, reason: String?) {
+      if (start) RingTrace.append(ctx, outcome, reason)
+    }
     val rText = wake.optString("r")
     val tag = wake.optString(WakeDispatch.KEY_TAG)
     val r = try {
@@ -259,26 +269,31 @@ object CallNotifications {
     }
     if (r == null || r.size != RingSeal.SEALED_BYTES) {
       Log.w(logTag, "ring.unopened: type=$type: r is not a 797-byte seal")
+      trace("ring.unopened", "no_seal")
       return
     }
     val um = ctx.getSystemService(Context.USER_SERVICE) as android.os.UserManager
     if (!um.isUserUnlocked) {
       Log.w(logTag, "ring.unopened_locked: type=$type: the phone has not been unlocked since boot")
+      trace("ring.unopened_locked", null)
       if (start) postLockedRing(ctx, r, rText, tag)
       return
     }
     if (tag.isBlank()) {
       Log.w(logTag, "ring.unopened: type=$type carries no tag")
+      trace("ring.unopened", "no_tag")
       return
     }
     val account = try {
       PushTagStore.accountFor(ctx, tag)
     } catch (e: PushTagStore.TagTableUnreadableException) {
       Log.e(logTag, "ring.unopened: push.tag_store_unreadable: ${e.message}")
+      trace("ring.unopened", "tag_store_unreadable")
       return
     }
     if (account == null) {
       Log.w(logTag, "ring.unopened: push.tag_unknown: the ring's tag names no account on this phone")
+      trace("push.tag_unknown", null)
       return
     }
     // The cross-account guard every call wake had: the call machinery is the signed-in
@@ -286,22 +301,26 @@ object CallNotifications {
     val active = WakeDispatch.activeUser(ctx)
     if (active.isNullOrBlank() || active != account) {
       Log.i(logTag, "ring dropped: it is for an account that is not signed in on this phone")
+      trace("not_active_account", null)
       return
     }
     val directory = WakeDirectory.loadForActive(ctx, account, active)
     val mailboxId = directory?.ringMailboxId
     if (directory == null || mailboxId == null || directory.ringKeys.isEmpty()) {
       Log.w(logTag, "ring.unopened: type=$type: the directory holds no ring keys or no mailbox")
+      trace("ring.unopened", "no_ring_keys")
       return
     }
     val opened = try {
       RingSeal.open(r, mailboxId, directory.ringKeys)
     } catch (e: RingSeal.Failure) {
       Log.w(logTag, "ring.unopened: type=$type: ${e.message}")
+      trace("ring.unopened", "not_opened")
       return
     }
     if ((opened.phase == "start") != start) {
       Log.w(logTag, "ring.unopened: type=$type carries a seal of phase ${opened.phase}")
+      trace("ring.unopened", "phase_mismatch")
       return
     }
     // A ring START under the account's own ring key names the account as its caller: the own key
@@ -310,6 +329,7 @@ object CallNotifications {
     // MUTATION: taken — this account's own device rings itself.
     if (start && opened.callerUserId == account) {
       Log.w(logTag, "ring.own_account_start: a ring start under the account's own key is not shown")
+      trace("ring.unopened", "own_account_start")
       return
     }
     val envelope = ringEnvelope(opened, account, rText, tag)
@@ -319,6 +339,7 @@ object CallNotifications {
       val why = ringStaleness(opened.startedAtMs, sentS, System.currentTimeMillis())
       if (why != null) {
         Log.i(logTag, "$why: the ring is not shown")
+        trace(why, null)
         return
       }
       // Its end came first, or before a restart. MUTATION: not read — it rings for a call
@@ -326,9 +347,11 @@ object CallNotifications {
       // By the ring, never the call id alone: a group call's next invitation rings.
       if (RingMemory.takeEndedBeforeRing(ctx, opened.callId, opened.ringId, opened.callerUserId)) {
         Log.i(logTag, "call.ring_ended_before_it_rang")
+        trace("call.ring_ended_before_it_rang", null)
         markCancelled(opened.callId)
         return
       }
+      trace("rang", null)
     }
     if (!start && !endsItsRing(ctx, opened, account, logTag)) return
     handleCallEvent(ctx, envelope, envelope.toString())

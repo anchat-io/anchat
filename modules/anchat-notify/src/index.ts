@@ -14,6 +14,7 @@ interface NativeAnchatNotify {
   erase(accountId: string): Promise<void>;
   eraseAll(): Promise<void>;
   listAccounts(): Promise<string[]>;
+  takeRingOutcomes(): Promise<RingOutcome[]>;
   writePeekShare(accountId: string, publicJson: string, secretsJson: string): Promise<void>;
   advanceToldThrough(accountId: string, mailboxId: string, seq: number): Promise<void>;
   writePushTags(json: string): Promise<void>;
@@ -28,6 +29,13 @@ interface NativeAnchatNotify {
     aadB64: string,
     sealedB64: string,
   ): Promise<string | null>;
+}
+
+/** One ring push's outcome as the native ring handler traced it: no id, no name, no tag. */
+export interface RingOutcome {
+  at_s: number;
+  outcome: string;
+  reason?: string;
 }
 
 let nativeModule: NativeAnchatNotify | undefined;
@@ -55,6 +63,11 @@ export function eraseNotificationDirectory(accountId: string): Promise<void> {
 /** Deletes every account's directory. */
 export function eraseAllNotificationDirectories(): Promise<void> {
   return native().eraseAll();
+}
+
+/** What the last ring pushes on this phone came to, oldest first; the native trace is emptied. */
+export function takeRingOutcomes(): Promise<RingOutcome[]> {
+  return native().takeRingOutcomes();
 }
 
 /** The accounts that hold a directory on this device. */

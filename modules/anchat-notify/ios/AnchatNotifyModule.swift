@@ -59,6 +59,11 @@ public final class AnchatNotifyModule: Module {
             try NotificationDirectoryStore.listAccounts()
         }
 
+        // What the last ring pushes came to (RingTrace): taken, the trace is emptied.
+        AsyncFunction("takeRingOutcomes") { () -> [[String: Any]] in
+            RingTrace.take()
+        }
+
         // The ring seal's AEAD: the app seals and opens `r` with the same CryptoKit code the
         // PushKit handler opens it with (RingSeal.swift). Standard base64 in and out.
         AsyncFunction("ringAeadSeal") { (key: String, nonce: String, aad: String, plain: String) -> String in

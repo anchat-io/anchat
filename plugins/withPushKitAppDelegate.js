@@ -146,6 +146,10 @@ const DELEGATE_METHODS = `
   //   - anything else (an unknown tag, no key opens it, a malformed seal):
   //     reported and ended at once (failed), \`ring.unopened\`.
   //
+  // Each outcome is also traced (RingTrace, the last 20, names only) before the report, for the
+  // app to log at its next start or foreground: a ring ended here unseen looks to the app like
+  // a push that never came. The trace never holds up the report.
+  //
   // The raw push also goes to RNVoipPushNotificationManager, so a running JS
   // sees \`t\` and \`r\` (the in-app path opens \`r\` itself, ringSeal.ts).
   public func pushRegistry(
@@ -167,6 +171,7 @@ const DELEGATE_METHODS = `
       let r = Data(base64Encoded: rText), r.count == RingSeal.sealedBytes
     else {
       AppDelegate.pushKitLog.error("ring.unopened: the VoIP push is not a ring with a 797-byte seal")
+      RingTrace.append("ring.unopened", reason: "no_seal")
       reportUnringable(reason: 1, completion: completion)
       return
     }
@@ -175,6 +180,7 @@ const DELEGATE_METHODS = `
     switch ring {
     case .locked(let why):
       AppDelegate.pushKitLog.error("ring.unopened_locked: \\(why, privacy: .public)")
+      RingTrace.append("ring.unopened_locked")
       var info = dict
       info["ringState"] = "unopened_locked"
       info["callKind"] = "p2p"
@@ -195,8 +201,13 @@ const DELEGATE_METHODS = `
         payload: info,
         withCompletionHandler: completion
       )
-    case .unopened(let why):
+    case .unopened(let why, let code):
       AppDelegate.pushKitLog.error("ring.unopened: \\(why, privacy: .public)")
+      if code == "push.tag_unknown" {
+        RingTrace.append(code)
+      } else {
+        RingTrace.append("ring.unopened", reason: code)
+      }
       reportUnringable(reason: 1, completion: completion)
     case .opened(let opened, let account, let directory):
       let callId = opened.callId
@@ -247,8 +258,10 @@ const DELEGATE_METHODS = `
       let stale = staleness != nil
       if let why = staleness {
         // \`ring.clock_skew\`: the server's second says fresh, this phone's clock says too old.
-        AppDelegate.pushKitLog.info("\\(why, privacy: .public): reported and ended unanswered")
+        // A notice, not info: a device log capture shows it.
+        AppDelegate.pushKitLog.notice("\\(why, privacy: .public): reported and ended unanswered")
       }
+      RingTrace.append(staleness ?? "rang")
       let reported: () -> Void = stale
         ? {
           // 3 = CXCallEndedReason.unanswered (RNCallKeep's numbering).
@@ -278,11 +291,12 @@ const DELEGATE_METHODS = `
   }
 
   // What a ring push opened to. Not opened is two facts: the phone has not been
-  // unlocked since boot (the stores are protected until then), or it did not open.
+  // unlocked since boot (the stores are protected until then), or it did not open (why, for
+  // the log; a fixed word, for the trace).
   private enum RingOpening {
     case opened(RingSeal.Opened, account: String, directory: NotificationDirectory)
     case locked(String)
-    case unopened(String)
+    case unopened(String, code: String)
   }
 
   private func openRing(tag: String, r: Data) -> RingOpening {
@@ -290,43 +304,47 @@ const DELEGATE_METHODS = `
     // keychain keys (AfterFirstUnlock) cannot be read: protected data is not
     // available. A read that fails while it IS available is a failure, not a lock.
     let lockedNow = !UIApplication.shared.isProtectedDataAvailable
-    guard !tag.isEmpty else { return .unopened("the ring carries no tag") }
+    guard !tag.isEmpty else { return .unopened("the ring carries no tag", code: "no_tag") }
     let account: String
     do {
       guard let found = try PushTagStore.account(forTag: tag) else {
-        return .unopened("push.tag_unknown: the ring's tag names no account on this phone")
+        return .unopened(
+          "push.tag_unknown: the ring's tag names no account on this phone", code: "push.tag_unknown")
       }
       account = found
     } catch {
       let why = "push.tag_store_unreadable: \\(String(describing: error))"
-      return lockedNow ? .locked(why) : .unopened(why)
+      return lockedNow ? .locked(why) : .unopened(why, code: "tag_store_unreadable")
     }
     let directory: NotificationDirectory
     do {
       directory = try NotificationDirectory.load(accountId: account)
     } catch {
       let why = "directory: \\(String(describing: error))"
-      return lockedNow ? .locked(why) : .unopened(why)
+      return lockedNow ? .locked(why) : .unopened(why, code: "directory_unreadable")
     }
     guard let mailboxId = directory.ringMailboxId, !directory.ringKeys.isEmpty else {
-      return .unopened("the directory holds no ring keys or no mailbox")
+      return .unopened("the directory holds no ring keys or no mailbox", code: "no_ring_keys")
     }
     let keys = directory.ringKeys.map {
       RingSeal.Key(peerUserId: $0.peerUserId, key: $0.key, generation: $0.generation)
     }
     do {
       let opened = try RingSeal.open(r: r, mailboxId: mailboxId, keys: keys)
-      guard opened.phase == "start" else { return .unopened("a VoIP push carries a seal of phase end") }
+      guard opened.phase == "start" else {
+        return .unopened("a VoIP push carries a seal of phase end", code: "phase_end")
+      }
       // A ring START under the account's own ring key names the account as its caller: the own
       // key carries only the ring's end between this account's devices (\`call.taken\`). It never
       // rings (the JS rule: CallManager drops an invite the active user authored).
       // MUTATION: taken — this account's own device rings itself.
       guard opened.callerUserId != account else {
-        return .unopened("ring.own_account_start: a ring start under the account's own key")
+        return .unopened(
+          "ring.own_account_start: a ring start under the account's own key", code: "own_account_start")
       }
       return .opened(opened, account: account, directory: directory)
     } catch {
-      return .unopened(String(describing: error))
+      return .unopened(String(describing: error), code: "not_opened")
     }
   }
 

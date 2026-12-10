@@ -11,6 +11,8 @@ const peekShares = new Map(); // accountId -> { publicJson, secretsJson }
 const toldThrough = new Map(); // accountId -> { mailboxId, seq } (never moves back, as the native one)
 const pushTags = { json: null }; // the last tag table written, replaced whole
 const calls = [];
+// What the native ring handler traced (`takeRingOutcomes` hands them over once).
+const ringOutcomes = [];
 let failNext = null; // null = behave; string = reject the next call with this message
 
 function enter(call) {
@@ -104,6 +106,8 @@ module.exports = {
         return null;
       }
     }),
+  takeRingOutcomes: () => Promise.resolve(ringOutcomes.splice(0)),
+  __ringOutcomes: ringOutcomes,
   __pushTags: pushTags,
   __peekShares: peekShares,
   __toldThrough: toldThrough,
@@ -119,6 +123,7 @@ module.exports = {
     peekShares.clear();
     toldThrough.clear();
     pushTags.json = null;
+    ringOutcomes.length = 0;
     calls.length = 0;
     failNext = null;
   },

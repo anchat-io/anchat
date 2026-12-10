@@ -58,6 +58,11 @@ class AnchatNotifyModule : Module() {
       NotificationDirectoryStore.listAccounts(context)
     }
 
+    // What the last ring pushes came to ([RingTrace]): taken, the trace is emptied.
+    AsyncFunction("takeRingOutcomes") {
+      RingTrace.take(context)
+    }
+
     // The ring seal's AEAD: the app seals and opens `r` with the same javax.crypto code the
     // wake dispatch opens it with ([RingSeal]). Standard base64 in and out.
     AsyncFunction("ringAeadSeal") { key: String, nonce: String, aad: String, plain: String ->

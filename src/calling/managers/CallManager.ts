@@ -35,6 +35,7 @@ import {
 import { P2PCallHandler, GroupCallHandler, SignalingHandler } from "./handlers";
 import { MeshCalls, type AddBlocked } from "./meshCalls";
 import { logRingSeen, type RingVia } from "./callTiming";
+import { logRingOutcomes } from "../native/ringOutcomes";
 import type { MeshInbound } from "@/calling/mesh/MeshSignaling";
 import { CallCannotTakeError, type AddAnswer } from "@/calling/mesh/addPicker";
 import { meshCallTitle } from "@/calling/mesh/meshParticipants";
@@ -520,9 +521,12 @@ export class CallManager extends EventEmitter {
       // fast instead of paying the ~1s TURN RPC on the call path. Gated on
       // !hasValidCredentials() so background↔active flaps don't spam the RPC.
       this.warmTurnCredentials();
+      // What the ring pushes that came while JS was not looking came to (the native trace).
+      void logRingOutcomes();
       const appState = AppState.addEventListener("change", (next: AppStateStatus) => {
         if (next === "active") {
           this.warmTurnCredentials();
+          void logRingOutcomes();
           void this.resumeDeferredVideo();
           this.resumeVideoAfterBackground();
           // A group call's leave that did not reach the server goes again.
