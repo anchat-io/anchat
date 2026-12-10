@@ -7,7 +7,7 @@
  *  (1) the grant taken off an activity it had shown, while the keyguard is locked, sends the
  *      task to the back (Kotlin, held at the source);
  *  (2) the cover says WHY it is up, and the keyguard's reason draws its own surface;
- *  (3) the keyguard's surface has no spinner and no button;
+ *  (3) the keyguard's surface has no spinner, no button and no sentence;
  *  (4) the one expand of a minimised call holds the grant again.
  */
 import * as fs from "node:fs";
@@ -135,17 +135,18 @@ describe("(2) the cover's reason, in precedence call_launch > keyguard > resolvi
   });
 });
 
-describe("(3) the keyguard cover: no spinner, no button, opaque, one sentence", () => {
+describe("(3) the keyguard cover: no spinner, no button, no sentence, opaque", () => {
   // The suite has no JSX transform (tests/babel.config.cjs), so the component is held at its
   // source, as the Kotlin is.
   const src = code(read("src/features/auth/appLock/KeyguardCover.tsx"));
 
-  it("draws only a View and its Text", () => {
-    // MUTATION: the ResolveCover's spinner, or an Unlock / Back to call button, back on it.
+  it("draws only an empty View", () => {
+    // MUTATION: the ResolveCover's spinner, an Unlock / Back to call button, or a sentence back
+    // on it (one the user can only read once the phone is already unlocked).
     expect(src).not.toMatch(/ActivityIndicator|Pressable|Touchable|Button|onPress|onLongPress/);
     const tags = [...src.matchAll(/<([A-Z][A-Za-z.]*)/g)].map(m => m[1]).sort();
-    expect(tags).toEqual(["Text", "View"]);
-    expect(src).toMatch(/>Your phone is locked<\/Text>/);
+    expect(tags).toEqual(["View"]);
+    expect(src).toMatch(/<View[^>]*\/>/);
   });
 
   it("opaque and swallowing every touch, above the app like the other cover", () => {
