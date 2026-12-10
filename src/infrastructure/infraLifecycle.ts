@@ -48,6 +48,8 @@ import {
 import { endCallsForAccountTeardown, endLiveCallKeepManager } from "@/calling/managers/CallManager";
 import { headlessCallJudgeFor } from "@/calling/delivery/headlessRingWiring";
 import { wakeMark } from "@/infrastructure/notify/wakeMark";
+import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
+import { isDeviceLockWait } from "@/shared/keychain/keychainLock";
 
 export interface InfraReadiness {
   /** The user the promoted infra belongs to, or null when none is promoted. */
@@ -235,6 +237,9 @@ function follow(userId: string | null): void {
       if (myGen === generation) {
         lastError = { userId: userIdToBuild, error: err as Error };
         notify();
+        // A new database's layout needs the history key: refused for the lock (or in the
+        // moment the Keystore lags the unlock), the build is asked again when it is readable.
+        if (isDeviceLockWait(err)) rebuildAtUnlock(userIdToBuild);
       }
       return;
     }
@@ -252,6 +257,26 @@ function follow(userId: string | null): void {
     setLocalFirstInfra(built);
     notify();
   });
+}
+
+/**
+ * One more build once the history key is readable (`onHistoryVaultUnlocked`, fired by the
+ * Keystore's catching up too: `historyKeySettle.ts`), for a build that met the lock. One-shot,
+ * one listener; a build for another account, or one that went through, asks nothing.
+ */
+let rebuildArmed: (() => void) | null = null;
+
+function rebuildAtUnlock(userId: string): void {
+  rebuildArmed?.();
+  const off = onHistoryVaultUnlocked(() => {
+    off();
+    if (rebuildArmed === off) rebuildArmed = null;
+    if (wanted !== userId || lastError?.userId !== userId) return;
+    // As an auth change does: the build, then the live start queued behind it.
+    follow(userId);
+    followLive();
+  });
+  rebuildArmed = off;
 }
 
 /**

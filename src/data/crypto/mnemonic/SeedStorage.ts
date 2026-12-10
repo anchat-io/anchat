@@ -906,4 +906,5 @@ export interface DeviceAccount {
  * from the recovery's start) — null when the start's answer did not say.
  */
 export type DeviceAccountWaiting =
-  { kind: "join" } | { kind: "recovery"; executeAfterMs: number | null };
+  | { kind: "join" }
+  | { kind: "recovery"; executeAfterMs: number | null };

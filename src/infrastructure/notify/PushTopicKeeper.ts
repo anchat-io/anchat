@@ -634,11 +634,13 @@ export class PushTopicKeeper {
     const pair = entry.pair;
     const topicId = pushTopicIdOf(pair.alert);
     const named = entry.named;
-    if (!(
-      named?.mailboxId === entry.mailboxId &&
-      named.topicId === topicId &&
-      named.provider === tokens.provider
-    )) {
+    if (
+      !(
+        named?.mailboxId === entry.mailboxId &&
+        named.topicId === topicId &&
+        named.provider === tokens.provider
+      )
+    ) {
       await account.pushTopic({
         alert: { topic_id: topicId, provider: tokens.provider },
         voip:

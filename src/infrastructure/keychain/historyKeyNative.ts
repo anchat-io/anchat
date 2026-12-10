@@ -14,6 +14,7 @@ import {
 } from "anchat-device-key";
 
 import { logger } from "@/infrastructure/logger";
+import { noteHistoryKeyPending } from "./historyKeySettle";
 
 import { fromBase64, toBase64 } from "@/data/crypto/utils/encoding";
 import {
@@ -28,13 +29,15 @@ function codeOf(err: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
-function mapped(err: unknown, what: string): Error {
+function mapped(err: unknown, what: string, rootId: string): Error {
   switch (codeOf(err)) {
     case "HISTORY_LOCKED":
       return new HistoryLockedError(what);
     // The keyguard is unlocked and the Keystore does not count it yet: the lock's wait, asked
     // again shortly (never "unavailable", which no unlock retries).
     case "HISTORY_UNLOCK_PENDING":
+      // Asked again shortly, whoever read (`historyKeySettle.ts`): its success is the signal.
+      noteHistoryKeyPending(rootId);
       return new HistoryLockedError(what, { pending: true });
     case "HISTORY_KEY_EXISTS":
       return new HistoryKeyExistsError();
@@ -57,7 +60,7 @@ export const nativeHistoryKeySource: HistoryKeySource = {
     try {
       b64 = await historyKeyRead(rootId);
     } catch (err) {
-      throw mapped(err, "the history key");
+      throw mapped(err, "the history key", rootId);
     }
     return b64 === null ? null : fromBase64(b64);
   },
@@ -65,7 +68,7 @@ export const nativeHistoryKeySource: HistoryKeySource = {
     try {
       await historyKeyStore(rootId, toBase64(key));
     } catch (err) {
-      throw mapped(err, "storing the history key");
+      throw mapped(err, "storing the history key", rootId);
     }
   },
   async delete(rootId) {

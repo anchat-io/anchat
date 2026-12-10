@@ -13,7 +13,7 @@
  */
 
 import { logger } from "@/infrastructure/logger";
-import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
+import { getLocalFirstInfra, tryGetLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { authStore } from "@/state/stores/authStore";
 import { mintDeviceInstallId, readDeviceInstallId } from "./deviceInstallId";
 import { Platform } from "react-native";
@@ -94,7 +94,7 @@ async function runBootstrap(userId: string, rootId: string): Promise<void> {
     } catch (err) {
       if (err instanceof AccountIdentityLockedError) {
         logger.info("cryptoV2.bootstrap_waits_unlock", { userId });
-        rerunAtUnlock(() => void bootstrapDeviceIdentityV2(userId, rootId));
+        rerunAtUnlock(userId, () => void bootstrapDeviceIdentityV2(userId, rootId));
         return;
       }
       throw err;
@@ -113,7 +113,7 @@ async function runBootstrap(userId: string, rootId: string): Promise<void> {
     // the unlock the same way: a state, run again then, never a failure.
     if (isDeviceLockWait(err)) {
       logger.info("cryptoV2.bootstrap_waits_unlock", { userId });
-      rerunAtUnlock(() => void bootstrapDeviceIdentityV2(userId, rootId));
+      rerunAtUnlock(userId, () => void bootstrapDeviceIdentityV2(userId, rootId));
       return;
     }
     logger.warn("cryptoV2.bootstrap_threw", {
@@ -242,19 +242,51 @@ async function bootstrapSigned(
   });
 }
 
+/** A one-shot rerun at the unlock, armed on one stack for one account. */
+interface UnlockRerun {
+  infra: object;
+  userId: string;
+  off: () => void;
+}
+
+/**
+ * Arm `run` on the stack's `HISTORY_UNLOCKED`, once however many passes met the lock. The
+ * latch is per stack and account: one armed on a stack since torn down, or for another
+ * account, is let go and this one armed, so the next account (or the rebuilt stack) gets its
+ * rerun. No stack up (it went while the pass ran): nothing to arm, said by name — the next
+ * stack's own start runs the pass. Never throws: it is called from a catch.
+ */
+function armAtUnlock(
+  current: UnlockRerun | null,
+  userId: string,
+  what: string,
+  run: () => void,
+): UnlockRerun | null {
+  const infra = tryGetLocalFirstInfra();
+  if (current && current.infra === infra && current.userId === userId) return current;
+  current?.off();
+  if (!infra) {
+    logger.info("cryptoV2.unlock_rerun_unarmed", { what, reason: "no_stack" });
+    return null;
+  }
+  const armed: UnlockRerun = { infra, userId, off: () => undefined };
+  const off = infra.emitter.on(HISTORY_UNLOCKED, () => {
+    off();
+    run();
+  });
+  armed.off = off;
+  return armed;
+}
+
 /**
  * One more pass at the unlock: armed when a pass met the lock (the account identity's
- * secret opens only unlocked). One-shot, on the infra's
- * `HISTORY_UNLOCKED`; armed once however many passes met the lock.
+ * secret opens only unlocked). One-shot, on the infra's `HISTORY_UNLOCKED`.
  */
-let unlockRerunArmed = false;
+let unlockRerun: UnlockRerun | null = null;
 
-function rerunAtUnlock(run: () => void): void {
-  if (unlockRerunArmed) return;
-  unlockRerunArmed = true;
-  const off = getLocalFirstInfra().emitter.on(HISTORY_UNLOCKED, () => {
-    off();
-    unlockRerunArmed = false;
+function rerunAtUnlock(userId: string, run: () => void): void {
+  unlockRerun = armAtUnlock(unlockRerun, userId, "bootstrap", () => {
+    unlockRerun = null;
     run();
   });
 }
@@ -366,14 +398,11 @@ async function runReview(userId: string, rootId: string): Promise<void> {
   }
 }
 
-let reviewUnlockArmed = false;
+let reviewUnlockRerun: UnlockRerun | null = null;
 
 function rerunReviewAtUnlock(userId: string, rootId: string): void {
-  if (reviewUnlockArmed) return;
-  reviewUnlockArmed = true;
-  const off = getLocalFirstInfra().emitter.on(HISTORY_UNLOCKED, () => {
-    off();
-    reviewUnlockArmed = false;
+  reviewUnlockRerun = armAtUnlock(reviewUnlockRerun, userId, "roster_review", () => {
+    reviewUnlockRerun = null;
     reviewOwnRosterAfterChange(userId, rootId).catch(err =>
       logger.warn("cryptoV2.roster_review_after_unlock_failed", {
         userId,

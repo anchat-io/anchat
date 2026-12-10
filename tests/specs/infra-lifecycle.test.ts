@@ -39,6 +39,8 @@ function setup() {
   // What the lifecycle reported through teardownLog.warn, by message.
   const warned: string[] = [];
   let onPromote: ((id: number) => void) | null = null;
+  // Builds still to be refused for the lock (a new database's layout needs the history key).
+  let lockedBuilds = 0;
 
   jest.doMock("@/config/env", () => ({
     ENV: {
@@ -54,6 +56,12 @@ function setup() {
     createLocalFirstInfra: async (opts: { currentUserId: string }) => {
       const id = ++builds;
       note(`build#${id}:${opts.currentUserId}`);
+      if (lockedBuilds > 0) {
+        lockedBuilds -= 1;
+        throw Object.assign(new Error("HISTORY_LOCKED: the history key waits"), {
+          code: "HISTORY_LOCKED",
+        });
+      }
       if (holdBuild) await new Promise<void>(r => (releaseBuild = r));
       return {
         id,
@@ -102,9 +110,11 @@ function setup() {
 
   let lifecycle!: typeof import("@/infrastructure/infraLifecycle");
   let store!: typeof import("@/state/stores/authStore");
+  let unlockSignal!: typeof import("@/data/crypto/v2/historyUnlockSignal");
   jest.isolateModules(() => {
     lifecycle = require("@/infrastructure/infraLifecycle");
     store = require("@/state/stores/authStore");
+    unlockSignal = require("@/data/crypto/v2/historyUnlockSignal");
   });
 
   const signIn = (
@@ -139,6 +149,8 @@ function setup() {
     lifecycle,
     signIn,
     signOut,
+    lockBuilds: (n: number) => (lockedBuilds = n),
+    historyKeyReadable: (rootId: string) => unlockSignal.emitHistoryVaultUnlocked(rootId),
     promoted: () => promoted,
     builds: () => builds,
     holdShutdowns: () => (holdShutdown = true),
@@ -184,6 +196,28 @@ describe("infraLifecycle", () => {
 
     expect(t.builds()).toBe(1);
     expect(t.lifecycle.getInfraReadiness().userId).toBe("u1");
+  });
+
+  it("a build refused for the lock is built again, and goes live, once the history key is readable", async () => {
+    const t = setup();
+    t.lifecycle.startInfraLifecycle();
+    t.lockBuilds(1);
+    t.signIn("u1");
+    await settle();
+    expect(t.events).toEqual(["build#1:u1"]);
+    expect(t.promoted()).toBeNull();
+
+    // A cold start right after the unlock: the Keystore catches up, and its signal arrives
+    // with no auth change to ask again.
+    t.historyKeyReadable("u1");
+    await settle();
+    // MUTATION: no rebuild armed — the account waits for an auth change that never comes.
+    expect(t.events).toEqual(["build#1:u1", "build#2:u1", "promote#2"]);
+    expect(t.lives).toEqual(["live#2:u1"]);
+    // One-shot: a later signal builds nothing more.
+    t.historyKeyReadable("u1");
+    await settle();
+    expect(t.builds()).toBe(2);
   });
 
   it("shuts the previous user's infra down completely before building the next", async () => {

@@ -47,6 +47,11 @@ import {
   type HistoryVault,
 } from "@/data/crypto/v2/historyVault";
 import { onDeviceLockEvents } from "@/infrastructure/keychain/historyKeyNative";
+import {
+  onHistoryKeyReadable,
+  restartHistoryKeySettle,
+  stopHistoryKeySettle,
+} from "@/infrastructure/keychain/historyKeySettle";
 import type { SqlArg } from "./types";
 
 /** The long-lived history columns, each with its key column (the partial indexes of 0319). */
@@ -268,7 +273,7 @@ function startDeviceLockEvents(): () => void {
   if (stopLockEvents === null) {
     stopLockEvents = onDeviceLockEvents(
       () => {
-        cancelUnlockSettle();
+        stopHistoryKeySettle();
         for (const vault of registeredHistoryVaults()) vault.lock();
         logger.info("atrest.device_locked", {});
       },
@@ -276,6 +281,13 @@ function startDeviceLockEvents(): () => void {
         unlockRegisteredVaults("device_unlocked");
       },
     );
+    // A history key the Keystore held back at a read now handed over (`historyKeySettle.ts`).
+    const stopEvents = stopLockEvents;
+    const offReadable = onHistoryKeyReadable(() => unlockRegisteredVaults(UNLOCK_SETTLE_TRIGGER));
+    stopLockEvents = () => {
+      stopEvents();
+      offReadable();
+    };
   }
   let released = false;
   return () => {
@@ -285,60 +297,17 @@ function startDeviceLockEvents(): () => void {
     if (lockEventUsers === 0 && stopLockEvents) {
       stopLockEvents();
       stopLockEvents = null;
-      cancelUnlockSettle();
+      stopHistoryKeySettle();
     }
   };
 }
 
-/**
- * The waits between asks while a vault answers "pending": the OS says unlocked and its key store
- * does not hand the history key over yet (an Android Keystore lags the keyguard's unlock, and the
- * unlock event or the app's foreground can land in that moment). Every trigger that could have
- * asked again has already fired then, so without these asks the vault stayed closed until the
- * NEXT lock and unlock. About a minute in all; past it the next trigger asks again.
- */
-export const UNLOCK_SETTLE_WAITS_MS: readonly number[] = [
-  250, 500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000,
-];
-
 const UNLOCK_SETTLE_TRIGGER = "unlock_settling";
-let settleTimer: ReturnType<typeof setTimeout> | null = null;
-let settleAsks = 0;
-let settleGaveUp = false;
-
-/** Stop asking again (the device locked, a new trigger asks now, no stack listens any more). */
-function cancelUnlockSettle(): void {
-  if (settleTimer !== null) clearTimeout(settleTimer);
-  settleTimer = null;
-  settleAsks = 0;
-  settleGaveUp = false;
-}
-
-/**
- * A vault answered "pending" (here, or at its open: `atRestLayout.ts`): ask every registered
- * vault again after the next wait. One timer for all of them.
- */
-export function askAgainAfterSettle(): void {
-  if (settleTimer !== null || settleGaveUp) return;
-  if (settleAsks >= UNLOCK_SETTLE_WAITS_MS.length) {
-    // The key store still refuses a minute after the OS said unlocked: not the lag any more.
-    // Said once; the next trigger asks again.
-    settleGaveUp = true;
-    logger.warn("atrest.vault_unlock_still_pending", { asks: settleAsks });
-    return;
-  }
-  const waitMs = UNLOCK_SETTLE_WAITS_MS[settleAsks];
-  settleAsks += 1;
-  settleTimer = setTimeout(() => {
-    settleTimer = null;
-    unlockRegisteredVaults(UNLOCK_SETTLE_TRIGGER);
-  }, waitMs);
-}
 
 /**
  * Ask every registered vault to open (an unlock event, the app coming to the
  * front). A vault that answers "locked" stays closed until the next trigger; one that answers
- * "pending" is asked again shortly (`UNLOCK_SETTLE_WAITS_MS`), and its opening is the signal
+ * "pending" is asked again shortly (`historyKeySettle.ts`), and its opening is the signal
  * everything that waits for the unlock hears (`HISTORY_UNLOCKED`, `onHistoryVaultUnlocked`). A
  * key that is gone or wrong is
  * the account's refusal, routed where the open routes it (`keyRefused`); a key the OS
@@ -347,14 +316,11 @@ export function askAgainAfterSettle(): void {
  */
 export function unlockRegisteredVaults(trigger: string): void {
   // A new trigger asks now: the waits start again from the shortest.
-  if (trigger !== UNLOCK_SETTLE_TRIGGER) cancelUnlockSettle();
+  if (trigger !== UNLOCK_SETTLE_TRIGGER) restartHistoryKeySettle();
   for (const vault of registeredHistoryVaults()) {
     if (vault.isOpen()) continue;
     vault.unlock().then(
-      outcome => {
-        logger.info("atrest.vault_unlock", { trigger, outcome });
-        if (outcome === "pending") askAgainAfterSettle();
-      },
+      outcome => logger.info("atrest.vault_unlock", { trigger, outcome }),
       err => {
         logger.error("atrest.vault_unlock_failed", {
           trigger,

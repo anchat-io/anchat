@@ -67,7 +67,13 @@ import {
   registerHistoryVault,
 } from "@/data/crypto/v2/historyVault";
 import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
-import { UNLOCK_SETTLE_WAITS_MS, wireHistoryVault } from "@/infrastructure/db/historyDrain";
+import { wireHistoryVault } from "@/infrastructure/db/historyDrain";
+import {
+  UNLOCK_SETTLE_SLOW_MS,
+  UNLOCK_SETTLE_WAITS_MS,
+  stopHistoryKeySettle,
+} from "@/infrastructure/keychain/historyKeySettle";
+import { AppState } from "react-native";
 import { sessionRecoveryController } from "@/infrastructure/auth/SessionRecoveryController";
 
 const stub = deviceKey as unknown as {
@@ -139,6 +145,8 @@ beforeEach(async () => {
 
 afterEach(() => {
   while (unwires.length > 0) unwires.pop()!();
+  stopHistoryKeySettle();
+  (AppState as { currentState: string }).currentState = "active";
   for (const root of ["root-a", "root-b", "root-c", "root-s"]) forgetHistoryVault(root);
   jest.clearAllTimers();
 });
@@ -180,7 +188,7 @@ describe("a vault refused before the Keystore counts the unlock is asked again, 
     off();
   });
 
-  it("asks on the waits while it stays pending, then once more opens", async () => {
+  it("asks on the waits while it stays pending; the vault is asked once the key is readable", async () => {
     const vault = await wiredVault("root-b");
     await unlockWithKeystoreLagging();
     jest.advanceTimersByTime(UNLOCK_SETTLE_WAITS_MS[0]);
@@ -198,12 +206,10 @@ describe("a vault refused before the Keystore counts the unlock is asked again, 
     expect(asks.map(([, f]) => (f as { trigger: string }).trigger)).toEqual([
       "device_unlocked",
       "unlock_settling",
-      "unlock_settling",
-      "unlock_settling",
     ]);
   });
 
-  it("bounded: past the last wait it is said once and nothing more is scheduled", async () => {
+  it("past the waits: an ERROR once, then a slow repeat in the foreground that opens it", async () => {
     const vault = await wiredVault("root-c");
     await unlockWithKeystoreLagging();
     for (const waitMs of UNLOCK_SETTLE_WAITS_MS) {
@@ -211,12 +217,44 @@ describe("a vault refused before the Keystore counts the unlock is asked again, 
       await flush();
     }
     expect(vault.isOpen()).toBe(false);
-    // MUTATION: asked for ever — a Keystore that never answers is polled for the life of the app.
-    expect(jest.getTimerCount()).toBe(0);
+    // MUTATION: said as a warning — a vault that stays closed is a failure the person sees.
     const said = jest
-      .mocked(logger.warn)
+      .mocked(logger.error)
       .mock.calls.filter(([event]) => event === "atrest.vault_unlock_still_pending");
     expect(said).toHaveLength(1);
+    // MUTATION: nothing after the give-up — a person who stays in the app waits for a trigger.
+    expect(jest.getTimerCount()).toBe(1);
+    jest.advanceTimersByTime(UNLOCK_SETTLE_SLOW_MS);
+    await flush();
+    expect(vault.isOpen()).toBe(false);
+    expect(jest.getTimerCount()).toBe(1);
+    stub.__setUnlockPending(false);
+    jest.advanceTimersByTime(UNLOCK_SETTLE_SLOW_MS);
+    await flush();
+    expect(vault.isOpen()).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+    // Said once, however many slow asks.
+    expect(
+      jest
+        .mocked(logger.error)
+        .mock.calls.filter(([event]) => event === "atrest.vault_unlock_still_pending"),
+    ).toHaveLength(1);
+  });
+
+  it("the slow repeat is bounded by the foreground", async () => {
+    const vault = await wiredVault("root-c");
+    await unlockWithKeystoreLagging();
+    for (const waitMs of UNLOCK_SETTLE_WAITS_MS) {
+      jest.advanceTimersByTime(waitMs);
+      await flush();
+    }
+    expect(jest.getTimerCount()).toBe(1);
+    (AppState as { currentState: string }).currentState = "background";
+    jest.advanceTimersByTime(UNLOCK_SETTLE_SLOW_MS);
+    await flush();
+    // MUTATION: the foreground not asked — a background app reads its Keystore every 30 s.
+    expect(jest.getTimerCount()).toBe(0);
+    expect(vault.isOpen()).toBe(false);
   });
 
   it("the device locking again stops the asks", async () => {
@@ -229,10 +267,22 @@ describe("a vault refused before the Keystore counts the unlock is asked again, 
     expect(jest.getTimerCount()).toBe(0);
     expect(vault.isOpen()).toBe(false);
   });
+
+  it("the last stack going stops the asks, the slow repeat included", async () => {
+    await wiredVault("root-c");
+    await unlockWithKeystoreLagging();
+    for (const waitMs of UNLOCK_SETTLE_WAITS_MS) {
+      jest.advanceTimersByTime(waitMs);
+      await flush();
+    }
+    expect(jest.getTimerCount()).toBe(1);
+    while (unwires.length > 0) unwires.pop()!();
+    expect(jest.getTimerCount()).toBe(0);
+  });
 });
 
 describe("the session parked by the lag reaches live with no second lock and unlock", () => {
-  it("parked `locked` by the refused read; live once the Keystore catches up", async () => {
+  it("with a stack up: parked `locked` by the refused read; live once the Keystore catches up", async () => {
     const vault = await wiredVault("root-s");
     await unlockWithKeystoreLagging();
     // The app's foreground in the same moment: the session's read meets the lag too.
@@ -250,5 +300,22 @@ describe("the session parked by the lag reaches live with no second lock and unl
     // MUTATION: the pending answer not asked again — no vault opening, no signal, and the session
     // stays `locked` until the phone is locked and unlocked once more.
     expect(sessionRecoveryController.getState()).toBe("live");
+  });
+
+  it("a cold start right after the unlock, no stack up: the wallet's own read is asked again", async () => {
+    // No vault is registered: the session's read of the wallet's history key is the only one.
+    stub.__setUnlockPending(true);
+    await sessionRecoveryController.recover();
+    expect(sessionRecoveryController.getState()).toBe("locked");
+    const heard: string[] = [];
+    const off = onHistoryVaultUnlocked(root => heard.push(root));
+
+    stub.__setUnlockPending(false);
+    jest.advanceTimersByTime(UNLOCK_SETTLE_WAITS_MS[0]);
+    await flush();
+    // MUTATION: only registered vaults asked again — with no stack, nothing produces the signal.
+    expect(heard).toEqual(["wallet"]);
+    expect(sessionRecoveryController.getState()).toBe("live");
+    off();
   });
 });

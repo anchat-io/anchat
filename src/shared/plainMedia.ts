@@ -64,7 +64,12 @@ import * as FileSystem from "expo-file-system/legacy";
 import { Buffer } from "buffer";
 import { protectPath, whenProtectedDataAvailable } from "anchat-quick-look";
 
-import { deriveHistoryMediaKey, HistoryLockedError } from "@/data/crypto/v2/historyVault";
+import {
+  deriveHistoryMediaKey,
+  findHistoryVault,
+  HistoryLockedError,
+} from "@/data/crypto/v2/historyVault";
+import { onHistoryVaultUnlocked } from "@/data/crypto/v2/historyUnlockSignal";
 import { nativeHistoryKeySource } from "@/infrastructure/keychain/historyKeyNative";
 import { logger } from "@/infrastructure/logger";
 import {
@@ -197,6 +202,15 @@ export function onMediaKeyHeld(listener: () => void): () => void {
     keyHeldListeners.delete(listener);
   };
 }
+
+// A root with no vault became readable (`historyKeySettle.ts`: the login picker's avatar, read
+// in the moment the Keystore lagged the unlock): its copies refused `media.locked` open again.
+// A vault's own opening moves the epoch where its media key is held.
+onHistoryVaultUnlocked(rootId => {
+  if (findHistoryVault(rootId)) return;
+  keyHeldEpoch++;
+  for (const listener of [...keyHeldListeners]) listener();
+});
 
 /**
  * Hold the media key of the account whose files are being written, derived from

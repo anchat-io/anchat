@@ -54,6 +54,8 @@ const MIN_INTERVAL_MS = 10 * 60 * 1000;
 const PRESENT_TICK_MS = 60 * 1000;
 
 let inFlight: Promise<void> | null = null;
+/** The unlock was heard while a pass ran: that pass, if it met the lock, runs again when it ends. */
+let unlockedDuringPass = false;
 let lastRunFor: { userId: string; at: number } | null = null;
 
 export function OwnDeviceMaintenance(): null {
@@ -81,7 +83,14 @@ export function OwnDeviceMaintenance(): null {
   const [unlocked, setUnlocked] = useState(0);
 
   useEffect(() => subscribeLockAppState(next => setForeground(next === "active")), []);
-  useEffect(() => onHistoryVaultUnlocked(() => setUnlocked(n => n + 1)), []);
+  useEffect(
+    () =>
+      onHistoryVaultUnlocked(() => {
+        if (inFlight) unlockedDuringPass = true;
+        setUnlocked(n => n + 1);
+      }),
+    [],
+  );
 
   const present =
     isSignedIn && !isResolving && (!canGate || isUnlocked) && foreground && !covered && !callCovers;
@@ -125,6 +134,12 @@ export function OwnDeviceMaintenance(): null {
       .finally(() => {
         inFlight = null;
         if (authStore.getState().userId !== userId) setAccountMoved(n => n + 1);
+        // The unlock's bump found this pass running and was dropped by it: asked again now
+        // (a pass that went through is within its interval and runs nothing).
+        if (unlockedDuringPass) {
+          unlockedDuringPass = false;
+          setUnlocked(n => n + 1);
+        }
       });
   }, [present, presentTick, infraTick, accountMoved, unlocked]);
 

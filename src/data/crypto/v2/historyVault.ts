@@ -106,7 +106,9 @@ export class HistoryValueError extends Error {
 }
 
 export type HistoryKeyFailure =
-  "atrest.history_key_lost" | "atrest.history_key_wrong" | "atrest.history_key_unavailable";
+  | "atrest.history_key_lost"
+  | "atrest.history_key_wrong"
+  | "atrest.history_key_unavailable";
 
 /** The history key itself is missing or wrong: the account is removed and added again. */
 export class HistoryKeyError extends Error {
