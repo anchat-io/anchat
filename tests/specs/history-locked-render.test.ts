@@ -71,7 +71,7 @@ describe("the chat window (useMessages)", () => {
   it("the bubble draws a locked row as waiting, never 'Unable to decrypt'", () => {
     const bubble = read("ui/MessageBubble/MessageBubble.tsx");
     expect(bubble).toMatch(
-      /const isDecryptPending =\s*\(message as any\)\.decrypt_pending \|\| \(message as any\)\.decrypt_locked === true;/,
+      /const placeholder = decryptPlaceholderOf\(message as any\);\s*const isDecryptPending = placeholder !== null;/,
     );
   });
 });

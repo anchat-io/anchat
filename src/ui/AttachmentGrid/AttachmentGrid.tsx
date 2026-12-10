@@ -235,6 +235,9 @@ export function AttachmentGrid({
     const loadedUri = shownUriOf(tile);
     const imageUri = loadedUri ?? ownCopy;
     const isLoading = !imageUri && (tile?.kind === "loading" || ownCopyOwed);
+    // Owed and nothing loading: waiting for the vault, drawn still. A spinner per tile while the
+    // vault is closed animated every owed tile of the chat at once, for as long as it stayed shut.
+    const spins = isLoading && tile?.kind === "loading";
     // Two facts, two looks: the transport being down (waits, no tap needed) and a
     // load that failed (tap to try again, unless nothing can change it).
     const isWaiting = !imageUri && tile?.kind === "waiting";
@@ -303,7 +306,8 @@ export function AttachmentGrid({
               isDark ? styles.loadingContainerDark : styles.loadingContainerLight,
             ]}
           >
-            <Spinner size={20} tone="brand" />
+            {/* MUTATION: a spinner for an owed tile too — one animation per tile while shut. */}
+            {spins ? <Spinner size={20} tone="brand" /> : null}
           </View>
         ) : imageUri ? (
           <>

@@ -37,7 +37,7 @@ describe("I-6: the reveal keys on decrypt_pending only", () => {
     expect(bubble).not.toMatch(/useDecryptReveal\([^)]*(decrypt_locked|isDecryptPending)/);
     // The skeleton's own literal is unchanged (history-locked-render holds it too).
     expect(bubble).toMatch(
-      /const isDecryptPending =\s*\(message as any\)\.decrypt_pending \|\| \(message as any\)\.decrypt_locked === true;/,
+      /const placeholder = decryptPlaceholderOf\(message as any\);\s*const isDecryptPending = placeholder !== null;/,
     );
   });
 

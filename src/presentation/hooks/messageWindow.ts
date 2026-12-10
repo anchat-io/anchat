@@ -193,3 +193,33 @@ export function seqDomainOf(row: { conversation_id?: string; seq_domain?: unknow
 export function requireServerHistory(conversationId: string, domain: SeqDomain): void {
   if (domain === "author") throw new HistoryNotOnServerError(conversationId);
 }
+
+/**
+ * How many rows of a window are opened first when the vault opens again: more than a screen of
+ * bubbles holds, so what the reader sees is opened before the rest of the window.
+ */
+export const SHOWN_FIRST = 20;
+
+/**
+ * Which rows of a window (`rows`, in any order) the reader sees, to be opened first: the newest
+ * `count` for a live view (a row not placed yet is the newest of all: an own send), the `count`
+ * nearest the position of an anchored one. Indices into `rows`.
+ */
+export function rowsShownFirst(
+  rows: readonly { created_seq?: number | null }[],
+  view: MessageView,
+  count = SHOWN_FIRST,
+): Set<number> {
+  const at = view.kind === "anchored" ? view.at : Number.POSITIVE_INFINITY;
+  const distance = (seq: number | null | undefined) =>
+    seq === null || seq === undefined
+      ? view.kind === "live"
+        ? Number.NEGATIVE_INFINITY
+        : Number.POSITIVE_INFINITY
+      : view.kind === "live"
+        ? -seq
+        : Math.abs(seq - at);
+  const order = rows.map((row, i) => ({ i, d: distance(row.created_seq) }));
+  order.sort((a, b) => a.d - b.d);
+  return new Set(order.slice(0, count).map(o => o.i));
+}

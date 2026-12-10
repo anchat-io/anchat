@@ -53,7 +53,6 @@ import Animated, {
   withSpring,
   withTiming,
   withSequence,
-  withRepeat,
   runOnJS,
   interpolate,
   interpolateColor,
@@ -67,6 +66,7 @@ import { shutRowText } from "./shutRowCopy";
 import { useDecryptReveal } from "./useDecryptReveal";
 import { revealFits } from "./decryptReveal";
 import { DecryptRevealText } from "./DecryptRevealText";
+import { DecryptPlaceholder, decryptPlaceholderOf } from "./DecryptPlaceholder";
 import { PrivacyShield } from "@/features/touchReveal";
 import { LinkPreviewCard } from "@/ui/LinkPreviewCard/LinkPreviewCard";
 import type { DecryptedMessage } from "@/presentation/hooks/useMessages.types";
@@ -95,43 +95,6 @@ const URL_PATTERN = new RegExp(
   `((?:https?|tg|telegram|mailto|tel|sms|whatsapp|viber|line|snapchat|instagram|fb|twitter|maps|waze):\\/\\/[^\\s<>"{}|\\\\^\\x60\\[\\]]+|(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)+(?:${URL_COMMON_TLDS})(?:\\/[^\\s<>"{}|\\\\^\\x60\\[\\]]*)?)`,
   "gi",
 );
-
-/**
- * Calm placeholder for a message whose group key hasn't synced to this
- * device yet (freshly joined/invited member). A gently pulsing skeleton bar reads
- * as "loading" and stays clean when many locked messages stack up — far better
- * than the same technical "Unable to decrypt" text repeated down the whole chat.
- * Self-contained (owns its animation) so it doesn't perturb MessageBubble's hooks.
- * Resolves on its own the moment applyGroupKeyCreated stores the share.
- * Under reduced motion the pulse stops at its resting value.
- */
-const SKELETON_RESTING = 0.55;
-
-function DecryptingSkeleton({ tint }: { tint: string }): React.ReactElement {
-  const reduced = useReducedMotion();
-  const pulse = useSharedValue(reduced ? SKELETON_RESTING : 0.35);
-  useEffect(() => {
-    if (reduced) {
-      cancelAnimation(pulse);
-      pulse.value = SKELETON_RESTING;
-      return;
-    }
-    pulse.value = 0.35;
-    pulse.value = withRepeat(withTiming(0.75, { duration: motion.duration.slow * 2 }), -1, true);
-    return () => cancelAnimation(pulse);
-  }, [pulse, reduced]);
-  const style = useAnimatedStyle(() => ({ opacity: pulse.value }));
-  return (
-    <View style={{ paddingVertical: 2, gap: 6 }}>
-      <Animated.View
-        style={[{ height: 10, width: 150, borderRadius: 5, backgroundColor: tint }, style]}
-      />
-      <Animated.View
-        style={[{ height: 10, width: 90, borderRadius: 5, backgroundColor: tint }, style]}
-      />
-    </View>
-  );
-}
 
 interface MessageBubbleProps {
   message: Message;
@@ -608,8 +571,9 @@ function MessageBubbleInner({
   const hasDecryptError = (message as any).decrypt_error;
   // The history is locked: drawn as waiting, the same skeleton,
   // never "Unable to decrypt"; the unlock re-reads the window and it opens.
-  const isDecryptPending =
-    (message as any).decrypt_pending || (message as any).decrypt_locked === true;
+  // A key on its way pulses; a closed history is drawn still (`DecryptPlaceholder`).
+  const placeholder = decryptPlaceholderOf(message as any);
+  const isDecryptPending = placeholder !== null;
   // No session with the sender's device: waiting on the SENDER, said
   // in words with the retry line under it, never a skeleton.
   const isAwaitingSession = (message as any).decrypt_awaiting_session;
@@ -647,8 +611,9 @@ function MessageBubbleInner({
   ) {
     const decryptBubbleInner = (
       <View style={styles.messageContentWrapper}>
-        {isDecryptPending ? (
-          <DecryptingSkeleton
+        {placeholder ? (
+          <DecryptPlaceholder
+            kind={placeholder}
             tint={isFromUser ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.22)"}
           />
         ) : (

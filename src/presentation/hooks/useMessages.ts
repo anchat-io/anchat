@@ -102,6 +102,8 @@ import {
   planWindow,
   rangeOfView,
   requireServerHistory,
+  rowsShownFirst,
+  SHOWN_FIRST,
   seqDomainOf,
   HistoryNotOnServerError,
   type MessageView,
@@ -845,9 +847,34 @@ export function useMessages({
         });
         if (cancelled) return;
         const tRows = performance.now();
-        const decoded = await Promise.all(
-          rows.filter(row => !isRetiredNoticeRow(row)).map(row => decodeRow(row, conversationType)),
-        );
+        const shown = rows.filter(row => !isRetiredNoticeRow(row));
+        let decoded: DecryptedMessage[];
+        if (coalescer.reason === "history-unlocked" && shown.length > SHOWN_FIRST) {
+          // The vault opened again after a drop: the rows the reader sees are opened and drawn
+          // first, the rest of the window after them, still waiting meanwhile.
+          // MUTATION: the window opened as one — the screen waits for every row of it.
+          const first = rowsShownFirst(shown, windowRef.current.view);
+          const opened = new Map<number, DecryptedMessage>();
+          await Promise.all(
+            [...first].map(async i => {
+              opened.set(i, await decodeRow(shown[i], conversationType));
+            }),
+          );
+          if (cancelled) return;
+          if (!textDroppedSince(began)) {
+            setDbMessages(
+              shown.map(
+                (row, i) =>
+                  opened.get(i) ?? messagesWithoutText([rowToDecryptedMessage(row, "")])[0],
+              ),
+            );
+          }
+          decoded = await Promise.all(
+            shown.map((row, i) => opened.get(i) ?? decodeRow(row, conversationType)),
+          );
+        } else {
+          decoded = await Promise.all(shown.map(row => decodeRow(row, conversationType)));
+        }
         if (cancelled) return;
         const tDecoded = performance.now();
         logger.info("messages.window_read", {

@@ -11,12 +11,17 @@
  * Purely presentational: fills the whole message area with muted placeholder
  * rows (incoming = small avatar circle + bubble on the left, outgoing = bubble on
  * the right), varying widths, gently pulsing (reanimated) so it reads as loading.
+ *
+ * ONE animated view, whatever the rows: the pulse drives the opacity of the container the plain
+ * rows are drawn in, and it is cancelled when the skeleton goes. A pulse per row mounted a score of
+ * animated views at every cold open, each a source of native work on every frame.
  */
 
 import React, { useEffect } from "react";
 import { View, StyleSheet, Platform } from "react-native";
 import { MESSAGE_LIST_BOTTOM_PADDING } from "../floatingButtonsLayout";
 import Animated, {
+  cancelAnimation,
   useSharedValue,
   useAnimatedStyle,
   withRepeat,
@@ -61,6 +66,8 @@ export function ChatSkeleton() {
       -1,
       true,
     );
+    // MUTATION: never cancelled — the pulse runs on past the skeleton.
+    return () => cancelAnimation(pulse);
   }, [pulse]);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -70,7 +77,7 @@ export function ChatSkeleton() {
   }));
 
   return (
-    <View
+    <Animated.View
       style={[
         styles.container,
         {
@@ -93,6 +100,7 @@ export function ChatSkeleton() {
           paddingTop: insets.top + (Platform.OS === "android" ? 68 : 78),
           paddingBottom: MESSAGE_LIST_BOTTOM_PADDING,
         },
+        animatedStyle,
       ]}
       pointerEvents="none"
     >
@@ -106,13 +114,11 @@ export function ChatSkeleton() {
           <View key={i} style={[styles.row, { justifyContent: isIn ? "flex-start" : "flex-end" }]}>
             {isIn &&
               (isGroupStart ? (
-                <Animated.View
-                  style={[styles.avatar, { backgroundColor: BUBBLE_COLOR }, animatedStyle]}
-                />
+                <View style={[styles.avatar, { backgroundColor: BUBBLE_COLOR }]} />
               ) : (
                 <View style={styles.avatarSpacer} />
               ))}
-            <Animated.View
+            <View
               style={[
                 styles.bubble,
                 {
@@ -120,13 +126,12 @@ export function ChatSkeleton() {
                   height: r.height,
                   backgroundColor: BUBBLE_COLOR,
                 },
-                animatedStyle,
               ]}
             />
           </View>
         );
       })}
-    </View>
+    </Animated.View>
   );
 }
 

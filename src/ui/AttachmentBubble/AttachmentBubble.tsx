@@ -856,13 +856,17 @@ export function AttachmentBubble({
     // Show image
     // Show loading optimistically while uploading for user's own messages
     if (!shownUri && (isLoading || (isFromUser && (isUploading || ownCopyOwed)))) {
+      // Only owed (waiting for the vault): drawn still. A spinner per owed tile animated every one
+      // of them in the chat at once, for as long as the vault stayed shut.
+      const spins = isLoading || (isFromUser && isUploading);
       return (
         <View style={[styles.image, styles.loadingContainer]}>
           <View style={styles.shimmerBackground}>
             <View style={styles.shimmerPulse} />
           </View>
           <View style={styles.loadingContent}>
-            <Spinner size={36} tone="brand" />
+            {/* MUTATION: a spinner for an owed copy too — one animation per tile while shut. */}
+            {spins ? <Spinner size={36} tone="brand" /> : null}
             <Text style={[styles.loadingText, { color: theme.colors.text }]}>Loading...</Text>
           </View>
         </View>
