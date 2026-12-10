@@ -747,7 +747,10 @@ describe(" no row polls for ever", () => {
         throw new ProfileMailRecipientNotPublished("peer-1");
       },
     });
-    await until(() => rowOf(id)!.status === "FAILED");
+    // The row is parked, then the failure is said: wait for both, never for the first alone.
+    await until(
+      () => rowOf(id)!.status === "FAILED" && emitted.some(e => e.topic === "outbox_op_failed"),
+    );
     // MUTATION: the age check removed — it would sit PENDING for ever.
     expect(rowOf(id)).toMatchObject({ status: "FAILED", terminal: 0 });
     expect(rowOf(id)!.failed_reason).toBe(`WAIT_EXPIRED: ${PROFILE_MAIL_RECIPIENT_NOT_PUBLISHED}`);
@@ -944,7 +947,11 @@ describe(" a row's waits are forgotten when it ends", () => {
         throw new ProfileMailRecipientNotPublished("peer-1");
       },
     });
-    await until(() => held().has(id));
+    // The wait is held before the row's deferral commits, and `outbox_waiting` is said after
+    // it: wait for that. Moved on at the hold, the deferral landed over the edit below, the row
+    // was not due again for ten seconds, and the test ran past its timeout under load.
+    await until(() => emitted.some(e => e.topic === `outbox_waiting:${PROFILE_MAIL_OP}`));
+    expect(held().has(id)).toBe(true);
     f.raw
       .prepare(`UPDATE outbox SET enqueued_at = ?, next_attempt_at = NULL WHERE outbox_id = ?`)
       .run(new Date(Date.now() - SYNCED_RETENTION_MS - 60_000).toISOString(), id);

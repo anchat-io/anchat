@@ -744,11 +744,14 @@ describe("what the jobs make of a group row", () => {
     });
     scheduler = build(s);
     const row = await queueSend();
+    // The pause ends the server's second after it is made, which is after this: read against
+    // this moment, not the clock at the read, which a loaded run reached past the second.
+    const before = Date.now();
     void scheduler.run(row);
     await until(() => s.paused.length > 0);
     // MUTATION: only the job deferred — 255 other upgrades go on into the same 429.
     expect(s.paused[0].lane).toBe("group");
-    expect(s.paused[0].untilMs).toBeGreaterThan(Date.now());
+    expect(s.paused[0].untilMs).toBeGreaterThanOrEqual(before + 1_000);
   });
 
   it("past the attempts of one member's job the row parks only when no other job can go", async () => {
@@ -825,6 +828,8 @@ describe("the door socket pool's group lane", () => {
     const calls = Array.from({ length: 3 }, (_, i) =>
       pool.call(door(`n${i}`), "mailbox.deposit", {}).then(() => (done += 1)),
     );
+    // The two of the minute's pace land; then a beat for a third that must wait to show.
+    await until(() => done >= 2);
     await sleep(300);
     // MUTATION: the group lane's pace applied to everything — the DM lane is no longer paced.
     expect(done).toBe(2);

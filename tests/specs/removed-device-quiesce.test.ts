@@ -101,7 +101,8 @@ describe("the quiesce of a device its account stopped", () => {
     } as never;
     const flusher = OutboxFlusher.create(deps as never, { maxAttempts: 8, kickDebounceMs: 1 });
     await flusher.start();
-    for (let i = 0; i < 100 && FakeSocket.all[0].sent.length === 0; i++) await sleep(5);
+    const onWire = Date.now() + 3_000;
+    while (FakeSocket.all[0].sent.length === 0 && Date.now() < onWire) await sleep(5);
     expect(FakeSocket.all[0].sent).toHaveLength(1); // the invoke is on the wire, unanswered
 
     const said: string[] = [];

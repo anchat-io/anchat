@@ -147,7 +147,16 @@ async function runBesideHungCall(opts: { ownerWritesFirst?: boolean } = {}) {
     { maxAttempts: 8, kickDebounceMs: 1 },
   );
   await flusher.start();
-  await new Promise(r => setTimeout(r, 150));
+  // Waited for what the group's lane sends while the other call hangs (both hand-overs, and the
+  // owner's write when there is one), against a deadline of wall time: a fixed 150 ms was
+  // outlasted by the lane's own rescans under the full suite's load.
+  const sentAll = () =>
+    sent.filter(op => op === "archivekey.distribute").length >= 2 &&
+    (!opts.ownerWritesFirst || sent.includes("conversation.update"));
+  const deadline = Date.now() + 3_000;
+  while (!sentAll() && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
+  // A beat for a send that must not follow (a third hand-over) to show.
+  await new Promise(r => setTimeout(r, 30));
   const whileHung = [...sent];
   releaseHung();
   await flusher.stop();

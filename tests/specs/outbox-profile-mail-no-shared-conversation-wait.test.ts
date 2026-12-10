@@ -247,8 +247,14 @@ describe("a profile mail refused for want of a shared conversation", () => {
     // MUTATION: the release not stamped — the second try waits five minutes.
     await until(() => invoked.length >= 2);
     expect(invoked).toEqual([`${PROFILE_MAIL_OP}:rita`, `${PROFILE_MAIL_OP}:rita`]);
-    // Refused again with nothing released meanwhile: now it waits at the long floor.
-    await until(() => rowOf(id)?.next_attempt_at !== null);
+    // Refused again with nothing released meanwhile: now it waits at the long floor. Waited for
+    // as that floor: the first refusal already left a due time (now), so a wait for any due time
+    // passed before the second refusal was written.
+    const floorMs = () => {
+      const at = rowOf(id)?.next_attempt_at;
+      return at ? Date.parse(at) - Date.now() : 0;
+    };
+    await until(() => floorMs() > 60_000);
     await sleep(30);
     expect(invoked).toHaveLength(2);
     expect(Date.parse(rowOf(id)!.next_attempt_at!) - Date.now()).toBeGreaterThan(60_000);

@@ -123,18 +123,30 @@ describe("a put that seals too large is closed once, by name", () => {
       } as never,
       { maxAttempts: 8, kickDebounceMs: 1 },
     );
+    const read = () =>
+      f.raw
+        .prepare(`SELECT status, attempts, terminal, failed_reason FROM outbox WHERE outbox_id = ?`)
+        .get(outbox_id) as {
+        status: string;
+        attempts: number;
+        terminal: number;
+        failed_reason: string;
+      };
     await flusher.start();
-    for (let i = 0; i < 300 && sends === 0; i++) await sleep(5);
-    await sleep(50);
-    const row = f.raw
-      .prepare(`SELECT status, attempts, terminal, failed_reason FROM outbox WHERE outbox_id = ?`)
-      .get(outbox_id) as {
-      status: string;
-      attempts: number;
-      terminal: number;
-      failed_reason: string;
+    // Waited for the try's end, never for the send: the row is closed (then said) or backed off
+    // after it. Whichever end the code picks, the assertions read it whole.
+    const ended = () => {
+      const r = read();
+      return (
+        (r.status === "FAILED" && emitted.some(e => e.topic === "outbox_op_failed")) ||
+        (r.status === "PENDING" && r.attempts > 0)
+      );
     };
-    return { row, sends, emitted };
+    const deadline = Date.now() + 3_000;
+    while (!ended() && Date.now() < deadline) await sleep(5);
+    // A beat for a second try that must not come to show.
+    await sleep(50);
+    return { row: read(), sends, emitted };
   }
 
   it("is FAILED and terminal on the first try, and said as RECORD_TOO_LARGE", async () => {

@@ -425,9 +425,12 @@ describe("a join request waits behind the account's first publish", () => {
       { maxAttempts: 8, kickDebounceMs: 1 },
     );
     await flusher.start();
-    for (let i = 0; i < 400 && joinRow().status !== "FAILED"; i++) {
-      await new Promise(r => setTimeout(r, 5));
-    }
+    // The row is closed, then the failure is said: wait for both, by a deadline of wall time.
+    const closed = () =>
+      joinRow().status === "FAILED" &&
+      failed.some(p => p.op === "join-request.create" && p.code === "PARENT_FAILED");
+    const deadline = Date.now() + 3_000;
+    while (!closed() && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
     expect(joinRow().status).toBe("FAILED");
     expect(failed).toContainEqual(
       expect.objectContaining({ op: "join-request.create", code: "PARENT_FAILED" }),

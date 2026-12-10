@@ -137,7 +137,11 @@ describe("a send tried its whole budget is PARKED, in all three places", () => {
       elapse(id);
       flusher!.kick();
     }
-    await until(() => rowOf(id).status === "FAILED");
+    // The row is parked, then the log is written and the failure said (after the log): wait for
+    // the last, never for the row alone.
+    await until(
+      () => rowOf(id).status === "FAILED" && emitted.some(e => e.topic === "outbox_op_failed"),
+    );
 
     // The row: FAILED with terminal 0, the one shape boot sends again.
     const row = rowOf(id);

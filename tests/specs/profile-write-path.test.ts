@@ -255,7 +255,15 @@ describe("the profile root is minted once, at signup", () => {
 });
 
 describe("the flusher sends a profile.publish through the publisher, and settles it by its own rules", () => {
-  async function run(publishProfile: (row: unknown) => Promise<unknown>, queue = true) {
+  /**
+   * Runs the flusher until `settled` reads the whole outcome, against a deadline of wall time.
+   * Never until the row leaves PENDING: that is its claim, and the settle comes after it.
+   */
+  async function run(
+    publishProfile: (row: unknown) => Promise<unknown>,
+    settled: (failed: unknown[]) => boolean,
+    queue = true,
+  ) {
     if (queue) await updateProfile({ userId: ME, changes: { bio: "x" } }, deps());
     const { deps: base } = makeDeps(makeOutbox([]), async () => ({}));
     const failed: unknown[] = [];
@@ -283,40 +291,57 @@ describe("the flusher sends a profile.publish through the publisher, and settles
       { maxAttempts: 8, kickDebounceMs: 1 },
     );
     await flusher.start();
-    for (let i = 0; i < 300 && rows()[0]?.status === "PENDING"; i++)
-      await new Promise(r => setTimeout(r, 5));
+    const deadline = Date.now() + 3_000;
+    while (!settled(failed) && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
+    // A beat for what must not follow (a second refusal said) to show.
     await new Promise(r => setTimeout(r, 30));
     return failed;
   }
 
   it("success: the row is SYNCED and nothing went through rpc.invoke", async () => {
     const sent: unknown[] = [];
-    await run(async row => {
-      sent.push(row);
-      return { version: 1, epoch: 1, rotated: false };
-    });
+    await run(
+      async row => {
+        sent.push(row);
+        return { version: 1, epoch: 1, rotated: false };
+      },
+      () => rows()[0]?.status === "SYNCED",
+    );
     expect(sent.length).toBe(1);
     expect(rows()[0].status).toBe("SYNCED");
   });
 
   it("a refusal that names the request as the fault is FINAL (terminal), said once", async () => {
-    const failed = await run(async () => {
-      throw new RpcError({ code: "VALIDATION_FAILED", message: "bio too long", retryable: false });
-    });
+    const failed = await run(
+      async () => {
+        throw new RpcError({
+          code: "VALIDATION_FAILED",
+          message: "bio too long",
+          retryable: false,
+        });
+      },
+      said => rows()[0]?.status === "FAILED" && said.length > 0,
+    );
     expect(rows()[0]).toMatchObject({ status: "FAILED", terminal: 1 });
     expect(failed).toHaveLength(1);
     expect(failed[0]).toMatchObject({ op: PROFILE_PUBLISH_OP, code: "VALIDATION_FAILED" });
   });
 
   it("a retryable failure (the compare-and-set lost five times in one flush) backs off and is NOT terminal", async () => {
-    const failed = await run(async () => {
-      throw new RpcError({
-        code: "CONFLICT",
-        message: "lost the race",
-        retryable: true,
-        details: { reason: "profile_version" },
-      });
-    });
+    let tries = 0;
+    // Tried, then PENDING again: the claim (INFLIGHT) came between, so this is the retry's write.
+    const failed = await run(
+      async () => {
+        tries++;
+        throw new RpcError({
+          code: "CONFLICT",
+          message: "lost the race",
+          retryable: true,
+          details: { reason: "profile_version" },
+        });
+      },
+      () => tries > 0 && rows()[0]?.status === "PENDING",
+    );
     expect(rows()[0].terminal).toBe(0);
     expect(rows()[0].status).toBe("PENDING");
     expect(failed).toEqual([]);

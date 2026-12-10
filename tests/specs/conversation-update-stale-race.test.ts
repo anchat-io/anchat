@@ -218,7 +218,8 @@ it("the race: the other phone's rename applied while the Pixel's was in flight, 
   const { outbox_id } = await rename("G");
   const pixel = startFlusher(engine);
   await pixel.started;
-  await until(() => statusOf(outbox_id) === "INFLIGHT");
+  // In flight means on the wire: the claim's write shows before its commit, and the send after.
+  await until(() => statusOf(outbox_id) === "INFLIGHT" && pixel.sent.length > 0);
   expect(pixel.sent[0]).toMatchObject({ base_seq: 63, changes: { name: "G" } });
 
   // 14:33:33 — the other phone's rename reaches the Pixel's feed first; its

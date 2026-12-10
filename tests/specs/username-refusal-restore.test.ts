@@ -232,7 +232,15 @@ describe("a refusal gives the name back", () => {
 });
 
 describe("through the real flusher: every final refusal, and a success", () => {
-  async function run(answer: () => Promise<unknown>) {
+  /**
+   * Runs the flusher until `settled` reads the run's whole outcome. Waited for by those facts
+   * against a deadline of wall time, never by the rename leaving PENDING: that is its claim, and
+   * the close, the event and the child's end all come after it.
+   */
+  async function run(
+    answer: () => Promise<unknown>,
+    settled: (failed: Array<{ op: string; code: string }>) => boolean,
+  ) {
     await rename("Wanted");
     const base = makeDeps(makeOutbox([]), async () => ({})).deps;
     const failed: Array<{ op: string; code: string }> = [];
@@ -260,8 +268,9 @@ describe("through the real flusher: every final refusal, and a success", () => {
       { maxAttempts: 8, kickDebounceMs: 1 },
     );
     await flusher.start();
-    for (let i = 0; i < 300 && renames()[0]?.status === "PENDING"; i++)
-      await new Promise(r => setTimeout(r, 5));
+    const deadline = Date.now() + 3_000;
+    while (!settled(failed) && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
+    // A beat for what must not follow (a refusal said of a landing) to show.
     await new Promise(r => setTimeout(r, 60));
     return failed;
   }
@@ -273,9 +282,15 @@ describe("through the real flusher: every final refusal, and a success", () => {
   ])(
     "%s (%s): FINAL, said as outbox_op_failed for username.set, and its publish child ends with it",
     async (_why, code) => {
-      const failed = await run(async () => {
-        throw new RpcError({ code: code as never, message: "no", retryable: false });
-      });
+      const failed = await run(
+        async () => {
+          throw new RpcError({ code: code as never, message: "no", retryable: false });
+        },
+        said =>
+          renames()[0]?.status === "FAILED" &&
+          said.some(p => p.op === USERNAME_SET_OP) &&
+          rows().find(r => r.op === PROFILE_PUBLISH_OP)?.status === "FAILED",
+      );
       expect(renames()[0]).toMatchObject({ status: "FAILED", terminal: 1 });
       expect(failed.filter(p => p.op === USERNAME_SET_OP)).toHaveLength(1);
       expect(failed[0].code).toBe(code);
@@ -292,7 +307,11 @@ describe("through the real flusher: every final refusal, and a success", () => {
   );
 
   it("a rename the server accepted keeps the name (no refusal, no restore)", async () => {
-    const failed = await run(async () => ({ ok: true }));
+    // Nothing is said after a landing: the row's commit is the whole outcome.
+    const failed = await run(
+      async () => ({ ok: true }),
+      () => renames()[0]?.status === "SYNCED",
+    );
     expect(renames()[0].status).toBe("SYNCED");
     expect(failed).toEqual([]);
     expect(row().username).toBe("Wanted");

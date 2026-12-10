@@ -146,7 +146,12 @@ describe("the flusher: `lost` ends the row, `waiting` is bounded", () => {
       failed_reason: string;
     };
 
-  async function drive(outcome: "lost" | "waiting", maxAttempts: number, ms: number) {
+  /**
+   * Runs the flusher until the row has ended and been said (`outbox_op_failed`, written after the
+   * row), against a deadline of wall time; then a beat for a try that must not follow. A fixed
+   * time ran out mid-settle under the full suite's load.
+   */
+  async function drive(outcome: "lost" | "waiting", maxAttempts: number) {
     const base = makeDeps(makeOutbox([]), async () => ({})).deps;
     const failed: unknown[] = [];
     f.emitter.on("outbox_op_failed", (p?: unknown) => failed.push(p));
@@ -166,12 +171,16 @@ describe("the flusher: `lost` ends the row, `waiting` is bounded", () => {
       { maxAttempts, kickDebounceMs: 1, idleIntervalMs: 10, backoffMs: [1, 1, 1, 1] } as never,
     );
     await flusher.start();
-    await new Promise(r => setTimeout(r, ms));
+    const deadline = Date.now() + 3_000;
+    while (!(only().status === "FAILED" && failed.length > 0) && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 5));
+    }
+    await new Promise(r => setTimeout(r, 30));
     return { failed, calls: () => calls };
   }
 
   it("`lost`: tried ONCE, closed for good, said with its own reason", async () => {
-    const { failed, calls } = await drive("lost", 8, 250);
+    const { failed, calls } = await drive("lost", 8);
     expect(calls()).toBe(1);
     expect(only()).toMatchObject({ status: "FAILED", terminal: 1 });
     expect(only().failed_reason).toContain("PROFILE_OWNER_KEY_LOST");
@@ -184,7 +193,7 @@ describe("the flusher: `lost` ends the row, `waiting` is bounded", () => {
   });
 
   it("`waiting`: backs off and is PARKED after its attempts — not terminal, not retried without end", async () => {
-    const { calls } = await drive("waiting", 3, 600);
+    const { calls } = await drive("waiting", 3);
     // MUTATION: treating it as `lost` ends it at once; treating it as always-retry never parks it.
     expect(calls()).toBeLessThanOrEqual(3);
     expect(only()).toMatchObject({ status: "FAILED", terminal: 0 });

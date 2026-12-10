@@ -845,7 +845,10 @@ describe("the row that files a conversation's links", () => {
         { maxAttempts: 8, backoffMs: [60_000], kickDebounceMs: 1, idleIntervalMs: 10 } as never,
       );
       await flusher.start();
-      for (let i = 0; i < 200 && !until(); i++) await new Promise(r => setTimeout(r, 5));
+      // A deadline of wall time: a count of 200 sleeps ran out before the real chain's writes on
+      // a loaded run.
+      const deadline = Date.now() + 3_000;
+      while (!until() && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
       return plain;
     }
 

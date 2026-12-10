@@ -591,9 +591,11 @@ describe("a deposit queued for a turn slot holds no other path's send to its dev
     );
     // MUTATION: the shared lane taken before the slot — the confirm waits behind the deposit,
     //   which waits for a slot the hanging reads hold.
+    // The bound only tells a held confirm from a slow one: real seals on a loaded run took
+    // past a second. Well inside the test's own timeout, so a held confirm still fails here.
     const first = await Promise.race([
       confirm.then(c => c.kind),
-      new Promise(r => setTimeout(() => r("held"), 1_000)),
+      new Promise(r => setTimeout(() => r("held"), 15_000)),
     ]);
     expect(first).toBe("sealed");
     expect(w.deposited).toEqual([]);
@@ -626,7 +628,10 @@ describe("a burst to one device holds no turn slot from another device (lane, sl
     const otherMailbox = mailboxOf(DEVICES[1]);
     // MUTATION: the lane inside the turn slot — the burst's waiters hold every slot, and the
     //   other device's copy waits for the hanging door.
-    for (let i = 0; i < 200 && !w.deposited.includes(otherMailbox); i++) {
+    // A deadline of wall time, well inside the test's own: a count of 200 sleeps ran out before
+    // the real seal under the full suite's load.
+    const deadline = Date.now() + 15_000;
+    while (!w.deposited.includes(otherMailbox) && Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 5));
     }
     expect(w.deposited).toEqual([otherMailbox]);

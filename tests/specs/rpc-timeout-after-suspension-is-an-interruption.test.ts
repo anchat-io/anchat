@@ -366,8 +366,13 @@ describe("the outbox", () => {
   });
 
   const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-  async function until(check: () => boolean, ms = 1_000) {
-    for (let i = 0; i < ms / 5 && !check(); i++) await sleep(5);
+  /**
+   * Waits for `check` up to `ms` of wall time. A row interrupted four times takes four passes
+   * through the database; a one-second count of sleeps ran out before them on a loaded run.
+   */
+  async function until(check: () => boolean, ms = 3_000) {
+    const deadline = Date.now() + ms;
+    while (!check() && Date.now() < deadline) await sleep(5);
   }
   type Row = {
     status: string;

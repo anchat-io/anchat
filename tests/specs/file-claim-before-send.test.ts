@@ -472,6 +472,11 @@ describe("the race the first attempt lost: the job completes between the select 
     const run = startFlusher({ runner: gated.runner });
     await run.started;
     await until(() => gated.state.started !== null);
+    // The lane reaches the send's claim after the upload has started, and says the refusal
+    // there: wait for that line, then give a send that wrongly went a beat to show.
+    await until(() =>
+      (logger.info as jest.Mock).mock.calls.some(c => c[0] === "outbox.claim_parent_unsettled"),
+    );
     await sleep(60);
     // MUTATION: `claimForStart` without the parent clause — the send is deposited while its file
     // is unclaimed: the original failure itself.
@@ -560,6 +565,9 @@ describe("a claim refused for good fails the message by name and releases what l
     expect(discarded).toContain("att-1");
     expect(run.deposits).toEqual([]);
     expect(job("dm.send")!.failed_reason).toMatch(/^PARENT_FAILED/);
+    // The release is a row of its own, sent in the account's lane beside the send's close: wait
+    // for it, then give anything else that wrongly went a beat to show.
+    await until(() => run.sent.includes("attachment.release"));
     await sleep(30);
     // The release goes; nothing else does.
     expect(run.sent).toEqual(["attachment.release"]);

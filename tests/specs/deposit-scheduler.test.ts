@@ -407,6 +407,9 @@ describe("jitter", () => {
     const values = [0.5, 0.25];
     let planned: DepositJobRow[] | null = null;
     const sent: { row: OutboxRow | null } = { row: null };
+    // The plan's instant lies between `before` and the first deposit, whatever the load: a fixed
+    // 50 ms bound past `before` was outlasted by the planning's own transactions on a loaded run.
+    const firstCall: { at: number | null } = { at: null };
     scheduler = build({
       peerDoors: [door("d1")],
       ownDoor: door("own"),
@@ -420,6 +423,7 @@ describe("jitter", () => {
       // Nothing waits any more, so the jobs are read as planned, before the first deposit is
       // answered and settles its job.
       beforeCall: async () => {
+        firstCall.at ??= Date.now();
         planned ??= await jobsOf(sent.row!.outbox_id);
       },
     });
@@ -439,14 +443,16 @@ describe("jitter", () => {
     expect(new Set(bob.map(j => j.not_before_ms)).size).toBe(1);
     const bobSlot = bob[0].not_before_ms - before;
     const ownSlot = own[0].not_before_ms - before;
+    const callSlot = firstCall.at! - before;
     // No delay a person waits on: every range is [0, 0], so a draw
     // of 0.5 or 0.25 places every copy at the plan's own instant.
     // MUTATION: a range widened again (`dmPeer: [0, 1_000]`) — bob's copy waits half a second.
     expect(JITTER_MS).toEqual({ dmPeer: [0, 0], ownDevices: [0, 0], groupMember: [0, 0] });
+    // Each copy is due no later than the first deposit is made: nobody waits on a draw.
     expect(bobSlot).toBeGreaterThanOrEqual(0);
-    expect(bobSlot).toBeLessThanOrEqual(50);
+    expect(bobSlot).toBeLessThanOrEqual(callSlot);
     expect(ownSlot).toBeGreaterThanOrEqual(0);
-    expect(ownSlot).toBeLessThanOrEqual(50);
+    expect(ownSlot).toBeLessThanOrEqual(callSlot);
   });
 });
 
@@ -2233,9 +2239,18 @@ describe("a burst of rows runs a bounded pipeline", () => {
   it("ten rows started at once read, seal and deposit at most PAIRWISE_STEPS_IN_FLIGHT at a time", async () => {
     let running = 0;
     let most = 0;
+    // Each step is held until the bound has been reached once, so the peak does not hang on
+    // 15 ms sleeps overlapping (a loaded run serialised them below the bound). Bounded by a
+    // fallback, so a pipeline that can never fill fails on the count, not on the timeout.
+    let filled!: () => void;
+    const full = new Promise<void>(r => (filled = r));
+    let held: Promise<unknown> | null = null;
     const busy = async () => {
       running += 1;
       most = Math.max(most, running);
+      if (running >= PAIRWISE_STEPS_IN_FLIGHT) filled();
+      held ??= Promise.race([full, sleep(2_000)]);
+      await held;
       await sleep(15);
       running -= 1;
     };

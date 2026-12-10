@@ -310,14 +310,28 @@ describe("through the real flusher: the join request's answer is settled with SY
       { maxAttempts: 8, kickDebounceMs: 1 },
     );
     await flusher.start();
-    await new Promise(r => setTimeout(r, 120));
-    const status = (f.raw.prepare(`SELECT status FROM outbox`).get() as { status: string }).status;
+    // Waited for the try's end (landed, closed, or backed off after it), then the lane's own end
+    // (`stop` waits for it): never a fixed time, which a loaded run outlasted mid-settle.
+    const read = () =>
+      f.raw.prepare(`SELECT status, attempts FROM outbox`).get() as {
+        status: string;
+        attempts: number;
+      };
+    const ended = () => {
+      const r = read();
+      return (
+        r.status === "SYNCED" || r.status === "FAILED" || (r.status === "PENDING" && r.attempts > 0)
+      );
+    };
+    const deadline = Date.now() + 3_000;
+    while (!ended() && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
+    await flusher.stop();
+    const { status } = read();
     const admins = (
       f.raw.prepare(`SELECT admin_user_id FROM profile_join_admins`).all() as Array<{
         admin_user_id: string;
       }>
     ).map(r => r.admin_user_id);
-    await flusher.stop();
     await f.close();
     return { status, admins, heard };
   }

@@ -416,7 +416,8 @@ describe("a claim its parent clause refused is a wall, as the selector's branch 
 
     const run = startFlusher(async () => ({}), 8);
     await run.started;
-    await until(() => raced);
+    // The claim's answer, not the race being set up: the claim is a transaction still running.
+    await until(() => claims.length > 0);
     await sleep(60);
     // Named, not a null that also means "settled".
     expect(claims[0]).toBe("parent-unsettled");

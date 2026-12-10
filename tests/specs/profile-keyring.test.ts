@@ -773,7 +773,16 @@ describe("the outbox flusher sends the keyring row, and a wait is bounded", () =
       .prepare(`SELECT status, terminal, attempts FROM outbox WHERE op = ?`)
       .get(KEYRING_PUBLISH_OP) as { status: string; terminal: number; attempts: number };
 
-  async function drive(publishKeyring: () => Promise<unknown>, maxAttempts: number, ms: number) {
+  /**
+   * Runs the flusher until `ended` reads the row's end, against a deadline of wall time; then a
+   * beat for a try that must not follow. A fixed time ran out mid-settle under the full suite's
+   * load.
+   */
+  async function drive(
+    publishKeyring: () => Promise<unknown>,
+    maxAttempts: number,
+    ended: () => boolean,
+  ) {
     const base = makeDeps(makeOutbox([]), async () => {
       throw new Error("the keyring row must go through publishKeyring, not rpc.invoke");
     }).deps;
@@ -789,7 +798,9 @@ describe("the outbox flusher sends the keyring row, and a wait is bounded", () =
       { maxAttempts, kickDebounceMs: 1, idleIntervalMs: 10, backoffMs: [1, 1, 1, 1] } as never,
     );
     await flusher.start();
-    await new Promise(r => setTimeout(r, ms));
+    const deadline = Date.now() + 3_000;
+    while (!ended() && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
+    await new Promise(r => setTimeout(r, 30));
   }
 
   it("a row the keyring settles is SYNCED after exactly one call", async () => {
@@ -800,7 +811,7 @@ describe("the outbox flusher sends the keyring row, and a wait is bounded", () =
         return { kind: "published", version: 1 };
       },
       8,
-      250,
+      () => only().status === "SYNCED",
     );
     // MUTATION: sending it through rpc.invoke instead of the keyring's own read-modify-write throws above.
     expect(calls).toBe(1);
@@ -815,7 +826,7 @@ describe("the outbox flusher sends the keyring row, and a wait is bounded", () =
         throw new ProfileKeyringWaitingError("root-behind");
       },
       3,
-      600,
+      () => only().status === "FAILED",
     );
     expect(calls).toBeLessThanOrEqual(3);
     expect(only()).toMatchObject({ status: "FAILED", terminal: 0 });
