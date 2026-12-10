@@ -120,7 +120,7 @@ function setup() {
   let settleLoop!: typeof import("@/infrastructure/keychain/historyKeySettle");
   let deviceKey!: {
     __setLocked: (locked: boolean) => void;
-    __historyKeys: () => Map<string, string>;
+    __historyKeys: () => Map<string, Uint8Array>;
     __resetHistory: () => void;
   };
   // The app's foreground, as the settle loop hears it.
@@ -255,7 +255,7 @@ describe("infraLifecycle", () => {
 
   it("a build refused for a plain lock: nothing built while locked; built once, live, after the unlock at the front", async () => {
     const t = setup();
-    t.deviceKey.__historyKeys().set("u1", Buffer.alloc(32, 1).toString("base64"));
+    t.deviceKey.__historyKeys().set("u1", new Uint8Array(32).fill(1));
     t.deviceKey.__setLocked(true);
     t.lifecycle.startInfraLifecycle();
     t.lockBuilds(1, { pending: false });

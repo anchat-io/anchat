@@ -111,7 +111,7 @@ const stub = deviceKey as unknown as {
   __failHistoryRead: (code: Code | null) => void;
   __holdHistoryProbes: () => () => void;
   __historyCalls: () => { reads: number; probes: number };
-  __historyKeys: () => Map<string, string>;
+  __historyKeys: () => Map<string, Uint8Array>;
   __resetHistory: () => void;
 };
 
@@ -148,7 +148,7 @@ const wired: Wired[] = [];
 
 async function storeKey(rootId: string): Promise<Uint8Array> {
   const key = new Uint8Array(randomBytes(32));
-  stub.__historyKeys().set(rootId, Buffer.from(key).toString("base64"));
+  stub.__historyKeys().set(rootId, Uint8Array.from(key));
   return key;
 }
 

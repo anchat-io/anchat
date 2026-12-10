@@ -49,7 +49,7 @@ const stub = deviceKey as unknown as {
   __holdHistoryReads: () => () => void;
   __setUnlockPending: (pending: boolean) => void;
   __historyCalls: () => { reads: number; probes: number };
-  __historyKeys: () => Map<string, string>;
+  __historyKeys: () => Map<string, Uint8Array>;
   __resetHistory: () => void;
 };
 
@@ -92,7 +92,7 @@ let current: Wired | null = null;
 /** A vault over the native mapping, its key in the stub, registered, wired and open. */
 async function wiredOpenVault(): Promise<Wired> {
   const key = new Uint8Array(randomBytes(32));
-  stub.__historyKeys().set(ROOT, Buffer.from(key).toString("base64"));
+  stub.__historyKeys().set(ROOT, Uint8Array.from(key));
   const inbox = mintInboxKey(key);
   const vault = new HistoryVault(ROOT, inbox.publicKey, inbox.secretSealed, nativeHistoryKeySource);
   registerHistoryVault(vault);

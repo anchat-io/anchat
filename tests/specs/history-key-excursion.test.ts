@@ -77,7 +77,7 @@ const stub = deviceKey as unknown as {
   __screen: (on: boolean) => void;
   __keyguard: (locked: boolean) => void;
   __userPresent: () => void;
-  __historyKeys: () => Map<string, string>;
+  __historyKeys: () => Map<string, Uint8Array>;
   __resetHistory: () => void;
 };
 
@@ -95,7 +95,7 @@ let unwire: (() => void) | null = null;
 
 async function wiredOpenVault(): Promise<HistoryVault> {
   const key = new Uint8Array(randomBytes(32));
-  stub.__historyKeys().set(ROOT, Buffer.from(key).toString("base64"));
+  stub.__historyKeys().set(ROOT, Uint8Array.from(key));
   const inbox = mintInboxKey(key);
   const vault = new HistoryVault(ROOT, inbox.publicKey, inbox.secretSealed, nativeHistoryKeySource);
   registerHistoryVault(vault);

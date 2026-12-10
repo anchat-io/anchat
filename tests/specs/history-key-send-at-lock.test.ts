@@ -278,7 +278,7 @@ const stub = deviceKey as unknown as {
   __screen: (on: boolean) => void;
   __keyguard: (locked: boolean) => void;
   __userPresent: () => void;
-  __historyKeys: () => Map<string, string>;
+  __historyKeys: () => Map<string, Uint8Array>;
   __resetHistory: () => void;
 };
 
@@ -657,7 +657,7 @@ beforeEach(async () => {
   for (const level of ["info", "warn", "error"] as const) jest.mocked(logger[level]).mockClear();
   setMediaAccount(ACCOUNT);
   const key = new Uint8Array(randomBytes(32));
-  stub.__historyKeys().set(ROOT, Buffer.from(key).toString("base64"));
+  stub.__historyKeys().set(ROOT, Uint8Array.from(key));
   const inbox = mintInboxKey(key);
   vault = new HistoryVault(ROOT, inbox.publicKey, inbox.secretSealed, nativeHistoryKeySource);
   registerHistoryVault(vault);

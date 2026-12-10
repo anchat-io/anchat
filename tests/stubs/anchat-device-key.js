@@ -88,9 +88,10 @@ module.exports = {
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
     if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
     if (historyKeys.has(id)) throw coded("HISTORY_KEY_EXISTS", "stub: a history key is stored");
-    if (Buffer.from(key, "base64").length !== 32)
-      throw coded("HISTORY_KEY_INVALID", "stub: not 32 bytes");
-    historyKeys.set(id, key);
+    // Bytes, as the module takes them: never a string of the key.
+    if (!(key instanceof Uint8Array)) throw coded("HISTORY_KEY_INVALID", "stub: not bytes");
+    if (key.length !== 32) throw coded("HISTORY_KEY_INVALID", "stub: not 32 bytes");
+    historyKeys.set(id, Uint8Array.from(key));
   },
   historyKeyRead: async id => {
     historyCalls.reads += 1;
@@ -103,7 +104,8 @@ module.exports = {
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
     if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
     if (readFailure) throw coded(readFailure, `stub: ${readFailure}`);
-    return historyKeys.has(id) ? historyKeys.get(id) : null;
+    // A fresh copy each read, as the bridge hands over: the caller zeroes its own.
+    return historyKeys.has(id) ? Uint8Array.from(historyKeys.get(id)) : null;
   },
   historyKeyDelete: async id => {
     historyKeys.delete(id);

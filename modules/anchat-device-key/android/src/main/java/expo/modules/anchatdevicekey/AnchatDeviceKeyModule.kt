@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
@@ -255,15 +256,15 @@ class AnchatDeviceKeyModule : Module() {
     // HISTORY_LOCKED, never "absent"; one in the moment between the keyguard's
     // unlock and the Keystore's is HISTORY_UNLOCK_PENDING.
 
-    AsyncFunction("historyKeyStore") { id: String, key: String ->
+    // The key arrives as bytes (a Uint8Array), never as a string of it.
+    AsyncFunction("historyKeyStore") { id: String, key: ByteArray ->
       requireHistoryId(id)
-      val raw =
-        try {
-          Base64.decode(key, Base64.DEFAULT)
-        } catch (e: IllegalArgumentException) {
-          throw DeviceKeyException("HISTORY_KEY_INVALID", "the history key is not base64")
-        }
-      if (raw.size != 32) throw DeviceKeyException("HISTORY_KEY_INVALID", "the history key is not 32 bytes")
+      val raw = key.copyOf()
+      key.fill(0)
+      if (raw.size != 32) {
+        raw.fill(0)
+        throw DeviceKeyException("HISTORY_KEY_INVALID", "the history key is not 32 bytes")
+      }
       val file = historyFile(id)
       if (file.exists()) throw DeviceKeyException("HISTORY_KEY_EXISTS", "a history key is already stored under this id")
       val wrapping = createHistoryWrappingKey(id)
@@ -289,8 +290,8 @@ class AnchatDeviceKeyModule : Module() {
       }
     }
 
-    // The key (standard base64), or null when none is stored under `id`. A wrap
-    // whose Keystore key is gone is HISTORY_KEY_LOST (the key cannot come back).
+    // The key as bytes (a Uint8Array in JS, never a string of it), or null when none is stored
+    // under `id`. A wrap whose Keystore key is gone is HISTORY_KEY_LOST (the key cannot come back).
     AsyncFunction("historyKeyRead") { id: String ->
       requireHistoryId(id)
       requireScreenOn()
@@ -299,10 +300,11 @@ class AnchatDeviceKeyModule : Module() {
         // Asked again after the Keystore answered: a screen that went off during the read
         // gets nothing either.
         requireScreenOn()
-        Base64.encodeToString(opened, Base64.NO_WRAP)
-      } finally {
+      } catch (e: DeviceKeyException) {
         opened.fill(0)
+        throw e
       }
+      opened
     }
 
     // Whether the Keystore hands the key under `id` over now, without its bytes leaving the
@@ -510,6 +512,17 @@ class AnchatDeviceKeyModule : Module() {
   private fun openHistoryKey(id: String): ByteArray? {
     val file = historyFile(id)
     if (!file.exists()) return null
+    // How long each read takes (StrongBox is the slow holder): said whatever it answers.
+    val started = SystemClock.elapsedRealtime()
+    var outcome = "failed"
+    try {
+      return openHistoryKeyFrom(id, file).also { outcome = "opened" }
+    } finally {
+      Log.i(LOG_TAG, "history key read: $outcome in ${SystemClock.elapsedRealtime() - started} ms")
+    }
+  }
+
+  private fun openHistoryKeyFrom(id: String, file: File): ByteArray {
     val held: SecretKey? =
       try {
         keyStore().getKey(historyEntry(id), null) as SecretKey?
@@ -622,12 +635,35 @@ class AnchatDeviceKeyModule : Module() {
       } catch (_: Exception) {
         false
       }
+    // The Keystore's own answer, whatever it is classified as below: the exception classes down
+    // the cause chain and, from API 33, the Keystore's numeric error code.
+    Log.w(LOG_TAG, "history key refused (keyguard locked: $locked): ${keystoreRefusal(e)}")
     return when {
       locked -> DeviceKeyException("HISTORY_LOCKED", "the device is locked", e)
       refusedForUnlock(e) ->
         DeviceKeyException("HISTORY_UNLOCK_PENDING", "the Keystore does not count the device unlocked yet", e)
       else -> DeviceKeyException(otherwise, e.message ?: e.javaClass.simpleName, e)
     }
+  }
+
+  /** The cause chain's classes, each with the Keystore's numeric error code where it gives one. */
+  private fun keystoreRefusal(e: Throwable): String {
+    val parts = mutableListOf<String>()
+    var cause: Throwable? = e
+    var depth = 0
+    while (cause != null && depth < 8) {
+      var part = cause.javaClass.name
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        cause is android.security.KeyStoreException
+      ) {
+        part += "(numericErrorCode=${cause.numericErrorCode}, transient=${cause.isTransientFailure}, " +
+          "requiresUserAuthentication=${cause.requiresUserAuthentication()})"
+      }
+      parts.add(part)
+      cause = cause.cause
+      depth += 1
+    }
+    return parts.joinToString(" <- ")
   }
 
   /** Whether the Keystore refused for the device's unlock state, anywhere in the cause chain. */

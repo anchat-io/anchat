@@ -16,7 +16,6 @@ import {
 import { logger } from "@/infrastructure/logger";
 import { noteHistoryKeyPending } from "./historyKeySettle";
 
-import { fromBase64, toBase64 } from "@/data/crypto/utils/encoding";
 import {
   HistoryKeyError,
   HistoryKeyExistsError,
@@ -55,18 +54,18 @@ function mapped(err: unknown, what: string, rootId: string): Error {
 }
 
 export const nativeHistoryKeySource: HistoryKeySource = {
+  // The key crosses the bridge as bytes both ways: no string of it is made here, so what the vault
+  // zeroes at a lock is all of it on this side.
   async read(rootId) {
-    let b64: string | null;
     try {
-      b64 = await historyKeyRead(rootId);
+      return await historyKeyRead(rootId);
     } catch (err) {
       throw mapped(err, "the history key", rootId);
     }
-    return b64 === null ? null : fromBase64(b64);
   },
   async store(rootId, key) {
     try {
-      await historyKeyStore(rootId, toBase64(key));
+      await historyKeyStore(rootId, key);
     } catch (err) {
       throw mapped(err, "storing the history key", rootId);
     }

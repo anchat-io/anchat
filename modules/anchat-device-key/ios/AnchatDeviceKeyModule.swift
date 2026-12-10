@@ -268,10 +268,11 @@ public final class AnchatDeviceKeyModule: Module {
         // key that guards it leaves memory shortly after the phone locks.
         // Read while locked is HISTORY_LOCKED, never "absent".
 
-        AsyncFunction("historyKeyStore") { (id: String, key: String) in
+        // The key arrives as bytes (a Uint8Array), never as a string of it.
+        AsyncFunction("historyKeyStore") { (id: String, data: Data) in
             try Self.requireHistoryId(id)
-            guard let data = Data(base64Encoded: key), data.count == 32 else {
-                throw DeviceKeyError("HISTORY_KEY_INVALID", "the history key is not 32 bytes of base64")
+            guard data.count == 32 else {
+                throw DeviceKeyError("HISTORY_KEY_INVALID", "the history key is not 32 bytes")
             }
             var add = Self.historyQuery(id)
             add[kSecValueData as String] = data
@@ -288,8 +289,9 @@ public final class AnchatDeviceKeyModule: Module {
             }
         }
 
-        // The key (standard base64), or nil when none is stored under `id`.
-        AsyncFunction("historyKeyRead") { (id: String) -> String? in
+        // The key as bytes (a Uint8Array in JS, never a string of it), or nil when none is
+        // stored under `id`.
+        AsyncFunction("historyKeyRead") { (id: String) -> Data? in
             try Self.requireHistoryId(id)
             var q = Self.historyQuery(id)
             q[kSecReturnData as String] = true
@@ -301,7 +303,7 @@ public final class AnchatDeviceKeyModule: Module {
                 guard let data = item as? Data, data.count == 32 else {
                     throw DeviceKeyError("HISTORY_KEY_UNAVAILABLE", "the stored history key is not 32 bytes")
                 }
-                return data.base64EncodedString()
+                return data
             case errSecItemNotFound:
                 return nil
             case errSecInteractionNotAllowed:

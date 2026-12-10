@@ -34,8 +34,8 @@ interface NativeAnchatDeviceKey {
   pinKeyMac(alias: string, data: string): Promise<string>;
   deletePinKey(alias: string): Promise<void>;
   listPinKeys(): Promise<string[]>;
-  historyKeyStore(id: string, key: string): Promise<void>;
-  historyKeyRead(id: string): Promise<string | null>;
+  historyKeyStore(id: string, key: Uint8Array): Promise<void>;
+  historyKeyRead(id: string): Promise<Uint8Array | null>;
   historyKeyProbe(id: string): Promise<boolean | null>;
   deleteUnlockProbeKey(): Promise<void>;
   historyKeyDelete(id: string): Promise<void>;
@@ -169,16 +169,19 @@ export function listPinKeys(): Promise<string[]> {
 /** Where the history key is guarded. Never software. */
 export type HistoryKeyHolder = "keychain_when_unlocked" | "strongbox" | "tee" | "unknown_secure";
 
-/** Stores `key` (32 bytes, standard base64) under `id`; refused HISTORY_KEY_EXISTS when one is there. */
-export function historyKeyStore(id: string, key: string): Promise<void> {
+/**
+ * Stores `key` (32 bytes) under `id`; refused HISTORY_KEY_EXISTS when one is there. Bytes, never a
+ * string of the key: a JS string cannot be zeroed and stays in the heap until it is collected.
+ */
+export function historyKeyStore(id: string, key: Uint8Array): Promise<void> {
   return native().historyKeyStore(id, key);
 }
 
 /**
- * The key under `id` (standard base64), or null when none is stored. Locked:
+ * The key under `id` (32 bytes, the caller's to zero), or null when none is stored. Locked:
  * HISTORY_LOCKED; in the moment the Keystore lags the keyguard's unlock: HISTORY_UNLOCK_PENDING.
  */
-export function historyKeyRead(id: string): Promise<string | null> {
+export function historyKeyRead(id: string): Promise<Uint8Array | null> {
   return native().historyKeyRead(id);
 }
 

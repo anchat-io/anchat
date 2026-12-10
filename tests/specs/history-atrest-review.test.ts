@@ -69,7 +69,7 @@ import { realPath, removeNodeFsRoot } from "../helpers/nodeFs";
 const stub = deviceKey as unknown as {
   __setLocked: (locked: boolean) => void;
   __resetHistory: () => void;
-  __historyKeys: () => Map<string, string>;
+  __historyKeys: () => Map<string, Uint8Array>;
 };
 
 const SEED_ROOT = "1111222233334444";

@@ -155,7 +155,7 @@ const stub = deviceKey as unknown as {
   __holdHistoryReads: () => () => void;
   __failHistoryRead: (code: string | null) => void;
   __historyCalls: () => { reads: number; probes: number };
-  __historyKeys: () => Map<string, string>;
+  __historyKeys: () => Map<string, Uint8Array>;
   __resetHistory: () => void;
 };
 
@@ -196,7 +196,7 @@ let current: Wired | null = null;
  */
 async function wiredOpenVault(): Promise<Wired> {
   const key = new Uint8Array(randomBytes(32));
-  stub.__historyKeys().set(ROOT, Buffer.from(key).toString("base64"));
+  stub.__historyKeys().set(ROOT, Uint8Array.from(key));
   const inbox = mintInboxKey(key);
   const vault = new HistoryVault(ROOT, inbox.publicKey, inbox.secretSealed, nativeHistoryKeySource);
   registerHistoryVault(vault);
@@ -1055,7 +1055,7 @@ describe("the decrypted text goes with the vault; the return shows a skeleton, n
   it("a vault built behind reads as reopening at the return, before its read answers", async () => {
     mockAppState.currentState = "background";
     const key = new Uint8Array(randomBytes(32));
-    stub.__historyKeys().set("root-built", Buffer.from(key).toString("base64"));
+    stub.__historyKeys().set("root-built", Uint8Array.from(key));
     const minted = mintInboxKey(key);
     const pub = encodeInboxPublic(minted.publicKey);
     const db = {
@@ -1235,7 +1235,7 @@ describe("reads that a lock overtakes", () => {
   it("a stack opened behind (a push woke the process) leaves its vault closed", async () => {
     mockAppState.currentState = "background";
     const key = new Uint8Array(randomBytes(32));
-    stub.__historyKeys().set("root-headless", Buffer.from(key).toString("base64"));
+    stub.__historyKeys().set("root-headless", Uint8Array.from(key));
     const minted = mintInboxKey(key);
     const pub = encodeInboxPublic(minted.publicKey);
     const db = {
@@ -1256,7 +1256,7 @@ describe("reads that a lock overtakes", () => {
   });
 
   it("a transient reader gets nothing with the screen off, nor from a read it overtook", async () => {
-    stub.__historyKeys().set("wallet", Buffer.from(randomBytes(32)).toString("base64"));
+    stub.__historyKeys().set("wallet", Uint8Array.from(randomBytes(32)));
     stub.__screen(false);
     await expect(nativeHistoryKeySource.read("wallet")).rejects.toBeInstanceOf(HistoryLockedError);
     stub.__screen(true);
@@ -1307,7 +1307,7 @@ describe("the sources", () => {
     const readFn = kt.slice(kt.indexOf('AsyncFunction("historyKeyRead")'));
     const body = readFn.slice(0, readFn.indexOf("\n    }\n"));
     expect(body).toMatch(
-      /try \{[^}]*requireScreenOn\(\)\s*\n\s*Base64\.encodeToString\(opened, Base64\.NO_WRAP\)\s*\} finally \{\s*opened\.fill\(0\)/,
+      /requireScreenOn\(\)\s*\n\s*\} catch \(e: DeviceKeyException\) \{\s*opened\.fill\(0\)/,
     );
     const probe = kt.slice(kt.indexOf('AsyncFunction("historyKeyProbe")'));
     const probeBody = probe.slice(0, probe.indexOf("\n    }\n"));

@@ -94,7 +94,7 @@ const unwires: Array<() => void> = [];
 /** A vault of `rootId` over the native mapping, its key in the stub, registered and wired. */
 async function wiredVault(rootId: string): Promise<HistoryVault> {
   const key = new Uint8Array(randomBytes(32));
-  await deviceKey.historyKeyStore(rootId, Buffer.from(key).toString("base64"));
+  await deviceKey.historyKeyStore(rootId, key);
   const inbox = mintInboxKey(key);
   const vault = new HistoryVault(
     rootId,
@@ -140,7 +140,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   stub.__resetHistory();
-  await deviceKey.historyKeyStore("wallet", Buffer.from(randomBytes(32)).toString("base64"));
+  await deviceKey.historyKeyStore("wallet", randomBytes(32));
   jest.mocked(logger.info).mockClear();
   jest.mocked(logger.warn).mockClear();
   jest.mocked(logger.error).mockClear();

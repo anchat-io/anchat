@@ -43,7 +43,7 @@ import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 const stub = deviceKey as unknown as {
   __setLocked: (locked: boolean) => void;
   __resetHistory: () => void;
-  __historyKeys: () => Map<string, string>;
+  __historyKeys: () => Map<string, Uint8Array>;
 };
 
 const ROOT = "0123456789abcdef";
