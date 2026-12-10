@@ -36,6 +36,7 @@ import { P2PCallHandler, GroupCallHandler, SignalingHandler } from "./handlers";
 import { MeshCalls, type AddBlocked } from "./meshCalls";
 import { logRingSeen, type RingVia } from "./callTiming";
 import { logRingOutcomes } from "../native/ringOutcomes";
+import { CONTACTS_CHANGED } from "@/infrastructure/records/recordProjections";
 import type { MeshInbound } from "@/calling/mesh/MeshSignaling";
 import { CallCannotTakeError, type AddAnswer } from "@/calling/mesh/addPicker";
 import { meshCallTitle } from "@/calling/mesh/meshParticipants";
@@ -539,10 +540,20 @@ export class CallManager extends EventEmitter {
       });
       // The network back (the socket connected again), as the outbox reads it.
       const offRpc = this.onNetworkBack(() => void this.mesh.retryOwedLeaves());
+      // A contact record laid: a person a group call took, no contact any more, is refused
+      // at their next join (`MeshCalls.contactsChanged`).
+      const offContacts = this.onContactsChanged(() => {
+        this.mesh.contactsChanged().catch((err: unknown) =>
+          logger.warn("call.mesh.contacts_reread_failed", {
+            error: err instanceof Error ? err.name : "unknown",
+          }),
+        );
+      });
       this.appStateSub = {
         remove: () => {
           appState.remove();
           offRpc();
+          offContacts();
         },
       };
     } catch (err) {
@@ -743,6 +754,18 @@ export class CallManager extends EventEmitter {
    * `run` each time the account socket connects again (the network is back). A client that
    * cannot say so (none yet) is said, and nothing is run: the app's next active edge retries.
    */
+  /** `run` at each contact record laid; nothing (said) when the account's stack is not built. */
+  private onContactsChanged(run: () => void): () => void {
+    try {
+      return getLocalFirstInfra().emitter.on(CONTACTS_CHANGED, run);
+    } catch (err) {
+      logger.warn("call.mesh.contacts_unwatched", {
+        error: err instanceof Error ? err.name : "unknown",
+      });
+      return () => undefined;
+    }
+  }
+
   private onNetworkBack(run: () => void): () => void {
     let rpc: RpcClient | null = null;
     try {

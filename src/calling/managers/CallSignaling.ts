@@ -426,6 +426,25 @@ export function ringBudgetRefusal(err: unknown): { retryAfterSeconds: number | n
   return { retryAfterSeconds: typeof after === "number" && after >= 0 ? after : null };
 }
 
+/**
+ * `deviceId` as `link`'s door lists it. A door read again (`throughDoor`) that no longer lists
+ * the device fails the send by name.
+ */
+function deviceBehind(link: CallLink, deviceId: string): CallDevice {
+  const device = link.devices.find(d => d.deviceId === deviceId);
+  if (!device) throw new DeviceNotBehindDoorError();
+  return device;
+}
+
+/** A door read again no longer lists the device a frame was sealed for. */
+export class DeviceNotBehindDoorError extends Error {
+  readonly code = "DEVICE_NOT_BEHIND_DOOR";
+  constructor() {
+    super("DEVICE_NOT_BEHIND_DOOR: the door read again does not list the device");
+    this.name = "DeviceNotBehindDoorError";
+  }
+}
+
 /** The server's answer that a door opens nothing any more (revoked, expired, or renewed). */
 function isDoorClosed(err: unknown): boolean {
   return err instanceof RpcError && (err.code as string) === "DOOR_CLOSED";
@@ -925,41 +944,71 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
         sent.add(deviceId);
       }
     };
-    const link = await this.meshLink(to);
-    try {
-      await sendThrough(link);
-    } catch (err) {
-      if (!isDoorClosed(err)) throw err;
-      // The door held for the call closed under it (the person's door renewed or revoked
-      // mid-call): read the door again, once, and send the rest through it. Kept, every
-      // later frame of the call went to the closed door for good.
-      // MUTATION: rethrown — the pair's offers and candidates never arrive again.
-      const reopened = await this.meshLinkAfterClosed(to, link);
-      logger.info("call.mesh.door_closed", { type, reopened: reopened !== null });
-      if (!reopened) throw err;
-      await sendThrough(reopened);
-    }
+    // MUTATION: sent without the rule — the pair's offers and candidates never arrive again
+    // once the person's door renews mid-call.
+    await this.throughDoor(type, this.meshDoorOf(to), sendThrough);
   }
 
   /**
-   * `closed`'s door answered DOOR_CLOSED: recorded closed, the call's cached link to `to`
-   * dropped (unless another frame read a new one meanwhile), and the door read again.
-   * Null when the read hands out no other door.
+   * `send` through the door `door.read` hands out. The one rule for a door that answers
+   * DOOR_CLOSED (the person's door renewed or revoked mid-call), for every frame and ring: the
+   * door is recorded closed, the cached read of it dropped (unless another send read a new one
+   * meanwhile), the door read once more, and `send` tried once through the new one. A read that
+   * hands out no other door, or a second DOOR_CLOSED, is the send's failure, by name.
+   * MUTATION: read again on every DOOR_CLOSED — a door that stays closed loops for ever.
    */
-  private async meshLinkAfterClosed(to: string, closed: CallLink): Promise<CallLink | null> {
-    await this.doors().doorClosed(closed);
-    const cached = this.meshLinks.get(to);
-    const held = cached ? await cached.catch(() => null) : null;
-    if (!held || held.door.doorId === closed.door.doorId) this.meshLinks.delete(to);
+  private async throughDoor<T>(
+    type: string,
+    door: { read: () => Promise<CallLink>; drop: (closed: CallLink) => Promise<void> },
+    send: (link: CallLink) => Promise<T>,
+  ): Promise<T> {
+    const link = await door.read();
     try {
-      const next = await this.meshLink(to);
-      return next.door.doorId === closed.door.doorId ? null : next;
+      return await send(link);
     } catch (err) {
-      logger.info("call.mesh.door_reread_failed", {
-        error: err instanceof Error ? err.name : "unknown",
-      });
-      return null;
+      if (!isDoorClosed(err)) throw err;
+      await this.doors().doorClosed(link);
+      await door.drop(link);
+      let next: CallLink | null = null;
+      try {
+        next = await door.read();
+      } catch (readErr) {
+        logger.info("call.door_reread_failed", {
+          type,
+          error: readErr instanceof Error ? readErr.name : "unknown",
+        });
+      }
+      const reopened = next !== null && next.door.doorId !== link.door.doorId;
+      logger.info("call.door_closed", { type, reopened });
+      if (!next || !reopened) throw err;
+      return send(next);
     }
+  }
+
+  /** A group call party's door, as `throughDoor` reads and drops it (`meshLink`). */
+  private meshDoorOf(to: string) {
+    return {
+      read: () => this.meshLink(to),
+      drop: async (closed: CallLink) => {
+        const cached = this.meshLinks.get(to);
+        const held = cached ? await cached.catch(() => null) : null;
+        if (this.meshLinks.get(to) !== cached) return;
+        if (!held || held.door.doorId === closed.door.doorId) this.meshLinks.delete(to);
+      },
+    };
+  }
+
+  /** A 1:1 call's door to its peer, as `throughDoor` reads and drops it (`linkOf`). */
+  private callDoorOf(ctx: CallContext, peer: string) {
+    return {
+      read: () => this.linkOf(ctx, peer),
+      drop: async (closed: CallLink) => {
+        const cached = ctx.link;
+        const held = cached ? await cached.catch(() => null) : null;
+        if (ctx.link !== cached) return;
+        if (!held || held.door.doorId === closed.door.doorId) ctx.link = null;
+      },
+    };
   }
 
   /**
@@ -1050,11 +1099,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
           times.claim_ms = watch.lap();
           const envelope = parseCallFrame(frame).envelopes.get(device.deviceId)?.envelope;
           if (!envelope) throw new Error("[CallSignaling] the ring's seal carries no envelope");
-          await doors.send(link, device, envelope, {
-            kind: "stored",
-            depositId,
-            ring: { r, phase: "start" },
-          });
+          // The same sealed deposit through the door read again, should this one have closed.
+          await this.throughDoor("group.seat", this.meshDoorOf(input.invitee), via =>
+            doors.send(via, deviceBehind(via, device.deviceId), envelope, {
+              kind: "stored",
+              depositId,
+              ring: { r, phase: "start" },
+            }),
+          );
           times.deposit_ms = watch.lap();
           rung.push(device.deviceId);
         })(),
@@ -1516,11 +1568,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     // Hung up while the ring was being sealed: this device is not rung.
     // MUTATION: read after the deposit — a device rings after the hang-up's end went out.
     if (ctx.ended) return "hung_up";
-    await doors.send(link, device, envelope.get(device.deviceId)!, {
-      kind: "stored",
-      depositId,
-      ring: { r, phase: "start" },
-    });
+    // The same sealed deposit through the door read again, should this one have closed.
+    await this.throughDoor("call.ring", this.callDoorOf(ctx, link.userId), via =>
+      doors.send(via, deviceBehind(via, device.deviceId), envelope.get(device.deviceId)!, {
+        kind: "stored",
+        depositId,
+        ring: { r, phase: "start" },
+      }),
+    );
     times.deposit_ms = watch.lap();
     ctx.rung.push(device.deviceId);
     return "rung";
@@ -1882,12 +1937,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
           : { kind: "relayed" });
     const envelopes = await this.sealEvent(ctx, callId, type, body, targets);
     for (const [deviceId, envelope] of envelopes) {
-      const device = link.devices.find(d => d.deviceId === deviceId);
-      if (!device) {
+      if (!link.devices.some(d => d.deviceId === deviceId)) {
         logger.warn("call.signaling.device_not_behind_door", { type });
         continue;
       }
-      await doors.send(link, device, envelope, route);
+      // MUTATION: sent without the rule — every frame of the call fails on a renewed door.
+      await this.throughDoor(type, this.callDoorOf(ctx, peer), via =>
+        doors.send(via, deviceBehind(via, deviceId), envelope, route),
+      );
     }
   }
 

@@ -1129,6 +1129,26 @@ describe("in the call", () => {
     expect(landed).toEqual([3, 4]);
   });
 
+  it("a contact made inactive mid-call is refused at its next join", async () => {
+    const t = await inCall();
+    // c is still ringing, taken by the roster's judgement as an active contact.
+    t.judge.isActiveContact.mockImplementation(async (u: string) => u !== "c" && u !== "stranger");
+    // The contact record laid: c is no contact of this account any more.
+    await t.calls.contactsChanged();
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "joined", 3),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    // MUTATION: the verdict kept — c's join is taken as a party with a pair.
+    expect(t.calls.handler.heldParties().get("c")?.joinSeq ?? null).toBeNull();
+    expect(t.sealed.filter(x => x.to === "c" && x.data.type === "call.mesh.offer")).toEqual([]);
+  });
+
   it("beats every 15 s on the call's tick, and reconciles every answer", async () => {
     const t = await inCall();
     expect(t.ticks).toHaveLength(1);

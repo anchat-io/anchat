@@ -85,6 +85,8 @@ const DM = "dm-ab";
 interface Carried {
   from: string;
   to: string;
+  /** The door it went through. */
+  door: string;
   route: CallRoute;
   handshake: boolean;
   /** The ring seal's fields, when it rode with one. */
@@ -105,6 +107,11 @@ class Doors {
   readonly holdSeal = new Map<string, Promise<void>>();
   /** When set, the next ring END waits here before it lands (a slow deposit). */
   holdEnd: Promise<void> | null = null;
+  /** The door each person's link is read through now (a default one when unset). */
+  readonly doorOf = new Map<string, string>();
+  /** Doors the server answers DOOR_CLOSED on, and the ones this device recorded closed. */
+  readonly serverClosed = new Set<string>();
+  readonly markedClosed: string[] = [];
   /** Every `door.keys` read made, by the person whose door it read. */
   readonly linkReads: string[] = [];
   /** The next `door.keys` read fails (a lost socket). */
@@ -134,7 +141,12 @@ class Doors {
         }
         return {
           userId,
-          door: { doorId: "d".repeat(32), token: "t", expiresMin: 1, handshake: null },
+          door: {
+            doorId: net.doorOf.get(userId) ?? "d".repeat(32),
+            token: "t",
+            expiresMin: 1,
+            handshake: null,
+          },
           devices: (net.devicesOf.get(userId) ?? [])
             .filter(d => !(opts.own && d === self.deviceId))
             .map(deviceId => ({
@@ -162,7 +174,17 @@ class Doors {
         return r;
       },
       ownRingKey: async () => "B".repeat(43) + "=",
-      send: async (_link: CallLink, device: CallDevice, envelope: Uint8Array, route: CallRoute) => {
+      doorClosed: async (link: CallLink) => {
+        net.markedClosed.push(link.door.doorId);
+      },
+      send: async (link: CallLink, device: CallDevice, envelope: Uint8Array, route: CallRoute) => {
+        if (net.serverClosed.has(link.door.doorId)) {
+          throw new RpcError({
+            code: "DOOR_CLOSED" as never,
+            message: "this door does not open",
+            retryable: false,
+          });
+        }
         const ring = route.kind === "stored" ? route.ring : undefined;
         const refusal = ring?.phase === "start" ? net.refuseRing.get(device.deviceId) : undefined;
         if (refusal) throw refusal;
@@ -179,6 +201,7 @@ class Doors {
         net.carried.push({
           from: self.deviceId,
           to: device.deviceId,
+          door: link.door.doorId,
           route,
           handshake: envelopeKind(envelope) === ENVELOPE_HANDSHAKE,
           ...(ring ? { r: ring.r, ring: net.lastRingFields.get(ring.r) } : {}),
@@ -1011,6 +1034,72 @@ describe("a 1:1 call over doors", () => {
     await t.caller.sendInviteToUser(BOB, invite);
     expect(t.doors.linkReads).toEqual([BOB, BOB]);
     expect(t.doors.carried.filter(c => c.ring?.phase === "start")).toHaveLength(2);
+  });
+
+  describe("a door closed under the call", () => {
+    const first = "d".repeat(32);
+    const renewed = "e".repeat(32);
+
+    it("a 1:1 frame after DOOR_CLOSED goes through the door read again", async () => {
+      const t = await setup();
+      const atPhone = record(t.onPhone);
+      t.caller.setPeer(CALL, BOB);
+      await t.caller.sendInviteToUser(BOB, invite);
+      await until(() => atPhone.invite.length === 1, "the ring");
+      // Bob's door renewed mid-call: the old one answers DOOR_CLOSED.
+      t.doors.serverClosed.add(first);
+      t.doors.doorOf.set(BOB, renewed);
+      // MUTATION: the rule left in deliverMeshFrame alone — the 1:1 call's frames fail for good.
+      const before = t.doors.carried.length;
+      await t.caller.sendIceCandidate({
+        callId: CALL,
+        conversationId: DM,
+        senderId: ALICE,
+        candidate: JSON.stringify({ candidate: "candidate:1", sdpMid: "0", sdpMLineIndex: 0 }),
+        timestamp: 3,
+      });
+      expect(t.doors.markedClosed).toEqual([first]);
+      const ice = t.doors.carried.slice(before);
+      expect(ice.map(c => [c.route.kind, c.door])).toEqual([
+        ["relayed", renewed],
+        ["relayed", renewed],
+      ]);
+      expect(t.doors.linkReads).toEqual([BOB, BOB]);
+    });
+
+    it("a ring that meets DOOR_CLOSED reads the door once more and rings through it", async () => {
+      const t = await setup();
+      t.doors.serverClosed.add(first);
+      t.doors.doorOf.set(BOB, first);
+      t.caller.setPeer(CALL, BOB);
+      t.caller.warmLink(CALL, BOB);
+      await new Promise(r => setTimeout(r, 0));
+      t.doors.doorOf.set(BOB, renewed);
+      // MUTATION: no re-read — the ring fails as DOOR_CLOSED on a door renewed a moment ago.
+      await t.caller.sendInviteToUser(BOB, invite);
+      const starts = t.doors.carried.filter(c => c.ring?.phase === "start");
+      expect(starts.map(c => c.door)).toEqual([renewed, renewed]);
+      expect(t.doors.linkReads).toEqual([BOB, BOB]);
+    });
+
+    it("a second DOOR_CLOSED fails the ring by name, with one re-read", async () => {
+      const t = await setup();
+      t.doors.serverClosed.add(first);
+      t.doors.serverClosed.add(renewed);
+      t.doors.doorOf.set(BOB, first);
+      t.caller.setPeer(CALL, BOB);
+      t.caller.warmLink(CALL, BOB);
+      await new Promise(r => setTimeout(r, 0));
+      t.doors.doorOf.set(BOB, renewed);
+      // MUTATION: read again on every DOOR_CLOSED — a door that stays closed loops for ever.
+      await expect(t.caller.sendInviteToUser(BOB, invite)).rejects.toMatchObject({
+        code: "DOOR_CLOSED",
+      });
+      // The warm read, then at most one more per device's deposit: no loop.
+      expect(t.doors.linkReads.length).toBeGreaterThanOrEqual(2);
+      expect(t.doors.linkReads.length).toBeLessThanOrEqual(3);
+      expect(t.doors.carried.filter(c => c.ring?.phase === "start")).toEqual([]);
+    });
   });
 
   it("a door read that failed is read again by the next frame, not kept for the call", async () => {

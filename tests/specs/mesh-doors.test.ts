@@ -277,6 +277,22 @@ describe("a group call over doors", () => {
     expect(t.doors.carried.filter(c => c.ring?.phase === "start")).toHaveLength(2);
   });
 
+  it("a group ring that meets DOOR_CLOSED reads the door once more and rings through it", async () => {
+    const t = await setup();
+    const first = "d".repeat(32);
+    const renewed = "e".repeat(32);
+    t.adder.warmMeshLinks(CALL, [BOB]);
+    // Bob's door renewed after it was read for the add.
+    t.doors.serverClosed.add(first);
+    t.doors.doorOf.set(BOB, renewed);
+    // MUTATION: the ring outside the rule — the add fails as DOOR_CLOSED on a renewed door.
+    await ringBob(t.adder);
+    const starts = t.doors.carried.filter(c => c.ring?.phase === "start");
+    expect(starts.map(c => c.door)).toEqual([renewed, renewed]);
+    expect(t.doors.markedClosed[0]).toBe(first);
+    expect(t.doors.reads.get(BOB)).toBe(2);
+  });
+
   it("a device whose ring is refused logs the server's code and reason", async () => {
     const t = await setup();
     const { logger } = await import("@/infrastructure/logger");

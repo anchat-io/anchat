@@ -1001,6 +1001,28 @@ export class MeshCalls {
   }
 
   /**
+   * This account's contacts changed (a contact record was laid): a person every judged call
+   * took is read again, and one who is no active contact any more is "not_contact" in each, as
+   * a block is (`noteBlocked`): refused at their next join or roster. Only the people a call
+   * took are read; nobody refused is taken back here.
+   * MUTATION: the verdict kept — a contact removed mid-call is still taken at their next join.
+   */
+  async contactsChanged(): Promise<void> {
+    const taken = new Set<string>();
+    for (const known of this.verdicts.values()) {
+      for (const [userId, verdict] of known) if (verdict === null) taken.add(userId);
+    }
+    if (taken.size === 0) return;
+    const { judge } = this.host.groupCalls();
+    for (const userId of taken) {
+      if (await judge.isActiveContact(userId)) continue;
+      for (const known of this.verdicts.values()) {
+        if (known.get(userId) === null) known.set(userId, "not_contact");
+      }
+    }
+  }
+
+  /**
    * The only writer of a session's roster. Each seat a roster names (`seats`, from `source`) is
    * judged here, as the ring judges its own:
    *   - a seat out of this phone's call stays out;
