@@ -497,6 +497,34 @@ const (
 	doorPresenceBudgetPrefix = "dep:pres:"
 )
 
+// THE CALL KEY CLAIM BUDGET. A call's handshake claims one one-time prekey of
+// the call pool of the device it rings, through the door the caller holds. It is
+// charged where the ring is (RingDoorBudgetKey): per (door, mailbox), so a
+// person is called DoorCallKeyClaimsPerHour times an hour through one contact
+// whatever their devices, and the worst a door can take of one device's pool in
+// an hour is the pool's target less its low-water mark
+// (PrekeyClaimsPerCallPoolHour). Charged just before the key is spent, so a
+// device that is not published is not charged and a made-up device id leaves no
+// stamp. The stamps say what a ring stamp says, so they live as long:
+// prune-ring-stamps takes the `ringk:` range, and each claim's own commit prunes
+// its key at the hour. The message pool keeps DoorKeyClaimBudgetKey, now spent
+// by messages alone.
+const DoorCallKeyClaimsPerHour = PrekeyClaimsPerCallPoolHour
+
+// DoorCallKeyClaimBudgetKey is the call-key claim budget of a door into one mailbox.
+func DoorCallKeyClaimBudgetKey(doorID, mailboxID string) string {
+	return "ringk:" + doorID + ":" + mailboxID
+}
+
+// AckDoorCallKeyClaimSpent charges one call-key claim through `doorID` into
+// `mailboxID` and reports true when it may go on; over budget it has answered
+// RATE_LIMITED `door_key_claim_budget` with `retry_after`.
+func AckDoorCallKeyClaimSpent(doorID, mailboxID, who string) bool {
+	retryAfter, allowed, err := spendUnitsKept(DoorCallKeyClaimBudgetKey(doorID, mailboxID), 1,
+		DoorCallKeyClaimsPerHour, DoorCallKeyClaimsPerHour, RingStampsKeep)
+	return ackBudget(who+": step:budget_failed", ReasonDoorKeyClaimBudget, retryAfter, allowed, err)
+}
+
 func DoorKeysBudgetKey(doorID string) string     { return doorKeysBudgetPrefix + doorID }
 func DoorKeyClaimBudgetKey(doorID string) string { return doorKeyClaimBudgetPrefix + doorID }
 func DoorProfileBudgetKey(doorID string) string  { return doorProfileBudgetPrefix + doorID }

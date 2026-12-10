@@ -9,6 +9,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -114,11 +115,15 @@ func TestKeys_aClaimIsChargedToTheDoorsClaimBudgetAndTakesAKey(t *testing.T) {
 		`[{"opk_id":"o1","x25519_opk_pub":"ox","mlkem_opk_pub":"om"}]`}
 	oh.Host.TxResults = []string{spent, spent,
 		`{"committed":true,"results":[{"rows_affected":1},{"rows_affected":0},{"rows_affected":0},{"rows_affected":0}]}`}
-	out := oh.RunMain(t, main, body(`,"claim_prekeys":true`))
+	out := oh.RunMain(t, main, body(`,"claim_prekeys":true,"device_ids":["ios-a"]`))
 	// MUTATION: the claim charged nothing — a contact drains a pool through
 	// its door without bound.
 	if !strings.Contains(oh.Host.TxOps[1], `"dep:claim:`+door+`"`) {
 		t.Fatalf("the door's claim budget: %v", oh.Host.TxOps)
+	}
+	// A message claim spends nothing of the call budget.
+	if strings.Contains(strings.Join(oh.Host.TxOps, "\n"), `"ringk:`) {
+		t.Fatalf("a message claim on the call budget: %v", oh.Host.TxOps)
 	}
 	if !strings.Contains(out, `"opk":{"opk_id":"o1"`) || !strings.Contains(out, `"opk_exhausted":false`) {
 		t.Fatalf("a key claimed: %s", out)
@@ -135,7 +140,7 @@ func TestKeys_theCallPoolIsServedAndClaimedThroughTheDoor(t *testing.T) {
 		`[{"opk_id":"o9","x25519_opk_pub":"ox","mlkem_opk_pub":"om"}]`}
 	oh.Host.TxResults = []string{spent, spent,
 		`{"committed":true,"results":[{"rows_affected":1},{"rows_affected":0},{"rows_affected":0},{"rows_affected":0}]}`}
-	out := oh.RunMain(t, main, bodyOf("call", `,"claim_prekeys":true`))
+	out := oh.RunMain(t, main, bodyOf("call", `,"claim_prekeys":true,"device_ids":["ios-a"]`))
 	// MUTATION: the message pool served (or claimed) for a call — the call's
 	// handshake is answered from the wrong pool, or a DM's key is spent on it.
 	if !strings.Contains(out, `"pool":"call"`) || !strings.Contains(out, `"opk":{"opk_id":"o9"`) {
@@ -149,6 +154,101 @@ func TestKeys_theCallPoolIsServedAndClaimedThroughTheDoor(t *testing.T) {
 	}
 	if !asked {
 		t.Fatalf("the candidates read of the call pool: %v", oh.Host.Queries)
+	}
+}
+
+// A call key's claim is charged where a ring is: the door into the device's
+// mailbox, 20 an hour, just before the key is spent; never the message budget.
+func TestKeys_aCallClaimIsChargedPerDoorIntoTheMailbox(t *testing.T) {
+	claimTx := `{"committed":true,"results":[{"rows_affected":1},{"rows_affected":0},{"rows_affected":0},{"rows_affected":0}]}`
+	callOpen := func() {
+		open("contact")
+		oh.Host.ClockMs = 1790000000000
+		oh.Host.BatchResults[1] = oh.BatchOf(
+			[]interface{}{map[string]interface{}{"device_id": "ios-a"}},
+			[]interface{}{map[string]interface{}{"device_id": "ios-a", "mailbox_id": mboxA}},
+		)
+		oh.Host.QueryResults = []string{doorRow("contact"), cred, spk,
+			`[{"opk_id":"o9","x25519_opk_pub":"ox","mlkem_opk_pub":"om"}]`}
+	}
+	callOpen()
+	oh.Host.TxResults = []string{spent, spent, claimTx}
+	out := oh.RunMain(t, main, bodyOf("call", `,"claim_prekeys":true,"device_ids":["ios-a"]`))
+	if !strings.Contains(out, `"opk":{"opk_id":"o9"`) {
+		t.Fatalf("a key claimed: %s", out)
+	}
+	key := "ringk:" + door + ":" + mboxA
+	var spend []oh.TxOp
+	for _, raw := range oh.Host.TxOps {
+		if strings.Contains(raw, `"`+key+`"`) {
+			var batch struct {
+				Ops []oh.TxOp `json:"ops"`
+			}
+			if err := json.Unmarshal([]byte(raw), &batch); err != nil {
+				t.Fatal(err)
+			}
+			spend = batch.Ops
+		}
+	}
+	// MUTATION: one key per door — a person with two devices is called ten times an hour.
+	if len(spend) != 2 || spend[1].Args[1] != key || spend[1].Args[6] != float64(oh.DoorCallKeyClaimsPerHour) {
+		t.Fatalf("the door into the mailbox, %d an hour: %v", oh.DoorCallKeyClaimsPerHour, spend)
+	}
+	// Its own commit prunes the key at the hour, as a ring stamp's does.
+	if spend[0].Args[0] != key || spend[0].Args[1] != float64(1790000000000/60000*60000-oh.RingStampsKeep) {
+		t.Fatalf("pruned at the hour: %v", spend[0])
+	}
+	// MUTATION: the shared key — a call spends a message's budget.
+	if strings.Contains(strings.Join(oh.Host.TxOps, "\n"), `"dep:claim:`) {
+		t.Fatalf("a call claim on the message budget: %v", oh.Host.TxOps)
+	}
+
+	// Over the budget: RATE_LIMITED by its name, with the wait, and no key spent.
+	callOpen()
+	oh.Host.QueryResults = append(oh.Host.QueryResults[:3], `{"rows":[{"looked_up_at":1789999800000}]}`)
+	oh.Host.TxResults = []string{spent, `{"committed":true,"results":[{"rows_affected":0},{"rows_affected":0}]}`}
+	out = oh.RunMain(t, main, bodyOf("call", `,"claim_prekeys":true,"device_ids":["ios-a"]`))
+	if !strings.Contains(out, `"code":"RATE_LIMITED"`) || !strings.Contains(out, `"reason":"door_key_claim_budget"`) ||
+		!strings.Contains(out, `"retry_after"`) {
+		t.Fatalf("the claim budget refuses by name: %s", out)
+	}
+	if strings.Contains(strings.Join(oh.Host.TxOps, "\n"), "one_time_prekeys") || strings.Contains(out, `"opk"`) {
+		t.Fatalf("no key spent over the budget: %s %v", out, oh.Host.TxOps)
+	}
+}
+
+// A device that is not published is not charged: a made-up id leaves no stamp.
+func TestKeys_anUnpublishedDeviceIsNotCharged(t *testing.T) {
+	open("contact")
+	oh.Host.BatchResults[1] = oh.BatchOf(
+		[]interface{}{map[string]interface{}{"device_id": "ios-a"}},
+		[]interface{}{},
+	)
+	oh.Host.QueryResults = []string{doorRow("contact"), cred, spk}
+	oh.Host.TxResults = []string{spent}
+	out := oh.RunMain(t, main, bodyOf("call", `,"claim_prekeys":true,"device_ids":["ios-a"]`))
+	// MUTATION: charged before the bundle — every made-up device id a stamp.
+	if !strings.Contains(out, `"not_published":"no_mailbox"`) || strings.Contains(strings.Join(oh.Host.TxOps, "\n"), `"ringk:`) {
+		t.Fatalf("named in its place, nothing charged: %s %v", out, oh.Host.TxOps)
+	}
+}
+
+func TestKeys_aClaimingReadNamesExactlyOneDevice(t *testing.T) {
+	for _, pool := range []string{"msg", "call"} {
+		for _, ids := range []string{``, `,"device_ids":["ios-a","px-b"]`} {
+			open("contact")
+			out := oh.RunMain(t, main, bodyOf(pool, `,"claim_prekeys":true`+ids))
+			// MUTATION: accepted — one unit, a key of every device.
+			if !strings.Contains(out, `"code":"VALIDATION_FAILED"`) || !strings.Contains(out, `"reason":"device_ids"`) ||
+				strings.Contains(strings.Join(oh.Host.TxOps, "\n"), "user_lookups") {
+				t.Fatalf("%s %q: refused, nothing charged: %s %v", pool, ids, out, oh.Host.TxOps)
+			}
+		}
+	}
+	// A read that claims nothing may name any devices, or none.
+	open("contact")
+	if out := oh.RunMain(t, main, body(``)); strings.Contains(out, "VALIDATION_FAILED") {
+		t.Fatalf("a plain read: %s", out)
 	}
 }
 

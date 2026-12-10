@@ -226,12 +226,19 @@ const spendUnitsSQL = `INSERT INTO user_lookups (caller_user_id, looked_up_at)
 // binds). allowed is true when they were recorded; over budget nothing is, and
 // retryAfter is the seconds until all of them fit (at least 1).
 func spendUnits(key string, units, hourLimit, dayLimit int) (retryAfter int, allowed bool, err error) {
+	return spendUnitsKept(key, units, hourLimit, dayLimit, userLookupDayMs)
+}
+
+// spendUnitsKept is spendUnits whose own commit prunes the key's stamps older
+// than `keepMs` (a day for the delivery plane; an hour for a stamp that says
+// as much as a ring's).
+func spendUnitsKept(key string, units, hourLimit, dayLimit int, keepMs int64) (retryAfter int, allowed bool, err error) {
 	if units < 1 || units > hourLimit || units > dayLimit {
 		return 0, false, fmt.Errorf("spend of %d units against limits %d/%d", units, hourLimit, dayLimit)
 	}
 	now := minuteStamp(NowMillis())
 	res, err := DBTransaction([]DBOp{
-		Exec(userLookupPruneSQL, key, now-userLookupDayMs),
+		Exec(userLookupPruneSQL, key, now-keepMs),
 		Exec(spendUnitsSQL, units, key, now,
 			key, now-userLookupHourMs, units, hourLimit,
 			key, now-userLookupDayMs, units, dayLimit),
@@ -401,16 +408,17 @@ func RingEndDoorBudgetKey(doorID, mailboxID string) string {
 // RingEndMailboxBudgetKey is a mailbox's ring-end budget.
 func RingEndMailboxBudgetKey(mailboxID string) string { return "ringem:" + mailboxID }
 
-// RingStampsPruneSQL deletes ring and ring-end stamps past the hour, a batch at
-// a time: the `ring:`, `ringm:`, `ringe:` and `ringem:` prefix ranges (`;`
-// follows `:`), so the read uses the lookups' index. Args: the floor, the batch
-// size.
+// RingStampsPruneSQL deletes ring, ring-end and call-key claim stamps past the
+// hour, a batch at a time: the `ring:`, `ringm:`, `ringe:`, `ringem:` and
+// `ringk:` prefix ranges (`;` follows `:`), so the read uses the lookups'
+// index. Args: the floor, the batch size.
 const RingStampsPruneSQL = `DELETE FROM user_lookups WHERE rowid IN
    (SELECT rowid FROM user_lookups
      WHERE ((caller_user_id >= 'ring:' AND caller_user_id < 'ring;')
          OR (caller_user_id >= 'ringm:' AND caller_user_id < 'ringm;')
          OR (caller_user_id >= 'ringe:' AND caller_user_id < 'ringe;')
-         OR (caller_user_id >= 'ringem:' AND caller_user_id < 'ringem;'))
+         OR (caller_user_id >= 'ringem:' AND caller_user_id < 'ringem;')
+         OR (caller_user_id >= 'ringk:' AND caller_user_id < 'ringk;'))
        AND looked_up_at <= ? LIMIT ?)`
 
 // RingClaimsPruneSQL deletes the ring pushes' claims past the hour

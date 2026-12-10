@@ -25,7 +25,7 @@ func TestPrune_ringStampsPastTheHourGoInBatches(t *testing.T) {
 	}
 	// MUTATION: another prefix range — the delivery plane's stamps (`dep:`)
 	// or an account's budgets lost; or `ringsoff:` (the calls-off budget) swept.
-	for _, f := range []string{"'ring:'", "'ring;'", "'ringm:'", "'ringm;'", "'ringe:'", "'ringe;'", "'ringem:'", "'ringem;'"} {
+	for _, f := range []string{"'ring:'", "'ring;'", "'ringm:'", "'ringm;'", "'ringe:'", "'ringe;'", "'ringem:'", "'ringem;'", "'ringk:'", "'ringk;'"} {
 		if !strings.Contains(ops[0].SQL, f) {
 			t.Fatalf("the ring ranges alone: %s", ops[0].SQL)
 		}
@@ -38,16 +38,18 @@ func TestPrune_ringStampsPastTheHourGoInBatches(t *testing.T) {
 func TestPrune_theRangesHoldOnlyRingKeys(t *testing.T) {
 	in := func(k string) bool {
 		return (k >= "ring:" && k < "ring;") || (k >= "ringm:" && k < "ringm;") ||
-			(k >= "ringe:" && k < "ringe;") || (k >= "ringem:" && k < "ringem;")
+			(k >= "ringe:" && k < "ringe;") || (k >= "ringem:" && k < "ringem;") ||
+			(k >= "ringk:" && k < "ringk;")
 	}
 	door, box := strings.Repeat("d", 32), strings.Repeat("b", 32)
 	for _, k := range []string{oh.RingDoorBudgetKey(door, box), oh.RingMailboxBudgetKey(box),
-		oh.RingEndDoorBudgetKey(door, box), oh.RingEndMailboxBudgetKey(box)} {
+		oh.RingEndDoorBudgetKey(door, box), oh.RingEndMailboxBudgetKey(box), oh.DoorCallKeyClaimBudgetKey(door, box)} {
 		if !in(k) {
 			t.Fatalf("%s outside the ranges", k)
 		}
 	}
-	for _, k := range []string{oh.RingsOffBudgetKey("user-1"), oh.DepositBudgetKey(door), oh.MailboxPushBudgetKey(box), "user-1"} {
+	for _, k := range []string{oh.RingsOffBudgetKey("user-1"), oh.DepositBudgetKey(door), oh.MailboxPushBudgetKey(box),
+		oh.DoorKeyClaimBudgetKey(door), "user-1"} {
 		if in(k) {
 			t.Fatalf("%s inside the ranges", k)
 		}

@@ -27,12 +27,20 @@
 //     oh.IntroTokenKeyReads reads and oh.IntroTokenClaims claimed devices
 //     (INTRO_TOKEN_SPENT `intro_token_reads`); a
 //     contact door takes none (INTRO_TOKEN_UNEXPECTED);
-//  4. the door's budgets: 120 reads an hour, 20 of them claiming prekeys
-//     (RATE_LIMITED `door_keys_budget` / `door_key_claim_budget`) — this
-//     replaces the pair budget a contact's prekey claim was charged to;
+//  4. the door's budgets: 120 reads an hour (RATE_LIMITED `door_keys_budget`);
+//     a claim of the message pool, 20 an hour through the door
+//     (`door_key_claim_budget`) — this replaces the pair budget a contact's
+//     prekey claim was charged to;
 //  5. the roster chain (oh.RosterChainFor), then each device: a device not
 //     served is named in its place (`not_published`: no_credential, lapsed,
-//     no_signed_prekey, no_mailbox) and the sender skips it alone.
+//     no_signed_prekey, no_mailbox) and the sender skips it alone. A claim of
+//     the call pool is charged here, where the key is spent, to the door INTO
+//     the device's mailbox: 20 an hour (oh.AckDoorCallKeyClaimSpent,
+//     `door_key_claim_budget`), the ring budget's shape.
+//
+// A CLAIMING READ NAMES EXACTLY ONE DEVICE (VALIDATION_FAILED `device_ids`
+// otherwise): one read, one key, one unit. A read naming several, or none (all),
+// took one key per device for one unit.
 //
 // `after_roster_version` absent is 0: a first contact walks from genesis. The
 // chain is paged (oh.RosterChainMaxLinks); a device further behind asks again
@@ -41,9 +49,10 @@
 // TWO POOLS, NAMED BY THE REQUEST. `pool` is "msg" (a DM's sessions) or "call"
 // (a 1:1 or group call's sessions, whose handshakes draw from their own pool): a contact rings through the door it already holds, because
 // the account plane's `prekeys.fetch` would name the pair (the caller and the
-// account it reads). Both pools are charged to the same door budgets. A request
-// that names no pool is refused: the claim spends a one-time prekey of the pool
-// it names, so the server never guesses which.
+// account it reads). Each pool's claims have their own budget: a call never
+// spends a message's, nor the reverse. A request that names no pool is refused:
+// the claim spends a one-time prekey of the pool it names, so the server never
+// guesses which.
 //
 // LOGGING: a failure the function and the step. No door, account, device or
 // token.
@@ -114,7 +123,8 @@ func main() {
 		oh.AckReason("VALIDATION_FAILED", "pool", false, nil)
 		return
 	}
-	if !distinctDeviceIDs(req.DeviceIDs) {
+	// MUTATION: a claiming read of several devices, or of none — one unit, a key of each.
+	if !distinctDeviceIDs(req.DeviceIDs) || (req.ClaimPrekeys && len(req.DeviceIDs) != 1) {
 		oh.AckReason("VALIDATION_FAILED", "device_ids", false, nil)
 		return
 	}
@@ -143,7 +153,10 @@ func main() {
 	if !oh.AckDoorReadBudgetSpent(oh.DoorKeysBudgetKey(doorID), oh.ReasonDoorKeysBudget, oh.DoorKeysPerHour, "door-keys") {
 		return
 	}
-	if req.ClaimPrekeys && !oh.AckDoorReadBudgetSpent(oh.DoorKeyClaimBudgetKey(doorID),
+	// The call pool's claim is charged per device, where it is spent (deviceEntry).
+	// MUTATION: a call claim on the door's one key — a person with two devices is
+	// called ten times an hour, and messages share what calls spend.
+	if req.ClaimPrekeys && req.Pool == "msg" && !oh.AckDoorReadBudgetSpent(oh.DoorKeyClaimBudgetKey(doorID),
 		oh.ReasonDoorKeyClaimBudget, oh.DoorKeyClaimsPerHour, "door-keys") {
 		return
 	}
@@ -180,7 +193,7 @@ func main() {
 	}
 	devices := make([]map[string]interface{}, 0, len(ids))
 	for _, deviceID := range ids {
-		entry, ok := deviceEntry(door.UserID, deviceID, mailboxOf[deviceID], req.Pool, req.ClaimPrekeys)
+		entry, ok := deviceEntry(doorID, door.UserID, deviceID, mailboxOf[deviceID], req.Pool, req.ClaimPrekeys)
 		if !ok {
 			return
 		}
@@ -191,8 +204,8 @@ func main() {
 
 // deviceEntry is one device's place in the answer: its bundle with its mailbox
 // (and a claimed one-time prekey when asked), or why it is not published. On a
-// failure it has answered.
-func deviceEntry(userID, deviceID, mailboxID, pool string, claim bool) (map[string]interface{}, bool) {
+// failure (or a call claim over its budget) it has answered.
+func deviceEntry(doorID, userID, deviceID, mailboxID, pool string, claim bool) (map[string]interface{}, bool) {
 	kb, err := oh.KeyBundleFor(userID, deviceID, pool)
 	if err != nil {
 		oh.LogError("door-keys: step:bundle failed")
@@ -209,6 +222,11 @@ func deviceEntry(userID, deviceID, mailboxID, pool string, claim bool) (map[stri
 	entry["mailbox_id"] = mailboxID
 	if !claim {
 		return entry, true
+	}
+	// MUTATION: charged before the bundle — an unpublished device, or a made-up id,
+	// spends the door's call budget and leaves a stamp.
+	if pool == "call" && !oh.AckDoorCallKeyClaimSpent(doorID, mailboxID, "door-keys") {
+		return nil, false
 	}
 	claimed, err := oh.ClaimOneTimePrekey(userID, deviceID, pool)
 	if err != nil {
