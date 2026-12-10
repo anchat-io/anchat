@@ -76,6 +76,8 @@ export function CallScreenshotGuard() {
     };
   }, [infra, peopleKey, self]);
 
+  // Every row of the call's people read: until then `active` is the fail-closed guess.
+  const rowsRead = people !== null && rows?.key === peopleKey;
   const active = useMemo(() => {
     if (people === null) return false;
     const byId = rows?.key === peopleKey ? rows.byId : new Map<string, User | null>();
@@ -97,9 +99,11 @@ export function CallScreenshotGuard() {
   // block it needs is no longer on its way (`ringModalMayShow`).
   useEffect(() => {
     publishCallScreenshotDecision(
-      callId === null ? null : { callId, active: hold, needed: callId !== null && active },
+      callId === null
+        ? null
+        : { callId, active: hold, needed: callId !== null && active, read: rowsRead },
     );
-  }, [hold, active, callId]);
+  }, [hold, active, callId, rowsRead]);
 
   return null;
 }

@@ -209,18 +209,22 @@ describe("a call whose people are not known, and the in-app ring", () => {
       ringModalMayShow({
         os: "android",
         callId: "c1",
-        decision: { callId: "c1", active: true, needed: true },
+        decision: { callId: "c1", active: true, needed: true, read: true },
         capture: idle,
         noActivity: false,
         ...over,
       });
     // MUTATION: opened at once — the dialog's window is made before FLAG_SECURE lands.
     expect(may({ decision: null })).toBe(false);
-    expect(may({ decision: { callId: "other", active: false, needed: false } })).toBe(false);
+    expect(may({ decision: { callId: "other", active: false, needed: false, read: true } })).toBe(
+      false,
+    );
     expect(may({ capture: { applied: false, pending: true, failed: false } })).toBe(false);
     expect(may({ capture: { applied: true, pending: false, failed: false } })).toBe(true);
     // Not needed for this call: at once. A prevent that failed: all the same (a ring seen).
-    expect(may({ decision: { callId: "c1", active: false, needed: false } })).toBe(true);
+    expect(may({ decision: { callId: "c1", active: false, needed: false, read: true } })).toBe(
+      true,
+    );
     expect(may({ capture: idle })).toBe(true);
     expect(may({ os: "ios", decision: null })).toBe(true);
   });
@@ -231,7 +235,7 @@ describe("a call whose people are not known, and the in-app ring", () => {
       ringModalMayShow({
         os: "android",
         callId: "c1",
-        decision: { callId: "c1", active: true, needed: true },
+        decision: { callId: "c1", active: true, needed: true, read: true },
         capture: pending,
         noActivity: true,
         ...over,
@@ -292,7 +296,7 @@ describe("a call whose people are not known, and the in-app ring", () => {
 
 describe("a block that did not turn on is said, with its code", () => {
   const flush = () => new Promise(r => setImmediate(r));
-  const needed = { callId: "c1", active: true, needed: true };
+  const needed = { callId: "c1", active: true, needed: true, read: true };
 
   it("the platform refusing the block: logged at ERROR with its cause, and the notice says so", async () => {
     mockPrevent.mockImplementationOnce(async () => {
@@ -333,7 +337,11 @@ describe("a block that did not turn on is said, with its code", () => {
     await flush();
     const failedState = { applied: false, pending: false, failed: true };
     expect(
-      blockFailedNotice("c1", { callId: "c1", active: false, needed: false }, failedState),
+      blockFailedNotice(
+        "c1",
+        { callId: "c1", active: false, needed: false, read: true },
+        failedState,
+      ),
     ).toBeNull();
     expect(blockFailedNotice("c1", { ...needed, callId: "c2" }, failedState)).toBeNull();
   });
@@ -357,8 +365,8 @@ describe("a block that did not turn on is said, with its code", () => {
 });
 
 describe("iPhone picture-in-picture while the block protects the call", () => {
-  const needed = { callId: "c1", active: true, needed: true };
-  const free = { callId: "c1", active: false, needed: false };
+  const needed = { callId: "c1", active: true, needed: true, read: true };
+  const free = { callId: "c1", active: false, needed: false, read: true };
 
   it("is off while the call needs the block, and before the guard decided; on otherwise", () => {
     // MUTATION: PiP left on — the system's PiP window shows a protected call's picture.
@@ -367,7 +375,7 @@ describe("iPhone picture-in-picture while the block protects the call", () => {
     expect(pipAllowed("c1", { ...free, callId: "c2" })).toBe(false);
     expect(pipAllowed("c1", free)).toBe(true);
     // Under the mini player the block is let go, and PiP stays off: it follows the need.
-    expect(pipAllowed("c1", { callId: "c1", active: false, needed: true })).toBe(false);
+    expect(pipAllowed("c1", { callId: "c1", active: false, needed: true, read: true })).toBe(false);
   });
 
   it("the iPhone says why, in the call screen's secondary text; nothing elsewhere", () => {
@@ -376,6 +384,26 @@ describe("iPhone picture-in-picture while the block protects the call", () => {
     );
     expect(pipOffNotice("android", "c1", needed)).toBeNull();
     expect(pipOffNotice("ios", "c1", free)).toBeNull();
+  });
+
+  it("PiP is off from the start, but nothing is said before the rows were read", () => {
+    // The guard's first word for a call: unknown reads as needed (fail-closed), rows unread.
+    const guessed = { callId: "c1", active: true, needed: true, read: false };
+    expect(pipAllowed("c1", guessed)).toBe(false);
+    // MUTATION: said on the guess — a call that turns out not to need the block flashes it.
+    expect(pipOffNotice("ios", "c1", guessed)).toBeNull();
+    // The rows read: this call needs no block. Nothing was said, and PiP is on now.
+    expect(pipOffNotice("ios", "c1", free)).toBeNull();
+    expect(pipAllowed("c1", free)).toBe(true);
+  });
+
+  it("the guard says whether it read the rows of everyone in the call", () => {
+    const guard = readFileSync(
+      join(ROOT, "src/features/screenshotBlock/components/CallScreenshotGuard.tsx"),
+      "utf8",
+    );
+    expect(guard).toMatch(/const rowsRead = people !== null && rows\?\.key === peopleKey;/);
+    expect(guard).toMatch(/read: rowsRead \}/);
   });
 
   it("every PiP of a call reads it: the full-screen view, the grid's tile, the close", () => {

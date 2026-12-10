@@ -62,6 +62,11 @@ export interface CallScreenshotDecision {
   active: boolean;
   /** The call needs the block, wherever its surface is: what picture-in-picture follows. */
   needed: boolean;
+  /**
+   * The rows of everyone in the call were read. Before that `needed` is the fail-closed
+   * guess (unknown reads as on): PiP stays off, but nothing is said of it yet.
+   */
+  read: boolean;
 }
 
 let decision: CallScreenshotDecision | null = null;
@@ -72,7 +77,8 @@ export function publishCallScreenshotDecision(next: CallScreenshotDecision | nul
   if (
     next?.callId === decision?.callId &&
     next?.active === decision?.active &&
-    next?.needed === decision?.needed
+    next?.needed === decision?.needed &&
+    next?.read === decision?.read
   ) {
     return;
   }
@@ -132,7 +138,10 @@ export function pipOffNotice(
   callId: string,
   d: CallScreenshotDecision | null,
 ): string | null {
-  return os === "ios" && d?.callId === callId && d.needed ? PIP_OFF_FOR_SCREENSHOT_BLOCK : null;
+  // MUTATION: said before the rows were read — a call that needs no block flashes the notice.
+  return os === "ios" && d?.callId === callId && d.needed && d.read
+    ? PIP_OFF_FOR_SCREENSHOT_BLOCK
+    : null;
 }
 
 /**
