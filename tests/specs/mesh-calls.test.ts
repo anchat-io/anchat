@@ -67,6 +67,7 @@ import {
 } from "@/calling/managers/meshCalls";
 import { WebRTCManager } from "@/calling/managers/WebRTCManager";
 import { MeshSignaling, toMeshEvent } from "@/calling/mesh/MeshSignaling";
+import { meshTilesOf } from "@/calling/mesh/meshParticipants";
 import { CallSessionStore } from "@/core/use-cases/calls/callSessions";
 import { CallAddRefusedError } from "@/calling/mesh/addVeto";
 import { EscalationLapsedError } from "@/calling/mesh/addPicker";
@@ -554,6 +555,52 @@ describe("the escalation of a 1:1 call", () => {
       return { t, readAt, adoptedAtRead, hint };
     }
 
+    it("at adoption the invitee's tile is Adding… until the add's answer, then Ringing…", async () => {
+      const e = escalation(1, () => {});
+      let answerAdd: () => void = () => {};
+      let addingAtAdd: string | undefined;
+      e.t.kit.seats.add.mockReset();
+      e.t.kit.seats.add.mockImplementation(async (...args: unknown[]) => {
+        e.t.ops.push({ op: "add", args });
+        addingAtAdd = e.t.current()?.participants.get("c")?.meshStatus;
+        await new Promise<void>(r => (answerAdd = r));
+        const [callId, , fresh] = args as [string, unknown, Array<{ seatId: string }>];
+        const d = drawnSeats(e.t);
+        const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
+        return parseGroupCallState(
+          wire(
+            3,
+            [
+              seat(d.mine, "joined", 1),
+              seat(d.peer, "joined", 2),
+              ...fresh.map(x => seat(x.seatId, "ringing", 0)),
+            ],
+            { call_id: callId },
+          ),
+          "add",
+        );
+      });
+      const adding = e.t.calls.add(e.t.current()!, ["c"]);
+      for (let i = 0; i < 100 && !e.t.ops.some(o => o.op === "add"); i++) await flush();
+      // MUTATION: showAdding left out of the escalation — nobody shown until the server answers.
+      expect(addingAtAdd).toBe("adding");
+      answerAdd();
+      await adding;
+      expect(e.t.current()?.participants.get("c")?.meshStatus).toBe("ringing");
+    });
+
+    it("an escalation failing after adoption leaves no Adding… tile", async () => {
+      const e = escalation(1, () => {});
+      e.t.kit.seats.add.mockReset();
+      e.t.kit.seats.add.mockImplementation(async () => {
+        throw new RpcError({ code: "SERVER_ERROR" as never, message: "boom" });
+      });
+      await expect(e.t.calls.add(e.t.current()!, ["c"])).rejects.toBeInstanceOf(RpcError);
+      // MUTATION: no finally / dropAdding — "Adding…" stays for a person nobody rings.
+      expect(e.t.current()?.mesh).toBeTruthy();
+      expect(e.t.current()?.participants.has("c")).toBe(false);
+    });
+
     it("the adder reads the server at the peer's hint, not at the next poll", async () => {
       let hint: (callId: string) => Promise<void> = async () => {};
       const e = escalation(2, (read, callId) => {
@@ -658,13 +705,30 @@ describe("the escalation of a 1:1 call", () => {
     });
     t.answers.leave = [wire(2, [])];
     const origin = t.current();
+    const before = [...origin!.participants.keys()];
     await expect(t.calls.add(origin!, ["c"])).rejects.toBeInstanceOf(EscalationLapsedError);
     expect(t.current()).toBe(origin);
+    // Lapsed before adoption: no tile was ever made, and the 1:1 call's people are as they were.
+    expect([...origin!.participants.keys()]).toEqual(before);
+    expect(meshTilesOf(origin!, "a")).toEqual([]);
     // Lapsed: the doors read for the add go with it.
     expect(t.signaling.forgetWarmedForAdd).toHaveBeenCalledWith("c1");
     expect(t.signaling.handOverToMesh).not.toHaveBeenCalled();
     expect(t.signaling.ringIntoMesh).not.toHaveBeenCalled();
     expect(t.ops.map(o => o.op).filter(o => o !== "heartbeat")).toEqual(["create", "leave"]);
+  });
+
+  it("a veto-refused escalation leaves the 1:1 call's people as before the tap", async () => {
+    const t = setup();
+    peerAgrees(t, false);
+    const origin = t.current()!;
+    const before = [...origin.participants.keys()];
+    await expect(t.calls.add(origin, ["c"])).rejects.toBeInstanceOf(CallAddRefusedError);
+    // MUTATION: an adding tile born at the tap — the 1:1 call holds a person nobody added.
+    expect(t.current()).toBe(origin);
+    expect(origin.mesh).toBeUndefined();
+    expect([...origin.participants.keys()]).toEqual(before);
+    expect(meshTilesOf(origin, "a")).toEqual([]);
   });
 
   it("the peer's no refuses the add: nothing created, nobody rung", async () => {

@@ -51,6 +51,7 @@ import { AddNeedsPaidTierError, CallAddRefusedError } from "@/calling/mesh/addVe
 import { EscalationLapsedError } from "@/calling/mesh/addPicker";
 import { useCallStore } from "@/calling/state/callStore";
 import { MESH_GRID_GAP, meshGridFrame, meshLayout } from "@/calling/mesh/meshLayout";
+import { ADDING_TEXT, callScreenView } from "@/calling/mesh/addingLine";
 import { ownTileAvatar } from "@/calling/mesh/meshParticipants";
 import { toCallEntry } from "@/features/calls/callEntry";
 import { RpcError } from "@/infrastructure/sync/types";
@@ -149,9 +150,30 @@ describe("Add and its picker", () => {
 
 describe("an add on its way", () => {
   it("its invitee's tile says Adding…, and takes a place in the call", () => {
-    expect(src("calling/components/MeshCallView.tsx")).toContain('adding: "Adding…",');
+    expect(ADDING_TEXT).toBe("Adding…");
+    expect(src("calling/components/MeshCallView.tsx")).toContain("adding: ADDING_TEXT,");
     // MUTATION: an adding tile left out of the count — a second add over-fills the call.
     expect(slotsLeft([{ status: "connected" }, { status: "adding" }], true)).toBe(1);
+  });
+
+  it("a 1:1 call being escalated keeps its layout and says Adding… under the name", () => {
+    // MUTATION: the grid chosen from the add in progress — a grid before anyone was added.
+    expect(callScreenView({ mesh: false, addInProgress: true })).toEqual({
+      grid: false,
+      addingLine: ADDING_TEXT,
+    });
+    // A group call: its grid, and the adding tiles say it; no line.
+    expect(callScreenView({ mesh: true, addInProgress: true })).toEqual({
+      grid: true,
+      addingLine: null,
+    });
+    expect(callScreenView({ mesh: false, addInProgress: false })).toEqual({
+      grid: false,
+      addingLine: null,
+    });
+    const screen = src("calling/components/CallScreen.tsx");
+    expect(screen).toMatch(/const isMesh = screenView\.grid;/);
+    expect(screen).toMatch(/screenView\.addingLine !== null &&/);
   });
 
   it("the call screen's Add is off while an add runs, told by the manager", () => {

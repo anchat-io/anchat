@@ -541,33 +541,44 @@ export class MeshCalls {
       throw new CallAddRefusedError();
     }
     this.session = session;
-    const call = await this.handler.adoptFromDirect(this.host.direct(), origin, callId, invitees, {
+    // Adopted with nobody rung yet: the invitees have no seats until the add below, and the
+    // server's answer to it is what rings their tiles.
+    const call = await this.handler.adoptFromDirect(this.host.direct(), origin, callId, [], {
       self: mineNow.joinSeq,
       peer: peerSeatNow.joinSeq,
     });
-    this.startHeartbeat(call);
-    await this.applyState(call, state);
-    timing.adopt_ms = watch.lap();
-    // 5. Only now are the invitees' seats made and rung, as an add to a live call is.
-    const added = await kit.seats.add(
-      callId,
-      mine,
-      inviteeSeats.map(i => i.seat),
-    );
-    timing.add_ms = watch.lap();
-    await this.admitSeats(
-      session,
-      inviteeSeats.map(i => ({ seat_id: i.seat.seatId, user_id: i.userId, device_id: null })),
-      "add",
-    );
-    await this.applyState(call, added);
-    // The roster before the ring: every party can name the invitee's seat before its
-    // ring (seconds: a door read, a handshake, a deposit per device) lets it join.
-    // MUTATION: sent after the ring — a party's stale roster in the ring window and the
-    // invitee's join meet a seat nobody here can name.
-    void this.sendRoster(session, "forced");
-    const rung = await this.ringAll(session, inviteeSeats, cert, timing);
-    return { callId, rung };
+    // A group call now: the invitees' tiles, "adding", until the server's answer rings them;
+    // gone with the add's failure, or if nothing rang them. Never before this point: no invitee
+    // is drawn while the call is still 1:1.
+    // MUTATION: left out — the grid shows nobody being added until the server answers.
+    this.handler.showAdding(invitees);
+    try {
+      this.startHeartbeat(call);
+      await this.applyState(call, state);
+      timing.adopt_ms = watch.lap();
+      // 5. Only now are the invitees' seats made and rung, as an add to a live call is.
+      const added = await kit.seats.add(
+        callId,
+        mine,
+        inviteeSeats.map(i => i.seat),
+      );
+      timing.add_ms = watch.lap();
+      await this.admitSeats(
+        session,
+        inviteeSeats.map(i => ({ seat_id: i.seat.seatId, user_id: i.userId, device_id: null })),
+        "add",
+      );
+      await this.applyState(call, added);
+      // The roster before the ring: every party can name the invitee's seat before its
+      // ring (seconds: a door read, a handshake, a deposit per device) lets it join.
+      // MUTATION: sent after the ring — a party's stale roster in the ring window and the
+      // invitee's join meet a seat nobody here can name.
+      void this.sendRoster(session, "forced");
+      const rung = await this.ringAll(session, inviteeSeats, cert, timing);
+      return { callId, rung };
+    } finally {
+      this.handler.dropAdding(invitees);
+    }
   }
 
   /**

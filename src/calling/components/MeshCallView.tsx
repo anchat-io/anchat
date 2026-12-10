@@ -24,10 +24,11 @@ import { useProfile } from "@/presentation/hooks/useProfile";
 import { meshLayout } from "../mesh/meshLayout";
 import type { MeshTileStatus } from "../types/CallTypes";
 import { UNNAMED_TILE_TEXT } from "../mesh/unnamedTile";
+import { ADDING_TEXT } from "../mesh/addingLine";
 
 /** What a tile says under the name; nothing for a pair that is up. */
 export const MESH_STATUS_TEXT: Record<MeshTileStatus, string | null> = {
-  adding: "Adding…",
+  adding: ADDING_TEXT,
   ringing: "Ringing…",
   no_answer: "Didn't answer",
   declined: "Declined",

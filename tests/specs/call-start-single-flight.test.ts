@@ -192,6 +192,17 @@ describe("one add at a time (single flight)", () => {
     expect(t.progress).toEqual([true, false]);
   });
 
+  it("a failed add says it is over: in progress, then not", async () => {
+    const t = adding();
+    (t.m as unknown as { mesh: { add: unknown } }).mesh.add = jest.fn(async () => {
+      throw new Error("veto refused");
+    });
+    await expect(t.m.addToCall(["carol"])).rejects.toThrow("veto refused");
+    // MUTATION: the progress left on after a failure — Add stays off, the line stays up.
+    expect(t.progress).toEqual([true, false]);
+    expect(t.m.isAdding()).toBe(false);
+  });
+
   it("an Add of other people while one runs is refused; after it, the next goes", async () => {
     const t = adding();
     const first = t.m.addToCall(["carol"]);
