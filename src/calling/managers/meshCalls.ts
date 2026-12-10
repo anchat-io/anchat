@@ -213,6 +213,8 @@ interface Session {
    * rosters stay apart (each refused someone) never answer each other for ever.
    */
   rosterSent: Map<string, Set<string>>;
+  /** The people the host removed from this call: only the host may bring them back. */
+  removedPeople: Set<string>;
   /**
    * When each wake of the last hour asked for a beat, by kind (`WAKE_BEATS_PER_HOUR` each): a
    * flood of one kind never spends the other's.
@@ -320,8 +322,12 @@ export class MeshCalls {
     const { judge, contacts } = this.host.groupCalls();
     const self = this.host.getUserId();
     const out: string[] = [];
+    const session = this.sessionOf(call);
+    const isHost = !!session && session.last?.hostSeatId === session.seat.seatId;
     for (const userId of await contacts()) {
       if (userId === self || call.participants.has(userId)) continue;
+      // Someone the host removed is offered to the host alone.
+      if (session?.removedPeople.has(userId) && !isHost) continue;
       if ((await judge.hasRingKey(userId)) && !(await judge.blockedEitherWay(userId))) {
         out.push(userId);
       }
@@ -440,6 +446,7 @@ export class MeshCalls {
       unpaired: new Map(),
       saidLeft: new Map(),
       rosterSent: new Map(),
+      removedPeople: new Set(),
       wakes: { leave: [], changed: [] },
       out: new Map(),
       conversationId: origin.conversationId,
@@ -572,6 +579,7 @@ export class MeshCalls {
       unpaired: new Map(),
       saidLeft: new Map(),
       rosterSent: new Map(),
+      removedPeople: new Set(),
       wakes: { leave: [], changed: [] },
       out: new Map(),
       conversationId: origin.conversationId,
@@ -585,7 +593,7 @@ export class MeshCalls {
       userId: this.host.getUserId(),
       deviceId: await this.requireSignaling().selfDeviceId(),
     });
-    await this.admitSeats(session, (body.roster as GroupRosterSeat[]) ?? [], "origin");
+    await this.admitSeats(session, (body.roster as GroupRosterSeat[]) ?? [], "origin", adder);
     const roster = session.roster;
     const adderSeatId = [...roster].find(([, e]) => e.userId === adder)?.[0];
     if (!adderSeatId) {
@@ -648,6 +656,14 @@ export class MeshCalls {
         .filter((u): u is string => u !== undefined),
     );
     if (invitees.some(u => inCall.has(u))) throw new CallAddRefusedError();
+    // Someone the host removed: only the host adds them back.
+    // MUTATION: let through — a non-host's add rings the person the host removed.
+    if (
+      invitees.some(u => session.removedPeople.has(u)) &&
+      session.last?.hostSeatId !== session.seat.seatId
+    ) {
+      throw new CallAddRefusedError();
+    }
     const parties = mesh.partyIds().filter(u => mesh.party(u)?.joinSeq !== null);
     const ask: VetoAsk = {
       askId: newAskId(),
@@ -864,6 +880,7 @@ export class MeshCalls {
     session: Session,
     seats: readonly GroupRosterSeat[],
     source: "escalation" | "origin" | "add" | "ring" | "roster",
+    from: string | null = null,
   ): Promise<void> {
     const self = this.host.getUserId();
     for (const s of seats) {
@@ -883,6 +900,16 @@ export class MeshCalls {
           logger.warn("call.mesh.seat_refused", { why: "own_account", source });
           continue;
         }
+      } else if (
+        session.removedPeople.has(s.user_id) &&
+        !this.hostMayReAdd(session, source, from)
+      ) {
+        // The host removed this person from the call: only the host brings them back. A seat
+        // for them from anyone else is someone in the call this phone will not pair with.
+        // MUTATION: admitted — a modified party brings back the person the host removed.
+        session.out.set(s.seat_id, "refused");
+        logger.warn("call.mesh.seat_refused", { why: "removed_not_host", source });
+        continue;
       } else {
         const why = await this.seatAcceptable(s.user_id);
         if (why) {
@@ -895,8 +922,61 @@ export class MeshCalls {
       // have several (the gone ones are history). Nothing a roster says removes a seat.
       // MUTATION: the person's other seats deleted — a stale roster naming a gone seat
       // takes the person's live seat out.
-      session.roster.set(s.seat_id, { userId: s.user_id, deviceId: s.device_id });
+      session.roster.set(s.seat_id, {
+        userId: s.user_id,
+        deviceId: s.device_id,
+        namedBy: source === "add" || source === "escalation" ? self : from,
+      });
     }
+  }
+
+  /**
+   * `person` was just learned removed: a live seat of theirs this phone took before it knew,
+   * named by anyone but the host, is a re-add the host did not make (a modified party can name
+   * the new seat before this phone hears of the removal). It goes out of this phone's call.
+   * The seats refused, to be drawn with no name.
+   * MUTATION: kept — a roster that outruns the removal brings the person back.
+   */
+  private async refuseUnhostedSeats(
+    session: Session,
+    state: GroupCallState,
+    person: string,
+  ): Promise<string[]> {
+    const host = this.hostUser(session);
+    const self = this.host.getUserId();
+    const isHost = state.hostSeatId === session.seat.seatId;
+    const refused: string[] = [];
+    for (const [seatId, e] of session.roster) {
+      if (e.userId !== person || session.out.has(seatId)) continue;
+      const seat = seatOf(state, seatId);
+      if (!seat || seat.state === "gone") continue;
+      const byHost = (host !== null && e.namedBy === host) || (isHost && e.namedBy === self);
+      if (byHost) continue;
+      session.out.set(seatId, "refused");
+      refused.push(seatId);
+      logger.warn("call.mesh.seat_refused", { why: "removed_not_host", source: "removal" });
+    }
+    if (refused.length > 0 && this.handler.heldParties().has(person)) {
+      session.showing.delete(person);
+      await this.handler.partyLeft(person, true, null);
+    }
+    return refused;
+  }
+
+  /** The person on the call's host seat, as this phone's roster names it; null for none. */
+  private hostUser(session: Session): string | null {
+    const host = session.last?.hostSeatId ?? null;
+    return host ? (session.roster.get(host)?.userId ?? null) : null;
+  }
+
+  /**
+   * Whether a seat for a person the host removed may be taken: this phone's own add while it
+   * holds the host seat, or a roster (or a handed roster) from the host itself.
+   */
+  private hostMayReAdd(session: Session, source: string, from: string | null): boolean {
+    if (source === "add") return session.last?.hostSeatId === session.seat.seatId;
+    const host = this.hostUser(session);
+    return host !== null && from === host;
   }
 
   /**
@@ -1022,6 +1102,7 @@ export class MeshCalls {
       unpaired: new Map(),
       saidLeft: new Map(),
       rosterSent: new Map(),
+      removedPeople: new Set(),
       wakes: { leave: [], changed: [] },
       out: new Map(),
       conversationId: ring.conversationId,
@@ -1029,7 +1110,7 @@ export class MeshCalls {
       addedBy: ring.from,
       originCallId: null,
     };
-    await this.admitSeats(session, ring.roster, "ring");
+    await this.admitSeats(session, ring.roster, "ring", ring.from);
     if (!this.host.isLive(call)) return;
     this.session = session;
     // This device is the one on its seat now: the roster it sends says so.
@@ -1282,10 +1363,21 @@ export class MeshCalls {
       invitees: (evt.body.invitees as string[]) ?? [],
       adderTierCert: String(evt.body.adder_tier_cert),
     };
-    const ok = await answerVetoAsk(
-      { adder: evt.from, callKey: evt.callId, ask, selfUserId: this.host.getUserId() },
-      { judge: kit.judge, ledger: kit.vetoLedger, now: () => kit.now() },
-    );
+    // Someone the host removed from this call is added back by the host alone: anyone else's
+    // ask naming them is answered no.
+    // MUTATION: asked as any add — a non-host brings back the person the host removed.
+    const session = this.session?.callId === evt.callId ? this.session : null;
+    const reAddRefused =
+      session !== null &&
+      ask.invitees.some(u => session.removedPeople.has(u)) &&
+      this.hostUser(session) !== evt.from;
+    if (reAddRefused) logger.info("call.mesh.veto_no", { why: "removed_not_host" });
+    const ok =
+      !reAddRefused &&
+      (await answerVetoAsk(
+        { adder: evt.from, callKey: evt.callId, ask, selfUserId: this.host.getUserId() },
+        { judge: kit.judge, ledger: kit.vetoLedger, now: () => kit.now() },
+      ));
     const signaling = this.requireSignaling();
     const mesh = signaling.meshOf(evt.callId);
     const answer = { ask_id: ask.askId, ok };
@@ -1312,7 +1404,7 @@ export class MeshCalls {
       const call = this.host.getCurrentCall();
       if (!session || session.callId !== evt.callId || !call) return null;
       const before = session.roster.size;
-      await this.admitSeats(session, seats, "roster");
+      await this.admitSeats(session, seats, "roster", evt.from);
       if (this.session !== session) return null;
       const lacking = this.rosterLacks(session, seats);
       logger.info("call.mesh.roster_received", {
@@ -1677,8 +1769,14 @@ export class MeshCalls {
     // A seat the host removed is out of this phone's call for good: its person's frames are
     // a stranger's, and coming back is a new seat through the veto round and the gate.
     for (const seat of state.seats) {
-      if (seat.removed && seat.seatId !== session.seat.seatId)
+      if (seat.removed && seat.seatId !== session.seat.seatId) {
         session.out.set(seat.seatId, "removed");
+        const person = session.roster.get(seat.seatId)?.userId;
+        if (person && !session.removedPeople.has(person)) {
+          session.removedPeople.add(person);
+          lateRefused.push(...(await this.refuseUnhostedSeats(session, state, person)));
+        }
+      }
     }
     // Every live seat is drawn: the ones this phone shows nobody on, as tiles with no name.
     this.handler.showUnnamed([

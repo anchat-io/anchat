@@ -43,6 +43,8 @@ export interface HeldParty {
 export interface RosterEntry {
   userId: string;
   deviceId: string | null;
+  /** Who named this seat to this phone (a roster's sender, a ring's adder; this account for its own add). */
+  namedBy?: string | null;
 }
 
 export type MeshAction =

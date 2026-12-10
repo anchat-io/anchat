@@ -2085,6 +2085,104 @@ describe("in the call", () => {
       expect(t.kit.seats.heartbeat.mock.calls.length).toBe(before + 60);
     });
 
+    describe("only the host adds a removed person back", () => {
+      const D2 = "f".repeat(32);
+      /** d is removed in a call whose host seat is `host`; c, d joined before. */
+      async function removedD(host: string) {
+        const t = await hostInCall(host);
+        t.answers.heartbeat = [
+          wire(
+            4,
+            [
+              seat(seatOfUser("a"), "joined", 1),
+              seat(seatOfUser("b"), "joined", 2),
+              seat(seatOfUser("c"), "joined", 3),
+              { seat_id: D, state: "gone", left_reason: "LEFT", join_seq: 4, removed: true },
+            ],
+            { host_seat_id: host },
+          ),
+        ];
+        t.ticks[0]!.onTick();
+        await flush();
+        expect(t.calls.handler.heldParties().has("d")).toBe(false);
+        return t;
+      }
+      const withD2 = (host: string) =>
+        wire(
+          5,
+          [
+            seat(seatOfUser("a"), "joined", 1),
+            seat(seatOfUser("b"), "joined", 2),
+            seat(seatOfUser("c"), "joined", 3),
+            { seat_id: D, state: "gone", left_reason: "LEFT", join_seq: 4, removed: true },
+            seat(D2, "ringing", 0),
+          ],
+          { host_seat_id: host },
+        );
+      const naming = (from: string): GroupCallEvent => ({
+        callId: CALL,
+        from,
+        type: "group.roster",
+        body: { version: 5, seats: [{ seat_id: D2, user_id: "d", device_id: null }] },
+      });
+
+      it("a roster from a party that is not the host naming them is refused: a tile with no name", async () => {
+        const t = await removedD(seatOfUser("c"));
+        t.answers.heartbeat = [withD2(seatOfUser("c"))];
+        await t.calls.onGroupEvent(naming("a"));
+        t.ticks[0]!.onTick();
+        await flush();
+        // MUTATION: admitted — a modified party brings back the person the host removed.
+        expect(t.calls.handler.heldParties().has("d")).toBe(false);
+        expect(t.current()?.participants.get(`unnamed:${D2}`)?.meshStatus).toBe("unnamed");
+      });
+
+      it("the same roster from the host is taken: they ring again", async () => {
+        const t = await removedD(seatOfUser("a"));
+        t.answers.heartbeat = [withD2(seatOfUser("a"))];
+        await t.calls.onGroupEvent(naming("a"));
+        t.ticks[0]!.onTick();
+        await flush();
+        expect(t.calls.handler.heldParties().get("d")).toMatchObject({ joinSeq: null });
+        expect(t.current()?.participants.get("d")?.meshStatus).toBe("ringing");
+      });
+
+      it("this phone adds them back only from the host seat; elsewhere nothing is sent", async () => {
+        const n = await removedD(seatOfUser("a"));
+        // MUTATION: let through — a non-host's add rings the person the host removed.
+        await expect(n.calls.add(n.current()!, ["d"])).rejects.toBeInstanceOf(CallAddRefusedError);
+        expect(n.kit.seats.add).not.toHaveBeenCalled();
+        expect(await n.calls.addable(n.current()!)).not.toContain("d");
+        const h = await removedD(seatOfUser("b"));
+        expect(await h.calls.addable(h.current()!)).toContain("d");
+      });
+
+      it("a veto ask naming them is answered no unless the host asks", async () => {
+        const ask = (from: string): GroupCallEvent => ({
+          callId: CALL,
+          from,
+          type: "group.veto-ask",
+          body: {
+            ask_id: "5".repeat(32),
+            origin_call_id: "c1",
+            invitees: ["d"],
+            adder_tier_cert: `cert-of-${from}`,
+          },
+        });
+        const answers = (t: Awaited<ReturnType<typeof removedD>>) =>
+          t.sealed
+            .filter(x => x.data.type === "group.veto-answer")
+            .map(x => (x.data.body as { ok: boolean }).ok);
+        const n = await removedD(seatOfUser("a"));
+        await n.calls.onGroupEvent(ask("c"));
+        // MUTATION: asked as any add — the person the host removed is let back by a non-host.
+        expect(answers(n)).toEqual([false]);
+        const h = await removedD(seatOfUser("a"));
+        await h.calls.onGroupEvent(ask("a"));
+        expect(answers(h)).toEqual([true]);
+      });
+    });
+
     it("a removed phone coming back on a fresh cap is told it was removed", async () => {
       const t = await inCall();
       t.answers.heartbeat = [new DoorSocketError("unopened", "the socket failed")];

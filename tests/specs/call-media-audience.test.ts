@@ -526,7 +526,7 @@ describe("the intruder", () => {
     expect(audience(t)).toEqual([]);
   });
 
-  it("a removed person added back by a modified party, with no veto, is never hidden", async () => {
+  it("a removed person added back by a modified party, with no veto, is refused and never hidden", async () => {
     const t = await inCall();
     const D1 = seatOfUser("d");
     const D2 = seatOfUser("e");
@@ -546,10 +546,13 @@ describe("the intruder", () => {
     await flush();
     await t.calls.handler.onFrame(offer("d", 8, 1));
     await flush();
-    // d is on screen (named: a contact this phone takes), its old seat out for good, and
-    // whatever is paired is a party with a tile.
+    // Only the host brings back a person the host removed: d's new seat is someone in the
+    // call this phone will not pair with — drawn with no name, sent nothing.
+    // MUTATION: admitted — a modified party brings back the person the host removed.
     const call = t.current()!;
-    expect(call.participants.has("d") || call.participants.has(`unnamed:${D2}`)).toBe(true);
+    expect(call.participants.has("d")).toBe(false);
+    expect(call.participants.get(`unnamed:${D2}`)?.meshStatus).toBe("unnamed");
+    expect(t.webrtc.pcs.has("d")).toBe(false);
     expect(audience(t)).toEqual([]);
   });
 });
