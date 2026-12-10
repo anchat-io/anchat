@@ -5,6 +5,7 @@
  * explorer, Send NFT CTA.
  */
 
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import React, { useCallback } from "react";
 import { View, Text, Pressable, Image, ScrollView, Linking, Platform } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
@@ -252,6 +253,7 @@ export function NFTDetailScreen({ nft, onSend, onClose, styles }: Props) {
                 <View style={detailsDividerStyle} />
                 <Pressable
                   onPress={() => {
+                    beginAppExcursion("browser");
                     Linking.openURL(explorer).catch(() => {});
                   }}
                   style={({ pressed }) => [detailsRowStyle, pressed && { opacity: 0.6 }]}

@@ -17,6 +17,7 @@
  * Android previously had no private option at all.
  */
 
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import { useCallback, useRef } from "react";
 import { Linking, Platform } from "react-native";
 import { showAlert } from "@/shared/alert";
@@ -129,6 +130,7 @@ async function openInTorBrowser(url: string): Promise<void> {
     });
     return;
   }
+  beginAppExcursion("browser");
   await Linking.openURL(toTorBrowserUrl(url));
 }
 
@@ -203,6 +205,7 @@ export function useLinkHandler(options: UseLinkHandlerOptions = {}) {
   const openInDefaultBrowser = useCallback(
     (url: string) => {
       onLinkOpen(url);
+      beginAppExcursion("browser");
       Linking.openURL(url);
     },
     [onLinkOpen],
@@ -317,7 +320,13 @@ export function useLinkHandler(options: UseLinkHandlerOptions = {}) {
       showAlert("Leave AnChat?", message, [
         torInstalled
           ? { text: "Open in Tor Browser", onPress: () => void openInTor(url) }
-          : { text: "Get Tor Browser", onPress: () => void Linking.openURL(TOR_STORE_URL) },
+          : {
+              text: "Get Tor Browser",
+              onPress: () => {
+                beginAppExcursion("browser");
+                void Linking.openURL(TOR_STORE_URL);
+              },
+            },
         {
           text: "Open Default Browser",
           onPress: () => openInDefaultBrowser(url),

@@ -5,6 +5,7 @@
  * Reuses the SDK's `useNFT().transferNFT` method.
  */
 
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import { logger } from "@/infrastructure/logger";
 import { sendFailureFields } from "@/features/wallet/sendFailureFields";
 import React, { useCallback, useState } from "react";
@@ -294,6 +295,7 @@ export function SendNFTSheet({
         sentButtons.push({
           text: explorer.label,
           onPress: () => {
+            beginAppExcursion("browser");
             Linking.openURL(explorer.url).catch(() => {});
             handleSentClose();
           },

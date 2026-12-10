@@ -3,6 +3,7 @@
  * Step 1: Pick friend | Step 2: Pick token | Step 3: Enter amount | Step 4: Confirm + message
  */
 
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import { logger } from "@/infrastructure/logger";
 import { sendFailureFields } from "@/features/wallet/sendFailureFields";
 import React, { useCallback } from "react";
@@ -600,6 +601,7 @@ export function SendSheet({
         sentButtons.push({
           text: explorer.label,
           onPress: () => {
+            beginAppExcursion("browser");
             Linking.openURL(explorer.url).catch(() => {});
             onClose();
           },

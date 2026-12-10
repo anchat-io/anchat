@@ -1,0 +1,162 @@
+/**
+ * An excursion the app itself starts: a system picker, the camera, the share sheet, a
+ * permission prompt, a link opened outside, the system settings.
+ *
+ * On Android each of them takes the app to the background (another activity is in front), and
+ * the history vault closes there (`historyDrain.ts`): the chat came back from a photo picker
+ * drawn as skeletons while it opened again. An excursion the app started holds the vault open
+ * (`historyBackgroundHold.ts`) until the user is back, so nothing closes and no text is dropped.
+ *
+ * Bounded, never forgotten:
+ *  - the app's return (`active`) ends it;
+ *  - one that never left the foreground ends after `EXCURSION_LEAVE_GRACE_MS` (an iPhone's
+ *    pickers and sheets leave the app in front or inactive, and change nothing);
+ *  - behind, it is held only in background time the OS grants (the app is then neither
+ *    suspended nor frozen), task after task, for at most `EXCURSION_MAX_MS`; time refused or
+ *    over (iOS's deadline less a margin, its expiry report) ends it, and the vault closes as the
+ *    background rule says;
+ *  - the screen going off, a screensaver and a device lock close the vault at once whatever is
+ *    held.
+ */
+
+import { AppState } from "react-native";
+import type * as BackgroundTask from "anchat-background-task";
+
+import { logger } from "@/infrastructure/logger";
+import { holdHistoryOpen } from "@/infrastructure/db/historyBackgroundHold";
+
+/**
+ * The OS's background time, loaded at the first excursion: the callers that mark one (the
+ * permission backends, the settings openers) do not load the native module with them.
+ */
+function backgroundTask(): typeof BackgroundTask {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  return require("anchat-background-task") as typeof BackgroundTask;
+}
+
+/** The longest an excursion holds the vault open behind. */
+export const EXCURSION_MAX_MS = 2 * 60 * 1000;
+/** An excursion that has not taken the app out of the foreground by then is over. */
+export const EXCURSION_LEAVE_GRACE_MS = 5_000;
+/** One OS task's share of the excursion (Android's background-time service ends a task at 30 s). */
+export const EXCURSION_TASK_MS = 25_000;
+/** How long before iOS's deadline the excursion lets the vault go. */
+const EXPIRY_MARGIN_MS = 3_000;
+
+export type ExcursionKind =
+  "picker" | "camera" | "share" | "permission" | "browser" | "settings" | "document";
+
+interface Excursion {
+  kind: ExcursionKind;
+  startedAt: number;
+  release: () => void;
+  taskId: string | null;
+  timers: Set<ReturnType<typeof setTimeout>>;
+  offAppState: () => void;
+  offExpired: () => void;
+}
+
+let current: Excursion | null = null;
+
+/** Whether an excursion the app started is under way. */
+export function inAppExcursion(): boolean {
+  return current !== null;
+}
+
+/**
+ * The app is about to hand the screen to the system (`kind`): hold the history vault open until
+ * the user is back. Call it right before the hand-off. One at a time: a second one while the
+ * first runs is the same excursion.
+ */
+export function beginAppExcursion(kind: ExcursionKind): void {
+  if (current) return;
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const sub = AppState.addEventListener("change", state => {
+    if (state === "active") endAppExcursion("returned");
+    else if (state === "background" && excursion.taskId === null) void holdTime(excursion);
+  });
+  const excursion: Excursion = {
+    kind,
+    startedAt: Date.now(),
+    release: holdHistoryOpen(`excursion:${kind}`),
+    taskId: null,
+    timers,
+    offAppState: () => sub.remove(),
+    // Heard once the excursion holds OS time (`holdTime`).
+    offExpired: () => undefined,
+  };
+  current = excursion;
+  after(excursion, EXCURSION_LEAVE_GRACE_MS, () => {
+    if (AppState.currentState === "active") endAppExcursion("not_left");
+  });
+  logger.info("excursion.begin", { kind });
+}
+
+/** The excursion is over (the app is back, or its bound is reached): the vault is let go. */
+export function endAppExcursion(reason: string): void {
+  const excursion = current;
+  if (!excursion) return;
+  current = null;
+  for (const timer of excursion.timers) clearTimeout(timer);
+  excursion.offAppState();
+  excursion.offExpired();
+  if (excursion.taskId) backgroundTask().endBackgroundTime(excursion.taskId);
+  excursion.release();
+  logger.info("excursion.end", {
+    kind: excursion.kind,
+    reason,
+    ms: Date.now() - excursion.startedAt,
+  });
+}
+
+function after(excursion: Excursion, ms: number, run: () => void): void {
+  const timer = setTimeout(() => {
+    excursion.timers.delete(timer);
+    if (current === excursion) run();
+  }, ms);
+  excursion.timers.add(timer);
+}
+
+/**
+ * Behind: background time from the OS, task after task (each begun before the last one is
+ * given back), up to `EXCURSION_MAX_MS` in all. No time, no hold.
+ */
+async function holdTime(excursion: Excursion): Promise<void> {
+  const { backgroundSecondsRemaining, beginBackgroundTime, endBackgroundTime } = backgroundTask();
+  let id: string | null = null;
+  try {
+    id = await beginBackgroundTime("app-excursion");
+  } catch {
+    id = null;
+  }
+  if (current !== excursion) {
+    if (id) endBackgroundTime(id);
+    return;
+  }
+  if (!id) {
+    endAppExcursion("no_background_time");
+    return;
+  }
+  const previous = excursion.taskId;
+  if (previous === null) {
+    excursion.offExpired = backgroundTask().onBackgroundTimeExpired(expired => {
+      if (current === excursion && excursion.taskId === expired) endAppExcursion("expired");
+    });
+  }
+  excursion.taskId = id;
+  if (previous) endBackgroundTime(previous);
+  let windowMs = Math.min(EXCURSION_TASK_MS, EXCURSION_MAX_MS - (Date.now() - excursion.startedAt));
+  const seconds = await backgroundSecondsRemaining();
+  if (typeof seconds === "number") {
+    windowMs = Math.min(windowMs, seconds * 1000 - EXPIRY_MARGIN_MS);
+  }
+  if (current !== excursion) return;
+  if (windowMs <= 0) {
+    endAppExcursion("time_over");
+    return;
+  }
+  after(excursion, windowMs, () => {
+    if (Date.now() - excursion.startedAt >= EXCURSION_MAX_MS - 1) endAppExcursion("max");
+    else void holdTime(excursion);
+  });
+}

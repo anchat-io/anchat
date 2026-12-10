@@ -15,6 +15,8 @@
  * Pure of React Native: `Linking` is passed in, so the outcomes can be tested.
  */
 
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
+
 /** Where the switch is, in words: what the card says, and the steps before Settings opens. */
 export const KEYBOARD_SETTINGS_PATH = "Settings → General → Keyboard";
 
@@ -28,5 +30,6 @@ export interface SettingsOpener {
 
 /** Opens Settings on AnChat's page. A failure to open rejects; the caller says so. */
 export async function openKeyboardSettings(linking: SettingsOpener): Promise<void> {
+  beginAppExcursion("settings");
   await linking.openSettings();
 }

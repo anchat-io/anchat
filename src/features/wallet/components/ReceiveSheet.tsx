@@ -3,6 +3,7 @@
  * Shows QR code + wallet address. Copy, Share, or Share to Friend (sends DM).
  */
 
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import React, { useCallback } from "react";
 import { View, Text, Pressable, ScrollView, Share } from "react-native";
 import * as Clipboard from "expo-clipboard";
@@ -108,6 +109,7 @@ export function ReceiveSheet({
 
   const handleShare = useCallback(async () => {
     try {
+      beginAppExcursion("share");
       await Share.share({
         message: sharedAddressText(chainLabel, walletAddress),
       });

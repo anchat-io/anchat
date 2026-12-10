@@ -28,6 +28,7 @@
  * this decides what to say — see `describeScanOutcome`.
  */
 
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import React, { useCallback, useEffect, useRef } from "react";
 import { Linking, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -110,7 +111,10 @@ export function SafetyNumberScanner({
         <View style={styles.buttonRow}>
           <TouchableOpacity
             style={[styles.button, { backgroundColor: theme.colors.primary }]}
-            onPress={() => void Linking.openSettings()}
+            onPress={() => {
+              beginAppExcursion("settings");
+              void Linking.openSettings();
+            }}
           >
             <Text style={[styles.buttonText, { color: theme.colors.background }]}>
               Open Settings

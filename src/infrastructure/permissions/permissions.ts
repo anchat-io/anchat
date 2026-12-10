@@ -11,6 +11,7 @@
  *   as a permission granted in Settings, found when the app returns to the
  *   foreground.
  */
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import { AppState, Linking, type AppStateStatus } from "react-native";
 import { showAlert } from "@/shared/alert";
 import { logger } from "@/infrastructure/logger";
@@ -94,6 +95,7 @@ export async function openPermissionSettings(kind: PermissionKind): Promise<void
     await backendOf(kind).request();
     return;
   }
+  beginAppExcursion("settings");
   await Linking.openSettings();
 }
 

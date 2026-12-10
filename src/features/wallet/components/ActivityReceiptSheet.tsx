@@ -8,6 +8,7 @@
  * the row's own rule: a lookalike is named as a warning and never by its address.
  * Amounts and names stay inside `PrivacyShield` as they are in the row.
  */
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import React, { useEffect, useRef, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
@@ -86,6 +87,7 @@ function ReceiptBody({ tx, friends }: { tx: ActivityItem; friends: FriendWallet[
       });
   };
   const openExplorer = () => {
+    beginAppExcursion("browser");
     Linking.openURL(tx.explorerUrl).catch((error: unknown) => {
       logger.warn("wallet.explorer_open_failed", { error: String(error) });
     });

@@ -14,6 +14,7 @@
  * the app still opens the user's own messages meanwhile. Only its button takes touches.
  */
 
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import { useSyncExternalStore } from "react";
 import { Image, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,6 +29,7 @@ import { appRefusalMessage, formatUserError } from "@/shared/errorMessages";
 const MARK = require("@/assets/images/splash-icon.png");
 
 function openStorePage(url: string): void {
+  beginAppExcursion("browser");
   void Linking.openURL(url).catch(err =>
     logger.error("app_refusal.store_page_failed", err, { url }),
   );

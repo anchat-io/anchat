@@ -6,6 +6,7 @@
  * handled by the parent route file (router.back / emit events).
  */
 
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import React, { useCallback, useMemo, useState } from "react";
 import { View, Text, Image, Linking, Platform } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
@@ -476,6 +477,7 @@ export function TokenDetailScreen({
                       <View style={aboutDividerStyle} />
                       <Pressable
                         onPress={() => {
+                          beginAppExcursion("browser");
                           Linking.openURL(explorer).catch(() => {});
                         }}
                         feedback="overlay"
