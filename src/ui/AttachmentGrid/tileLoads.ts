@@ -11,7 +11,12 @@
  *
  * Here a tile has one entry that outlives renders, and four states for four facts:
  *
- *   loading   an attempt is in the air.
+ *   loading   an attempt is in the air. A tile that was already drawn keeps its
+ *             picture (`uri`) while new inputs load: the sender's own tile is
+ *             loaded from its own copy at the tap, and its row changes under it
+ *             when the file is stored (the stored id, then the server's echo).
+ *             Dropping the picture there put a spinner, then a fresh decrypt, in
+ *             place of the photo once per tile: the collage flashed tile by tile.
  *   loaded    the picture is on the device.
  *   empty     nothing to load from (no stored file, no key): nothing failed.
  *   waiting   the transport was down (`isTransportDown`): the connection coming
@@ -26,6 +31,7 @@
  * unrelated state change cannot start a second attempt. No timer anywhere.
  */
 
+import type { AttachmentMetadata } from "@/services/AttachmentService";
 import { isTransportDown } from "@/shared/transportDown";
 import {
   classifyMediaLoadFailure,
@@ -35,11 +41,23 @@ import {
 } from "@/shared/mediaLoadFailure";
 
 export type TileState =
-  | { kind: "loading" }
+  | { kind: "loading"; uri?: string }
   | { kind: "loaded"; uri: string }
   | { kind: "empty" }
   | { kind: "waiting" }
   | { kind: "failed"; failure: MediaLoadFailure };
+
+/** Every input the load reads: a tile whose signature changed is loaded afresh. */
+export function tileSignature(a: AttachmentMetadata): string {
+  return [a.local_uri ?? "", a.encrypted_file_url ?? "", a.encryption_key ?? ""].join("|");
+}
+
+/** The picture a tile draws in this state: the loaded one, or the one kept while it loads again. */
+export function shownUriOf(state: TileState | undefined): string | undefined {
+  if (state?.kind === "loaded") return state.uri;
+  if (state?.kind === "loading") return state.uri;
+  return undefined;
+}
 
 export interface TileLoadHooks {
   /** A tile entered `waiting` (not on every retry of one already waiting): log it, once per outage. */
@@ -132,7 +150,12 @@ export class TileLoads {
 
   private start(id: string, signature: string, wasWaiting: boolean): void {
     const attempt = ++this.attempts;
-    this.entries.set(id, { signature, state: { kind: "loading" }, attempt });
+    const shown = shownUriOf(this.entries.get(id)?.state);
+    this.entries.set(id, {
+      signature,
+      state: shown === undefined ? { kind: "loading" } : { kind: "loading", uri: shown },
+      attempt,
+    });
     this.changed();
     this.load(id).then(
       uri => this.settle(id, attempt, uri === null ? { kind: "empty" } : { kind: "loaded", uri }),

@@ -24,10 +24,10 @@ import { InteractionManager, Pressable, Text, View } from "react-native";
 import { Spinner } from "@/ui/motion";
 
 import { createStyles, GRID_MAX_WIDTH } from "./AttachmentGrid.styles";
-import { cidOf, loadTileUri, tileSignature } from "./loadTileUri";
+import { cidOf, loadTileUri } from "./loadTileUri";
 import { onConnectionRestored } from "@/shared/connectionRestored";
 import { attachmentCapsArrived } from "@/data/repositories/AttachmentRepository";
-import { TileLoads, type TileState } from "./tileLoads";
+import { shownUriOf, TileLoads, tileSignature } from "./tileLoads";
 import { MediaViewer, type MediaViewerItem } from "@/ui/MediaViewer";
 import { PrivacyShield } from "@/features/touchReveal";
 
@@ -48,9 +48,6 @@ interface AttachmentGridProps {
    */
   hasCaption?: boolean;
 }
-
-const loadedUriOf = (state: TileState | undefined): string =>
-  state?.kind === "loaded" ? state.uri : "";
 
 export function AttachmentGrid({
   attachments,
@@ -212,7 +209,10 @@ export function AttachmentGrid({
     const attachmentId = attachment.attachment_id || `temp-${index}`;
     // A tile this device sent is drawn from the sender's own copy at once, while
     // its file waits, uploads or was refused, and stays the same
-    // element once stored: the load ran behind a spinner first.
+    // element once stored: the load ran behind a spinner first. When the row
+    // changes under a drawn tile (the stored id lands), the tile keeps its
+    // picture while it loads again (`shownUriOf`), so the same uri stays on
+    // the same element from the tap to sent.
     const ownCopy =
       attachment.local_uri &&
       (attachment.upload_status === "PENDING" ||
@@ -221,7 +221,7 @@ export function AttachmentGrid({
         ? attachment.local_uri
         : undefined;
     const tile = tiles.stateOf(attachmentId);
-    const loadedUri = tile?.kind === "loaded" ? tile.uri : undefined;
+    const loadedUri = shownUriOf(tile);
     const imageUri = loadedUri ?? ownCopy;
     const isLoading = !imageUri && tile?.kind === "loading";
     // Two facts, two looks: the transport being down (waits, no tap needed) and a
@@ -347,7 +347,7 @@ export function AttachmentGrid({
   const viewerItems = useMemo<MediaViewerItem[]>(
     () =>
       attachments.slice(0, 5).map((a, i) => ({
-        uri: loadedUriOf(tiles.stateOf(a.attachment_id || `temp-${i}`)),
+        uri: shownUriOf(tiles.stateOf(a.attachment_id || `temp-${i}`)) ?? "",
         mimeType: a.mime_type,
         messageId: a.message_id || a.attachment_id,
       })),

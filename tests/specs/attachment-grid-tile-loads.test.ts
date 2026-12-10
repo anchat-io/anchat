@@ -20,7 +20,13 @@ import { NetworkError, SDKError } from "@orama-network/orama";
 import { isTransportDown } from "@/shared/transportDown";
 import { MediaKeyMissingError } from "@/shared/mediaLoadFailure";
 import { onConnectionRestored } from "@/shared/connectionRestored";
-import { TileLoads, type TileLoadHooks } from "@/ui/AttachmentGrid/tileLoads";
+import {
+  shownUriOf,
+  TileLoads,
+  tileSignature,
+  type TileLoadHooks,
+} from "@/ui/AttachmentGrid/tileLoads";
+import type { AttachmentMetadata } from "@/services/AttachmentService";
 import { FetchCapsWantedError } from "@/data/crypto/v2/fetchCaps";
 
 const ROOT = join(__dirname, "..", "..");
@@ -212,6 +218,89 @@ describe("any other error: failed, no loop", () => {
     resolvers[1]("file:///new");
     await settle();
     expect(tiles.stateOf("a")).toEqual({ kind: "loaded", uri: "file:///new" });
+  });
+});
+
+describe("a sent collage: the same picture from the tap to sent", () => {
+  // The sender's own tile loads from its own copy at the tap. Its row then changes
+  // under it: the stored id lands when the file is uploaded, the server's echo may
+  // rewrite the key. Each change is a new signature and a new load; the tile went
+  // back to a bare `loading`, the grid drew a spinner in place of the photo, then a
+  // new SealedImage decrypted the same file again: every tile flashed once.
+  const own = "file:///account/sent/a.enc";
+  const placeholder = {
+    attachment_id: "a",
+    attachment_type: "IMAGE",
+    local_uri: own,
+    encryption_key: "sealed-key",
+    upload_status: "PENDING",
+  } as unknown as AttachmentMetadata;
+  // The persisted row reads "" for a file not stored yet; the placeholder has none.
+  const persisted: AttachmentMetadata = { ...placeholder, encrypted_file_url: "" };
+  const uploaded: AttachmentMetadata = {
+    ...persisted,
+    encrypted_file_url: "ipfs://cid-a",
+    upload_status: "UPLOADED",
+  };
+  const echoed: AttachmentMetadata = { ...uploaded, encryption_key: "sealed-key-from-echo" };
+
+  it("keeps the placeholder's signature when its row is written", () => {
+    // MUTATION: `a.encrypted_file_url` without `?? ""` — the write itself reloads every tile.
+    expect(tileSignature(persisted)).toBe(tileSignature(placeholder));
+  });
+
+  it("draws the own copy through every row change, while each new load is in the air", async () => {
+    const resolvers: Array<(uri: string) => void> = [];
+    const { tiles, calls } = harness(() => new Promise(resolve => resolvers.push(resolve)));
+    const shown: Array<string | undefined> = [];
+    const watch = () => shown.push(shownUriOf(tiles.stateOf("a")));
+    tiles.subscribe(watch);
+
+    tiles.request("a", tileSignature(placeholder));
+    resolvers[0](own);
+    await settle();
+    tiles.request("a", tileSignature(persisted));
+    // MUTATION: `start` without the kept `uri` — the tile is a bare `loading`.
+    tiles.request("a", tileSignature(uploaded));
+    expect(tiles.stateOf("a")).toEqual({ kind: "loading", uri: own });
+    resolvers[1](own);
+    await settle();
+    tiles.request("a", tileSignature(echoed));
+    expect(shownUriOf(tiles.stateOf("a"))).toBe(own);
+    resolvers[2](own);
+    await settle();
+
+    expect(calls).toEqual(["a", "a", "a"]);
+    expect(tiles.stateOf("a")).toEqual({ kind: "loaded", uri: own });
+    // Every state after the first answer drew the own copy: one uri, never a gap.
+    const fromFirstAnswer = shown.slice(shown.indexOf(own));
+    expect(new Set(fromFirstAnswer)).toEqual(new Set([own]));
+  });
+
+  it("keeps nothing for a tile that was never drawn, and drops it for a load that failed", async () => {
+    const { tiles } = harness(async () => {
+      throw SDKError.fromResponse(500, { error: "boom" });
+    });
+    tiles.request("a", "s");
+    expect(tiles.stateOf("a")).toEqual({ kind: "loading" });
+    expect(shownUriOf(tiles.stateOf("a"))).toBeUndefined();
+    await settle();
+    expect(shownUriOf(tiles.stateOf("a"))).toBeUndefined();
+  });
+
+  it("the grid draws the kept picture: the tile is never a spinner while it has one", () => {
+    const grid = read("src/ui/AttachmentGrid/AttachmentGrid.tsx");
+    // MUTATION: the grid reading only a `loaded` state's uri.
+    expect(grid).toMatch(/const loadedUri = shownUriOf\(tile\);/);
+    expect(grid).not.toMatch(/tile\?\.kind === "loaded" \? tile\.uri/);
+    expect(grid).toMatch(/const imageUri = loadedUri \?\? ownCopy;/);
+    // The tile's element is keyed by the attachment, which the send never renames.
+    expect(grid).toMatch(/key=\{attachmentId\}/);
+    // And the message row by its id, minted once for the placeholder and the stored row.
+    expect(read("src/shared/dateHelpers.ts")).toMatch(/key: message\.message_id \?\? ""/);
+    expect(read("src/presentation/hooks/useMessages.ts")).toMatch(
+      /const placeholder = \{\s*message_id: messageId,/,
+    );
   });
 });
 

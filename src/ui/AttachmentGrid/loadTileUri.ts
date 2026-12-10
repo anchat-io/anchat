@@ -11,11 +11,6 @@ import { resolveAttachmentKeys } from "@/shared/attachmentKeys";
 import { MediaKeyMissingError } from "@/shared/mediaLoadFailure";
 import { toStorageCid } from "@/shared/cid";
 
-/** Every input the load reads: a tile whose signature changed is loaded afresh. */
-export function tileSignature(a: AttachmentMetadata): string {
-  return [a.local_uri ?? "", a.encrypted_file_url ?? "", a.encryption_key ?? ""].join("|");
-}
-
 /** The storage id of a tile, for the log; null when it has none (absent, not empty). */
 export function cidOf(attachments: AttachmentMetadata[], id: string): string | null {
   const url = attachments.find(a => a.attachment_id === id)?.encrypted_file_url;
