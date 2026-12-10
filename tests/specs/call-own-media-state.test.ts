@@ -200,7 +200,15 @@ describe("a media state frame says the call's live local state", () => {
       setWebRTCManager: () => undefined,
     };
     const call = await new MeshRing(seat).fromRing(
-      { callId: CALL, addedBy: ALICE, ringConversationId: "dm-ab", ringId: SEAT_B, media: "VIDEO" },
+      {
+        callId: CALL,
+        addedBy: ALICE,
+        ringConversationId: "dm-ab",
+        ringId: SEAT_B,
+        media: "VIDEO",
+        via: "socket",
+        startedAtMs: null,
+      },
       [
         { userId: ALICE, phase: "joined" },
         { userId: BOB, phase: "ringing" },
