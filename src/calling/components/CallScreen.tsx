@@ -49,7 +49,7 @@ import {
   blockFailedNotice,
   pipAllowed,
   pipOffNotice,
-  shownPipNotice,
+  pipNoticeOpen,
 } from "@/features/screenshotBlock/callScreenshotGuard";
 import { useCallManager } from "../hooks/useCallManager";
 import { slotsLeft, ADD_FAILURE_TEXT } from "../mesh/addPicker";
@@ -206,13 +206,11 @@ export function CallScreen({
       // best-effort — no PiP running
     }
   }, [pipOk]);
-  // The PiP notice can be closed; it stays closed for this call and comes back in the next.
-  const [pipNoticeClosedFor, setPipNoticeClosedFor] = useState<string | null>(null);
-  const pipNotice = shownPipNotice(
-    shownCallId === null ? null : pipOffNotice(Platform.OS, shownCallId, screenshotDecision),
-    shownCallId,
-    pipNoticeClosedFor,
-  );
+  // Why there is no PiP: behind a "!" in the top bar, shown only while it is tapped open.
+  const pipNotice =
+    shownCallId === null ? null : pipOffNotice(Platform.OS, shownCallId, screenshotDecision);
+  const [pipInfoOpenFor, setPipInfoOpenFor] = useState<string | null>(null);
+  const pipInfoOpen = pipNoticeOpen(pipNotice, shownCallId, pipInfoOpenFor);
   const failedNotice =
     shownCallId === null ? null : blockFailedNotice(shownCallId, screenshotDecision, captureState);
 
@@ -827,6 +825,20 @@ export function CallScreen({
               onLayout={e => setTopBarRightWidth(e.nativeEvent.layout.width)}
             >
               {renderParticipantCount()}
+              {pipNotice !== null && (
+                <TouchableOpacity
+                  onPress={() => setPipInfoOpenFor(pipInfoOpen ? null : shownCallId)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Why picture-in-picture is off"
+                  accessibilityState={{ expanded: pipInfoOpen }}
+                  testID="call-pip-info"
+                >
+                  {renderPill(
+                    <IconSymbol name="exclamationmark" size={18} color="#FFFFFF" />,
+                    styles.infoButton,
+                  )}
+                </TouchableOpacity>
+              )}
               {renderQualityIndicator()}
             </View>
           </View>
@@ -914,27 +926,26 @@ export function CallScreen({
 
           {/* Screenshot Block during the call: why there is no PiP (iPhone), or that the
               block did not turn on — in the screen's secondary text. */}
-          {(pipNotice !== null || failedNotice !== null) && (
+          {(pipInfoOpen || failedNotice !== null) && (
             <View
               pointerEvents="box-none"
-              style={[styles.screenshotNotices, { top: insets.top + 64 }]}
+              style={[
+                styles.screenshotNotices,
+                { top: insets.top + 64 },
+                // Beside the self-view, never under it.
+                isVideoCall && (!isMesh || meshOneToOne) && styles.screenshotNoticesBesideSelf,
+              ]}
               testID="call-screenshot-notices"
             >
-              {pipNotice !== null && (
-                <View style={[styles.noticePill, styles.noticePillClosable]}>
+              {pipInfoOpen && (
+                <Pressable
+                  style={styles.noticePill}
+                  onPress={() => setPipInfoOpenFor(null)}
+                  accessibilityRole="button"
+                  testID="call-pip-notice"
+                >
                   <Text style={styles.noticeText}>{pipNotice}</Text>
-                  {/* The app's close, as its closable cards draw it. */}
-                  <Pressable
-                    style={styles.noticeClose}
-                    onPress={() => setPipNoticeClosedFor(shownCallId)}
-                    hitSlop={10}
-                    accessibilityRole="button"
-                    accessibilityLabel="Close notice"
-                    testID="call-pip-notice-close"
-                  >
-                    <IconSymbol name="xmark" size={10} color="#FFFFFF" />
-                  </Pressable>
-                </View>
+                </Pressable>
               )}
               {failedNotice !== null && (
                 <View style={styles.noticePill}>
@@ -1128,6 +1139,10 @@ function createStyles(theme: any) {
       right: 16,
       alignItems: "center",
     },
+    // The self-view is 120 wide at right 16: the notices end 8 before it.
+    screenshotNoticesBesideSelf: {
+      right: 16 + 120 + 8,
+    },
     // A notice over the call's picture: white on a translucent dark pill, readable over a
     // light picture as over a dark one (the bare secondary text vanished on a bright video).
     noticePill: {
@@ -1143,18 +1158,13 @@ function createStyles(theme: any) {
       color: "#FFFFFF",
       textAlign: "center",
     },
-    noticePillClosable: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 8,
-    },
-    noticeClose: {
-      width: 20,
-      height: 20,
-      borderRadius: 10,
-      alignItems: "center",
+    infoButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      overflow: "hidden",
       justifyContent: "center",
-      backgroundColor: "rgba(255,255,255,0.2)",
+      alignItems: "center",
     },
 
     // Video views

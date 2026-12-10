@@ -124,6 +124,7 @@ const MAPPING = {
   "xmark.circle": "highlight-off",
   clock: "access-time",
   "exclamationmark.circle": "error-outline",
+  exclamationmark: "priority-high",
   // A message parked by the outbox: waiting for the next start.
   "pause.circle": "pause-circle-outline",
   checkmark: "check",

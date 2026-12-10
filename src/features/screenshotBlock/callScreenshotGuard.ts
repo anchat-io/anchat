@@ -160,14 +160,14 @@ export function blockFailedNotice(
 }
 
 /**
- * The PiP notice as the call screen shows it: hidden once its close was tapped in this call
- * (`closedFor` names the call it was closed in), shown again in the next call.
- * MUTATION: the close ignored — the notice stays over the call's picture.
+ * Whether the PiP notice is open: only after its "!" was tapped in this call (`openFor` names
+ * the call it was opened in), closed again in the next call.
+ * MUTATION: open without a tap — the notice back over the call's picture.
  */
-export function shownPipNotice(
+export function pipNoticeOpen(
   notice: string | null,
   callId: string | null,
-  closedFor: string | null,
-): string | null {
-  return notice !== null && callId !== null && closedFor !== callId ? notice : null;
+  openFor: string | null,
+): boolean {
+  return notice !== null && callId !== null && openFor === callId;
 }
