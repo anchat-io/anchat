@@ -16,6 +16,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Spinner } from "@/ui/motion";
+import { IconSymbol } from "@/ui/IconSymbol/IconSymbol";
 import { useWallet } from "@rootwallet-io/root/react";
 
 import { useTheme } from "@/ui/theme";
@@ -129,8 +130,14 @@ export default function LinkAcceptStep({
     body = (
       <>
         <Working styles={styles} theme={theme} label="Connecting to your other phone…" />
-        <TouchableOpacity style={styles.secondaryButton} onPress={back} activeOpacity={0.8}>
-          <Text style={styles.secondaryButtonText}>Back</Text>
+        <TouchableOpacity
+          onPress={back}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          style={styles.backButton}
+        >
+          <IconSymbol name="chevron.left" size={16} color={theme.colors.text} />
+          <Text style={styles.back}>Back</Text>
         </TouchableOpacity>
       </>
     );
@@ -141,8 +148,14 @@ export default function LinkAcceptStep({
           {`${state.code.slice(0, 3)} ${state.code.slice(3)}`}
         </Text>
         <Text style={styles.body}>Type this code on your other phone.</Text>
-        <TouchableOpacity style={styles.secondaryButton} onPress={back} activeOpacity={0.8}>
-          <Text style={styles.secondaryButtonText}>Back</Text>
+        <TouchableOpacity
+          onPress={back}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          style={styles.backButton}
+        >
+          <IconSymbol name="chevron.left" size={16} color={theme.colors.text} />
+          <Text style={styles.back}>Back</Text>
         </TouchableOpacity>
       </>
     );
@@ -157,8 +170,14 @@ export default function LinkAcceptStep({
         <TouchableOpacity style={styles.button} onPress={retryLinkSignIn} activeOpacity={0.8}>
           <Text style={styles.buttonText}>Try again</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.secondaryButton} onPress={onBack} activeOpacity={0.8}>
-          <Text style={styles.secondaryButtonText}>Back</Text>
+        <TouchableOpacity
+          onPress={onBack}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          style={styles.backButton}
+        >
+          <IconSymbol name="chevron.left" size={16} color={theme.colors.text} />
+          <Text style={styles.back}>Back</Text>
         </TouchableOpacity>
       </>
     );
@@ -185,8 +204,14 @@ export default function LinkAcceptStep({
             <Text style={styles.buttonText}>Scan again</Text>
           </TouchableOpacity>
         )}
-        <TouchableOpacity style={styles.secondaryButton} onPress={onBack} activeOpacity={0.8}>
-          <Text style={styles.secondaryButtonText}>Back</Text>
+        <TouchableOpacity
+          onPress={onBack}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          style={styles.backButton}
+        >
+          <IconSymbol name="chevron.left" size={16} color={theme.colors.text} />
+          <Text style={styles.back}>Back</Text>
         </TouchableOpacity>
       </>
     );
@@ -238,15 +263,25 @@ const makeStyles = (theme: AppTheme) =>
       justifyContent: "center",
     },
     buttonText: { fontSize: 16, fontWeight: "700", color: "#000" },
-    // Back is a button of its own, quieter than the step's main one: an outline, never a fill.
-    secondaryButton: {
-      height: 50,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+    // The Back of the step before it (ImportChoiceStep): one look across the way in.
+    backButton: {
+      flexDirection: "row",
       alignItems: "center",
       justifyContent: "center",
+      alignSelf: "center",
+      gap: 6,
+      paddingVertical: 12,
+      paddingHorizontal: 24,
+      minWidth: 120,
+      marginTop: theme.spacing.md,
+      borderWidth: 1,
+      borderColor: "rgba(255,255,255,0.25)",
+      borderRadius: theme.borderRadius.md,
     },
-    secondaryButtonText: { fontSize: 16, fontWeight: "600", color: theme.colors.text },
+    back: {
+      color: theme.colors.text,
+      fontSize: theme.typography.fontSize.md,
+      fontWeight: theme.typography.fontWeight.bold,
+    },
     working: { alignItems: "center", gap: 16 },
   });
