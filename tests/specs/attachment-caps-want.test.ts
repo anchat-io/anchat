@@ -490,3 +490,102 @@ describe("a public group's caps, as the server answers them", () => {
     ).toThrow(FetchCapUnsealableError);
   });
 });
+
+describe("which plane a file's caps are asked on", () => {
+  const PARENT = "77777777-7777-4777-8777-777777777777";
+  const ROOM = "88888888-8888-4888-8888-888888888888";
+
+  /** Alice's photo in a room of a group of the given model; the room's own row not landed. */
+  function seedRoom(model: "archive" | "sender-keys"): void {
+    f.raw
+      .prepare(
+        `INSERT INTO conversations (conversation_id, conversation_type, status, created_by, created_at, updated_at, crypto_model)
+         VALUES (?, 'GROUP', 'ACTIVE', ?, 't', 't', ?)`,
+      )
+      .run(PARENT, ALICE, model);
+    f.raw
+      .prepare(
+        `INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at)
+         VALUES ('r-1', ?, ?, 'general', ?, 't')`,
+      )
+      .run(ROOM, PARENT, ALICE);
+    f.raw
+      .prepare(
+        `INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at)
+         VALUES ('r-m-1', ?, ?, 'sealed', '2026-11-01T10:00:00.000Z')`,
+      )
+      .run(ROOM, ALICE);
+    f.raw
+      .prepare(
+        `INSERT INTO message_attachments (attachment_id, message_id, attachment_type, encrypted_file_url, uploaded_at)
+         VALUES (?, 'r-m-1', 'IMAGE', ?, 't')`,
+      )
+      .run(ATT, FILE);
+  }
+
+  function withServer(deps: FetchCapsDeps, asked: unknown[]): FetchCapsDeps {
+    return {
+      ...deps,
+      rpc: {
+        invoke: async <Req, Res>(op: string, payload: Req) => {
+          asked.push({ op, payload });
+          return { caps: ["srv0.mac", "srv1.mac"], thumb_caps: [] } as Res;
+        },
+      },
+    };
+  }
+
+  it("a public group's room whose own row has not landed asks the server, never its author", async () => {
+    seedRoom("archive");
+    const asked: unknown[] = [];
+    // MUTATION: judged on the room's own row alone — no row reads as no public group, the
+    //   author is asked over a door a stranger may not have, and the file waits for ever.
+    await expect(fetchCapsFor(ATT, "file", withServer(askerDeps(BOB), asked))).resolves.toEqual({
+      attachmentId: ATT,
+      tokens: ["srv0.mac", "srv1.mac"],
+    });
+    expect(asked).toEqual([
+      { op: "attachment.fetch-caps", payload: { conversation_id: ROOM, attachment_id: ATT } },
+    ]);
+    expect(controls("attachment.caps-want")).toHaveLength(0);
+  });
+
+  it("a private group's room asks the author, never the server", async () => {
+    seedRoom("sender-keys");
+    const asked: unknown[] = [];
+    await expect(
+      fetchCapsFor(ATT, "file", withServer(askerDeps(BOB), asked)),
+    ).rejects.toMatchObject({ code: "FETCH_CAPS_WANTED", why: "absent" });
+    expect(asked).toEqual([]);
+    expect(controls("attachment.caps-want")).toHaveLength(1);
+  });
+
+  it("a private group asks the author, never the server", async () => {
+    f.raw
+      .prepare(
+        `INSERT INTO conversations (conversation_id, conversation_type, status, created_by, created_at, updated_at, crypto_model)
+         VALUES (?, 'GROUP', 'ACTIVE', ?, 't', 't', 'sender-keys')`,
+      )
+      .run(PARENT, ALICE);
+    f.raw
+      .prepare(
+        `INSERT INTO messages (message_id, conversation_id, sender_id, encrypted_content, sent_at)
+         VALUES ('p-m-1', ?, ?, 'sealed', '2026-11-01T10:00:00.000Z')`,
+      )
+      .run(PARENT, ALICE);
+    f.raw
+      .prepare(
+        `INSERT INTO message_attachments (attachment_id, message_id, attachment_type, encrypted_file_url, uploaded_at)
+         VALUES (?, 'p-m-1', 'IMAGE', ?, 't')`,
+      )
+      .run(ATT, FILE);
+    const asked: unknown[] = [];
+    await expect(
+      fetchCapsFor(ATT, "file", withServer(askerDeps(BOB), asked)),
+    ).rejects.toMatchObject({ code: "FETCH_CAPS_WANTED", why: "absent" });
+    expect(asked).toEqual([]);
+    const wants = controls("attachment.caps-want");
+    expect(wants).toHaveLength(1);
+    expect(wants[0].p).toMatchObject({ peer_user_id: ALICE, body: { attachment_id: ATT } });
+  });
+});

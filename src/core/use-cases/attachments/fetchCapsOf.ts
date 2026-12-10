@@ -33,6 +33,7 @@ import {
 import { logger } from "@/infrastructure/logger";
 import type { OutboxRepository } from "@/data/repositories/OutboxRepository";
 import { queueCapsWant } from "./capsWant";
+import { CRYPTO_MODEL_NOT_STORED, cryptoModelOf } from "@/infrastructure/crypto/cryptoModelOf";
 import { mintCapsOf, type CapsIntoSendDeps } from "./capsIntoSend";
 
 /** The server's op for a public group's caps (S-C, `attachment-fetch-caps`). */
@@ -52,12 +53,11 @@ export interface FetchCapsDeps {
   now: () => number;
 }
 
-/** The row's caps and the plane its conversation is on. */
+/** The row's caps and the conversation its message is in. */
 const CAPS_ROW_SQL = `SELECT a.fetch_caps, a.encrypted_file_url, a.thumbnail_url, m.sender_id,
-            m.conversation_id, c.conversation_type, c.crypto_model
+            m.conversation_id
        FROM message_attachments a
        JOIN messages m ON m.message_id = a.message_id
-       LEFT JOIN conversations c ON c.conversation_id = m.conversation_id
       WHERE a.attachment_id = ?`;
 
 interface CapsRow {
@@ -66,8 +66,6 @@ interface CapsRow {
   thumbnail_url: string | null;
   sender_id: string;
   conversation_id: string;
-  conversation_type: string | null;
-  crypto_model: string | null;
 }
 
 /**
@@ -96,12 +94,36 @@ function tokensOf(caps: FetchCaps, role: "file" | "thumbnail"): string[] | undef
   return role === "file" ? caps.caps : caps.thumbCaps;
 }
 
-/** A public group: the members' op on the account plane (`archive` model). */
-function isPublicGroup(row: Pick<CapsRow, "conversation_type" | "crypto_model">): boolean {
-  return (
-    (row.conversation_type === "GROUP" || row.conversation_type === "CHANNEL") &&
-    row.crypto_model !== "sender-keys"
+/**
+ * A public group, or one of its rooms: the members' op on the account plane.
+ * Judged by the conversation's crypto model as `cryptoModelOf` tells it, so a
+ * room whose own conversation row has not landed takes its parent group's: it
+ * asks the server, never an author who may not be reachable from here. A DM, a
+ * private group (or its room) and a conversation this device does not hold go to
+ * the author.
+ */
+async function isPublicGroup(conversationId: string, deps: FetchCapsDeps): Promise<boolean> {
+  const rowOf = (id: string) =>
+    deps.db.getFresh<{ conversation_type: string | null; crypto_model: string | null }>(
+      `SELECT conversation_type, crypto_model FROM conversations WHERE conversation_id = ?`,
+      [id],
+    );
+  const own = await rowOf(conversationId);
+  if (own?.conversation_type === "DIRECT") return false;
+  const model = await cryptoModelOf(
+    {
+      findConversation: async id => (id === conversationId ? own : rowOf(id)),
+      parentGroupOf: async id =>
+        (
+          await deps.db.getFresh<{ parent_group_id: string }>(
+            `SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?`,
+            [id],
+          )
+        )?.parent_group_id ?? null,
+    },
+    conversationId,
   );
+  return model !== "sender-keys" && model !== CRYPTO_MODEL_NOT_STORED;
 }
 
 /**
@@ -116,7 +138,8 @@ async function askForFreshCaps(
   why: FetchCapsWantedError["why"],
   deps: FetchCapsDeps,
 ): Promise<FetchCaps | null> {
-  if (!isPublicGroup(row) && deps.selfUserId !== null && row.sender_id === deps.selfUserId) {
+  const publicGroup = await isPublicGroup(row.conversation_id, deps);
+  if (!publicGroup && deps.selfUserId !== null && row.sender_id === deps.selfUserId) {
     if (!row.encrypted_file_url) throw new FetchCapsWantedError(attachmentId, why);
     const minted = await mintCapsOf(
       [{ attachment_id: attachmentId, ...row }],
@@ -131,7 +154,7 @@ async function askForFreshCaps(
     logger.info("attachment.fetch_caps_refreshed", { plane: "own", why });
     return own;
   }
-  if (!isPublicGroup(row)) {
+  if (!publicGroup) {
     await deps.db.runInTransaction(tx =>
       queueCapsWant(tx, deps.outbox, {
         attachmentId,
