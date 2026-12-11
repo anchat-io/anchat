@@ -254,6 +254,26 @@ describe("the vault closed means no decrypted copy on disk", () => {
     expect(sweeps()).toHaveLength(1);
   });
 
+  it("a close with no vault open but a live copy left sweeps it", async () => {
+    // MUTATION: swept only when a vault was open — a copy a failed sweep left stays on disk.
+    // The vault closed by itself (not through a close that swept): the copy is still held.
+    vault.lock("background");
+    expect(vault.isOpen()).toBe(false);
+    expect(plainFiles()).toHaveLength(1);
+    stub.__screen(false);
+    await settle();
+    expect(plainFiles()).toEqual([]);
+    expect(sweeps()).toHaveLength(1);
+  });
+
+  it("a close with no vault open and nothing held sweeps nothing again", async () => {
+    await appGoes("background");
+    expect(sweeps()).toHaveLength(1);
+    stub.__screen(false);
+    await settle();
+    expect(sweeps()).toHaveLength(1);
+  });
+
   it("a picture shown in the background (a call's picture-in-picture) is kept", async () => {
     const pipUri = `${mediaRootFor(ACCOUNT)}avatar-pip.jpg`;
     await writeSealedMedia(pipUri, PICTURE);

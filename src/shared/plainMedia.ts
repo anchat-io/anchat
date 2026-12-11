@@ -1089,6 +1089,15 @@ export function keepPlainMediaWhilePlaying(uri: string): () => void {
 }
 
 /**
+ * Whether the gate holds any decrypted copy now (one a sweep has not taken): a close with no
+ * vault open still sweeps then (`historyDrain.ts`), so a sweep that failed or was deferred is
+ * tried again at the next close.
+ */
+export function plainCopiesHeld(): boolean {
+  return live.size > 0;
+}
+
+/**
  * Whether the decrypted copy at `plain` is still the live, unevicted one for `uri`:
  * a copy the background sweep kept (it was playing, or shown in the background) is
  * still valid at the return and need not look "loading" while it is opened again.

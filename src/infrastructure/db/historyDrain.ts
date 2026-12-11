@@ -72,7 +72,7 @@ import {
   onHistoryHoldsReleased,
 } from "./historyBackgroundHold";
 import { endAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
-import { plainMediaVaultsClosed } from "@/shared/plainMedia";
+import { plainCopiesHeld, plainMediaVaultsClosed } from "@/shared/plainMedia";
 import { registerReopenJob, runArmedReopenJobs } from "./historyReopenWork";
 import type { SqlArg } from "./types";
 
@@ -421,15 +421,18 @@ function closeNowForBackground(): void {
 }
 
 /**
- * Close every vault, and when one was open, tell the decrypted media they closed
- * (`plainMediaVaultsClosed`): the copies go with the key, within the close. A close of vaults
- * already closed (the lock's, then the excursion's end it causes) sweeps nothing again.
+ * Close every vault, and when one was open or the gate still holds a decrypted copy, tell the
+ * decrypted media they closed (`plainMediaVaultsClosed`): the copies go with the key, within the
+ * close. A close of vaults already closed with nothing left (the lock's, then the excursion's end
+ * it causes) sweeps nothing again; one that finds a copy a failed or deferred sweep left tries
+ * again.
  * MUTATION: no sweep at the close — a picture on screen stays on disk with the screen off.
+ * MUTATION: only when a vault was open — a copy the last sweep left stays until the next open.
  */
 function closeAllVaults(reason: "device" | "background"): void {
   const wasOpen = registeredHistoryVaults().some(vault => vault.isOpen());
   lockAllHistoryVaults(reason);
-  if (wasOpen) plainMediaVaultsClosed(reason);
+  if (wasOpen || plainCopiesHeld()) plainMediaVaultsClosed(reason);
 }
 
 const UNLOCK_SETTLE_TRIGGER = "unlock_settling";
