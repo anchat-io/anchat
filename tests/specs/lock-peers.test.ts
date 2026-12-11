@@ -295,6 +295,16 @@ function lockedVersions(lock: Lock, name: string): string[] {
  */
 const KNOWN_UNMET: Array<Unmet & { why: string }> = [
   {
+    pkg: "expo-modules-core@57.0.26",
+    peer: "react-native-worklets",
+    range: "^0.7.4 || ^0.8.0 || ^0.9.0 || ^0.10.0",
+    got: "0.13.2",
+    why:
+      "an optional peer, used only to hand a worklet to a native Expo module (its worklet type " +
+      "converter), which no module of ours does; Reanimated 4.7.2 needs worklets 0.13, and Expo " +
+      "57 names ranges up to 0.10 only (device-tested on iOS and Android 11/12)",
+  },
+  {
     pkg: "isomorphic-ws@4.0.1",
     peer: "ws",
     range: "^6.2.7",
