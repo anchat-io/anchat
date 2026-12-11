@@ -36,12 +36,13 @@ export interface TakenPresealedUpload extends PresealedUpload {
 
 /** By the memo's path (what the composer sends). */
 const byMemo = new Map<string, PresealedUpload>();
-/** Blobs being written, or moved by a send: the sweep leaves them. */
+/** Blobs being written, or moved by a send: the sweep leaves them, and their partial files. */
 const writing = new Set<string>();
 /** Moves at each erase of an account's blobs: a write begun before one keeps nothing. */
 const eraseGeneration = new Map<string, number>();
-/** Moves at each device lock: a sealing still in flight at one keeps nothing. */
-let lockGeneration = 0;
+/** Moves at each close of the vault (a device lock, or the app behind): a sealing still in
+ * flight at one keeps nothing. */
+let closeGeneration = 0;
 
 function blobPathFor(accountId: string, memoUri: string): string {
   const name = memoUri.split("/").pop() || `memo-${Date.now()}`;
@@ -60,7 +61,7 @@ export async function presealRecordedMemo(
 ): Promise<void> {
   const blobPath = blobPathFor(accountId, memoUri);
   const generation = eraseGeneration.get(accountId) ?? 0;
-  const lockedAt = lockGeneration;
+  const closedAt = closeGeneration;
   writing.add(blobPath);
   const key = generateFileKey();
   try {
@@ -72,8 +73,9 @@ export async function presealRecordedMemo(
       await FileSystem.deleteAsync(presealedUploadsDirFor(accountId), { idempotent: true });
       return;
     }
-    // A device lock that came meanwhile dropped what no send had taken: this goes the same way.
-    if (lockGeneration !== lockedAt) {
+    // A close of the vault that came meanwhile dropped what no send had taken: this goes the
+    // same way.
+    if (closeGeneration !== closedAt) {
       key.fill(0);
       await FileSystem.deleteAsync(blobPath, { idempotent: true });
       return;
@@ -107,11 +109,12 @@ export function takePresealedUpload(
 }
 
 /**
- * The device locked: every sealed upload no send has taken goes, with its key. A memo still in
- * the composer is sealed again by its send, the old way (the app is in front and open then).
+ * The vault closed (a device lock, or the app behind): every sealed upload no send has taken
+ * goes, with its key. A memo still in the composer is sealed again by its send, the old way (the
+ * app is in front and open then).
  */
 export async function dropUntakenPresealedUploads(): Promise<void> {
-  lockGeneration += 1;
+  closeGeneration += 1;
   const untaken = [...byMemo.values()];
   byMemo.clear();
   for (const pre of untaken) {
@@ -141,6 +144,21 @@ export async function erasePresealedUploads(accountId: string): Promise<void> {
   await FileSystem.deleteAsync(presealedUploadsDirFor(accountId), { idempotent: true });
 }
 
+/** The core's partial file of `blobPath` while it writes it (`<target>.<pid>-<n>.part`). */
+const isPartOf = (path: string, blobPath: string): boolean =>
+  path.startsWith(`${blobPath}.`) && path.endsWith(".part");
+
+// Asked at each entry, never once before the loop: a delete below is awaited, and a memo
+// sealed meanwhile is held by then.
+// MUTATION: asked once before the loop — a blob registered during a delete is swept.
+const held = (path: string): boolean => {
+  if (writing.has(path)) return true;
+  for (const pre of byMemo.values()) if (pre.blobPath === path) return true;
+  // MUTATION: the partial file not spared — a sealing in flight loses its file.
+  for (const blobPath of writing) if (isPartOf(path, blobPath)) return true;
+  return false;
+};
+
 /** Delete every blob of `accountId` this process holds no key for: no one can open it. */
 export async function sweepPresealedUploads(accountId: string): Promise<number> {
   const dir = presealedUploadsDirFor(accountId);
@@ -150,11 +168,10 @@ export async function sweepPresealedUploads(accountId: string): Promise<number> 
   } catch {
     return 0;
   }
-  const known = new Set([...byMemo.values()].map(p => p.blobPath));
   let swept = 0;
   for (const name of names) {
     const path = `${dir}${name}`;
-    if (known.has(path) || writing.has(path)) continue;
+    if (held(path)) continue;
     await FileSystem.deleteAsync(path, { idempotent: true });
     swept += 1;
   }
@@ -164,9 +181,10 @@ export async function sweepPresealedUploads(accountId: string): Promise<number> 
 
 /**
  * Claim, at the tap and before anything waits, the sealed uploads of the memos a send carries:
- * a device lock that lands while the send prepares (its tier, its quota, its compression) then
- * finds them taken and leaves them (`dropUntakenPresealedUploads`). The send hands each to its
- * seal; one it does not reach is released (`releaseTakenPresealedUpload`).
+ * a close of the vault (a device lock, or the app behind) that lands while the send prepares
+ * (its tier, its quota, its compression) then finds them taken and leaves them
+ * (`dropUntakenPresealedUploads`). The send hands each to its seal; one it does not reach is
+ * released (`releaseTakenPresealedUpload`).
  */
 export function claimPresealedUploads(
   accountId: string,

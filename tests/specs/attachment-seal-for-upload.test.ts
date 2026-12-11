@@ -208,7 +208,7 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   });
 }) as typeof fetch;
 
-import { realPath, removeNodeFsRoot } from "../helpers/nodeFs";
+import { holdNextDelete, realPath, removeNodeFsRoot } from "../helpers/nodeFs";
 import { AttachmentManager } from "@/data/attachments/AttachmentManager";
 import { decryptBytes, sealedFileSize } from "@/data/crypto/core/files";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
@@ -1140,6 +1140,80 @@ describe("a recorded voice memo is sent with no media key", () => {
     await historyClosed("alice", "device");
     expect(filesUnder(presealedDir())).toEqual([]);
     expect(takePresealedUpload("alice", memo)).toBeNull();
+  });
+
+  it("the app behind drops every sealed upload no send has taken, and the memo still sends once the key is back", async () => {
+    const memo = await record();
+    await historyClosed("alice", "background");
+    // MUTATION: a device lock only — the blob and its key outlive the app going behind.
+    expect(filesUnder(presealedDir())).toEqual([]);
+    expect(takePresealedUpload("alice", memo)).toBeNull();
+    let settled = false;
+    const sending = seal({ uri: memo, type: "audio", filename: "memo.m4a" }).then(s => {
+      settled = true;
+      return s;
+    });
+    await new Promise(r => setTimeout(r, 50));
+    expect(settled).toBe(false);
+    await unlockPhone();
+    const sealed = (await sending)!;
+    const stream = disk(outgoingFilePathFor("alice", sealed.id));
+    expect(Buffer.from(decryptBytes(fromHex(sealed.encryptionKey), stream)).toString()).toBe(
+      "a voice memo, in the clear",
+    );
+    expect(
+      Buffer.from(decryptBytes(deriveMediaKey(WRAP_KEY), disk(sealed.localUri))).toString(),
+    ).toBe("a voice memo, in the clear");
+  });
+
+  it("a send that claimed its upload keeps it through the app going behind", async () => {
+    const memo = await record();
+    const claimed = claimPresealedUploads("alice", [memo]);
+    await historyClosed("alice", "background");
+    const sealed = (await seal({
+      uri: memo,
+      type: "audio",
+      filename: "memo.m4a",
+      presealed: claimed.get(memo) ?? null,
+    }))!;
+    const stream = disk(outgoingFilePathFor("alice", sealed.id));
+    expect(Buffer.from(decryptBytes(fromHex(sealed.encryptionKey), stream)).toString()).toBe(
+      "a voice memo, in the clear",
+    );
+  });
+
+  it("the sweep leaves a memo sealed while it was deleting another", async () => {
+    // The blob name the next recording gets, read from a first recording.
+    const first = takePresealedUpload("alice", await record())!;
+    first.settled();
+    // Listed by the sweep before the recording below registers it: a leftover first, then it.
+    put(`${presealedDir()}0-leftover.bin`, "a blob from a process that is gone");
+    let release!: () => void;
+    holdNextDelete(new Promise<void>(r => (release = r)));
+    const sweeping = sweepPresealedUploads("alice");
+    await new Promise(r => setTimeout(r, 20));
+    // The recording stops while the sweep awaits the leftover's delete.
+    const memo = await record();
+    release();
+    // MUTATION: what is held asked once before the loop — the new memo's blob is swept.
+    expect(await sweeping).toBe(1);
+    const pre = takePresealedUpload("alice", memo)!;
+    expect(pre.blobPath).toBe(first.blobPath);
+    expect(existsSync(realPath(pre.blobPath))).toBe(true);
+    pre.settled();
+  });
+
+  it("the sweep leaves the partial file of a blob being written or moved", async () => {
+    const memo = await record();
+    const taken = takePresealedUpload("alice", memo)!;
+    const part = `${taken.blobPath}.999-0.part`;
+    put(part, "half a sealed upload");
+    // MUTATION: the partial file not spared — the first sweep answers 1.
+    expect(await sweepPresealedUploads("alice")).toBe(0);
+    expect(existsSync(realPath(taken.blobPath))).toBe(true);
+    expect(existsSync(realPath(part))).toBe(true);
+    taken.settled();
+    expect(await sweepPresealedUploads("alice")).toBe(2);
   });
 
   it("the sweep never takes a blob a send is moving", async () => {

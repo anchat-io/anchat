@@ -40,6 +40,14 @@ export function holdNextInfo(until: Promise<void>): void {
   heldInfo = until;
 }
 
+/** A delete held open until a spec lets it go (something lands while a sweep awaits it). */
+let heldDelete: Promise<void> | null = null;
+
+/** Spec-side: the next `deleteAsync` waits for `until` before it deletes. */
+export function holdNextDelete(until: Promise<void>): void {
+  heldDelete = until;
+}
+
 export function nodeFs() {
   mkdirSync(join(ROOT, "docs"), { recursive: true });
   mkdirSync(join(ROOT, "cache"), { recursive: true });
@@ -69,6 +77,11 @@ export function nodeFs() {
     },
     makeDirectoryAsync: async (uri: string) => void mkdirSync(toPath(uri), { recursive: true }),
     deleteAsync: async (uri: string, opts?: { idempotent?: boolean }) => {
+      if (heldDelete) {
+        const wait = heldDelete;
+        heldDelete = null;
+        await wait;
+      }
       if (!opts?.idempotent && !fs.existsSync(toPath(uri))) throw new Error("no such file");
       rmSync(toPath(uri), { recursive: true, force: true });
     },
