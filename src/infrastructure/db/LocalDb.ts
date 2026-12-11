@@ -713,6 +713,14 @@ function sqlHead(sql: string): string {
   return sql.replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
+/** A read's answer as one caller's own: a fresh array of fresh rows, or a fresh row. */
+function ownCopy<T>(answer: Promise<T>): Promise<T> {
+  return answer.then(value => {
+    if (Array.isArray(value)) return value.map(row => ({ ...row })) as T;
+    return (value && typeof value === "object" ? { ...value } : value) as T;
+  });
+}
+
 const _writeLanes = new WeakMap<object, WriteLane>();
 
 function laneOf(handle: SQLiteDatabase): WriteLane {
@@ -1830,19 +1838,18 @@ export class LocalDb {
     sql: string,
     args: readonly SqlArg[] = [],
   ): Promise<T[]> {
-    // Each caller its own array: a joined read's answer is shared (`freshRead`).
-    return (
-      await this.freshRead("get_all_fresh", sql, args, handle =>
-        handle.getAllAsync<T>(sql, args as SqlArg[]),
-      )
-    ).slice();
+    return this.freshRead("get_all_fresh", sql, args, handle =>
+      handle.getAllAsync<T>(sql, args as SqlArg[]),
+    );
   }
 
   /**
    * A fresh read in its turn on the write connection, or the answer of an identical one
    * (same statement, same arguments) still queued with only reads between it and the tail.
    * Nothing can commit between the two positions, so the two answers are one; a read already
-   * granted is never joined (a commit may have landed after it ran).
+   * granted is never joined (a commit may have landed after it ran). A read that could be joined
+   * hands every caller, its own included, its own copy of each row: one caller changing a row it
+   * was given never changes another's.
    */
   private freshRead<T>(
     kind: "get_fresh" | "get_all_fresh",
@@ -1854,12 +1861,13 @@ export class LocalDb {
     if (!lane) return this.onWriteConnection(kind, sql, run);
     const joinKey = `${kind}|${sql}|${JSON.stringify(args)}`;
     const joined = lane.queuedReadToJoin(joinKey);
-    if (joined) return joined.shared as Promise<T>;
+    if (joined) return ownCopy(joined.shared as Promise<T>);
     const work = this.onWriteConnection(kind, sql, run, null, joinKey);
     // Queued (not granted at once): it is the tail now, and a later identical read may join it.
     const queued = lane.tailWithJoinKey(joinKey);
-    if (queued) queued.shared = work;
-    return work;
+    if (!queued) return work;
+    queued.shared = work;
+    return ownCopy(work);
   }
 
   /**

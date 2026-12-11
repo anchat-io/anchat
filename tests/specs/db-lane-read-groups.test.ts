@@ -16,6 +16,7 @@
  *   - no groups (`next` grants one waiter)          → "granted together, in ask order"
  *   - a group taken across a queued write           → "a write between two reads splits them"
  *   - a join across a queued write                  → "with a write between them, two"
+ *   - joined callers handed the shared rows          → "its own rows"
  *   - a join of a granted read                      → "never joins a read already granted"
  *   - a lone SELECT read through a transaction again     → "rides in the group"
  *   - a fresh `load` inside a transaction that also writes → "never inside a transaction"
@@ -230,6 +231,24 @@ describe("an identical read", () => {
     expect(ids(b)).toEqual(["A"]);
     // Each caller its own array.
     expect(a).not.toBe(b);
+  });
+
+  it("hands each joined caller its own rows: one changing a row never changes another's", async () => {
+    const held = await holdOpen(f.db);
+    const ROW = `SELECT id FROM probe WHERE id = 'A'`;
+    const list = [f.db.getAllFresh<{ id: string }>(IDS), f.db.getAllFresh<{ id: string }>(IDS)];
+    const one = [f.db.getFresh<{ id: string }>(ROW), f.db.getFresh<{ id: string }>(ROW)];
+    await settle();
+    await held.commit();
+    const [listA, listB] = await Promise.all(list);
+    const [oneA, oneB] = await Promise.all(one);
+    expect(asked(f.reads, IDS)).toBe(1);
+    expect(asked(f.reads, ROW)).toBe(1);
+    listA[0].id = "changed";
+    oneA!.id = "changed";
+    // MUTATION (the shared row handed to both): "changed" in the other caller's answer too.
+    expect(ids(listB)).toEqual(["A"]);
+    expect(oneB).toEqual({ id: "A" });
   });
 
   it("with a write between them, two: the second sees the write", async () => {
