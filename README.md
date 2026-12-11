@@ -47,7 +47,8 @@ The whitepaper is in [docs/WHITEPAPER.md](docs/WHITEPAPER.md).
   and relayed, so participants do not learn each other's IP address. **Spaces**, live audio and
   video rooms in a public group, go through a media server and are **not** end to end.
 - **On the phone.** The database is encrypted (SQLCipher), and message history is sealed again
-  under a key readable only while the phone is unlocked.
+  under a key readable only while the phone is unlocked, and dropped from memory when you leave
+  AnChat.
 - **Push** wakes carry no message text, no sender and no conversation id.
 
 Every messaging primitive runs in one Rust core, [native/crypto-core](native/crypto-core), the

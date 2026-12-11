@@ -86,7 +86,9 @@ proven vanish. A plain member and a hostile server together cannot add, remove o
 
 - The local database is encrypted (SQLCipher) under a key from the device's keychain/keystore.
 - Message bodies, attachment keys and media are additionally sealed under a history key that is
-  readable only while the phone is unlocked (`src/data/crypto/v2/historyVault.ts`).
+  readable only while the phone is unlocked (`src/data/crypto/v2/historyVault.ts`). AnChat also
+  drops it from memory when the screen turns off or you leave the app, once the time the system
+  gives to finish sending is over.
 - On iOS the database is excluded from iCloud and computer backups
   (`NSURLIsExcludedFromBackupKey` on the app's Documents directory). On Android the app sets
   `allowBackup="false"`. A copy of the database is unreadable without the key the phone's
