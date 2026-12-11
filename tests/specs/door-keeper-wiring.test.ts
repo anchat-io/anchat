@@ -155,11 +155,15 @@ describe("the door keeper is wired", () => {
       expect(goLive).not.toContain("doorPass(");
     });
 
-    it("runs the foreground pass on a return from the background only, never from a system alert", () => {
+    it("runs the foreground pass on the user's return only, never from a system alert or a picker", () => {
       // MUTATION: `doorPass("foreground")` on every `active` → a permission
       // prompt at signup spends the socket's door.mint frames.
-      expect(root).toContain('if (fromBackground) doorPass("foreground")');
-      expect(root).toContain('const fromBackground = active && mailboxLastState === "background"');
+      const start = root.indexOf("const unwireMailboxForeground = onAppStanding(edge => {");
+      expect(start).toBeGreaterThan(-1);
+      const block = root.slice(start, root.indexOf("\n  });", start));
+      // The leave returns before anything of the return runs.
+      expect(block).toMatch(/if \(edge === "leave"\) \{[\s\S]*?return;\s*\}/);
+      expect(block.indexOf('doorPass("foreground")')).toBeGreaterThan(block.indexOf("return;"));
     });
 
     it.each(['doorPass("foreground")', 'doorPass("lost_device")', 'doorPass("interval")'])(

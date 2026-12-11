@@ -397,7 +397,11 @@ describe("the wiring", () => {
     const src = root();
     const shutdown = src.slice(src.indexOf("const shutdown = async"));
     expect(shutdown).toMatch(/turnSchedule: \(\) => turnService\.stop\(\)/);
-    expect(src).toMatch(/if \(fromBackground\) turnService\.foregrounded\(\);/);
+    const start = src.indexOf("const unwireMailboxForeground = onAppStanding(edge => {");
+    expect(start).toBeGreaterThan(-1);
+    expect(src.slice(start, src.indexOf("\n  });", start))).toContain(
+      "turnService.foregrounded();",
+    );
   });
 
   it("subscribes no `user/<uid>/calls`: nothing writes it since the calls left the server", () => {

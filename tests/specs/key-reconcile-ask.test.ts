@@ -178,9 +178,9 @@ describe("the wiring", () => {
     expect(root).toMatch(
       /if \(outcome !== "closed_meanwhile"\) keyAsker\.failed\(conversationId\);/,
     );
-    // The app back at the front.
+    // The user back at the app (the standing's return: a held excursion is none).
     expect(root).toMatch(
-      /AppState\.addEventListener\("change", \(state: AppStateStatus\) => \{\s*if \(state === "active"\) keyAsker\.releaseAll\(\);/,
+      /onAppStanding\(edge => \{\s*if \(edge === "return"\) keyAsker\.releaseAll\(\);/,
     );
     // A reconnect.
     expect(root).toMatch(

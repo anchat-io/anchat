@@ -12,6 +12,7 @@
  */
 
 import { historyClosed } from "@/infrastructure/db/historyClosed";
+import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 import { registerOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
 import type { IntroToken } from "@/data/crypto/v2/introToken";
 import { GroupLogControlInbox } from "@/infrastructure/grouplog/control";
@@ -287,7 +288,7 @@ import {
   GroupMessageKeyRepository,
   MessageAddressedDeviceRepository,
 } from "@/data/repositories/RetryRecordRepositories";
-import { AppState, Platform, type AppStateStatus } from "react-native";
+import { AppState, Platform } from "react-native";
 import {
   advanceToldThrough,
   eraseNotificationDirectory,
@@ -2629,8 +2630,9 @@ export async function createLocalFirstInfra(
   const unwireKeyAsksConnect = rpc.onStateChange((state: string) => {
     if (state === "connected") keyAsker.releaseAll();
   });
-  const keyAsksForeground = AppState.addEventListener("change", (state: AppStateStatus) => {
-    if (state === "active") keyAsker.releaseAll();
+  // The user's return (`onAppStanding`): a held excursion (a photo picker) is none.
+  const unwireKeyAsksForeground = onAppStanding(edge => {
+    if (edge === "return") keyAsker.releaseAll();
   });
 
   // A refusal signal names its code. One that does not is a bug in its emitter,
@@ -2994,12 +2996,10 @@ export async function createLocalFirstInfra(
       rpc.onStateChange((state: string) => {
         if (state === "connected") fn();
       }),
-    onForeground: fn => {
-      const sub = AppState.addEventListener("change", (state: AppStateStatus) => {
-        if (state === "active") fn();
-      });
-      return () => sub.remove();
-    },
+    onForeground: fn =>
+      onAppStanding(edge => {
+        if (edge === "return") fn();
+      }),
     // On the write connection, one statement each (no transaction): the part's commit may be
     // the one just made.
     listOwed: () => {
@@ -4596,8 +4596,8 @@ export async function createLocalFirstInfra(
       profileDistribution.requestReconcile("connected");
     }
   });
-  const ownRootForeground = AppState.addEventListener("change", (state: AppStateStatus) => {
-    if (state === "active" && membership.isMember()) {
+  const unwireOwnRootForeground = onAppStanding(edge => {
+    if (edge === "return" && membership.isMember()) {
       profileDistribution.restoreOwnRootIfMissing("foreground");
     }
   });
@@ -7051,28 +7051,29 @@ export async function createLocalFirstInfra(
     );
   };
   const unwireRequestTierWake = emitter.on(REQUEST_TIER_CHECK_WANTED, () => requestTierPass());
-  let mailboxLastState: AppStateStatus = AppState.currentState;
-  const mailboxForeground = AppState.addEventListener("change", (state: AppStateStatus) => {
-    const active = state === "active";
-    const fromBackground = active && mailboxLastState === "background";
-    mailboxLastState = state;
-    if (state === "background") takeAwayMark("background");
-    delivery.puller.setForeground(active && membership.isMember());
-    if (active && membership.isMember()) {
-      void delivery.puller.pullSaid("foreground");
-      if (fromBackground) doorPass("foreground");
-      if (fromBackground) void delivery.scheduler.askForWaitingPeers("foreground");
-      // A day-old registration is registered again, a token that moved is registered.
-      if (fromBackground) void pushTopicKeeper().refreshSaid("foreground");
-      if (fromBackground) requestTierPass();
-      if (fromBackground) groupLogInvitationPass?.("foreground");
-      // A TURN refresh due while the app was away is done now, never at a ring.
-      if (fromBackground) turnService.foregrounded();
-      // A certificate with under two days left is asked for again.
-      if (fromBackground) {
-        tierCertService?.renewInBackground();
-      }
+  // The user's leave and return (`onAppStanding`), never a held excursion: a photo picked on
+  // Android ran the whole return (a pull, the door pass, the push topic pass, the tier pass) and
+  // the photo's send waited behind it.
+  // MUTATION: on the raw `AppState` — every photo picked pulls, passes and registers again.
+  const unwireMailboxForeground = onAppStanding(edge => {
+    if (edge === "leave") {
+      takeAwayMark("background");
+      delivery.puller.setForeground(false);
+      return;
     }
+    delivery.puller.setForeground(membership.isMember());
+    if (!membership.isMember()) return;
+    void delivery.puller.pullSaid("foreground");
+    doorPass("foreground");
+    void delivery.scheduler.askForWaitingPeers("foreground");
+    // A day-old registration is registered again, a token that moved is registered.
+    void pushTopicKeeper().refreshSaid("foreground");
+    requestTierPass();
+    groupLogInvitationPass?.("foreground");
+    // A TURN refresh due while the app was away is done now, never at a ring.
+    turnService.foregrounded();
+    // A certificate with under two days left is asked for again.
+    tierCertService?.renewInBackground();
   });
   let deliveriesStopped = false;
   const outboxFlusher = OutboxFlusher.create(
@@ -7536,8 +7537,8 @@ export async function createLocalFirstInfra(
   const unwireOpkConsumed = emitter.on(ONE_TIME_PREKEY_CONSUMED, () =>
     oneTimePrekeyKeeper.kick("consumed"),
   );
-  const opkForeground = AppState.addEventListener("change", (state: AppStateStatus) => {
-    if (state === "active") oneTimePrekeyKeeper.kick("foreground");
+  const unwireOpkForeground = onAppStanding(edge => {
+    if (edge === "return") oneTimePrekeyKeeper.kick("foreground");
   });
   // The server's wake for a low pool with the app in front: the native
   // ntfy service hands it to this listener only then. Behind, it starts the
@@ -8271,7 +8272,7 @@ export async function createLocalFirstInfra(
   // once the status says so; it is idempotent.
   let hasSyncedOnce = false;
   let unwireReconnectFloor: (() => void) | undefined;
-  let foregroundSync: { remove(): void } | undefined;
+  let unwireForegroundSync: (() => void) | undefined;
   let unwireConversationReconcile: (() => void) | undefined;
   let unwireOwedDrain: (() => void) | undefined;
   let unwireBlocksReconcile: (() => void) | undefined;
@@ -8290,7 +8291,7 @@ export async function createLocalFirstInfra(
       owedDrain: () => unwireOwedDrain?.(),
       blocksReconcile: () => unwireBlocksReconcile?.(),
       reconnectFloor: () => unwireReconnectFloor?.(),
-      foregroundSync: () => foregroundSync?.remove(),
+      foregroundSync: () => unwireForegroundSync?.(),
       profileSync: () => profileSync.stop(),
       notificationDirectory: () => void notificationDirectory?.stop(),
       peekShare: () => void peekShare?.stop(),
@@ -8299,7 +8300,7 @@ export async function createLocalFirstInfra(
     unwireOwedDrain = undefined;
     unwireBlocksReconcile = undefined;
     unwireReconnectFloor = undefined;
-    foregroundSync = undefined;
+    unwireForegroundSync = undefined;
   };
   // How the stack goes live, a push wake's way included (`liveStart.ts`). `startFull`
   // (below) is the whole start; a wake holds the admission and binds, nothing else.
@@ -8587,12 +8588,13 @@ export async function createLocalFirstInfra(
         // Foreground re-sync. On HTTP transport `rpc.subscribe` is a no-op so
         // there's no push mechanism — without this, a user who backgrounds the
         // app and returns has stale state until they pull-to-refresh. We trigger
-        // a fullSync whenever the app becomes active again. SyncEngine.syncTopic
+        // a fullSync whenever the user comes back (`onAppStanding`: a held excursion such
+        // as a photo picker is no return). SyncEngine.syncTopic
         // already de-dupes per topic so concurrent boots + foreground transitions
         // are safe.
         let lastForegroundSync = Date.now();
-        foregroundSync = AppState.addEventListener("change", (state: AppStateStatus) => {
-          if (state !== "active") return;
+        unwireForegroundSync = onAppStanding(edge => {
+          if (edge !== "return") return;
           void drainWipes();
           // Peers not looked at in 24 hours: cheap when
           // nothing changed (`up_to_date`), and a throttle of its own.
@@ -8836,7 +8838,7 @@ export async function createLocalFirstInfra(
         keyringUpdated: unwireKeyringUpdated,
         profileAdmitted: unwireProfileAdmitted,
         ownRootReconnect: unwireOwnRootReconnect,
-        ownRootForeground: () => ownRootForeground.remove(),
+        ownRootForeground: unwireOwnRootForeground,
         groupKeysRecord: unwireGroupKeysRecord,
         invitationLaidIn: unwireInvitationLaidIn,
         callBlockLaid: unwireCallBlockLaid,
@@ -8850,7 +8852,7 @@ export async function createLocalFirstInfra(
         ownRingWord: unwireOwnRingWord,
         profileRelations: unwireProfileRelations,
         profileSync: () => profileSync.stop(),
-        opkForeground: () => opkForeground.remove(),
+        opkForeground: unwireOpkForeground,
         opkPushed: unwireOpkPushed,
         depositWake: unwireDepositWake,
         registeredReconcile: unwireRegisteredReconcile,
@@ -8873,7 +8875,7 @@ export async function createLocalFirstInfra(
         ownDevices: stopOwnDevicesWatch,
         pendingWantsOnConnect: unwirePendingWantsOnConnect,
         keyAsksConnect: unwireKeyAsksConnect,
-        keyAsksForeground: () => keyAsksForeground.remove(),
+        keyAsksForeground: unwireKeyAsksForeground,
         // The wake set for the next departure debt that falls due.
         departureDrainWake: () => departureDrain.stop(),
         // No foreground/background transition re-kicks the flusher from here.
@@ -8889,7 +8891,7 @@ export async function createLocalFirstInfra(
         ghostTrailFlags: unwireGhostTrailFlags,
         directoryWiring: unwireDirectory,
         mailboxConnect: unwireMailboxConnect,
-        mailboxForeground: () => mailboxForeground.remove(),
+        mailboxForeground: unwireMailboxForeground,
         requestTierWake: unwireRequestTierWake,
         // The TURN schedule ends with the stack, not only with a stopped device.
         turnSchedule: () => turnService.stop(),

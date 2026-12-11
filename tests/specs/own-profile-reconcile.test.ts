@@ -451,7 +451,7 @@ describe("an admin's device reads a requester again without a pull-to-refresh", 
   it("the app coming forward sweeps the rows with no profile (and reads the account itself)", () => {
     const root = src("src/infrastructure/CompositionRoot.ts");
     const foreground = root.slice(
-      root.indexOf('foregroundSync = AppState.addEventListener("change"'),
+      root.indexOf("unwireForegroundSync = onAppStanding(edge => {"),
       root.indexOf("// Connect-time pull-floor."),
     );
     // MUTATION: only `requestStale` — a requester read as nobody stays so until a new row sweeps.
