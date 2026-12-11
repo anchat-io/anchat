@@ -34,8 +34,10 @@
  * more, on a fresh cap. A party that hangs up tells each joined party
  * (`group.leave`) first, then leaves its seat. A party that said it left under a
  * join is out on every phone while its seat shows that join (`saidLeft`); the
- * server's answer decides everything else. A leave that did not reach the server
- * is owed, and tried again when the app is active or the network is back.
+ * server's answer decides everything else. With only two joined the call behaves
+ * as a 1:1 call: either one leaving ends it for everyone (the server's end rule).
+ * A leave that did not reach the server is owed, and tried again when the app is
+ * active or the network is back.
  *
  * The call's history is this device's own: `GroupCallRepository`, written
  * from the roster and the states.
@@ -206,7 +208,10 @@ interface Session {
    * in a row, and how many repairs that join has had (`repairPairs`).
    */
   unpaired: Map<string, { joinSeq: number; beats: number; attempts: number }>;
-  /** The parties that said they left (`group.leave`), under the join they said it of. */
+  /**
+   * The parties that said they left (`group.leave`), under the join they said it of; `beats`:
+   * answered beats that were sent after the word was heard.
+   */
   saidLeft: Map<string, { joinSeq: number; beats: number }>;
   /**
    * The seats this phone's rosters carried to each party since the call's version last
@@ -1435,12 +1440,15 @@ export class MeshCalls {
     const session = this.session?.callId === call.callId ? this.session : null;
     this.verdicts.delete(call.callId);
     if (call.mesh?.originCallId) this.verdicts.delete(call.mesh.originCallId);
-    const ringingInvitees = session ? this.ringingUsers(session) : [];
-    // Started first, while the call's signaling still holds the rings it sent.
+    // Started first, while the call's signaling still holds the rings it sent. The rings this
+    // device sent that nothing has settled, from its own ledger: the server's last state cannot
+    // say them (an ended call answers this device its own seat alone).
+    // MUTATION: read from the last state's ringing seats — a call the server ended stops no ring.
+    const signaling = this.host.getSignaling();
+    const openRings = signaling?.unsettledMeshRings(call.callId) ?? [];
     const cancelling =
-      ringingInvitees.length > 0
-        ? (this.host.getSignaling()?.cancelMeshRings(call.callId, ringingInvitees) ??
-          Promise.resolve())
+      signaling && openRings.length > 0
+        ? signaling.cancelMeshRings(call.callId, openRings)
         : Promise.resolve();
     // The parties to tell of a leave made here, held before the pairs go (`leaveAndTell`).
     const mesh = this.host.getSignaling()?.meshOf(call.callId) ?? null;
@@ -1778,10 +1786,14 @@ export class MeshCalls {
   /**
    * A party said it left (`group.leave`, sealed from the device that joined under
    * `joinSeq`): its pair goes, and it is out here while its seat still shows that join —
-   * the leave the server has not heard yet does not keep its tile (`saidLeft`). A phone
-   * left with nobody else joined or ringing ends its own part, and its leave tells the
-   * server. The call is read at once as well (a beat out of turn). A leave of a join this
-   * phone does not hold is dropped by name.
+   * the leave the server has not heard yet does not keep its tile (`saidLeft`). The held
+   * state takes the party out at once; an end is taken only by the first state read after
+   * the word (the beat this frame asks for; if that is not allowed or fails, the next beat of
+   * the tick), because the held state may be older than what that party did before leaving.
+   * In the usual case that state already says the call is over (the server ended it in the
+   * leaver's commit). A phone left as the only one joined ends its own part, whoever rings,
+   * and its leave tells the server. A leave of a join this phone does not hold is dropped by
+   * name.
    * MUTATION: no beat at the frame — "a party's leave is read at once" fails.
    */
   onPartyLeaving(callId: string, userId: string, joinSeq: number): void {
@@ -1812,7 +1824,8 @@ export class MeshCalls {
    * The people this phone may remove from `call` now: it sits on the call's host seat
    * (the person who placed the 1:1 call), joined, and each one is joined on the seat it
    * shows for them, and taking them out would not end the call (the server's end rule: one
-   * joined and nobody ringing). A tile offers "Remove from call" for these alone.
+   * joined once someone has left, whoever rings). A tile offers "Remove from call" for these
+   * alone.
    */
   removable(call: Call): string[] {
     const session = this.sessionOf(call);
@@ -1829,9 +1842,10 @@ export class MeshCalls {
     const seat = seatId ? seatOf(state, seatId) : null;
     if (!seatId || seat?.state !== "joined" || session.out.has(seatId)) return null;
     const joined = state.seats.filter(s => s.state === "joined").length;
-    const ringing = state.seats.some(s => s.state === "ringing");
-    // MUTATION: offered when it ends the call — the host removes the last other person.
-    if (joined - 1 < 2 && !ringing) return null;
+    // The server's end rule: one joined once someone has left ends the call, whoever rings.
+    // MUTATION: offered when it ends the call — the host removes the last other person, and
+    // everyone's call ends.
+    if (joined - 1 < 2) return null;
     return seatId;
   }
 
@@ -1973,10 +1987,20 @@ export class MeshCalls {
       saidLeft: new Map(
         [...session.saidLeft].map(([u, e]) => [
           u,
-          { joinSeq: e.joinSeq, overdue: e.beats >= SAID_LEFT_BEATS },
+          { joinSeq: e.joinSeq, readAfter: e.beats >= 1, overdue: e.beats >= SAID_LEFT_BEATS },
         ]),
       ),
     });
+    // The rings this device sent are settled by the server's word, at every state: a seat that
+    // rings no more (answered, declined, missed) is owed no end. An ended state names this
+    // device's seat alone and settles nothing: those rings are ended by `ended`.
+    // MUTATION: nothing settled — a person who answered is sent a ring end when this phone leaves.
+    this.host
+      .getSignaling()
+      ?.settleMeshRings(
+        call.callId,
+        state.ended ? [] : state.seats.filter(s => s.state !== "ringing").map(s => s.seatId),
+      );
     this.pruneSaidLeft(session, state);
     for (const action of actions) {
       if (action.kind === "end" && action.local) {
@@ -2270,13 +2294,6 @@ export class MeshCalls {
   }
 
   /** The people whose seats ring in the last state. */
-  private ringingUsers(session: Session): string[] {
-    return (session.last?.seats ?? [])
-      .filter(s => s.state === "ringing")
-      .map(s => session.roster.get(s.seatId)?.userId)
-      .filter((u): u is string => u !== undefined);
-  }
-
   // ── The history (this device's own) ───────────────────────────────────
 
   /**
@@ -2401,12 +2418,17 @@ export class MeshCalls {
     }
     const kit = this.host.groupCalls();
     const sentAt = kit.now();
+    // The words heard before this beat goes: only for them is its answer a read after.
+    const heard = [...session.saidLeft.values()];
     try {
       const state = await kit.seats.heartbeat(call.callId, session.seat.seatId);
       this.noteBeat(call.callId, "answered", sentAt);
-      // Each answered beat is one more beat since a party said it left: past the bound,
-      // a seat still joined under that join is drawn with no name (`SaidLeft.overdue`).
-      for (const entry of session.saidLeft.values()) entry.beats += 1;
+      // Each answered beat sent after a party said it left is one more beat since: the first
+      // is the read an end on the word waits for (`SaidLeft.readAfter`); past the bound, a seat
+      // still joined under that join is drawn with no name (`SaidLeft.overdue`).
+      // MUTATION: every entry counted at the answer — a beat sent before the word ends the call
+      // on the state from before the added person's join.
+      for (const entry of heard) entry.beats += 1;
       await this.applyState(call, state);
       await this.askForRoster(session);
       this.repairPairs(session);

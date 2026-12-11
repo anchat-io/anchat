@@ -390,6 +390,14 @@ export interface MeshRingInput {
   timing?: RingTiming;
 }
 
+/** A group ring being placed: its call and seat, an end that came meanwhile, a settlement. */
+interface MeshRingFlight {
+  callId: string;
+  seatId: string;
+  cancelled: boolean;
+  settled: boolean;
+}
+
 /** At most this many group frames wait on a 1:1 call for its hand-over to the group call. */
 const MAX_GROUP_EARLY = 50;
 
@@ -629,8 +637,11 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   private mesh: MeshSignaling | null = null;
   /** The doors of the group call's parties, read once per party per call. */
   private meshLinks = new Map<string, Promise<CallLink>>();
-  /** The group rings being placed now, by invitee: whether an end came for one meanwhile. */
-  private readonly meshRinging = new Map<string, { callId: string; cancelled: boolean }>();
+  /**
+   * The group rings being placed now, by invitee: its seat, whether an end came for one
+   * meanwhile, and whether the server's word settled it (`settleMeshRings`).
+   */
+  private readonly meshRinging = new Map<string, MeshRingFlight>();
   /**
    * Door reads started for an add to the 1:1 call they are keyed by, before it became a group
    * call (`warmMeshLinks`): the group call it becomes takes them (`handOverToMesh`).
@@ -638,7 +649,8 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   private readonly warmedForAdd = new Map<string, Map<string, Promise<CallLink>>>();
   /**
    * The rings this device sent into the group call it is in (the adder's side), by
-   * invitee: their `r` fields and the devices rung, for the ring's end.
+   * invitee: their `r` fields and the devices rung, for the ring's end; kept until the ring is
+   * settled (`settleMeshRings`) or ended.
    */
   private meshRung = new Map<
     string,
@@ -1104,7 +1116,12 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     if (!mesh) throw new Error("[CallSignaling] no group call to ring into");
     // Held as a ring end in flight (`trackRingEnd`): an end of the call meanwhile keeps the
     // sessions until this ring has ended the devices it rang after it.
-    const flight = { callId: input.callId, cancelled: false };
+    const flight: MeshRingFlight = {
+      callId: input.callId,
+      seatId: input.seatId,
+      cancelled: false,
+      settled: false,
+    };
     this.meshRinging.set(input.invitee, flight);
     const run = this.ringIntoMeshRun(input, mesh, flight);
     void this.trackRingEnd(
@@ -1124,7 +1141,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   private async ringIntoMeshRun(
     input: MeshRingInput,
     mesh: MeshSignaling,
-    flight: { cancelled: boolean },
+    flight: MeshRingFlight,
   ): Promise<number> {
     const doors = this.doors();
     const timing = input.timing ?? newRingTiming();
@@ -1223,7 +1240,11 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       return rung.length;
     }
     if (rung.length === 0) throw new NoDeviceRungError(link.devices.length);
-    this.meshRung.set(input.invitee, { fields, devices: rung, ends: new RingEndLedger() });
+    // A ring the server's word settled while its last devices were being rung owes no end.
+    // MUTATION: kept anyway — a person who answered is sent a ring end when this phone leaves.
+    if (!flight.settled) {
+      this.meshRung.set(input.invitee, { fields, devices: rung, ends: new RingEndLedger() });
+    }
     // Rung: how many of the devices behind the door, and how many of those on the roster. A ring
     // that rang one device of three reads apart from one that rang all.
     logger.info("call.mesh.ring_sent", {
@@ -1232,6 +1253,35 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
       on_roster: onRoster,
     });
     return rung.length;
+  }
+
+  /**
+   * The seats of `seatIds` ring no more by the server's word (answered, declined, missed):
+   * the rings this device sent for them are settled, and no end is owed for them.
+   * MUTATION: nothing settled — a person who answered is sent a ring end when this phone leaves.
+   */
+  settleMeshRings(callId: string, seatIds: readonly string[]): void {
+    if (this.mesh?.callId !== callId) return;
+    const settled = new Set(seatIds);
+    for (const [invitee, rung] of this.meshRung) {
+      if (settled.has(rung.fields.ringId)) this.meshRung.delete(invitee);
+    }
+    for (const flight of this.meshRinging.values()) {
+      if (flight.callId === callId && settled.has(flight.seatId)) flight.settled = true;
+    }
+  }
+
+  /**
+   * The people this device rang into `callId` whose ring nothing has settled yet: rung, or
+   * being rung now. What it must end when its part of the call ends.
+   */
+  unsettledMeshRings(callId: string): string[] {
+    if (this.mesh?.callId !== callId) return [];
+    const open = new Set(this.meshRung.keys());
+    for (const [invitee, flight] of this.meshRinging) {
+      if (flight.callId === callId && !flight.settled) open.add(invitee);
+    }
+    return [...open];
   }
 
   /**

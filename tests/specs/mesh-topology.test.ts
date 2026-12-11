@@ -272,7 +272,7 @@ describe("the server's state against what this phone holds", () => {
           ["c", null, null],
         ]),
         state: state([seat("a"), seat("b", { joinSeq }), ringing("c")]),
-        saidLeft: new Map([["b", { joinSeq: 1, overdue: false }]]),
+        saidLeft: new Map([["b", { joinSeq: 1, readAfter: false, overdue: false }]]),
       }).actions;
     // MUTATION: the frame a wake only — b stays held on a join it said it left.
     expect(said(1)).toEqual([{ kind: "left", userId: "b", answered: true, reason: "LEFT" }]);
@@ -285,12 +285,95 @@ describe("the server's state against what this phone holds", () => {
       roster: roster("a", "b"),
       held: held([["b", "b-dev", 1]]),
       state: state([seat("a"), seat("b")]),
-      saidLeft: new Map([["b", { joinSeq: 1, overdue: false }]]),
+      saidLeft: new Map([["b", { joinSeq: 1, readAfter: true, overdue: false }]]),
     }).actions;
     expect(actions).toEqual([
       { kind: "left", userId: "b", answered: true, reason: "LEFT" },
       { kind: "end", reason: CallEndReason.REMOTE_HANGUP, local: true },
     ]);
+  });
+
+  const word = (readAfter = true) => ({ joinSeq: 1, readAfter, overdue: false });
+  const LEFT_B = { kind: "left", userId: "b", answered: true, reason: "LEFT" };
+  const END = { kind: "end", reason: CallEndReason.REMOTE_HANGUP, local: true };
+
+  it("a word the call was not read after takes the party out and ends nothing", () => {
+    const actions = reconcileMesh({
+      selfSeatId: SEAT("a"),
+      roster: roster("a", "b"),
+      held: held([["b", "b-dev", 1]]),
+      state: state([seat("a"), seat("b")]),
+      saidLeft: new Map([["b", word(false)]]),
+    }).actions;
+    // MUTATION: the end not waiting for a read after the word — it ends on a state from before
+    // an added person joined.
+    expect(actions).toEqual([LEFT_B]);
+  });
+
+  it("the last of two by the other's word ends its part though someone rings", () => {
+    const actions = reconcileMesh({
+      selfSeatId: SEAT("a"),
+      roster: roster("a", "b", "c"),
+      held: held([
+        ["b", "b-dev", 1],
+        ["c", null, null],
+      ]),
+      state: state([seat("a"), seat("b"), ringing("c")]),
+      saidLeft: new Map([["b", word()]]),
+    }).actions;
+    // MUTATION: the last-of-two rule dropped — this phone waits for a ring its sender stopped.
+    expect(actions).toEqual([LEFT_B, END]);
+  });
+
+  it("with another one joined, a party's word ends nothing", () => {
+    const actions = reconcileMesh({
+      selfSeatId: SEAT("a"),
+      roster: roster("a", "b", "c", "d"),
+      held: held([
+        ["b", "b-dev", 1],
+        ["c", "c-dev", 1],
+        ["d", null, null],
+      ]),
+      state: state([seat("a"), seat("b"), seat("c"), ringing("d")]),
+      saidLeft: new Map([["b", word()]]),
+    }).actions;
+    expect(actions).toEqual([LEFT_B]);
+  });
+
+  it("two words that leave this phone the only one joined end it", () => {
+    const actions = reconcileMesh({
+      selfSeatId: SEAT("a"),
+      roster: roster("a", "b", "c", "d"),
+      held: held([
+        ["b", "b-dev", 1],
+        ["c", "c-dev", 1],
+        ["d", null, null],
+      ]),
+      state: state([seat("a"), seat("b"), seat("c"), ringing("d")]),
+      saidLeft: new Map([
+        ["b", word()],
+        ["c", word()],
+      ]),
+    }).actions;
+    expect(actions).toEqual([
+      LEFT_B,
+      { kind: "left", userId: "c", answered: true, reason: "LEFT" },
+      END,
+    ]);
+  });
+
+  it("a joined seat this phone cannot name still counts", () => {
+    const actions = reconcileMesh({
+      selfSeatId: SEAT("a"),
+      roster: roster("a", "b", "d"),
+      held: held([
+        ["b", "b-dev", 1],
+        ["d", null, null],
+      ]),
+      state: state([seat("a"), seat("b"), seat("x"), ringing("d")]),
+      saidLeft: new Map([["b", word()]]),
+    }).actions;
+    expect(actions).toEqual([LEFT_B, { kind: "unnamed", seatId: SEAT("x"), phase: "joined" }]);
   });
 
   it("this device's seat out of the call ends it here, by its own reason", () => {

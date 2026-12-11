@@ -25,9 +25,11 @@
  * A PERSON'S OWN "I LEFT". A party that said it left under join `j` (`saidLeft`,
  * from its joined device) is out here while its seat still shows that join: the
  * leave the server has not heard yet (lost, or slower than the frame) does not keep
- * its tile. A new join of theirs is a new stay. A phone left with nobody else
- * joined or ringing once such a party is out ends its own part, and its leave tells
- * the server.
+ * its tile. A new join of theirs is a new stay. The tile goes on the word; an end
+ * waits for a state read after it (`readAfter`), because the held state may be older
+ * than what that party did before leaving (an add, and the added person's join). A
+ * phone left as the only one joined once such a party is out ends its own part,
+ * whoever rings, and its leave tells the server.
  */
 
 import { CallEndReason } from "@/calling/types/CallTypes";
@@ -76,6 +78,11 @@ export type MeshAction =
  */
 export interface SaidLeft {
   joinSeq: number;
+  /**
+   * The call was read after this word was heard: a state asked for after it has been applied.
+   * Until then the state may be older than what that party did before leaving.
+   */
+  readAfter: boolean;
   overdue: boolean;
 }
 
@@ -168,6 +175,8 @@ export function reconcileMesh(input: {
   const saidLeft = input.saidLeft ?? new Map<string, SaidLeft>();
   /** Seats out of the call on their person's own word. */
   const leftByWord = new Set<string>();
+  /** A word the call was not read after: the state may predate what that party did first. */
+  let wordUnread = false;
   const showing = new Map(input.showing ?? []);
   const own = state.seats.find(s => s.seatId === selfSeatId);
   // The host removed this phone: said as that, whatever else the state says.
@@ -234,7 +243,10 @@ export function reconcileMesh(input: {
       // drawn with no name and never paired again.
       // MUTATION: kept out of sight — a party says "I left" to one phone and listens on.
       if (said.overdue) unnamed.push(now);
-      else leftByWord.add(now.seatId);
+      else {
+        leftByWord.add(now.seatId);
+        if (!said.readAfter) wordUnread = true;
+      }
       now = null;
     }
     let mine = held.get(userId);
@@ -283,9 +295,21 @@ export function reconcileMesh(input: {
   // Nobody this phone can show is left — the others said they left, or are drawn with no
   // name (a person refused, a device removed, a seat nobody named): this phone's part ends,
   // and its own leave goes to the server. Nobody ringing for this phone either.
-  // MUTATION: someone ringing ignored — a phone ends a call that still rings an invitee; kept —
-  // a phone sits in a call with only people it cannot see.
-  if (namedLive === 0 && (leftByWord.size > 0 || unnamed.length > 0)) {
+  // MUTATION: kept — a phone sits in a call with only people it cannot see.
+  const alone = namedLive === 0 && (leftByWord.size > 0 || unnamed.length > 0);
+  // And once the parties that said they left are out, this phone is the only one joined:
+  // with only two joined the call behaves as a 1:1 call, so it ends here whoever rings, and
+  // this phone's own leave tells the server, which ends it for everyone. Counted on the
+  // server's seats, named here or not: a joined seat this phone cannot show is still someone
+  // in the call.
+  // MUTATION: the second rule dropped — a leave the server never heard leaves this phone
+  // waiting for a ring its sender stopped. `wordUnread` ignored — it ends on a state from
+  // before an added person joined.
+  const joinedBesideTheWord = state.seats.filter(
+    s => s.state === "joined" && !leftByWord.has(s.seatId),
+  ).length;
+  const lastOfTwo = leftByWord.size > 0 && joinedBesideTheWord <= 1;
+  if (!wordUnread && (alone || lastOfTwo)) {
     const deviceGone = unnamed.some(s => out.get(s.seatId) === "device_removed");
     actions.push({
       kind: "end",

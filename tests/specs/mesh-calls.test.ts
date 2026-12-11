@@ -195,6 +195,8 @@ function setup(self = "a", opts: { peer?: string; origin?: Partial<Call>; idle?:
     warmMeshLinks: jest.fn(),
     forgetWarmedForAdd: jest.fn(),
     cancelMeshRings: jest.fn(async () => undefined),
+    unsettledMeshRings: jest.fn((): string[] => []),
+    settleMeshRings: jest.fn(),
     tellOwnDevicesMeshTaken: jest.fn(async () => undefined),
     forgetMeshRing: jest.fn(),
   };
@@ -1466,9 +1468,59 @@ describe("in the call", () => {
     expect(t.ended).toEqual([{ reason: CallEndReason.ANSWERED_ELSEWHERE, fromServer: true }]);
   });
 
+  it("a call the server ends stops the rings this device sent", async () => {
+    const t = await inCall();
+    t.signaling.unsettledMeshRings.mockReturnValue(["d"]);
+    // The server ended the call: it answers this device its own seat alone.
+    t.answers.heartbeat = [
+      wire(4, [seat(seatOfUser("b"), "gone", 2, "ENDED")], { ended: true, end_reason: "EMPTY" }),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    expect(t.ended).toEqual([{ reason: CallEndReason.REMOTE_HANGUP, fromServer: true }]);
+    // MUTATION: the rings read from the last state's ringing seats — none, and d rings on.
+    expect(t.signaling.cancelMeshRings).toHaveBeenCalledWith(CALL, ["d"]);
+  });
+
+  it("every reconciled state settles the rings whose seats ring no more", async () => {
+    const t = await inCall();
+    const E = seatOfUser("e");
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "joined", 3),
+        seat(seatOfUser("d"), "gone", 0, "DECLINED"),
+        seat(E, "ringing", 0),
+      ]),
+      wire(4, [seat(seatOfUser("b"), "gone", 2, "ENDED")], { ended: true, end_reason: "EMPTY" }),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    // MUTATION: nothing settled — a person who answered is sent a ring end when this phone leaves.
+    expect(t.signaling.settleMeshRings).toHaveBeenLastCalledWith(CALL, [
+      seatOfUser("a"),
+      seatOfUser("b"),
+      seatOfUser("c"),
+      seatOfUser("d"),
+    ]);
+    t.ticks[0]!.onTick();
+    await flush();
+    expect(t.signaling.settleMeshRings).toHaveBeenLastCalledWith(CALL, []);
+  });
+
+  it("a hang-up here ends the unsettled rings, and no others", async () => {
+    const t = await inCall();
+    t.answers.leave = [wire(3, [])];
+    t.signaling.unsettledMeshRings.mockReturnValue([]);
+    await t.calls.ended(t.current()!, {});
+    expect(t.signaling.cancelMeshRings).not.toHaveBeenCalled();
+  });
+
   it("the leave goes on the call's cap for an end made here, never for the server's", async () => {
     const t = await inCall();
     t.answers.leave = [wire(3, [])];
+    t.signaling.unsettledMeshRings.mockReturnValue(["c"]);
     const call = t.current()!;
     await t.calls.ended(call, {});
     expect(t.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("b"));
@@ -1596,7 +1648,7 @@ describe("in the call", () => {
     const stillJoined = wire(3, [
       seat(seatOfUser("a"), "joined", 1),
       seat(seatOfUser("b"), "joined", 2),
-      seat(seatOfUser("c"), "ringing", 0),
+      seat(seatOfUser("c"), "joined", 3),
     ]);
     t.answers.heartbeat = [stillJoined, stillJoined];
     t.calls.onPartyLeaving(CALL, "a", 1);
@@ -1604,7 +1656,7 @@ describe("in the call", () => {
     // MUTATION: the frame read as a wake only — a's tile says "Reconnecting…" for minutes.
     expect(t.calls.handler.heldParties().has("a")).toBe(false);
     expect(t.current()?.participants.has("a")).toBe(false);
-    // c still rings: this phone stays.
+    // c is still in the call: this phone stays.
     expect(t.ended).toEqual([]);
     // The next beat, still under join 1: a is not joined again.
     t.ticks[0]!.onTick();
@@ -1615,7 +1667,7 @@ describe("in the call", () => {
       wire(4, [
         seat(seatOfUser("a"), "joined", 5),
         seat(seatOfUser("b"), "joined", 2),
-        seat(seatOfUser("c"), "ringing", 0),
+        seat(seatOfUser("c"), "joined", 3),
       ]),
     ];
     t.ticks[0]!.onTick();
@@ -1629,7 +1681,7 @@ describe("in the call", () => {
     const stays = wire(3, [
       seat(seatOfUser("a"), "joined", 1),
       seat(seatOfUser("b"), "joined", 2),
-      seat(seatOfUser("c"), "ringing", 0),
+      seat(seatOfUser("c"), "joined", 3),
     ]);
     t.answers.heartbeat = [stays, stays, stays, stays];
     t.calls.onPartyLeaving(CALL, "a", 1);
@@ -1697,21 +1749,50 @@ describe("in the call", () => {
     expect(t.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("b"));
   });
 
-  it("left alone once the last other party said it left, this phone ends and leaves; not while someone rings", async () => {
+  it("the other one of two said it left while an invitee rings: the call is read, and this phone ends and leaves", async () => {
     const t = await inCall();
+    // The server has not heard the leave: it still shows a joined, c ringing.
     const ringing = wire(3, [
       seat(seatOfUser("a"), "joined", 1),
       seat(seatOfUser("b"), "joined", 2),
       seat(seatOfUser("c"), "ringing", 0),
     ]);
-    t.answers.heartbeat = [ringing];
+    t.answers.heartbeat = [ringing, ringing];
+    t.ticks[0]!.onTick();
+    await flush();
+    t.answers.leave = [wire(4, [])];
+    t.calls.onPartyLeaving(CALL, "a", 1);
+    await flush();
+    // With only two joined the call is a 1:1 call: the other one leaving ends it, whoever rings.
+    // MUTATION: the last-of-two rule dropped — this phone waits for a ring its sender stopped.
+    expect(t.ended).toEqual([{ reason: CallEndReason.REMOTE_HANGUP, fromServer: undefined }]);
+    expect(t.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("b"));
+  });
+
+  it("with another one joined, a party's leave ends nothing while someone rings", async () => {
+    const t = await inCall();
+    const D = seatOfUser("d");
+    await t.calls.onGroupEvent({
+      callId: CALL,
+      from: "a",
+      type: "group.roster",
+      body: { version: 3, seats: [{ seat_id: D, user_id: "d", device_id: null }] },
+    });
+    const three = wire(3, [
+      seat(seatOfUser("a"), "joined", 1),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "joined", 3),
+      seat(D, "ringing", 0),
+    ]);
+    t.answers.heartbeat = [three, three];
     t.ticks[0]!.onTick();
     await flush();
     t.calls.onPartyLeaving(CALL, "a", 1);
     await flush();
-    // MUTATION: someone ringing ignored — the call ends while c's ring is up.
     expect(t.ended).toEqual([]);
+  });
 
+  it("left alone once the last other party said it left, this phone ends and leaves", async () => {
     const u = await inCall();
     const alone = wire(3, [
       seat(seatOfUser("a"), "joined", 1),
@@ -1727,6 +1808,85 @@ describe("in the call", () => {
     // MUTATION: no local end — this phone sits alone until the server's silence window.
     expect(u.ended).toEqual([{ reason: CallEndReason.REMOTE_HANGUP, fromServer: undefined }]);
     expect(u.kit.seats.leave).toHaveBeenCalledWith(CALL, seatOfUser("b"));
+  });
+
+  it("a party that added someone who answered, and left before this phone's next beat: the call is read first, and this phone stays with them", async () => {
+    const t = await inCall();
+    const D = "d".repeat(32);
+    t.answers.heartbeat = [
+      wire(3, [
+        seat(seatOfUser("a"), "joined", 1),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "gone", 0, "MISSED"),
+      ]),
+    ];
+    t.ticks[0]!.onTick();
+    await flush();
+    // a added d (its roster names d); d answered; a hung up — all inside one beat.
+    await t.calls.onGroupEvent({
+      callId: CALL,
+      from: "a",
+      type: "group.roster",
+      body: { version: 4, seats: [{ seat_id: D, user_id: "d", device_id: null }] },
+    });
+    t.answers.heartbeat = [
+      wire(6, [
+        seat(seatOfUser("a"), "gone", 1, "LEFT"),
+        seat(seatOfUser("b"), "joined", 2),
+        seat(seatOfUser("c"), "gone", 0, "MISSED"),
+        seat(D, "joined", 3),
+      ]),
+    ];
+    t.calls.onPartyLeaving(CALL, "a", 1);
+    await flush();
+    // MUTATION: the end taken on the state held from before the word — this phone leaves, and
+    // the call ends for d, who has just answered.
+    expect(t.ended).toEqual([]);
+    expect(t.kit.seats.leave).not.toHaveBeenCalled();
+    expect(t.calls.handler.heldParties().has("a")).toBe(false);
+    expect(t.calls.handler.heldParties().get("d")).toMatchObject({ joinSeq: 3 });
+  });
+
+  it("a beat already on its way when the word came does not end the call", async () => {
+    const t = await inCall();
+    const D = "d".repeat(32);
+    await t.calls.onGroupEvent({
+      callId: CALL,
+      from: "a",
+      type: "group.roster",
+      body: { version: 4, seats: [{ seat_id: D, user_id: "d", device_id: null }] },
+    });
+    // The beat sent before the word answers the call from before the add.
+    const before = wire(3, [
+      seat(seatOfUser("a"), "joined", 1),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "gone", 0, "MISSED"),
+    ]);
+    const after = wire(6, [
+      seat(seatOfUser("a"), "gone", 1, "LEFT"),
+      seat(seatOfUser("b"), "joined", 2),
+      seat(seatOfUser("c"), "gone", 0, "MISSED"),
+      seat(D, "joined", 3),
+    ]);
+    t.answers.heartbeat = [before, after];
+    const real = t.kit.seats.heartbeat.getMockImplementation()!;
+    let open!: () => void;
+    const gate = new Promise<void>(r => (open = r));
+    t.kit.seats.heartbeat.mockImplementationOnce(async (...args: unknown[]) => {
+      const answer = real(...(args as []));
+      await gate;
+      return answer;
+    });
+    t.ticks[0]!.onTick();
+    await flush();
+    t.calls.onPartyLeaving(CALL, "a", 1);
+    open();
+    await flush();
+    await flush();
+    // MUTATION: every word counted at an answer — the beat sent before the word reads as a
+    // read after it, and the call ends on the state from before d's join.
+    expect(t.ended).toEqual([]);
+    expect(t.kit.seats.leave).not.toHaveBeenCalled();
   });
 
   it("a party whose device left its roster is dropped now: its pair, its tile, its seat", async () => {
@@ -2338,6 +2498,23 @@ describe("in the call", () => {
       await flush();
       // MUTATION: offered when it ends the call.
       expect(two.calls.removable(two.current()!)).toEqual([]);
+      // Two joined and someone ringing: removing the other one ends the call for everyone.
+      const ringing = await inCall();
+      ringing.answers.heartbeat = [
+        wire(
+          3,
+          [
+            seat(seatOfUser("a"), "joined", 1),
+            seat(seatOfUser("b"), "joined", 2),
+            seat(seatOfUser("c"), "ringing", 0),
+          ],
+          { host_seat_id: seatOfUser("b") },
+        ),
+      ];
+      ringing.ticks[0]!.onTick();
+      await flush();
+      // MUTATION: "and nobody ringing" put back — Remove offered, and using it ends the call.
+      expect(ringing.calls.removable(ringing.current()!)).toEqual([]);
     });
 
     it("removes on the server, wakes every joined party, the removed one too, then drops them here", async () => {

@@ -183,6 +183,8 @@ function setup(self = "a", opts: { peer?: string; origin?: Partial<Call>; idle?:
     warmMeshLinks: jest.fn(),
     forgetWarmedForAdd: jest.fn(),
     cancelMeshRings: jest.fn(async () => undefined),
+    unsettledMeshRings: jest.fn((): string[] => []),
+    settleMeshRings: jest.fn(),
     tellOwnDevicesMeshTaken: jest.fn(async () => undefined),
     forgetMeshRing: jest.fn(),
   };
@@ -479,7 +481,7 @@ describe("the intruder", () => {
     wire(3, [
       seat(seatOfUser("a"), "joined", 1),
       seat(seatOfUser("b"), "joined", 2),
-      seat(seatOfUser("c"), "ringing", 0),
+      seat(seatOfUser("c"), "joined", 3),
       ...extra,
     ]);
 

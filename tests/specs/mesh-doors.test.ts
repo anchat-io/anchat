@@ -608,6 +608,35 @@ describe("a group call over doors", () => {
     expect(cancelled[0]).toMatchObject({ callId: CALL });
   });
 
+  it("a ring the invitee answered is settled: nothing is ended", async () => {
+    const t = await setup();
+    await ringBob(t.adder);
+    expect(t.adder.unsettledMeshRings(CALL)).toEqual([BOB]);
+    t.adder.settleMeshRings(CALL, [SEAT_B]);
+    expect(t.adder.unsettledMeshRings(CALL)).toEqual([]);
+    const before = t.doors.carried.length;
+    await t.adder.cancelMeshRings(CALL, [BOB]);
+    // MUTATION: nothing settled — Bob, who answered, is sent a ring end.
+    expect(t.doors.carried.slice(before).filter(c => c.ring?.phase === "end")).toEqual([]);
+  });
+
+  it("a ring being placed is unsettled, and settled while being placed leaves nothing", async () => {
+    const t = await setup();
+    let release: () => void = () => {};
+    t.doors.holdStart.set(phone.deviceId, new Promise<void>(r => (release = r)));
+    const ringing = ringBob(t.adder);
+    await until(
+      () => t.doors.carried.some(c => c.to === tablet.deviceId && c.ring?.phase === "start"),
+      "the tablet rung while the phone's deposit hangs",
+    );
+    expect(t.adder.unsettledMeshRings(CALL)).toEqual([BOB]);
+    t.adder.settleMeshRings(CALL, [SEAT_B]);
+    release();
+    await ringing;
+    // MUTATION: the settlement not tested at the ring's exit — the answered ring is owed an end.
+    expect(t.adder.unsettledMeshRings(CALL)).toEqual([]);
+  });
+
   it("a person added again is rung with a handshake of its own", async () => {
     // Declined (or missed), then added again into the same call — a new
     // seat. The earlier ring's session went with that ring on the invitee's phone; a ring sealed
