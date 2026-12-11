@@ -34,6 +34,7 @@ import {
   type InAppNoticeAction,
   type Notice,
 } from "../notices";
+import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
 import { updateOfferOf, type BuildFacts, type UpdateOffer } from "../updateOffer";
 import { createStyles } from "./NoticesScreen.styles";
 
@@ -52,6 +53,7 @@ function thisBuild(): BuildFacts {
 
 /** The build's store page, opened as the "Update AnChat" screen opens it (AppRefusalBanner). */
 function openStorePage(url: string): void {
+  beginAppExcursion("browser");
   void Linking.openURL(url).catch(err => logger.error("notices.store_page_failed", err, { url }));
 }
 
