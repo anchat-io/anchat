@@ -131,6 +131,11 @@ interface PeerConnectionState {
   makingOffer: boolean;
   ignoreOffer: boolean;
   isSettingRemoteAnswerPending: boolean;
+  /**
+   * A video sender had no encodings yet when the policy came (a camera added before its
+   * negotiation finished): the policy is written when the pair is next "stable".
+   */
+  videoPolicyOwed?: boolean;
 }
 
 /** Why an ICE restart is asked for: the connection dropped, or its quality is poor. */
@@ -991,8 +996,16 @@ export class WebRTCManager extends EventEmitter {
     const peer = this.peers.get(peerId);
     if (!peer) return;
     for (const sender of this.videoSenders(peer.connection)) {
+      const params = sender.getParameters();
+      // A sender gets its encodings from its negotiation, and setParameters may not change
+      // how many there are: before that, the policy is owed to the next "stable" state.
+      // MUTATION (written now): the platform refuses "1 encodings for a sender that has 0".
+      if (!params.encodings?.length) {
+        peer.videoPolicyOwed = true;
+        continue;
+      }
       try {
-        await sender.setParameters(withVideoSenderPolicy(sender.getParameters(), this.budget));
+        await sender.setParameters(withVideoSenderPolicy(params, this.budget));
         console.log(
           `[WebRTCManager] Video sender policy for ${peerId}: ${this.budget.maxBitrateBps / 1000}kbps, ${this.budget.maxFramerate}fps, balanced`,
         );
@@ -1537,6 +1550,14 @@ export class WebRTCManager extends EventEmitter {
       if (conn.iceConnectionState === "connected" || conn.iceConnectionState === "completed") {
         this.logSelectedCandidatePair(peerId);
       }
+    };
+
+    // A negotiation finished: a video sender that had no encodings when the policy came
+    // has them now, and gets the policy it was owed.
+    conn.onsignalingstatechange = () => {
+      if (conn.signalingState !== "stable" || !peerState.videoPolicyOwed) return;
+      peerState.videoPolicyOwed = false;
+      void this.applyVideoSenderPolicy(peerId);
     };
 
     // ICE gathering state change
