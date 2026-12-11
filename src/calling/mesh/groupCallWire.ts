@@ -70,7 +70,7 @@ export const GROUP_CALL_REASONS = {
   capExpiring: "call_cap_expiring",
   callIdTaken: "call_id_taken",
   seatIdTaken: "seat_id_taken",
-  /** The device's two batches a day are spent (`retry_after`). */
+  /** The device's six batches a day are spent (`retry_after`). */
   capBudget: "call_cap_budget",
   /** One cap's 600 ops an hour are spent (`retry_after`). */
   capOpsBudget: "call_cap_ops_budget",

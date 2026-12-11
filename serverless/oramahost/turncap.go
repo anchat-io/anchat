@@ -40,8 +40,8 @@ const (
 	// caps, while the device's TURN-cap budget allows.
 	TurnCapBatch = 4
 	// TurnCapBatchesPerDay: the batches of TURN caps one device may take in a
-	// day. Kept apart from CallCapBatchesPerDay: a third call-cap batch a day
-	// (the 24 h call caps) comes without TURN caps, so D6's bound holds.
+	// day. Kept apart from CallCapBatchesPerDay: a call-cap batch past these
+	// two (the 24 h call caps) comes without TURN caps, so D6's bound holds.
 	TurnCapBatchesPerDay = 2
 	// TurnCredentialsPerCap is Orama's budget of one capability (turnCapabilityBudget): stated here for the bound above; the gateway
 	// counts it.

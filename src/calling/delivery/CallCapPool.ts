@@ -37,7 +37,7 @@
  * call, the `retry_after`) holds for it unchanged.
  *
  * THE TWO HALVES ARE TWO FACTS (review fix 1, b46). The server withholds the TURN half while the
- * device's TURN-cap budget is spent (2 batches a day against the call caps' 3), or when its mint
+ * device's TURN-cap budget is spent (2 batches a day against the call caps' 6), or when its mint
  * failed: `turn_caps: []` with `turn_caps_withheld {reason, retry_after | retryable}`. The call
  * caps of that answer are stored all the same — they were minted and charged. The TURN half's
  * wait (`turnNotBeforeMs`) is its own: a pool whose call caps are full does not mint a batch for

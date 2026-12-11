@@ -5,7 +5,7 @@
 // carries the account. A capability opens the function that minted it, so the
 // ROUTER mints them (rpc-router: a batch of eight `c1.pool.<random>` caps,
 // concealed, for 24 hours) — on the device's credential socket, after this
-// function has said yes. It only spends the device's budget (three batches a
+// function has said yes. It only spends the device's budget (six batches a
 // day: RATE_LIMITED `call_cap_budget`, with `retry_after`) and stores nothing:
 // no cap id, no resource, nothing that could tie a cap to the account.
 //

@@ -68,11 +68,11 @@ func TestMint_needsAFinishedCaller(t *testing.T) {
 	}
 }
 
-// Three call-cap batches a day (the 24 h caps serve a join
+// Six call-cap batches a day (the 24 h caps serve a join
 // for 11 h each), two of TURN caps — each on its own key.
 func TestMint_theTwoBudgetsAreTheirOwn(t *testing.T) {
-	if oh.CallCapBatchesPerDay != 3 || oh.TurnCapBatchesPerDay != 2 || oh.CallCapTTLSeconds != 24*3600 {
-		t.Fatalf("3 call-cap batches, 2 TURN-cap batches, 24 h caps: %d %d %d",
+	if oh.CallCapBatchesPerDay != 6 || oh.TurnCapBatchesPerDay != 2 || oh.CallCapTTLSeconds != 24*3600 {
+		t.Fatalf("6 call-cap batches, 2 TURN-cap batches, 24 h caps: %d %d %d",
 			oh.CallCapBatchesPerDay, oh.TurnCapBatchesPerDay, oh.CallCapTTLSeconds)
 	}
 	// MUTATION: 24 h caps with two batches — a 24 h cap serves a join for

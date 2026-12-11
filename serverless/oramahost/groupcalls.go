@@ -75,13 +75,14 @@ const (
 	CallCapTTLSeconds = 24 * 3600
 	// CallCapBatch: the caps one `call-cap.mint` hands out, always.
 	CallCapBatch = 8
-	// CallCapBatchesPerDay: the batches one device may mint in a day. Three
-	// (formerly two): a 24 h cap serves a create or a join for its
-	// first 11 h only (CallCapJoinMinSeconds), so two batches in a rolling day
-	// covered at most 22 h of it and left a device unable to start or join a
-	// group call for two hours or more a day. Three cover it. The TURN caps
+	// CallCapBatchesPerDay: the batches one device may mint in a day. Six
+	// (formerly three): a 24 h cap serves a create or a join for its
+	// first 11 h only (CallCapJoinMinSeconds), so the passing of time alone
+	// spends about 2.2 batches a day, and three left room for about six
+	// group calls more: past them a device could not start or join a group
+	// call for hours. Six leave room for about thirty. The TURN caps
 	// minted with a batch have their own budget (TurnCapBatchesPerDay).
-	CallCapBatchesPerDay = 3
+	CallCapBatchesPerDay = 6
 	// CallCapJoinMinSeconds: a cap with less life left is never used for a
 	// join or a create (the bound socket must outlive the call's sweep).
 	CallCapJoinMinSeconds = 13 * 3600
