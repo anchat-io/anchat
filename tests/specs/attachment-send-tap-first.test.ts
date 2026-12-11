@@ -103,7 +103,7 @@ const PHOTO = {
   size: 1000,
 } as never;
 
-function hook(sendMessage: jest.Mock = jest.fn(async () => ({ message_id: "m-1" }))) {
+function useSendHook(sendMessage: jest.Mock = jest.fn(async () => ({ message_id: "m-1" }))) {
   mockStates.length = 0;
   const h = useSendWithAttachments({ sendMessage, conversationId: "c-1", userId: "u-1" });
   // useState order in the hook: isUploading, uploadProgress, error.
@@ -123,7 +123,7 @@ afterEach(() => info.mockRestore());
 describe("a send with attachments", () => {
   it("is drawn as sending at the tap, while the quota read still waits", async () => {
     mockQuotaRead = () => new Promise(() => undefined);
-    const { h, isUploading } = hook();
+    const { h, isUploading } = useSendHook();
     void h.sendMultipleAttachments([PHOTO], undefined, {}, () => undefined);
     await settle();
     // The quota read was asked and has not answered.
@@ -138,7 +138,7 @@ describe("a send with attachments", () => {
     const limit = getStorageQuotaBytes("FREE");
     if (limit === null) throw new Error("the FREE tier has a quota");
     mockQuotaRead = async () => [{ total: limit }];
-    const { h, isUploading, sendMessage } = hook();
+    const { h, isUploading, sendMessage } = useSendHook();
     await expect(
       h.sendMultipleAttachments([PHOTO], undefined, {}, () => undefined),
     ).rejects.toBeInstanceOf(StorageQuotaExceededError);
@@ -156,7 +156,7 @@ describe("a send with attachments", () => {
       order.push("sendMessage");
       return { message_id: "m-1" };
     });
-    const { h } = hook(sendMessage);
+    const { h } = useSendHook(sendMessage);
     await h.sendMultipleAttachments([PHOTO, PHOTO], undefined, {}, () => undefined);
     // MUTATION (either log removed): the event is missing from the order.
     expect(order.filter(e => e.startsWith("attachment.send_") || e === "sendMessage")).toEqual([

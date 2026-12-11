@@ -118,7 +118,7 @@ beforeEach(() => {
   mockUndecodable.clear();
 });
 
-function hook() {
+function useSendHook() {
   const sendMessage = jest.fn(async () => ({ message_id: "m-1" }));
   const h = useSendWithAttachments({
     sendMessage: sendMessage as never,
@@ -131,7 +131,7 @@ function hook() {
 describe("a picked image is sent re-encoded", () => {
   it("seals the re-encoded JPEG even when it is larger than the picked file", async () => {
     const info = jest.spyOn(logger, "info").mockImplementation(() => undefined);
-    const { h } = hook();
+    const { h } = useSendHook();
     await h.sendMultipleAttachments(
       [
         { uri: PICKED, type: "IMAGE", name: "small.png", mimeType: "image/png", size: 16_000 },
@@ -152,7 +152,7 @@ describe("a picked image is sent re-encoded", () => {
   it("goes as picked, as before, when it cannot be re-encoded", async () => {
     mockUndecodable.add(SECOND);
     const warn = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
-    const { h, sendMessage } = hook();
+    const { h, sendMessage } = useSendHook();
     await h.sendMultipleAttachments(
       [
         { uri: PICKED, type: "IMAGE", name: "small.png", mimeType: "image/png", size: 16_000 },
@@ -171,7 +171,7 @@ describe("a picked image is sent re-encoded", () => {
   });
 
   it("is named .jpg whatever the picked file was called", async () => {
-    const { h } = hook();
+    const { h } = useSendHook();
     await h.sendMultipleAttachments(
       [
         { uri: PICKED, type: "IMAGE", name: "IMG_0001.HEIC", mimeType: "image/heic", size: 1 },
