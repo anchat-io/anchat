@@ -22,7 +22,7 @@ import { showAlert } from "@/shared/alert";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RTCView, stopIOSPIP, type MediaStream } from "react-native-webrtc";
 import { addNtfyPipModeListener } from "anchat-ntfy";
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { BlurView } from "expo-blur";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { IconSymbol, UserAvatar } from "@/ui";
@@ -80,7 +80,6 @@ interface CallScreenProps {
 // =============================================================================
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
-const CONTROLS_FADE_TIMEOUT = 5000;
 
 // The controls bar holds up to six round buttons (mic, camera, speaker, switch
 // camera, add people, end call) on one row. The bar sits 16 in from each screen
@@ -147,14 +146,12 @@ export function CallScreen({
   const remoteVideoEnabled = useCallStore((state: CallStore) => state.remoteVideoEnabled);
 
   // UI state
-  const [showControls, setShowControls] = useState(true);
   // What the mesh grid is placed from (meshGridFrame): the screen's height,
   // where the header ends and where the controls begin, as laid out. Null until
   // measured: an unmeasured value is not a zero.
   const [screenHeight, setScreenHeight] = useState<number | null>(null);
   const [headerBottom, setHeaderBottom] = useState<number | null>(null);
   const [controlsTop, setControlsTop] = useState<number | null>(null);
-  const controlsOpacity = useSharedValue(1);
   const pulseScale = useSharedValue(1);
 
   // Android PiP is rendered NATIVELY (avatar + native timer overlay in
@@ -237,39 +234,15 @@ export function CallScreen({
     [remoteFromCall],
   );
 
-  // Auto-hide controls
-  useEffect(() => {
-    if (!call.isConnected) return;
-
-    const timeout = setTimeout(() => {
-      controlsOpacity.value = withTiming(0, { duration: 300 });
-      setShowControls(false);
-    }, CONTROLS_FADE_TIMEOUT);
-
-    return () => clearTimeout(timeout);
-  }, [call.isConnected, showControls, controlsOpacity]);
-
   // Call avatar is intentionally STATIC. A pulsing scale animation (withRepeat)
   // here used to stutter on the call-setup path (heavy JS during connect), so the
   // avatar no longer animates — pulseScale stays 1 and pulseAnimatedStyle is a
   // fixed no-op (kept so the avatar's Animated.View wrappers don't need changing).
 
   // Animated styles
-  const controlsAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: controlsOpacity.value,
-  }));
-
   const pulseAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pulseScale.value }],
   }));
-
-  // Handle screen tap to show/hide controls
-  const handleScreenTap = useCallback(() => {
-    if (!call.isConnected) return;
-
-    setShowControls(prev => !prev);
-    controlsOpacity.value = withTiming(showControls ? 0 : 1, { duration: 300 });
-  }, [call.isConnected, showControls, controlsOpacity]);
 
   // Note: Call initiation is handled by UserProfileScreen BEFORE navigating here.
   // CallScreen only displays and controls an already-initiated call.
@@ -360,7 +333,6 @@ export function CallScreen({
     (tile: PressedTile) => {
       pressMeshTile(tile, {
         canRemove: id => !!manager && manager.canRemoveFromCall(id),
-        screenTap: handleScreenTap,
         offer: (tileUserId, name) => {
           if (!manager) return;
           offerRemoveFromCall({
@@ -379,7 +351,7 @@ export function CallScreen({
         },
       });
     },
-    [manager, handleScreenTap],
+    [manager],
   );
   const [addOpen, setAddOpen] = useState(false);
   const addSlots = slotsLeft(meshTiles, isMesh);
@@ -655,7 +627,6 @@ export function CallScreen({
         // insets.bottom is 0). Android uses the REAL bottom inset (~48 on 3-button,
         // ~0 on gesture) + a 12 gap, floored at 24 so gesture nav is unchanged.
         { paddingBottom: Platform.OS === "ios" ? 34 : Math.max(24, insets.bottom + 12) },
-        controlsAnimatedStyle,
       ]}
     >
       <BlurView intensity={80} tint="dark" style={styles.controlsBlur}>
@@ -734,7 +705,6 @@ export function CallScreen({
           remoteRtcRef={remoteRtcRef}
           userId={userId}
           onTilePress={onMeshTilePress}
-          onScreenTap={handleScreenTap}
           pipAllowed={pipOk}
           localStream={localStream}
           isAudioMuted={isAudioMuted}
@@ -747,7 +717,7 @@ export function CallScreen({
                   topInset: insets.top,
                   bottomInset: insets.bottom,
                   headerBottom,
-                  controlsTop: showControls ? controlsTop : null,
+                  controlsTop,
                 })
               : null
           }
@@ -797,7 +767,7 @@ export function CallScreen({
       {/* Touch handler for showing/hiding controls. Over a mesh call the layer lets touches
           through to the people beneath (their tiles' taps, and the screen's tap around them,
           MeshCallView); only its own controls take touches. */}
-      <ScreenTapLayer isMesh={isMesh} onPress={handleScreenTap} style={styles.touchHandler}>
+      <ScreenTapLayer isMesh={isMesh} style={styles.touchHandler}>
         <View
           style={[styles.safeArea, { paddingTop: insets.top }]}
           pointerEvents={isMesh ? "box-none" : "auto"}
@@ -983,18 +953,16 @@ export function CallScreen({
 }
 
 /**
- * The layer the call screen's header and controls sit on. A tap on it shows or hides the
- * controls; over a mesh call it takes no touch of its own (`box-none`), as the people are
- * drawn beneath it and their tiles must get their taps.
+ * The layer the call screen's header and controls sit on; the controls stay on screen for
+ * the whole call. Over a mesh call it takes no touch of its own (`box-none`), as the people
+ * are drawn beneath it and their tiles must get their taps.
  */
 function ScreenTapLayer({
   isMesh,
-  onPress,
   style,
   children,
 }: {
   isMesh: boolean;
-  onPress: () => void;
   style: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }) {
@@ -1005,11 +973,7 @@ function ScreenTapLayer({
       </View>
     );
   }
-  return (
-    <TouchableOpacity style={style} onPress={onPress} activeOpacity={1}>
-      {children}
-    </TouchableOpacity>
-  );
+  return <View style={style}>{children}</View>;
 }
 
 // =============================================================================

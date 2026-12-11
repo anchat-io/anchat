@@ -53,19 +53,18 @@ export interface PressedTile {
 
 /**
  * Where a tap on a mesh tile goes: to the remove flow (`offer`) for someone this phone may
- * remove, else to the screen's own tap (the controls shown or hidden), as anywhere else on
- * the screen.
+ * remove, else to the screen's own tap when it has one.
  */
 export function pressMeshTile(
   tile: PressedTile,
   to: {
     canRemove: (userId: string) => boolean;
     offer: (userId: string, name: string) => void;
-    screenTap: () => void;
+    screenTap?: () => void;
   },
 ): void {
   if (tile.isLocal || tile.unnamed || !to.canRemove(tile.userId)) {
-    to.screenTap();
+    to.screenTap?.();
     return;
   }
   to.offer(tile.userId, tile.displayName);

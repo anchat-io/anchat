@@ -497,8 +497,8 @@ describe("the wiring", () => {
     );
     expect(screen).toMatch(/styles\.centerContent\} pointerEvents=\{isMesh \? "none" : "auto"\}/);
     expect(screen).toMatch(/<ScreenTapLayer isMesh=\{isMesh\}/);
-    // The tile's tap is routed: Remove where this phone may remove, else the screen's tap.
-    expect(screen).toMatch(/onTilePress=\{onMeshTilePress\}\s*onScreenTap=\{handleScreenTap\}/);
+    // The tile's tap is routed to Remove where this phone may remove.
+    expect(screen).toMatch(/onTilePress=\{onMeshTilePress\}/);
     expect(screen).toMatch(
       /pressMeshTile\(tile, \{\s*canRemove: id => !!manager && manager\.canRemoveFromCall\(id\)/,
     );
@@ -637,7 +637,7 @@ describe("where the grid sits (Pixel 10: a band under the header, the last row u
     expect(view).toContain("containerHeight={gridFrame.height}");
     expect(view).not.toContain("MESH_GRID_TOP_GAP");
     const screen = src("calling/components/CallScreen.tsx");
-    expect(screen).toContain("controlsTop: showControls ? controlsTop : null,");
+    expect(screen).toMatch(/^\s*controlsTop,$/m);
     expect(screen).toContain(
       "setHeaderBottom(e.nativeEvent.layout.y + e.nativeEvent.layout.height)",
     );
@@ -814,5 +814,16 @@ describe("the Add sheet", () => {
     expect(sheet).toContain("addInBackground({");
     expect(sheet).toContain("close: onClose,");
     expect(sheet).not.toContain("await manager.addToCall");
+  });
+});
+
+describe("the call screen's controls", () => {
+  it("stay on screen for the whole call: no timer or tap hides them", () => {
+    const screen = require("fs").readFileSync(
+      require("path").join(__dirname, "../../src/calling/components/CallScreen.tsx"),
+      "utf8",
+    );
+    // MUTATION (auto-hide back): a timeout fades the controls out after a few seconds.
+    expect(screen).not.toMatch(/CONTROLS_FADE_TIMEOUT|setShowControls|controlsOpacity/);
   });
 });
