@@ -92,6 +92,8 @@ export interface PairEvents {
    * offer on the pair's negotiation lane (`MeshNegotiation`), never beside it.
    */
   restartDue(userId: string): void;
+  /** A pair connected for the first time: the party can be told this phone's media state. */
+  firstConnected(userId: string): void;
 }
 
 export class MeshPairs {
@@ -199,9 +201,11 @@ export class MeshPairs {
     if (state === "connected") {
       this.clearTimers(pair);
       pair.state = "connected";
+      const first = !pair.connectedOnce;
       pair.connectedOnce = true;
       webrtc.resetIceRestartAttempts(userId);
       void webrtc.applyVideoSenderPolicy(userId);
+      if (first) this.events.firstConnected(userId);
     } else if (state === "disconnected") {
       pair.state = pair.connectedOnce ? "reconnecting" : "connecting";
       this.restart(pair);

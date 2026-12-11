@@ -127,7 +127,24 @@ export class MeshCallHandler {
       restartDue: userId => {
         void this.negotiation.run(userId, "ice_restart", () => this.sendRestart(userId));
       },
+      firstConnected: userId => this.tellOwnMedia(userId),
     });
+  }
+
+  /**
+   * A party newly connected learns this phone's mute and camera now: the state is otherwise
+   * sent only when it changes, to the parties joined then, so a mute from before the party's
+   * join never reached it. MUTATION (not sent): a late joiner shows a muted person unmuted.
+   */
+  private tellOwnMedia(userId: string): void {
+    const call = this.current();
+    const signaling = this.host.getSignaling();
+    if (!call || !signaling) return;
+    signaling
+      .sendOwnMediaTo(call.callId, userId)
+      .catch((error: unknown) =>
+        logger.warn("call.mesh.own_media_unsent", { error: String(error) }),
+      );
   }
 
   /** The mesh call this handler holds, if it is still the current call. */

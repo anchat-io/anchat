@@ -176,6 +176,7 @@ function setup(self = "a") {
     }),
     startMesh: (id: string) => open(id, new CallSessionStore()),
     meshOf: (id: string) => (mesh?.callId === id ? mesh : null),
+    sendOwnMediaTo: jest.fn(async () => undefined),
   };
   let current: Call | null = null;
   const states: CallState[] = [];

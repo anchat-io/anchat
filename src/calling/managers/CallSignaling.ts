@@ -2452,6 +2452,14 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     return media;
   }
 
+  /** This device's whole media state to one party of the mesh call `callId` (a newcomer). */
+  async sendOwnMediaTo(callId: string, userId: string): Promise<void> {
+    if (this.mesh?.callId !== callId) return;
+    const media = this.liveOwnMedia(callId, "group.media");
+    if (!media) return;
+    await this.mesh.send(userId, { type: "group.media", ...media });
+  }
+
   private async publishToCall(callId: string, data: Record<string, unknown>): Promise<void> {
     if (this.mesh?.callId === callId) {
       // A group call's media state is a value: every joined party gets the whole

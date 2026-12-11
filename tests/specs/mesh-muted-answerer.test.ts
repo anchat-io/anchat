@@ -203,6 +203,7 @@ it("a mesh pair this phone answers is opened as an answering connection", async 
     changed: () => undefined,
     lost: () => undefined,
     restartDue: () => undefined,
+    firstConnected: () => undefined,
   });
   await pairs.open("d", "answerer", 1);
   await pairs.open("c", "offerer", 1);
