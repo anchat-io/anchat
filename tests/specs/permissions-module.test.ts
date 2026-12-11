@@ -14,6 +14,7 @@ type Answer = { status: string; canAskAgain: boolean };
 
 const mockApp = {
   platform: "ios",
+  appState: "active",
   appStateHandlers: new Set<(next: string) => void>(),
   openSettings: jest.fn(async () => undefined),
   alerts: [] as Array<{
@@ -42,6 +43,9 @@ jest.mock("react-native", () => ({
     },
   },
   AppState: {
+    get currentState() {
+      return mockApp.appState;
+    },
     addEventListener: (_type: string, handler: (next: string) => void) => {
       mockApp.appStateHandlers.add(handler);
       return { remove: () => mockApp.appStateHandlers.delete(handler) };
@@ -96,6 +100,7 @@ let permissions: Permissions;
 beforeEach(() => {
   jest.resetModules();
   mockApp.platform = "ios";
+  mockApp.appState = "active";
   mockApp.appStateHandlers.clear();
   mockApp.alerts.length = 0;
   mockOs.notifications = mockOs.microphone = mockOs.camera = mockOs.photos = undetermined;
@@ -145,6 +150,17 @@ describe("request is the only call that prompts", () => {
     expect(await permissions.request("microphone")).toEqual({ state: "granted" });
     expect(mockOs.prompts).toEqual(["microphone"]);
   });
+
+  for (const answer of [granted, refusedForGood]) {
+    it(`a request the OS answers with no prompt leaves no excursion standing (${answer.status})`, async () => {
+      mockOs.afterPrompt.microphone = answer;
+      await permissions.request("microphone");
+      const { inAppExcursion } = require("@/infrastructure/lifecycle/appExcursion");
+      // MUTATION: a bare excursion begun before the request — it stands for its whole grace,
+      // and Home inside it holds the vault open behind.
+      expect(inAppExcursion()).toBe(false);
+    });
+  }
 
   it("a permission already held is not asked again", async () => {
     mockOs.microphone = granted;

@@ -141,14 +141,14 @@ export function onAppStanding(listener: (edge: AppStandingEdge) => void): () => 
  * the user is back. Call it right before the hand-off. One at a time: a second one while the
  * first runs is the same excursion.
  */
-export function beginAppExcursion(kind: ExcursionKind): void {
+export function beginAppExcursion(kind: ExcursionKind): boolean {
   // A launch into another app holds nothing: the vault closes at the leave.
   // MUTATION: launch kinds held — a link left open in the browser keeps the key in memory.
-  if (!HELD_KINDS.has(kind)) return;
-  if (current) return;
+  if (!HELD_KINDS.has(kind)) return false;
+  if (current) return false;
   // Only from the foreground: a hand-off made while the app is behind (answered from a
   // notification) is no excursion of the app's, and holds nothing.
-  if (AppState.currentState !== "active") return;
+  if (AppState.currentState !== "active") return false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const sub = AppState.addEventListener("change", state => {
     if (state === "active") endAppExcursion("returned");
@@ -175,6 +175,7 @@ export function beginAppExcursion(kind: ExcursionKind): void {
     }
   });
   logger.info("excursion.begin", { kind });
+  return true;
 }
 
 /** The excursion is over (the app is back, or its bound is reached): the vault is let go. */
@@ -255,25 +256,30 @@ async function holdTime(excursion: Excursion): Promise<void> {
 }
 
 /**
- * Hand the screen to the system for `kind` (a picker, a sheet, a viewer): the excursion is
- * marked first, and ends when the hand-off fails, or answers with the app still in front (it
- * never left, or is already back).
+ * Hand the screen to the system for `kind` (a picker, a sheet, a viewer, a permission prompt):
+ * the excursion is marked first, and ends when the hand-off fails, or answers with the app still
+ * in front (it never left, or is already back). Only the excursion this hand-off began is ended.
  */
 export async function runAppHandOff<T>(
   kind: ExcursionKind,
   handOff: () => Promise<T>,
   opts: { launch?: boolean } = {},
 ): Promise<T> {
-  beginAppExcursion(kind);
+  // Only the excursion this hand-off began is its to end: one made while another runs is
+  // that other's, which ends by its own answer, the return or its bound.
+  // MUTATION: whatever is current ended — a prompt answered at once ends a picker's excursion.
+  const own = beginAppExcursion(kind) ? current : null;
   let result: T;
   try {
     result = await handOff();
   } catch (err) {
-    endAppExcursion("hand_off_failed");
+    if (own && current === own) endAppExcursion("hand_off_failed");
     throw err;
   }
   // A launch (a link opened in another app) answers before the app has left: its return, or
   // its grace, ends it. Anything else answers when the user is back.
-  if (!opts.launch && AppState.currentState === "active") endAppExcursion("returned");
+  if (own && current === own && !opts.launch && AppState.currentState === "active") {
+    endAppExcursion("returned");
+  }
   return result;
 }

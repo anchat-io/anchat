@@ -5,7 +5,7 @@
  *
  * `read` never shows a prompt. `request` is the call that may.
  */
-import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
+import { runAppHandOff } from "@/infrastructure/lifecycle/appExcursion";
 import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import * as ImagePicker from "expo-image-picker";
@@ -51,31 +51,29 @@ const SAVE_ONLY = true; // add-only library access: saving never needs to read t
 const BACKENDS: Record<PermissionKind, PermissionBackend> = {
   notifications: {
     read: async () => fromExpo(await Notifications.getPermissionsAsync()),
-    request: async () => {
-      beginAppExcursion("permission");
-      return fromExpo(await Notifications.requestPermissionsAsync());
-    },
+    request: () =>
+      runAppHandOff("permission", async () =>
+        fromExpo(await Notifications.requestPermissionsAsync()),
+      ),
   },
   microphone: {
     read: async () => fromExpo(await getRecordingPermissionsAsync()),
-    request: async () => {
-      beginAppExcursion("permission");
-      return fromExpo(await requestRecordingPermissionsAsync());
-    },
+    request: () =>
+      runAppHandOff("permission", async () => fromExpo(await requestRecordingPermissionsAsync())),
   },
   camera: {
     read: async () => fromExpo(await ImagePicker.getCameraPermissionsAsync()),
-    request: async () => {
-      beginAppExcursion("permission");
-      return fromExpo(await ImagePicker.requestCameraPermissionsAsync());
-    },
+    request: () =>
+      runAppHandOff("permission", async () =>
+        fromExpo(await ImagePicker.requestCameraPermissionsAsync()),
+      ),
   },
   photosSave: {
     read: async () => fromExpo(await MediaLibrary.getPermissionsAsync(SAVE_ONLY)),
-    request: async () => {
-      beginAppExcursion("permission");
-      return fromExpo(await MediaLibrary.requestPermissionsAsync(SAVE_ONLY));
-    },
+    request: () =>
+      runAppHandOff("permission", async () =>
+        fromExpo(await MediaLibrary.requestPermissionsAsync(SAVE_ONLY)),
+      ),
   },
   fullScreenIntent: {
     read: async () => fromSpecialAccess(await canNtfyUseFullScreenIntent()),

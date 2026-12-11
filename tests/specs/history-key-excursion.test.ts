@@ -281,6 +281,16 @@ describe("an excursion is the app's own, and ends with what ends it", () => {
     expect(inAppExcursion()).toBe(false);
   });
 
+  it("a hand-off answered while another excursion runs ends only its own", async () => {
+    const vault = await wiredOpenVault();
+    beginAppExcursion("picker");
+    await runAppHandOff("permission", async () => true);
+    // MUTATION: whatever excursion is current ended — the picker's is ended by the prompt.
+    expect(inAppExcursion()).toBe(true);
+    await appGoes("background");
+    expect(vault.isOpen()).toBe(true);
+  });
+
   for (const kind of ["browser", "settings"] as const) {
     it(`a launch into another app (${kind}) holds nothing: closed at the leave, read at the return`, async () => {
       const vault = await wiredOpenVault();
@@ -354,14 +364,14 @@ describe("every hand-off the app makes marks its excursion (sources)", () => {
   const HAND_OFF =
     /\b(ImagePicker\.launchImageLibraryAsync|ImagePicker\.launchCameraAsync|DocumentPicker\.getDocumentAsync|Sharing\.shareAsync|Share\.share|Linking\.openURL|Linking\.openSettings|linking\.openSettings|requestPermissionsAsync|requestRecordingPermissionsAsync|requestCameraPermissionsAsync)\(/;
 
-  it("each call is inside a suppressed hand-off or right after `beginAppExcursion`", () => {
+  it("each call is inside a suppressed hand-off, `runAppHandOff`, or right after `beginAppExcursion`", () => {
     const unmarked: string[] = [];
     for (const file of walk(SRC).filter(p => /\.(ts|tsx)$/.test(p))) {
       const lines = readFileSync(file, "utf8").split("\n");
       lines.forEach((line, i) => {
         if (!HAND_OFF.test(line) || /^\s*(\/\/|\*)/.test(line)) return;
         const before = lines.slice(Math.max(0, i - 3), i + 1).join("\n");
-        if (/suppressWhile\(|beginAppExcursion\(/.test(before)) return;
+        if (/suppressWhile\(|beginAppExcursion\(|runAppHandOff\(/.test(before)) return;
         unmarked.push(`${file.slice(SRC.length + 1)}:${i + 1}`);
       });
     }
