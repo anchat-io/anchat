@@ -135,20 +135,50 @@ function placeholderText(items: readonly SendItem[]): string {
 const COMPRESS_SHARE = 0.8;
 
 /**
- * Compress an image or video before it is sealed; the original when the compressor cannot.
- * An image is sent as the JPEG it was re-encoded to, whatever its size against the picked file,
- * and declared as one.
+ * A picked image could not be re-encoded: it is not sent. The re-encode is what leaves the
+ * picked file's metadata (EXIF, the location) behind and turns HEIC, PNG or TIFF into the JPEG
+ * the message declares, so the picked file is never the fallback.
+ */
+export class ImageReencodeFailedError extends Error {
+  constructor(readonly cause: unknown) {
+    super("image re-encode refused");
+    this.name = "ImageReencodeFailedError";
+  }
+}
+
+/**
+ * Compress an image or video before it is sealed. An image is sent only as the JPEG it was
+ * re-encoded to, whatever its size against the picked file, and declared as one; when it cannot
+ * be re-encoded the send is refused (`ImageReencodeFailedError`). A video the compressor cannot
+ * take goes as picked; a voice memo or a file is never re-encoded.
  */
 async function compressed(
   item: SendItem,
   onFraction: (fraction: number) => void,
-): Promise<{ uri: string; width?: number; height?: number; mimeType?: string }> {
+): Promise<{
+  uri: string;
+  width?: number;
+  height?: number;
+  mimeType?: string;
+}> {
   const manager = getAttachmentManager();
-  try {
-    if (item.type === "IMAGE") {
+  if (item.type === "IMAGE") {
+    try {
       const out = await manager.compressImage(item.uri);
-      return { uri: out.uri, width: out.width, height: out.height, mimeType: "image/jpeg" };
+      return {
+        uri: out.uri,
+        width: out.width,
+        height: out.height,
+        mimeType: "image/jpeg",
+      };
+    } catch (err) {
+      logger.warn("attachment.image_reencode_failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw new ImageReencodeFailedError(err);
     }
+  }
+  try {
     if (item.type === "VIDEO") {
       return { uri: (await manager.compressVideo(item.uri, onFraction)).uri };
     }
