@@ -240,9 +240,43 @@ function ms(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+/**
+ * The statement kinds that are one read and nothing else. Consecutive ones share the
+ * connection's turn (`WriteLane.next`): the native connection runs them one after another
+ * anyway, and each stops paying a JS round trip of its own while holding the lane.
+ */
+function isReadKind(kind: StatementKind): boolean {
+  return kind === "get_fresh" || kind === "get_all_fresh" || kind === "get" || kind === "get_all";
+}
+
+/**
+ * A lane that queued this many turns or more before it drained is summarised in one
+ * `db.lane_burst` line when it drains: how many turns, how long, and the most frequent.
+ */
+export const LANE_BURST_AHEAD = 20;
+/** How many of a burst's turn names its line carries, most frequent first. */
+const LANE_BURST_TOP = 5;
+/** Distinct turn names a burst counts; past it the rest are counted under one name. */
+const LANE_BURST_NAMES_MAX = 200;
+
+/** The lane from busy to drained: counted per turn, said once (`LANE_BURST_AHEAD`). */
+interface LaneBurst {
+  startedAt: number;
+  turns: number;
+  reads: number;
+  writes: number;
+  maxAhead: number;
+  names: Map<string, number>;
+}
+
 class WriteLane {
-  /** The turn running now, or null between turns. */
-  holder: LaneTurn | null = null;
+  /**
+   * The turns running now: none between turns, one write, or a group of reads granted
+   * together (`next`). Never a write beside anything else.
+   */
+  private holders = new Set<LaneTurn>();
+  /** The lane from its last idle moment, for `db.lane_burst`; null while idle. */
+  private burst: LaneBurst | null = null;
   /**
    * Turns released so far, per origin (null counted as `UNLABELLED`). A waiter
    * copies it when it queues; the difference at its grant is exactly the turns
@@ -259,10 +293,42 @@ class WriteLane {
    * again, from the other side.
    */
   rollbackOwed = false;
+  /**
+   * The owed ROLLBACK being paid, by the first turn granted after it was owed: the other
+   * members of a group of reads granted with that turn wait for it, so it is paid once and
+   * before any of them runs.
+   */
+  rollbackPaying: Promise<void> | null = null;
 
   /** A transaction holds the connection now. */
   get open(): boolean {
-    return this.holder?.kind === "transaction";
+    for (const turn of this.holders) if (turn.kind === "transaction") return true;
+    return false;
+  }
+
+  /** Nothing holds the connection and nothing waits for it. */
+  private get idle(): boolean {
+    return this.holders.size === 0 && this.queue.length === 0;
+  }
+
+  /**
+   * The read queued, not yet granted, that a new read of the same `joinKey` may take its
+   * answer from: only when every waiter from it to the tail is a read, so no write can come
+   * between the two answers. Never a granted read (it has left the queue), never a read ahead.
+   */
+  queuedReadToJoin(joinKey: string): LaneWaiter | null {
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const w = this.queue[i];
+      if (!isReadKind(w.kind)) return null;
+      if (w.joinKey === joinKey && w.shared !== null) return w;
+    }
+    return null;
+  }
+
+  /** The waiter queued last, if it asked with `joinKey`: where a new read's answer is shared. */
+  tailWithJoinKey(joinKey: string): LaneWaiter | null {
+    const tail = this.queue[this.queue.length - 1];
+    return tail && tail.joinKey === joinKey && tail.shared === null ? tail : null;
   }
 
   /**
@@ -276,9 +342,18 @@ class WriteLane {
     sql: string | null,
     origin: string | null,
     aheadOfQueue = false,
+    joinKey: string | null = null,
   ): Promise<LaneTurn> {
     const askedAt = performance.now();
-    if (this.holder === null && this.queue.length === 0) {
+    if (this.idle) {
+      this.burst = {
+        startedAt: askedAt,
+        turns: 0,
+        reads: 0,
+        writes: 0,
+        maxAhead: 0,
+        names: new Map(),
+      };
       return Promise.resolve(
         this.grant({ kind, sql, origin, askedAt, ahead: 0, releasedAtAsk: null }),
       );
@@ -286,7 +361,8 @@ class WriteLane {
     // Where it queues: at the back, or behind the reads ahead already queued
     // (FIFO among them) and in front of everything else.
     const at = aheadOfQueue ? this.readsAheadQueued() : this.queue.length;
-    const ahead = at + (this.holder === null ? 0 : 1);
+    const ahead = at + this.holders.size;
+    if (this.burst && ahead > this.burst.maxAhead) this.burst.maxAhead = ahead;
     // Copied only on the queued path, and only for a measured kind: the fast
     // path allocates nothing.
     const releasedAtAsk = isMeasuredKind(kind) ? new Map(this.released) : null;
@@ -306,6 +382,8 @@ class WriteLane {
         releasedAtAsk,
         from,
         aheadOfQueue,
+        joinKey: aheadOfQueue ? null : joinKey,
+        shared: null,
         resolve,
         reject,
       });
@@ -327,9 +405,9 @@ class WriteLane {
       ahead: ask.ahead,
       behind,
     });
-    this.holder = turn;
+    this.holders.add(turn);
     // Named for `js.long_task`: the turn's origin, else its statement's head.
-    jsLongTask.turnBegan(turn, ask.origin ?? ask.sql ?? ask.kind);
+    jsLongTask.turnBegan(turn, turn.name);
     return turn;
   }
 
@@ -345,23 +423,79 @@ class WriteLane {
 
   /** Give the turn back. A no-op for a turn the lane already abandoned. */
   release(turn: LaneTurn): void {
-    if (this.holder !== turn) return;
+    if (!this.holders.has(turn)) return;
     turn.disarm();
     // A transaction that ends with its BEGIN still open (its ROLLBACK failed)
     // leaves the connection mid-transaction: the next turn clears it.
     if (turn.transactionOpen) this.rollbackOwed = true;
-    this.holder = null;
+    this.holders.delete(turn);
     jsLongTask.turnEnded(turn);
+    this.countInBurst(turn);
     // Counted before the next grant, so the next waiter's `behind` includes it.
     const key = turn.measure.origin ?? UNLABELLED;
     this.released.set(key, (this.released.get(key) ?? 0) + 1);
-    this.next();
+    // A group of reads gives the connection back when its last member does.
+    if (this.holders.size === 0) this.next();
     if (isMeasuredKind(turn.kind)) reportLaneWait(turn);
   }
 
+  /**
+   * Grant the next waiter. A read takes with it every read queued directly behind it, up to
+   * the first queued write: a group of reads only, in ask order, that no write passes and that
+   * passes no write. Each member sees everything committed before the grant, which is every
+   * write queued ahead of it.
+   */
   private next(): void {
     const waiter = this.queue.shift();
-    if (waiter) waiter.resolve(this.grant(waiter));
+    if (!waiter) {
+      this.drained();
+      return;
+    }
+    const group = [waiter];
+    if (isReadKind(waiter.kind)) {
+      while (this.queue.length > 0 && isReadKind(this.queue[0].kind)) {
+        group.push(this.queue.shift()!);
+      }
+    }
+    // All granted before any is resumed: a member's work cannot start before the group holds.
+    const turns = group.map(w => this.grant(w));
+    group.forEach((w, i) => w.resolve(turns[i]));
+  }
+
+  /** A turn ended: counted in the lane's burst. */
+  private countInBurst(turn: LaneTurn): void {
+    const burst = this.burst;
+    if (!burst) return;
+    burst.turns += 1;
+    if (isReadKind(turn.kind)) burst.reads += 1;
+    else burst.writes += 1;
+    const name =
+      burst.names.has(turn.name) || burst.names.size < LANE_BURST_NAMES_MAX ? turn.name : "other";
+    burst.names.set(name, (burst.names.get(name) ?? 0) + 1);
+  }
+
+  /**
+   * The lane drained to idle: one `db.lane_burst` line when it had queued
+   * `LANE_BURST_AHEAD` turns or more since it was last idle, nothing otherwise and nothing
+   * per turn. Origins and statement heads only, never an argument.
+   */
+  private drained(): void {
+    const burst = this.burst;
+    if (!burst || !this.idle) return;
+    this.burst = null;
+    if (burst.maxAhead < LANE_BURST_AHEAD) return;
+    const top = [...burst.names.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, LANE_BURST_TOP)
+      .map(([name, turns]) => ({ name, turns }));
+    logger.info("db.lane_burst", {
+      turns: burst.turns,
+      ms: ms(performance.now() - burst.startedAt),
+      max_ahead: burst.maxAhead,
+      reads: burst.reads,
+      writes: burst.writes,
+      top,
+    });
   }
 
   /**
@@ -375,7 +509,7 @@ class WriteLane {
    * a transaction it left open is rolled back by the next turn.
    */
   stall(turn: LaneTurn, clock: StallClock): void {
-    if (this.holder !== turn) return;
+    if (!this.holders.has(turn)) return;
     const waiting = this.queue.splice(0);
     const waitedCallers: StalledCaller[] = waiting.map(w => ({
       statement: w.kind,
@@ -409,8 +543,11 @@ class WriteLane {
     });
     turn.abandon(holderError);
     if (turn.transactionOpen) this.rollbackOwed = true;
-    this.holder = null;
+    this.holders.delete(turn);
     jsLongTask.turnEnded(turn);
+    this.countInBurst(turn);
+    // Every waiter failed with it: a lane no other member of its group holds is idle again.
+    if (this.holders.size === 0) this.drained();
     for (const w of waiting) {
       w.reject(new LocalDbStalledError({ ...base, role: "waiter", statement: w.kind, sql: w.sql }));
     }
@@ -463,6 +600,10 @@ interface LaneWaiter extends LaneAsk {
   from: string[] | null;
   /** Queued in front of every waiter that is not a read ahead (`acquire`). */
   aheadOfQueue: boolean;
+  /** A fresh read's statement and arguments, which an identical read may join; else null. */
+  joinKey: string | null;
+  /** The answer of the fresh read this waiter is, once set: what a joining read takes. */
+  shared: Promise<unknown> | null;
   resolve: (turn: LaneTurn) => void;
   reject: (err: Error) => void;
 }
@@ -489,6 +630,11 @@ class LaneTurn {
   private readonly grantedAt = Date.now();
   /** `performance.now()` at the grant: the end of the wait, the start of the hold. */
   readonly grantedAtMs = performance.now();
+  /**
+   * What the turn is called in `db.lane_burst` and `js.long_task`: its origin, else its
+   * statement's head; an unlabelled transaction's first statement once it runs.
+   */
+  name: string;
 
   constructor(
     private readonly lane: WriteLane,
@@ -496,6 +642,7 @@ class LaneTurn {
     readonly sql: string | null,
     readonly measure: TurnMeasure,
   ) {
+    this.name = measure.origin ?? sql ?? kind;
     this.stalled = new Promise<never>((_, reject) => {
       this.rejectStalled = reject;
     });
@@ -1672,7 +1819,7 @@ export class LocalDb {
     sql: string,
     args: readonly SqlArg[] = [],
   ): Promise<T | null> {
-    const row = await this.onWriteConnection("get_fresh", sql, handle =>
+    const row = await this.freshRead("get_fresh", sql, args, handle =>
       handle.getFirstAsync<T>(sql, args as SqlArg[]),
     );
     return row ?? null;
@@ -1683,9 +1830,36 @@ export class LocalDb {
     sql: string,
     args: readonly SqlArg[] = [],
   ): Promise<T[]> {
-    return this.onWriteConnection("get_all_fresh", sql, handle =>
-      handle.getAllAsync<T>(sql, args as SqlArg[]),
-    );
+    // Each caller its own array: a joined read's answer is shared (`freshRead`).
+    return (
+      await this.freshRead("get_all_fresh", sql, args, handle =>
+        handle.getAllAsync<T>(sql, args as SqlArg[]),
+      )
+    ).slice();
+  }
+
+  /**
+   * A fresh read in its turn on the write connection, or the answer of an identical one
+   * (same statement, same arguments) still queued with only reads between it and the tail.
+   * Nothing can commit between the two positions, so the two answers are one; a read already
+   * granted is never joined (a commit may have landed after it ran).
+   */
+  private freshRead<T>(
+    kind: "get_fresh" | "get_all_fresh",
+    sql: string,
+    args: readonly SqlArg[],
+    run: (handle: SQLiteDatabase) => Promise<T>,
+  ): Promise<T> {
+    const lane = this.lane;
+    if (!lane) return this.onWriteConnection(kind, sql, run);
+    const joinKey = `${kind}|${sql}|${JSON.stringify(args)}`;
+    const joined = lane.queuedReadToJoin(joinKey);
+    if (joined) return joined.shared as Promise<T>;
+    const work = this.onWriteConnection(kind, sql, run, null, joinKey);
+    // Queued (not granted at once): it is the tail now, and a later identical read may join it.
+    const queued = lane.tailWithJoinKey(joinKey);
+    if (queued) queued.shared = work;
+    return work;
   }
 
   /**
@@ -1841,8 +2015,11 @@ export class LocalDb {
     const note = (sql: string) => {
       statements++;
       if (unlabelled && heads.length < 3) heads.push(sqlHead(sql));
-      // An unlabelled transaction is named for `js.long_task` by its first statement too.
-      if (unlabelled && statements === 1) jsLongTask.turnNamed(lease, sqlHead(sql));
+      // An unlabelled transaction is named by its first statement (`db.lane_burst`, `js.long_task`).
+      if (unlabelled && statements === 1) {
+        lease.name = sqlHead(sql);
+        jsLongTask.turnNamed(lease, lease.name);
+      }
     };
     const heldFrom = performance.now();
     // Every statement of the transaction checks the lease first: a transaction
@@ -2001,6 +2178,7 @@ export class LocalDb {
     sql: string | null,
     origin: string | null = null,
     aheadOfQueue = false,
+    joinKey: string | null = null,
   ): Promise<{
     handle: SQLiteDatabase;
     lane: WriteLane;
@@ -2008,7 +2186,13 @@ export class LocalDb {
   }> {
     if (!this.lane) throw new Error("[LocalDb] not initialized — call initialize() first");
     const lane = this.lane;
-    const turn = await lane.acquire(kind, sql === null ? null : sqlHead(sql), origin, aheadOfQueue);
+    const turn = await lane.acquire(
+      kind,
+      sql === null ? null : sqlHead(sql),
+      origin,
+      aheadOfQueue,
+      joinKey,
+    );
     let handle: SQLiteDatabase;
     try {
       handle = this.requireDb();
@@ -2020,21 +2204,47 @@ export class LocalDb {
       // A transaction was abandoned with its BEGIN open: close it before any
       // statement of ours can join it (the hazard, from the other side).
       lane.rollbackOwed = false;
+      const paying = this.payOwedRollback(lane, handle, turn, kind);
+      lane.rollbackPaying = paying;
+      void paying
+        .finally(() => {
+          if (lane.rollbackPaying === paying) lane.rollbackPaying = null;
+        })
+        .catch(() => undefined);
+    }
+    // Granted in a group with the turn paying it: wait for the payment, and fail with it.
+    const paying = lane.rollbackPaying;
+    if (paying) {
       try {
-        await turn.guard(handle.runAsync("ROLLBACK"));
+        await paying;
       } catch (err) {
-        if (isDbStall(err)) {
-          // This turn stalled too: the connection is not answering at all.
-          lane.rollbackOwed = true;
-          throw err;
-        }
-        // Said, not swallowed: "no transaction is active" means the abandoned
-        // transaction had not begun, anything else means the connection is in a
-        // state this lane cannot see.
-        logger.warn("db.lane_rollback_failed", { error: String(err), for_statement: kind });
+        lane.release(turn);
+        throw err;
       }
     }
     return { handle, lane, turn };
+  }
+
+  /** The ROLLBACK an abandoned transaction left owed, paid in `turn`. */
+  private async payOwedRollback(
+    lane: WriteLane,
+    handle: SQLiteDatabase,
+    turn: LaneTurn,
+    kind: StatementKind,
+  ): Promise<void> {
+    try {
+      await turn.guard(handle.runAsync("ROLLBACK"));
+    } catch (err) {
+      if (isDbStall(err)) {
+        // This turn stalled too: the connection is not answering at all.
+        lane.rollbackOwed = true;
+        throw err;
+      }
+      // Said, not swallowed: "no transaction is active" means the abandoned
+      // transaction had not begun, anything else means the connection is in a
+      // state this lane cannot see.
+      logger.warn("db.lane_rollback_failed", { error: String(err), for_statement: kind });
+    }
   }
 
   /** One statement (or one statement's worth of reads) in its own turn. */
@@ -2043,12 +2253,14 @@ export class LocalDb {
     sql: string,
     run: (handle: SQLiteDatabase) => Promise<T>,
     ahead: { origin: string } | null = null,
+    joinKey: string | null = null,
   ): Promise<T> {
     const { handle, lane, turn } = await this.takeTurn(
       kind,
       sql,
       ahead?.origin ?? null,
       ahead !== null,
+      joinKey,
     );
     const heldFrom = performance.now();
     try {
