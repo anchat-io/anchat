@@ -147,6 +147,15 @@ export class ImageReencodeFailedError extends Error {
 }
 
 /**
+ * The name a re-encoded image is sent under: the picked name with `.jpg` for its extension (a
+ * document pick names the asset as it was, `IMG_0001.HEIC`).
+ */
+function jpegNameOf(filename: string): string {
+  const dot = filename.lastIndexOf(".");
+  return `${dot > 0 ? filename.slice(0, dot) : filename}.jpg`;
+}
+
+/**
  * Compress an image or video before it is sealed. An image is sent only as the JPEG it was
  * re-encoded to, whatever its size against the picked file, and declared as one; when it cannot
  * be re-encoded the send is refused (`ImageReencodeFailedError`). A video the compressor cannot
@@ -160,6 +169,7 @@ async function compressed(
   width?: number;
   height?: number;
   mimeType?: string;
+  filename?: string;
 }> {
   const manager = getAttachmentManager();
   if (item.type === "IMAGE") {
@@ -170,6 +180,7 @@ async function compressed(
         width: out.width,
         height: out.height,
         mimeType: "image/jpeg",
+        filename: jpegNameOf(item.filename),
       };
     } catch (err) {
       logger.warn("attachment.image_reencode_failed", {
@@ -351,7 +362,7 @@ export function useSendWithAttachments({
                 accountId: userId,
                 uri: prepared.uri,
                 type: KIND_OF[item.type],
-                filename: item.filename,
+                filename: prepared.filename ?? item.filename,
                 mimeType: prepared.mimeType ?? item.mimeType,
                 tier,
                 maxFileBytes: maxFileBytes(tier),

@@ -12,6 +12,7 @@
  *
  * MUTATIONS (each makes the named case fail):
  *   - the source passed through when smaller than the re-encoded file → "even when it is larger"
+ *   - the picked name kept for the re-encoded JPEG                     → "named .jpg"
  *   - the picked file as the fallback of a failed re-encode            → "refused, never the picked file"
  */
 
@@ -56,15 +57,15 @@ jest.mock("@/infrastructure/sync/connection/ConnectionLayer", () => ({
 jest.mock("@/shared/persistentCache", () => ({ __esModule: true, default: {} }));
 jest.mock("@/data/attachments/storageAuth", () => ({}));
 
-const mockSealed: Array<{ uri: string; mimeType: string }> = [];
+const mockSealed: Array<{ uri: string; mimeType: string; filename: string }> = [];
 const mockDiscarded: string[][] = [];
 jest.mock("@/data/attachments/AttachmentManager", () => {
   const actual = jest.requireActual("@/data/attachments/AttachmentManager");
   const real = actual.getAttachmentManager();
   const manager = {
     compressImage: (uri: string) => real.compressImage(uri),
-    sealForUpload: async (o: { uri: string; mimeType: string }) => {
-      mockSealed.push({ uri: o.uri, mimeType: o.mimeType });
+    sealForUpload: async (o: { uri: string; mimeType: string; filename: string }) => {
+      mockSealed.push({ uri: o.uri, mimeType: o.mimeType, filename: o.filename });
       return {
         id: `att-${mockSealed.length}`,
         localUri: "file:///own/att-1",
@@ -144,7 +145,7 @@ describe("a picked image is sent re-encoded", () => {
       () => undefined,
     );
     // MUTATION (source passed through when smaller): the picked PNG is sealed.
-    expect(mockSealed).toEqual([{ uri: REENCODED, mimeType: "image/jpeg" }]);
+    expect(mockSealed).toEqual([{ uri: REENCODED, mimeType: "image/jpeg", filename: "small.jpg" }]);
     expect(info).toHaveBeenCalledWith("attachment.image_reencoded", {
       from_bytes: 16_000,
       to_bytes: 46_000,
@@ -178,5 +179,21 @@ describe("a picked image is sent re-encoded", () => {
       code: "UPL-001",
     });
     warn.mockRestore();
+  });
+
+  it("is named .jpg whatever the picked file was called", async () => {
+    const { h } = hook();
+    await h.sendMultipleAttachments(
+      [
+        { uri: PICKED, type: "IMAGE", name: "IMG_0001.HEIC", mimeType: "image/heic", size: 1 },
+        { uri: PICKED, type: "IMAGE", name: "scan", mimeType: "image/png", size: 1 },
+        { uri: PICKED, type: "IMAGE", name: "a.b.tiff", mimeType: "image/tiff", size: 1 },
+      ] as never,
+      undefined,
+      {},
+      () => undefined,
+    );
+    // MUTATION (the picked name kept): IMG_0001.HEIC, scan, a.b.tiff.
+    expect(mockSealed.map(x => x.filename)).toEqual(["IMG_0001.jpg", "scan.jpg", "a.b.jpg"]);
   });
 });
