@@ -216,7 +216,7 @@ describe("who hears the raw AppState, and who the standing (sources)", () => {
    * keyboard, the vault and its key reads, the outbox's background time, the erase debts (every
    * chance to run is taken), the permission reads an excursion's prompt changes, the wallet app's
    * hand-back, the push tap left by the native side, the session's checks, the notification
-   * display, the standing itself, and the socket check's `inactive` blip.
+   * display, the standing itself, and the socket's liveness check (cheap, on every raw edge).
    */
   const RAW = [
     "calling/components/GlobalCallOverlay.tsx",
@@ -261,7 +261,6 @@ describe("who hears the raw AppState, and who the standing (sources)", () => {
     "presentation/hooks/useOwnHandover.ts",
     "shared/hooks/useNotificationSetup.ts",
     "shared/hooks/usePresenceManager.ts",
-    "shared/hooks/useSyncOnReconnect.ts",
   ];
 
   it("only the listeners that must see every raw edge register on AppState", () => {
