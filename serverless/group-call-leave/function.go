@@ -2,8 +2,9 @@
 //
 // A party hangs up: its seat, bound to this call cap, goes LEFT and the end
 // rule runs in the same commit (nobody joined, or one joined and nobody
-// ringing, ends the call). A seat already gone, or a call ended, is answered
-// the call as it stands.
+// ringing, or one joined once someone who was in the call has left, ends the
+// call: with only two joined, either one leaving ends it for everyone). A seat
+// already gone, or a call ended, is answered the call as it stands.
 //
 // Refusals by name: SEAT_OP_NEEDS_CAP_SOCKET, VALIDATION_FAILED (a field),
 // SEAT_REFUSED (not this cap's seat: one name), RATE_LIMITED

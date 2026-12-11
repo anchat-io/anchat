@@ -29,7 +29,9 @@ import (
 // cap's ops budget first, then the op's own refusals, '' to go on); every
 // change holds only where that verdict is ''; the last reads are the verdict
 // and the call as the commit leaves it, and the mark is removed. A change bumps
-// the call's `version`; a departure runs the end rule in its own commit.
+// the call's `version`; a departure runs the end rule in its own commit. The
+// rule (`groupCallEndDueSQL`): the call goes on while two are joined; with only
+// two joined, either one leaving ends it for everyone, whoever still rings.
 //
 // LOGGING: counts and steps only — never a call, seat, cap or tag id.
 
@@ -260,13 +262,22 @@ func (c *SeatCommit) bump() {
 		append([]interface{}{c.CallID}, a.Args...)...))
 }
 
-// The end rule: nobody joined, or one joined and nobody
-// ringing, ends the call — UNANSWERED when no seat but the creator's ever
-// joined (join_seq moves only on a join), else EMPTY. For a row of group_calls.
+// The end rule: nobody joined ends the call; so does one joined with nobody ringing; and so
+// does one joined once someone who was in the call has left (a seat gone that had joined:
+// join_seq moves only on a join and stays on a seat that has gone), whoever still rings —
+// with only two joined the call behaves as a 1:1 call, and one of them leaving ends it for
+// everyone. One joined waits for a ring only in the state the call is born in: the creator
+// joined, the other still ringing, nobody having left. UNANSWERED when no seat but the
+// creator's ever joined, else EMPTY. For a row of group_calls.
+// MUTATION: the third rule dropped — one of the last two leaves and the other waits for a
+// ring its sender has already stopped. Written as "one joined ends it" — the reaper ends a
+// call while it is being created.
 const groupCallEndDueSQL = `ended_s IS NULL
    AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0
      OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1
-         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0))`
+         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0
+           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id
+                        AND d.state = 'gone' AND d.join_seq > 0))))`
 
 const groupCallEndReasonSQL = `CASE WHEN (SELECT COUNT(*) FROM group_call_seats e
                          WHERE e.call_id = group_calls.call_id AND e.join_seq > 0) > 1

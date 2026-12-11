@@ -330,10 +330,84 @@ describe("decline, heartbeat, leave and the end rule", () => {
     expect(run(V("leave: C on capC")).verdict).toBe("OK:unchanged");
   });
 
-  it("one joined with someone still ringing waits for the ring", () => {
+  it("the last but one leaving ends it though someone rings", () => {
     run(V("leave: A on capA"));
+    expect(call()!.ended_s).toBeNull();
     run(V("leave: B on capB"));
-    // C joined, D ringing: not ended until D answers or the ring ends.
+    // C joined, D ringing: with only two joined, either one leaving ends it for everyone.
+    // MUTATION: the third rule removed — C waits for a ring its sender already stopped.
+    expect(call()).toMatchObject({ ended_s: NOW + 8, end_reason: "EMPTY" });
+    expect(seat(SEAT.C)).toMatchObject({ state: "gone", left_reason: "ENDED" });
+    expect(seat(SEAT.D)).toMatchObject({ state: "gone", left_reason: "ENDED" });
+  });
+});
+
+describe("with only two joined, either one leaving ends it for everyone", () => {
+  beforeEach(() => {
+    run(V("create: A escalates on capA, ringing B and C"));
+    run(V("join: B on capB"));
+  });
+
+  for (const leaver of ["A", "B"] as const) {
+    it(`one of the two (${leaver}) leaves while an invitee rings`, () => {
+      expect(run(V(`leave: ${leaver} on cap${leaver}`)).verdict).toBe("");
+      // MUTATION: the third rule removed — not ended, the other waits for C's ring.
+      expect(call()).toMatchObject({ end_reason: "EMPTY" });
+      expect(call()!.ended_s).not.toBeNull();
+      expect(seat(SEAT.C)).toMatchObject({ state: "gone", left_reason: "ENDED" });
+      expect(run(V("join: C on capC")).verdict).toBe("CONFLICT:call_not_live");
+    });
+  }
+
+  it("also when a third had joined and left", () => {
+    run(V("join: C on capC"));
+    run(V("add: A adds D on capA"));
+    run(V("leave: C on capC"));
+    expect(call()!.ended_s).toBeNull();
+    run(V("leave: A on capA"));
+    expect(call()!.ended_s).not.toBeNull();
+    expect(seat(SEAT.D)).toMatchObject({ state: "gone", left_reason: "ENDED" });
+  });
+
+  it("while two stay joined the leaver goes and the others go on", () => {
+    run(V("join: C on capC"));
+    run(V("add: A adds D on capA"));
+    run(V("leave: A on capA"));
+    expect(call()!.ended_s).toBeNull();
+    expect(seat(SEAT.D)!.state).toBe("ringing");
+  });
+
+  it("a decline ends nothing", () => {
+    run(V("add: A adds D on capA"));
+    run(V("decline: D on capD"));
+    expect(call()!.ended_s).toBeNull();
+  });
+
+  it("one of the two silent past 90 s ends it though an invitee rings", () => {
+    run(V("add: A adds D on capA"));
+    db.prepare(`UPDATE group_call_seats SET invited_s = ? WHERE seat_id = ?`).run(NOW + 80, SEAT.D);
+    expect(run(V("heartbeat: B on capB after 100 s")).verdict).toBe("");
+    expect(seat(SEAT.A)).toMatchObject({ state: "gone", left_reason: "SILENT" });
+    // MUTATION: the third rule removed — B waits on D's ring with A long gone.
+    expect(call()).toMatchObject({ ended_s: NOW + 100, end_reason: "EMPTY" });
+    expect(seat(SEAT.D)).toMatchObject({ state: "gone", left_reason: "ENDED" });
+  });
+});
+
+describe("the call being created", () => {
+  it("is not ended by the reaper while the other one of the two still rings", () => {
+    run(V("create: A escalates on capA, ringing B and C"));
+    db.prepare(`UPDATE group_call_seats SET last_beat_s = ? WHERE seat_id = ?`).run(
+      NOW + 35,
+      SEAT.A,
+    );
+    db.prepare(`UPDATE group_call_seats SET invited_s = ? WHERE seat_id IN (?, ?)`).run(
+      NOW + 35,
+      SEAT.B,
+      SEAT.C,
+    );
+    run(V("reap at +40 s"));
+    // MUTATION: the rule written as "one joined ends it" — the call ends as it is created.
     expect(call()!.ended_s).toBeNull();
   });
 });

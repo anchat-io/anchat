@@ -1573,7 +1573,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000006,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -1680,7 +1680,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000006,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -1808,7 +1808,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000007,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -1936,7 +1936,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000007,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -2064,7 +2064,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000040,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -2192,7 +2192,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000100,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -2301,7 +2301,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000008,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -2410,7 +2410,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000008,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -2519,7 +2519,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000008,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -2628,7 +2628,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000008,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -2737,7 +2737,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000008,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -2846,7 +2846,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000008,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -2953,7 +2953,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000008,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -3060,7 +3060,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000008,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -3167,7 +3167,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0)) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END\n\t\t      WHERE call_id = ? AND ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0)))) AND EXISTS (SELECT 1 FROM commit_marks WHERE key = ? AND name = ? AND ref = '' AND topic = '')",
         "args": [
           1800000008,
           "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -3252,7 +3252,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END WHERE ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0))",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END WHERE ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0))))",
         "args": [
           1800000040
         ]
@@ -3327,7 +3327,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END WHERE ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0))",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END WHERE ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0))))",
         "args": [
           1800000100
         ]
@@ -3402,7 +3402,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END WHERE ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0))",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END WHERE ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0))))",
         "args": [
           1800043201
         ]
@@ -3477,7 +3477,7 @@
       },
       {
         "kind": "exec",
-        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END WHERE ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND (SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0))",
+        "sql": "UPDATE group_calls SET ended_s = ?, end_reason = CASE WHEN (SELECT COUNT(*) FROM group_call_seats e\n                         WHERE e.call_id = group_calls.call_id AND e.join_seq \u003e 0) \u003e 1\n            THEN 'EMPTY' ELSE 'UNANSWERED' END WHERE ended_s IS NULL\n   AND ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 0\n     OR ((SELECT COUNT(*) FROM group_call_seats j WHERE j.call_id = group_calls.call_id AND j.state = 'joined') = 1\n         AND ((SELECT COUNT(*) FROM group_call_seats r WHERE r.call_id = group_calls.call_id AND r.state = 'ringing') = 0\n           OR EXISTS (SELECT 1 FROM group_call_seats d WHERE d.call_id = group_calls.call_id\n                        AND d.state = 'gone' AND d.join_seq \u003e 0))))",
         "args": [
           1800043860
         ]
