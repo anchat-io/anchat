@@ -200,6 +200,14 @@ export class MeshCallHandler {
     // The caller offered the 1:1 call; it is this pair's offerer still.
     const role: PairRole = origin.direction === "OUTGOING" ? "offerer" : "answerer";
     this.pairs.adopt(peer, role, origin.state === CallState.CONNECTED, joins.peer);
+    // The adopted connection is this pair's connection 0 on both phones: a connection this
+    // side opens later (a repair) is numbered above it, and an offer of a later connection of
+    // theirs is read as one.
+    // MUTATION: not recorded — the first repair is numbered 0 again and dropped as stale.
+    this.nextConn.set(peer, 1);
+    if (role === "answerer") {
+      this.lastOffer.set(peer, { conn: 0, n: 0, joinSeq: joins.peer });
+    }
     this.setStatus(peer, origin.state === CallState.CONNECTED ? "connected" : "connecting");
     for (const userId of rung) await this.partyRung(mesh, userId);
     await this.applyBudget();

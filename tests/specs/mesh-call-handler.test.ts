@@ -801,6 +801,70 @@ describe("a pair repaired, and the offers that open a fresh connection", () => {
     expect(t.webrtc.handleRemoteOffer).toHaveBeenCalledWith("a", expect.anything());
     t.handler.end();
   });
+
+  async function adoptedAs(self: string, peer: string, direction: CallDirection) {
+    const t = setup(self);
+    const origin = call({
+      direction,
+      callerId: direction === CallDirection.OUTGOING ? self : peer,
+      calleeId: direction === CallDirection.OUTGOING ? peer : self,
+    });
+    t.seat(origin);
+    t.signaling.handOverToMesh.mockImplementationOnce(
+      (_o: string, id: string, peerJoin: number) => {
+        const m = t.signaling.startMesh(id);
+        void m.partyJoined({ userId: peer, deviceId: `${peer}-dev`, joinSeq: peerJoin });
+        return m;
+      },
+    );
+    return { t, origin };
+  }
+
+  it("a repair of the adopted 1:1 pair is numbered above it", async () => {
+    const { t, origin } = await adoptedAs("b", "a", CallDirection.OUTGOING);
+    await t.handler.adoptFromDirect({ releaseToMesh: () => undefined }, origin, "g1", [], {
+      self: 2,
+      peer: 1,
+    });
+    (t.handler as unknown as { pairs: { close(u: string): void } }).pairs.close("a");
+    await t.handler.repair("a", "offer");
+    // MUTATION: the adopted connection's number not recorded — the repair is offer 1 of
+    // connection 0 again, which the other phone drops as stale.
+    expect(t.sent.at(-1)!.data.offerSeq).toBe(offerWireSeq(1, 1));
+    t.handler.end();
+  });
+
+  it("an offer of a later connection opens a fresh one on the adopted pair, and its first renegotiation does not", async () => {
+    const first = await adoptedAs("a", "b", CallDirection.INCOMING);
+    await first.t.handler.adoptFromDirect(
+      { releaseToMesh: () => undefined },
+      first.origin,
+      "g1",
+      [],
+      { self: 1, peer: 2 },
+    );
+    first.t.webrtc.pcs.set("b", { polite: true, signalingState: "stable", remoteDescription: {} });
+    await first.t.handler.onFrame(offerOf("b", 2, 1));
+    expect(first.t.webrtc.created).toEqual([]);
+    await first.t.handler.onFrame(offerOf("b", 2, offerWireSeq(1, 1)));
+    expect(first.t.webrtc.created).toEqual(["b"]);
+    first.t.handler.end();
+
+    const alone = await adoptedAs("a", "b", CallDirection.INCOMING);
+    await alone.t.handler.adoptFromDirect(
+      { releaseToMesh: () => undefined },
+      alone.origin,
+      "g1",
+      [],
+      { self: 1, peer: 2 },
+    );
+    alone.t.webrtc.pcs.set("b", { polite: true, signalingState: "stable", remoteDescription: {} });
+    // MUTATION: their connection 0 not recorded at adoption — the connection-1 offer is read
+    // as their first and applied to the held 1:1 connection.
+    await alone.t.handler.onFrame(offerOf("b", 2, offerWireSeq(1, 1)));
+    expect(alone.t.webrtc.created).toEqual(["b"]);
+    alone.t.handler.end();
+  });
 });
 
 describe("a joiner whose first offer is still out", () => {
