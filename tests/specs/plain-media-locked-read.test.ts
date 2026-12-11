@@ -146,7 +146,14 @@ describe("SealedImage routes a decrypted copy's read failure through the lock ju
 
   it("never hands expo-image's onError straight to the caller", () => {
     expect(source).not.toMatch(/onError=\{onError\}/);
-    expect(source).toMatch(/readRetry\.readFailed\(\(\) => onError\?\.\(event\)\)/);
+    expect(source).toMatch(/copy\.readFailed\(\(\) => onError\?\.\(event\)\)/);
+    // The copy's failure, once it is not a copy gone, goes to the lock's judgement.
+    const hook = readFileSync(
+      resolve(__dirname, "../../src/presentation/hooks/usePlainMedia.ts"),
+      "utf8",
+    );
+    expect(hook).toMatch(/const judge = readRetry\.readFailed;/);
+    expect(hook).toMatch(/\n {6}judge\(unreadable\);/);
   });
 
   it("re-reads at the unlock: the image is keyed on the read epoch", () => {

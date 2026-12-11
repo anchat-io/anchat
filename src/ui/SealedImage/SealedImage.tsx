@@ -16,6 +16,9 @@
  * callers retry, drop the copy, clear their caches); the image waits for the
  * unlock and reads again (`usePlainReadRetry`).
  *
+ * A COPY THE VAULT'S CLOSE TOOK IS NOT A BAD FILE EITHER. It is opened again from the sealed
+ * file (`useShownPlainCopy`), and `onError` never hears it.
+ *
  * KEYED BY THE SEALED PATH (`sealedImageKeys`): the memory cache and
  * the recycled view name the picture, not this mount's decrypted copy of it.
  */
@@ -24,7 +27,7 @@ import React, { useEffect } from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { Image, type ImageProps } from "expo-image";
 
-import { usePlainMediaState, usePlainReadRetry } from "@/presentation/hooks/usePlainMedia";
+import { useShownPlainCopy } from "@/presentation/hooks/usePlainMedia";
 import { isSealedMediaPath, type UnsealReason } from "@/shared/plainMedia";
 import { sealedImageKeys } from "./sealedImageKeys";
 
@@ -51,11 +54,11 @@ export interface SealedImageProps extends Omit<ImageProps, "source" | "cachePoli
 }
 
 export function SealedImage({ uri, onError, style, whileLocked, ...rest }: SealedImageProps) {
-  const state = usePlainMediaState(uri);
+  const copy = useShownPlainCopy(uri);
+  const { state, readRetry } = copy;
   const failed = state.kind === "failed";
   const code = failed ? state.code : null;
   const reason = failed ? state.reason : null;
-  const readRetry = usePlainReadRetry();
   // Only a decrypted copy is protected: any other URI's failure is its own.
   const sealed = !!uri && isSealedMediaPath(uri);
 
@@ -79,7 +82,7 @@ export function SealedImage({ uri, onError, style, whileLocked, ...rest }: Seale
       // `uri` is non-null here: the state is `ready` only for a path it was asked.
       {...sealedImageKeys(uri as string, state.uri)}
       cachePolicy="memory"
-      onError={event => (sealed ? readRetry.readFailed(() => onError?.(event)) : onError?.(event))}
+      onError={event => (sealed ? copy.readFailed(() => onError?.(event)) : onError?.(event))}
     />
   );
 }
