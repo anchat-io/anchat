@@ -17,6 +17,9 @@
  *   unlocking sets it, the lock coming down clears it (urgent OFFLINE) — also
  *   re-set on WS reconnect (a new gateway WS client = the prior ephemeral state was
  *   auto-cleared on the old socket).
+ * "Foreground" and "background" are the app's STANDING (`onAppStanding`): a held
+ * excursion (a photo picker, the camera) is not the user leaving, and changes no
+ * presence; one that ends behind is the leave then.
  * - App → background: clear OFFLINE IMMEDIATELY (L1 fast path — no settle
  *   window, so it lands inside the iOS bg-execution window before JS suspends).
  * - While active: heartbeat every HEARTBEAT_MS refreshes the ephemeral TTL
@@ -33,9 +36,9 @@
  * calls in seconds. The coalescer decides what is sent.
  */
 
-import { useEffect, useRef } from "react";
-import { AppState, AppStateStatus } from "react-native";
+import { useEffect } from "react";
 import { tryGetLocalFirstInfra } from "@/infrastructure/CompositionRoot";
+import { appStanding, onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 import { logger } from "@/infrastructure/logger";
 import { lockStanding } from "@/shared/presenceGate";
 import { PresenceLifecycle } from "@/shared/presenceLifecycle";
@@ -62,8 +65,6 @@ export function usePresenceManager({
   isIncognito = false,
   enabled = true,
 }: UsePresenceManagerOptions = {}): void {
-  const appState = useRef(AppState.currentState);
-
   useEffect(() => {
     if (!enabled || !userId) {
       // The account no longer acts for itself: nothing it said before stands.
@@ -74,10 +75,6 @@ export function usePresenceManager({
     // isIncognito / enabled, often in a burst as the account goes live, and one
     // coalescer per run would send once per run.
     const presence = presenceFor(userId);
-    // Where the app IS, not where this ref last saw it: while the hook was
-    // disabled no listener kept it current, and a stale "active" would ask for
-    // ONLINE on a backgrounded device.
-    appState.current = AppState.currentState;
 
     // Where the app is, the lock and Ghost Trail decide together whether any
     // trigger may ask for ONLINE (presenceGate.onlineVerdict). The lifecycle also
@@ -86,24 +83,20 @@ export function usePresenceManager({
     const lifecycle = new PresenceLifecycle({
       presence,
       standing: lockStanding,
-      foreground: () => AppState.currentState === "active",
+      // Where the app IS, read now and never remembered (while the hook was disabled nothing
+      // kept a copy current): the user's app, in front or behind for a held excursion.
+      // MUTATION: the raw state alone — the heartbeat stops during a photo picker.
+      foreground: () => appStanding() === "front",
       incognito: isIncognito,
     });
 
-    const handleAppStateChange = (nextAppState: AppStateStatus): void => {
-      // Only process transitions
-      if (appState.current === nextAppState) {
-        return;
-      }
+    // The user's leave and return, each an edge, once (`onAppStanding`).
+    const offStanding = onAppStanding(edge => {
+      logger.debug("presence.app_state_changed", { edge });
 
-      const prevAppState = appState.current;
-      appState.current = nextAppState;
-
-      logger.debug("presence.app_state_changed", { from: prevAppState, to: nextAppState });
-
-      if (nextAppState === "active") {
+      if (edge === "return") {
         lifecycle.foregrounded();
-      } else if (nextAppState === "background") {
+      } else {
         // Going to background: clear presence IMMEDIATELY (the
         // layered model, L1 = explicit fast path), urgent: see
         // PresenceLifecycle.backgrounded. The coalescer sends it past an ONLINE
@@ -113,9 +106,7 @@ export function usePresenceManager({
         // send doesn't complete before suspension.
         lifecycle.backgrounded();
       }
-    };
-
-    const subscription = AppState.addEventListener("change", handleAppStateChange);
+    });
 
     // Heartbeat (Layer 1): refresh last_seen while the device may show online so
     // peers keep seeing us online. A reassert — it exists to say ONLINE again.
@@ -160,7 +151,7 @@ export function usePresenceManager({
       wsWiringCancelled = true;
       unwireWsState?.();
       lifecycle.stop();
-      subscription.remove();
+      offStanding();
       clearInterval(heartbeat);
       // A request still waiting out its settle window belongs to this run; the
       // next run asks for its own. One that is already DUE — an OFFLINE queued

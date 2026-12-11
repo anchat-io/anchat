@@ -17,7 +17,8 @@
  */
 
 import { useEffect, useRef } from "react";
-import { AppState, AppStateStatus, Platform } from "react-native";
+import { Platform } from "react-native";
+import { onAppStanding, type AppStandingEdge } from "@/infrastructure/lifecycle/appExcursion";
 import { setAppBadge } from "@/services/appBadge";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
@@ -49,7 +50,6 @@ async function setBadge(count: number): Promise<void> {
 
 export function useNotificationSetup() {
   const setupCompleted = useRef(false);
-  const appState = useRef(AppState.currentState);
   const hasCompletedInitialSetup = useRef(false);
 
   // Effect 1: Initialize notification permissions/handlers/channels (once
@@ -162,11 +162,13 @@ export function useNotificationSetup() {
     })();
   }, []);
 
-  // Effect 2: Update badge to actual unread count when app state changes
+  // Effect 2: Update badge to actual unread count when the user leaves and comes back
+  // (the app's standing, `onAppStanding`: a held excursion such as a photo picker is
+  // neither, and reads nothing).
   useEffect(() => {
-    const handleAppStateChange = async (nextAppState: AppStateStatus) => {
-      // 1. When app comes to foreground from background
-      if (appState.current.match(/inactive|background/) && nextAppState === "active") {
+    const handleStanding = async (edge: AppStandingEdge) => {
+      // 1. When the user comes back
+      if (edge === "return") {
         // Android keeps its message notifications when the app comes to the front, as
         // iOS does: a chat's notifications, and with them the launcher
         // badge (the count of posted notifications), go when that chat is OPENED
@@ -174,10 +176,7 @@ export function useNotificationSetup() {
         // account (`OWN_READ_LANDED`), never because the app was opened.
 
         // Skip on cold start - the initial 3s delayed badge update handles it
-        if (!hasCompletedInitialSetup.current || !isClientReady()) {
-          appState.current = nextAppState;
-          return;
-        }
+        if (!hasCompletedInitialSetup.current || !isClientReady()) return;
         try {
           const authState = authStore.getState();
           if (authState.status === "authenticated" && authState.userId) {
@@ -194,9 +193,9 @@ export function useNotificationSetup() {
         }
       }
 
-      // 2. When app goes to background
+      // 2. When the user leaves
       // Update badge one last time before backgrounding to ensure it's accurate
-      if (nextAppState.match(/inactive|background/)) {
+      if (edge === "leave") {
         // Only update badge if SDK is ready
         if (isClientReady()) {
           try {
@@ -215,22 +214,16 @@ export function useNotificationSetup() {
           }
         }
       }
-
-      appState.current = nextAppState;
     };
 
-    const subscription = AppState.addEventListener("change", handleAppStateChange);
-
-    return () => {
-      subscription.remove();
-    };
+    return onAppStanding(edge => void handleStanding(edge));
   }, []);
 
   // Effect 3: Reactive badge refresh — fires on every inbound message and
   // every read-state mutation (local mark-as-read OR cross-device READ
   // receipt arriving via sync). Debounced 300ms so a burst of writes
   // (e.g. apply handler processing a sync batch) collapses to one badge
-  // recompute. Independent of the AppState path in Effect 2 (which only
+  // recompute. Independent of the standing path in Effect 2 (which only
   // fires on foreground/background transitions); both are additive.
   //
   // Keeps the badge fresh on read — without this hook, badge

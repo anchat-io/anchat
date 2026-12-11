@@ -248,7 +248,8 @@ describe("the triggers only request, they never send", () => {
   });
 
   it("the effect reads where the app IS before it asks for the initial status", () => {
-    const readsNow = hook.indexOf("appState.current = AppState.currentState");
+    // Read at each ask, never a copy kept by a listener (`appStanding`, the app's standing).
+    const readsNow = hook.indexOf('foreground: () => appStanding() === "front"');
     const asksInitial = hook.indexOf("lifecycle.start()");
     expect(readsNow).toBeGreaterThan(-1);
     expect(asksInitial).toBeGreaterThan(readsNow);
