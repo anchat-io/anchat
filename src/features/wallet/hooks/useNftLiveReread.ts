@@ -5,15 +5,15 @@
  * account; nothing runs on a timer.
  */
 import { useEffect, useRef } from "react";
-import { AppState, DeviceEventEmitter } from "react-native";
+import { DeviceEventEmitter } from "react-native";
 import { useAccount } from "@rootwallet-io/root/react";
 import { authStore } from "@/state/stores/authStore";
 import { logger } from "@/infrastructure/logger";
+import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 import { NftLiveReread, nftListsMounted } from "../nftLiveReread";
 import { readAndNoteSolanaNfts } from "../nftHoldingsWatch";
 import { relayPausedUntil } from "../relayPause";
 import { WALLET_CHAIN_RECEIVED_EVENT, WALLET_NFTS_EDGE_EVENT } from "../nftChains";
-import type { AppStateValue } from "../walletFreshness";
 
 export function useNftLiveReread({ ready }: { ready: boolean }): void {
   const { activeAccount } = useAccount();
@@ -41,8 +41,10 @@ export function useNftLiveReread({ ready }: { ready: boolean }): void {
         warn: (event, fields) => logger.warn(event, fields),
       },
     });
-    const app = AppState.addEventListener("change", state => {
-      void ctl.appState(state as AppStateValue);
+    // The user's leave and return (`onAppStanding`): a held excursion (a photo picker, the
+    // camera) is neither, and reads nothing again.
+    const offStanding = onAppStanding(edge => {
+      void ctl.appState(edge === "return" ? "active" : "background");
     });
     const received = DeviceEventEmitter.addListener(
       WALLET_CHAIN_RECEIVED_EVENT,
@@ -51,7 +53,7 @@ export function useNftLiveReread({ ready }: { ready: boolean }): void {
       },
     );
     return () => {
-      app.remove();
+      offStanding();
       received.remove();
     };
   }, [ready]);

@@ -146,7 +146,8 @@ describe("the wiring, read from the source", () => {
     // MUTATION: the hook not mounted — nothing reads outside a wallet screen.
     expect(src).toContain("useNftLiveReread({ ready: nftChecksReady });");
     const hook = read("src/features/wallet/hooks/useNftLiveReread.ts");
-    expect(hook).toContain('AppState.addEventListener("change"');
+    // The user's leave and return, not a photo picked (`onAppStanding`).
+    expect(hook).toContain("onAppStanding(edge =>");
     expect(hook).toMatch(/DeviceEventEmitter\.addListener\(\s*WALLET_CHAIN_RECEIVED_EVENT/);
     // The one Solana NFT read, which notes the tier's set when it settles.
     expect(hook).toContain("readAndNoteSolanaNfts(address, mode)");

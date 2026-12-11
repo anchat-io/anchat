@@ -7,10 +7,10 @@
  * re-register on every render (each registration would be a focus of its own).
  */
 import { useCallback, useEffect, useRef } from "react";
-import { AppState } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { logger } from "@/infrastructure/logger";
-import { WalletFreshness, type AppStateValue, type FreshnessEdge } from "../walletFreshness";
+import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
+import { WalletFreshness, type FreshnessEdge } from "../walletFreshness";
 
 export function useWalletFreshness(
   screen: string,
@@ -40,10 +40,13 @@ export function useWalletFreshness(
     }, [ctl]),
   );
 
-  useEffect(() => {
-    const sub = AppState.addEventListener("change", state => {
-      void ctl.appState(state as AppStateValue);
-    });
-    return () => sub.remove();
-  }, [ctl]);
+  // The user's leave and return (`onAppStanding`): a held excursion (a photo picker, the
+  // camera) is neither, and reads nothing again.
+  useEffect(
+    () =>
+      onAppStanding(edge => {
+        void ctl.appState(edge === "return" ? "active" : "background");
+      }),
+    [ctl],
+  );
 }
