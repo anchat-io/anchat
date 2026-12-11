@@ -42,7 +42,7 @@ const FROZEN_ALLOWLIST: Readonly<Record<string, readonly Kind[]>> = {
   "app/+not-found.tsx": ["TouchableOpacity"],
   "app/call/[id].tsx": ["TouchableOpacity"],
   "calling/components/AdminCallScreen.tsx": ["TouchableOpacity"],
-  "calling/components/CallScreen.tsx": ["TouchableOpacity", "duration"],
+  "calling/components/CallScreen.tsx": ["TouchableOpacity"],
   "calling/components/FloatingReactions.tsx": ["duration"],
   "calling/components/GlobalCallOverlay.tsx": ["TouchableOpacity", "duration"],
   "calling/components/VideoGrid.tsx": ["TouchableOpacity", "duration"],
