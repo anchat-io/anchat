@@ -1,5 +1,5 @@
 /**
- * The storage quota read at a tap does not queue on the write lane.
+ * Reads that need no write of their own caller do not queue on the write lane.
  *
  * The tap's first step was a fresh read of the attachments' sum, a turn on the
  * one write connection: with 61-78 turns ahead (a return's sync, the outbox) the
@@ -11,8 +11,15 @@
  * WAL mode, the LocalDb on one connection (its write lane), a second connection
  * as the read connection, as on a phone.
  *
- * MUTATION: the quota read back to `getAllFresh` → it waits behind the 50
- * queued writes and the held transaction, and the case fails.
+ * The account records' "listed once" question is asked the same way by the stack's first
+ * listing and by a push wake: on the read connection, not as a transaction of one read. A
+ * listing a moment old that is not seen yet costs one more listing; "listed" is never seen
+ * before its commit.
+ *
+ * MUTATIONS (each makes the named case fail):
+ *   - the quota read back to `getAllFresh`                 → "answers while 50 write turns are queued"
+ *   - `ensureListed` reads through a transaction again      → "the first listing's question"
+ *   - `listedOnce()` without a transaction reads fresh      → "the first listing's question"
  */
 import { DatabaseSync } from "node:sqlite";
 import * as fs from "node:fs";
@@ -25,6 +32,8 @@ import {
   StorageQuotaExceededError,
 } from "@/core/use-cases/attachments/storageQuota";
 import { getStorageQuotaBytes } from "@/features/subscription/gates";
+import { AccountRecordRepository } from "@/data/repositories/AccountRecordRepository";
+import { AccountRecordSync } from "@/infrastructure/records/AccountRecordSync";
 import { nodeSqliteAdapter } from "../helpers/localDb";
 
 async function settle(rounds = 8): Promise<void> {
@@ -43,7 +52,7 @@ let dir: string;
 let db: LocalDb;
 let reader: DatabaseSync;
 /** The two connections as the app holds them: reads on one, the write lane on the other. */
-let handle: Pick<LocalDb, "getAll" | "getAllFresh">;
+let handle: Pick<LocalDb, "get" | "getAll" | "getFresh" | "getAllFresh">;
 
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "reads-off-lane-"));
@@ -56,8 +65,11 @@ beforeEach(async () => {
   reader = new DatabaseSync(file);
   const read = nodeSqliteAdapter(reader, []);
   handle = {
+    get: (async (sql: string, args: readonly unknown[] = []) =>
+      read.getFirstAsync(sql, args)) as LocalDb["get"],
     getAll: (async (sql: string, args: readonly unknown[] = []) =>
       read.getAllAsync(sql, args)) as LocalDb["getAll"],
+    getFresh: db.getFresh.bind(db),
     getAllFresh: db.getAllFresh.bind(db),
   };
 });
@@ -113,5 +125,32 @@ describe("the quota read at a tap", () => {
     await expect(
       assertWithinStorageQuota("u-1", limit + 1, { db: handle, tierOf: async () => "FREE" }),
     ).rejects.toBeInstanceOf(StorageQuotaExceededError);
+  });
+});
+
+describe("whether the account's records were ever listed here", () => {
+  it("the first listing's question answers while the lane is busy, and finds the listing", async () => {
+    await db.execute(`INSERT INTO account_records_listed (id, listed_ms) VALUES (1, 1)`);
+    const repo = new AccountRecordRepository(handle);
+    const sync = new AccountRecordSync({
+      db,
+      repo,
+      // Reached only if the listing were not found: a listing asks the server.
+      rpc: {
+        invoke: async () => {
+          throw new Error("listed already: nothing to ask the server");
+        },
+      },
+    } as never);
+    const lane = await busyLane();
+    let answered = false;
+    const ensured = sync.ensureListed().then(() => {
+      answered = true;
+    });
+    await settle();
+    // MUTATION (a transaction of one read, or a fresh read): waiting behind the 51 turns.
+    expect(answered).toBe(true);
+    await ensured;
+    await lane.drain();
   });
 });

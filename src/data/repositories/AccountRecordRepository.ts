@@ -144,11 +144,17 @@ export class AccountRecordRepository {
    * Whether a whole listing ever committed on this device (`markListed`). Not inferred from a
    * row at a server version: an account the server holds no record of lays none, and a database
    * from before migration 0328 holds such rows with no listing on record.
+   *
+   * Without `tx`, on the read connection: no turn on the write lane for a question whose callers
+   * all take "not yet" as "list first" (`AccountRecordSync.ensureListed`, the push wake's pull).
+   * A listing committed a moment before may not be seen yet, and the next listing only lays the
+   * same records again; "listed" is never seen before its commit.
    */
-  async listedOnce(tx: Tx): Promise<boolean> {
-    const row = await tx.get<{ listed: number }>(
-      `SELECT EXISTS (SELECT 1 FROM account_records_listed) AS listed`,
-    );
+  async listedOnce(tx?: Tx): Promise<boolean> {
+    const sql = `SELECT EXISTS (SELECT 1 FROM account_records_listed) AS listed`;
+    const row = tx
+      ? await tx.get<{ listed: number }>(sql)
+      : await this.db.get<{ listed: number }>(sql);
     return row?.listed === 1;
   }
 

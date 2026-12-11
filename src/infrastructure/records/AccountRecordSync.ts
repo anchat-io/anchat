@@ -667,7 +667,7 @@ export class AccountRecordSync implements AccountRecords {
   async ensureListed(): Promise<void> {
     if (!this.listing) {
       this.listing = (async () => {
-        const listed = await this.deps.db.runInTransaction(tx => this.deps.repo.listedOnce(tx));
+        const listed = await this.deps.repo.listedOnce();
         if (!listed) await this.listWhole("first");
       })();
       this.listing.catch(() => {

@@ -5160,7 +5160,7 @@ export async function createLocalFirstInfra(
     // records were listed here; else the serving run goes first.
     wakePull: () =>
       wakePull({
-        listed: () => db.runInTransaction(tx => accountRecordRepo.listedOnce(tx)),
+        listed: () => accountRecordRepo.listedOnce(),
         keptMailbox: async () => (await new MailboxStateRepository(dbHandle).current()) !== null,
         buildRelations: async () => {
           await buildRelations();
