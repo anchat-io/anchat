@@ -1168,9 +1168,12 @@ export class AttachmentManager {
     const compressedInfo = await FileSystem.getInfoAsync(result.uri);
     const compressedSize = compressedInfo.exists && compressedInfo.size ? compressedInfo.size : 0;
 
-    console.log(
-      `[AttachmentManager] Image compressed: ${(originalSize / 1024).toFixed(0)}KB -> ${(compressedSize / 1024).toFixed(0)}KB (${Math.round((1 - compressedSize / originalSize) * 100)}% reduction)`,
-    );
+    // Kept even when larger than the source: the re-encode is what leaves the picked file's
+    // metadata (EXIF, location) behind and makes HEIC, PNG or TIFF the JPEG the message declares.
+    logger.info("attachment.image_reencoded", {
+      from_bytes: originalSize,
+      to_bytes: compressedSize,
+    });
 
     return {
       uri: result.uri,

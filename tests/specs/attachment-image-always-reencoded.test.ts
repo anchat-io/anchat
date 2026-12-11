@@ -1,0 +1,129 @@
+/**
+ * A picked image leaves the phone only as the JPEG the app encoded, never as the picked file.
+ *
+ * The re-encode is the privacy step, not only a size step: a picked file keeps the camera's
+ * metadata (EXIF, the location; the Android picker copies it into its output) and may be HEIC,
+ * PNG or TIFF. A small image can grow when re-encoded (16 KB became 46 KB): it is still the
+ * re-encoded file that is sealed, declared as `image/jpeg`.
+ *
+ * The REAL hook (`useSendWithAttachments`) and the REAL `AttachmentManager.compressImage`; the
+ * image manipulator, the file sizes and the seal are doubles.
+ *
+ * MUTATION: `compressImage` (or the hook) passes the source through when it is smaller than the
+ * re-encoded file → the sealed uri is the picked file's and the case fails.
+ */
+
+jest.mock("react", () => {
+  const actual = jest.requireActual("react");
+  return {
+    ...actual,
+    useState: (initial: unknown) => [initial, () => undefined],
+    useCallback: (fn: unknown) => fn,
+    useRef: (initial: unknown) => ({ current: initial }),
+  };
+});
+jest.mock("react-native", () => ({
+  ...jest.requireActual("react-native"),
+  Image: { getSize: (_uri: string, ok: (w: number, h: number) => void) => ok(400, 300) },
+}));
+
+const PICKED = "file:///picked/small.png";
+const REENCODED = "file:///cache/ImageManipulator/out.jpg";
+const mockSizes: Record<string, number> = { [PICKED]: 16_000, [REENCODED]: 46_000 };
+jest.mock("expo-file-system/legacy", () => ({
+  getInfoAsync: async (uri: string) => ({ exists: true, size: mockSizes[uri] ?? 0 }),
+}));
+jest.mock("expo-image-manipulator", () => ({
+  SaveFormat: { JPEG: "jpeg" },
+  manipulateAsync: async () => ({ uri: REENCODED, width: 400, height: 300 }),
+}));
+
+// The rest of the manager's module graph, not reached by an image's re-encode.
+jest.mock("react-native-compressor", () => ({ Video: {} }));
+jest.mock("expo-video-thumbnails", () => ({}));
+jest.mock("@/infrastructure/sdk/client", () => ({ getClient: () => ({}) }));
+jest.mock("@/infrastructure/sync/connection/ConnectionLayer", () => ({
+  getConnectionLayer: () => ({}),
+}));
+jest.mock("@/shared/persistentCache", () => ({ __esModule: true, default: {} }));
+jest.mock("@/data/attachments/storageAuth", () => ({}));
+
+const mockSealed: Array<{ uri: string; mimeType: string }> = [];
+jest.mock("@/data/attachments/AttachmentManager", () => {
+  const actual = jest.requireActual("@/data/attachments/AttachmentManager");
+  const real = actual.getAttachmentManager();
+  const manager = {
+    compressImage: (uri: string) => real.compressImage(uri),
+    sealForUpload: async (o: { uri: string; mimeType: string }) => {
+      mockSealed.push({ uri: o.uri, mimeType: o.mimeType });
+      return {
+        id: "att-1",
+        localUri: "file:///own/att-1",
+        encryptionKey: "00",
+        thumbnailEncryptionKey: null,
+        hasThumbnail: false,
+        size: 46_000,
+        fileHash: "h",
+        mimeType: o.mimeType,
+        filename: "small.png",
+        width: 400,
+        height: 300,
+      };
+    },
+    discardCompressed: async () => undefined,
+    discardPicked: async () => undefined,
+  };
+  return { ...actual, getAttachmentManager: () => manager };
+});
+jest.mock("@/infrastructure/CompositionRoot", () => ({
+  getLocalFirstInfra: () => ({
+    db: { getAll: async () => [{ total: 0 }] },
+    directCrypto: { sealAttachmentKey: async () => "sealed-key" },
+  }),
+}));
+jest.mock("@/features/subscription", () => ({
+  subscriptionService: { resolveTier: async () => ({ tier: "FREE", subscription: null }) },
+}));
+jest.mock("expo-keep-awake", () => ({
+  activateKeepAwakeAsync: async () => undefined,
+  deactivateKeepAwake: async () => undefined,
+}));
+jest.mock("@/shared/sendCapsules", () => ({ releaseTapCapsules: () => undefined }));
+jest.mock("@/shared/presealedMemos", () => ({
+  claimPresealedUploads: () => new Map(),
+  releaseTakenPresealedUpload: async () => undefined,
+}));
+jest.mock("@/data/attachments/owedOwnCopies", () => ({ requestOwedPay: () => undefined }));
+jest.mock("@/data/attachments/outgoingFiles", () => ({
+  discardUnsentAttachments: async () => undefined,
+}));
+
+import { useSendWithAttachments } from "@/features/chats/hooks/useSendWithAttachments";
+import { logger } from "@/infrastructure/logger";
+
+describe("a picked image is sent re-encoded", () => {
+  it("seals the re-encoded JPEG even when it is larger than the picked file", async () => {
+    const info = jest.spyOn(logger, "info").mockImplementation(() => undefined);
+    const sendMessage = jest.fn(async () => ({ message_id: "m-1" }));
+    const h = useSendWithAttachments({
+      sendMessage: sendMessage as never,
+      conversationId: "c-1",
+      userId: "u-1",
+    });
+    await h.sendMultipleAttachments(
+      [
+        { uri: PICKED, type: "IMAGE", name: "small.png", mimeType: "image/png", size: 16_000 },
+      ] as never,
+      undefined,
+      {},
+      () => undefined,
+    );
+    // MUTATION (source passed through when smaller): the picked PNG is sealed.
+    expect(mockSealed).toEqual([{ uri: REENCODED, mimeType: "image/jpeg" }]);
+    expect(info).toHaveBeenCalledWith("attachment.image_reencoded", {
+      from_bytes: 16_000,
+      to_bytes: 46_000,
+    });
+    info.mockRestore();
+  });
+});

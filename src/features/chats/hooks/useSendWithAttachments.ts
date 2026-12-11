@@ -134,16 +134,20 @@ function placeholderText(items: readonly SendItem[]): string {
  */
 const COMPRESS_SHARE = 0.8;
 
-/** Compress an image or video before it is sealed; the original when the compressor cannot. */
+/**
+ * Compress an image or video before it is sealed; the original when the compressor cannot.
+ * An image is sent as the JPEG it was re-encoded to, whatever its size against the picked file,
+ * and declared as one.
+ */
 async function compressed(
   item: SendItem,
   onFraction: (fraction: number) => void,
-): Promise<{ uri: string; width?: number; height?: number }> {
+): Promise<{ uri: string; width?: number; height?: number; mimeType?: string }> {
   const manager = getAttachmentManager();
   try {
     if (item.type === "IMAGE") {
       const out = await manager.compressImage(item.uri);
-      return { uri: out.uri, width: out.width, height: out.height };
+      return { uri: out.uri, width: out.width, height: out.height, mimeType: "image/jpeg" };
     }
     if (item.type === "VIDEO") {
       return { uri: (await manager.compressVideo(item.uri, onFraction)).uri };
@@ -318,7 +322,7 @@ export function useSendWithAttachments({
                 uri: prepared.uri,
                 type: KIND_OF[item.type],
                 filename: item.filename,
-                mimeType: item.mimeType,
+                mimeType: prepared.mimeType ?? item.mimeType,
                 tier,
                 maxFileBytes: maxFileBytes(tier),
                 abortSignal: abort.signal,
