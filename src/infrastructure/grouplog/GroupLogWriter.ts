@@ -40,7 +40,7 @@ import {
   type GroupLogIntent,
 } from "./GroupLogBuilder";
 import type { GroupLogReader } from "./GroupLogReader";
-import type { GroupLogStore, OverlayRow } from "./GroupLogStore";
+import type { GroupLogFreshReader, GroupLogStore, OverlayRow } from "./GroupLogStore";
 import {
   GlogBudgetError,
   GlogInternalError,
@@ -170,7 +170,7 @@ export async function enqueueGroupLogChange(
 }
 
 export interface GroupLogWriterDeps {
-  db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> };
+  db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> } & GroupLogFreshReader;
   store: GroupLogStore;
   outbox: GroupLogOutboxPort;
   applier: GroupLogApplier;
@@ -422,7 +422,7 @@ export class GroupLogWriter {
       tokenPub: fromBase64(built.tokenPub),
       tokenSig: fromBase64(built.tokenSig),
     };
-    const held = await db.runInTransaction(async tx => (await store.load(conv, tx))!);
+    const held = (await store.load(conv, db))!;
     const logId = held.logId;
     try {
       const writeTokens = built.writeTokens
@@ -516,7 +516,7 @@ export class GroupLogWriter {
     intent: GroupLogIntent,
   ): Promise<BuiltEntry | GroupLogRunOutcome> {
     const { db, store, outbox, builder } = this.deps;
-    const s = await db.runInTransaction(tx => store.load(conv, tx));
+    const s = await store.load(conv, db);
     const tailHash = s?.tailHash ? hexOf(s.tailHash) : null;
     if (
       ov.built &&
@@ -692,7 +692,7 @@ export class GroupLogWriter {
       const before = ov.baseRev;
       this.report(conv, await this.deps.reader.catchUp(conv));
       if (await this.settleIfLanded(row, ov)) return "settled-from-log";
-      const s = await db.runInTransaction(tx => store.load(conv, tx));
+      const s = await store.load(conv, db);
       if (s && s.state === "live" && s.tailRev !== null && before !== null && s.tailRev > before) {
         return this.onError(
           row,

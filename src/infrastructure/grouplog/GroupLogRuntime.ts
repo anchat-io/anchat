@@ -65,6 +65,7 @@ import {
   adminRotationOwed,
   FREEZING_STATUSES,
   provisionalKeyOf,
+  type GroupLogFreshReader,
   type GroupLogStore,
   type InvitationIn,
 } from "./GroupLogStore";
@@ -191,7 +192,7 @@ class SecretRereadRefused extends Error {
 }
 
 export interface GroupLogRuntimeDeps {
-  db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> };
+  db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> } & GroupLogFreshReader;
   store: GroupLogStore;
   outbox: GroupLogOutboxPort;
   applier: GroupLogApplier;
@@ -1780,7 +1781,7 @@ export class GroupLogRuntime implements GroupLogControlHandler {
    * MUTATION: read regardless — the catch-up finds no row and the parked key waits in silence.
    */
   async readForKey(conv: string): Promise<void> {
-    const held = await this.deps.db.runInTransaction(tx => this.deps.store.load(conv, tx));
+    const held = await this.deps.store.load(conv, this.deps.db);
     if (held) {
       await this.catchUpMeasured(conv, "glog.read_for_key");
       return;

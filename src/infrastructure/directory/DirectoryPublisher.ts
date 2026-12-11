@@ -97,7 +97,11 @@ export interface DirectoryAccountRecords {
     body: DirectorySecretBody,
     tx: Tx,
   ): Promise<void>;
-  read(kind: "directory-secret" | "intro", key: string, tx?: Tx): Promise<unknown | null>;
+  read(
+    kind: "directory-secret" | "intro",
+    key: string,
+    via?: Tx | "fresh",
+  ): Promise<unknown | null>;
 }
 
 export interface DirectoryPublisherDeps {
@@ -245,13 +249,11 @@ export class DirectoryPublisher {
   }
 
   private async pass(): Promise<PublishOutcome> {
-    // Through a transaction (the write connection): a rotation that just committed the new intro
-    // door asked for this pass, and the read connection may still answer the old one, which
-    // matches what was published — "unchanged", and the new door never published.
+    // Fresh (the write connection): a rotation that just committed the new intro door asked
+    // for this pass, and the read connection may still answer the old one, which matches what
+    // was published — "unchanged", and the new door never published.
     // MUTATION: read on the read connection — after a recovery the directory names a dead door.
-    const intro = readIntro(
-      await this.deps.db.runInTransaction(tx => this.deps.records.read("intro", "self", tx)),
-    );
+    const intro = readIntro(await this.deps.records.read("intro", "self", "fresh"));
     if (!intro) {
       logger.info("directory.publish_awaits_intro");
       return { kind: "awaiting-intro" };

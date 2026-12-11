@@ -21,11 +21,11 @@ import {
   type GroupLogApplyReport,
 } from "./GroupLogApplier";
 import { logger } from "@/infrastructure/logger";
-import { provisionalKeyOf, type GroupLogStore } from "./GroupLogStore";
+import { provisionalKeyOf, type GroupLogFreshReader, type GroupLogStore } from "./GroupLogStore";
 import { GlogGoneError, type GlogTokenSource, type GroupLogTransport } from "./transport";
 
 export interface GroupLogReaderDeps {
-  db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> };
+  db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> } & GroupLogFreshReader;
   store: GroupLogStore;
   applier: GroupLogApplier;
   transport: GroupLogTransport;
@@ -71,7 +71,7 @@ export class GroupLogReader {
   private async catchUpOnce(conversationId: string): Promise<GroupLogApplyReport[]> {
     const reports: GroupLogApplyReport[] = [];
     for (let page = 0; page < MAX_PAGES; page++) {
-      const s = await this.deps.db.runInTransaction(tx => this.deps.store.load(conversationId, tx));
+      const s = await this.deps.store.load(conversationId, this.deps.db);
       if (!s || s.state !== "live") break;
       const sinceRev = s.tailRev === null ? 0 : s.tailRev + 1;
       // A device that holds no base yet reads the kept clears too: the key chains and the

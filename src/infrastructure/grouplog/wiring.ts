@@ -52,7 +52,7 @@ import {
   type GroupLogRuntimeDeps,
 } from "./GroupLogRuntime";
 import { constantTimeEqual } from "@/data/crypto/utils/encoding";
-import { provisionalKeyOf, type GroupLogStore } from "./GroupLogStore";
+import { provisionalKeyOf, type GroupLogFreshReader, type GroupLogStore } from "./GroupLogStore";
 import { GroupLogWriter, type GroupLogFailure, type GroupLogOutboxPort } from "./GroupLogWriter";
 import { readWayBackKeys, WAY_BACK_LIFE_MS, type GroupKeysSource } from "./groupKeys";
 import { ownerRootAmong, StoredOwnerKeys } from "./ownerKeys";
@@ -62,7 +62,7 @@ import type { DeviceSigner, KeysClaimRosterVerifier } from "./ports";
 import { GlogRefusal, type GlogTokenSource, type GroupLogTransport } from "./transport";
 
 export interface GroupLogStackDeps {
-  db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> };
+  db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> } & GroupLogFreshReader;
   store: GroupLogStore;
   outbox: GroupLogOutboxPort;
   transport: GroupLogTransport;
@@ -347,7 +347,7 @@ export type WayBackOutcome = "none" | "settled" | "waiting" | "awaiting" | "expi
 export class GroupLogWayBack {
   constructor(
     private readonly deps: {
-      db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> };
+      db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> } & GroupLogFreshReader;
       store: GroupLogStore;
       keys: GlogWayBackStore;
       stack: Pick<GroupLogStack, "index" | "reach" | "runtime" | "applier" | "reader">;
@@ -563,17 +563,13 @@ export class GroupLogWayBack {
     await this.deps.db.runInTransaction(tx =>
       st.putWayBackLog(logId, target, "index", "read", null, this.deps.nowMs(), tx),
     );
-    const owner =
-      ownerRoots.length > 0 &&
-      (await this.deps.db.runInTransaction(async tx => {
-        const s = await st.load(target, tx);
-        return !!s?.ownerPub && !!ownerRootAmong(ownerRoots, logId, s.ownerPub);
-      }));
+    const held = ownerRoots.length > 0 ? await st.load(target, this.deps.db) : null;
+    const owner = !!held?.ownerPub && !!ownerRootAmong(ownerRoots, logId, held.ownerPub);
     if (owner) {
       // The owner's own root entry: its rejoin and a fresh owner key.
       return (await this.deps.stack.runtime.queueOwnerRejoin(target)) === "current";
     }
-    const s = await this.deps.db.runInTransaction(tx => st.load(target, tx));
+    const s = await st.load(target, this.deps.db);
     if (s && s.state !== "live") return true;
     if (s && s.head && s.mode !== "awaiting") return true;
     const boxes = await this.deps.stack.reach.openRejoinBoxes(

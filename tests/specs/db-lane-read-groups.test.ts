@@ -17,14 +17,22 @@
  *   - a group taken across a queued write           → "a write between two reads splits them"
  *   - a join across a queued write                  → "with a write between them, two"
  *   - a join of a granted read                      → "never joins a read already granted"
+ *   - a lone SELECT read through a transaction again     → "rides in the group"
+ *   - a fresh `load` inside a transaction that also writes → "never inside a transaction"
  *   - group members not waiting for the owed ROLLBACK  → "waits for the owed ROLLBACK"
  *   - `db.lane_burst` said per turn                 → "one line for a burst of 25"
  *   - the burst threshold dropped                   → "nothing below 20"
  */
 import { DatabaseSync } from "node:sqlite";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as ts from "typescript";
 import { LocalDb } from "@/infrastructure/db/LocalDb";
 import { ChangeEmitter } from "@/infrastructure/db/changeEmitter";
 import { logger } from "@/infrastructure/logger";
+import { AccountRecordRepository } from "@/data/repositories/AccountRecordRepository";
+import { GroupLogStore } from "@/infrastructure/grouplog/GroupLogStore";
+import { AccountRecordSync } from "@/infrastructure/records/AccountRecordSync";
 import { nodeSqliteAdapter } from "../helpers/localDb";
 
 async function settle(rounds = 8): Promise<void> {
@@ -50,6 +58,8 @@ interface ReadCount {
   failRollback: boolean;
   /** Every ROLLBACK the adapter ran. */
   rollbacks: number;
+  /** Every BEGIN the adapter ran. */
+  begins: number;
 }
 
 async function openDb(): Promise<{ db: LocalDb; raw: DatabaseSync; reads: ReadCount }> {
@@ -62,6 +72,7 @@ async function openDb(): Promise<{ db: LocalDb; raw: DatabaseSync; reads: ReadCo
     hold: null,
     failRollback: false,
     rollbacks: 0,
+    begins: 0,
   };
   const counted =
     <R>(read: (sql: string, ...args: unknown[]) => Promise<R>) =>
@@ -79,6 +90,7 @@ async function openDb(): Promise<{ db: LocalDb; raw: DatabaseSync; reads: ReadCo
   const adapter = {
     ...base,
     runAsync: async (sql: string, ...args: unknown[]) => {
+      if (sql === "BEGIN") reads.begins += 1;
       if (sql === "ROLLBACK") {
         if (reads.failRollback) {
           reads.failRollback = false;
@@ -289,5 +301,101 @@ describe("db.lane_burst", () => {
     await settle();
     // MUTATION (threshold dropped): one line.
     expect(bursts()).toEqual([]);
+  });
+});
+
+describe("a lone SELECT that opened a transaction of its own is a fresh read", () => {
+  /** A read queued behind the open transaction beside `lone`: both ride in one group. */
+  async function besideARead(lone: () => Promise<unknown>) {
+    const held = await holdOpen(f.db);
+    const begins = f.reads.begins;
+    const reads = [f.db.getFresh(`SELECT COUNT(*) AS n FROM probe`), lone()];
+    await settle();
+    await held.commit();
+    const [, answer] = await Promise.all(reads);
+    return { answer, begins: f.reads.begins - begins };
+  }
+
+  it("the group log's row, read by a caller holding no transaction, rides in the group", async () => {
+    const { answer, begins } = await besideARead(() => new GroupLogStore().load("conv-1", f.db));
+    expect(answer).toBeNull();
+    // MUTATION (`runInTransaction(tx => store.load(conv, tx))`): a BEGIN, and a turn of its own.
+    expect(begins).toBe(0);
+    expect(f.reads.maxInFlight).toBe(2);
+  });
+
+  it("the intro record read fresh rides in the group and sees what committed", async () => {
+    await f.db.execute(
+      `INSERT INTO account_records_local (record_id, kind, key, epoch, version, set_at, body, deleted)
+       VALUES ('r-intro', 'intro', 'self', 1, 1, 1, '{"door":"d-1"}', 0)`,
+    );
+    f.reads.maxInFlight = 0;
+    const records = new AccountRecordSync({
+      repo: new AccountRecordRepository(f.db),
+    } as never);
+    const { answer, begins } = await besideARead(() => records.read("intro", "self", "fresh"));
+    expect(answer).toEqual({ door: "d-1" });
+    expect(begins).toBe(0);
+    expect(f.reads.maxInFlight).toBe(2);
+  });
+});
+
+describe("the group log's row, at its call sites", () => {
+  const DIR = path.join(__dirname, "../../src/infrastructure/grouplog");
+  /** Every `<store>.load(conv, via)` in the group log's files, and whether a transaction's callback holds it. */
+  function loads() {
+    const found: Array<{ at: string; via: string; inTransaction: boolean; alone: boolean }> = [];
+    for (const file of fs.readdirSync(DIR).filter(n => n.endsWith(".ts"))) {
+      const text = fs.readFileSync(path.join(DIR, file), "utf8");
+      const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === "load" &&
+          /(store|st)$/.test(node.expression.expression.getText(sf)) &&
+          node.arguments.length === 2
+        ) {
+          let callback: ts.Node | undefined;
+          for (let up: ts.Node | undefined = node.parent; up; up = up.parent) {
+            if (
+              (ts.isArrowFunction(up) || ts.isFunctionExpression(up)) &&
+              ts.isCallExpression(up.parent) &&
+              up.parent.expression.getText(sf).endsWith("runInTransaction")
+            ) {
+              callback = up;
+              break;
+            }
+          }
+          const body = callback && (callback as ts.ArrowFunction).body;
+          const alone =
+            !!body &&
+            (body === node ||
+              (ts.isParenthesizedExpression(body) && body.expression === node) ||
+              (ts.isBlock(body) &&
+                body.statements.length === 1 &&
+                body.statements[0].getText(sf).includes(node.getText(sf))));
+          found.push({
+            at: `${file}:${sf.getLineAndCharacterOfPosition(node.getStart()).line + 1}`,
+            via: node.arguments[1].getText(sf),
+            inTransaction: callback !== undefined,
+            alone,
+          });
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+    return found;
+  }
+
+  it("is never read fresh inside a transaction: a turn the transaction holds would wait for it", () => {
+    // MUTATION (a writing transaction's `load(conv, tx)` made `load(conv, db)`): listed here.
+    expect(loads().filter(l => l.inTransaction && l.via !== "tx")).toEqual([]);
+  });
+
+  it("is never the one statement of a transaction opened for it", () => {
+    // MUTATION (a converted site back to `runInTransaction(tx => store.load(conv, tx))`).
+    expect(loads().filter(l => l.inTransaction && l.alone)).toEqual([]);
   });
 });

@@ -8,7 +8,7 @@
  */
 
 import { constantTimeEqual, fromBase64, toBase64 } from "@/data/crypto/utils/encoding";
-import type { Tx } from "@/infrastructure/db";
+import type { SqlArg, Tx } from "@/infrastructure/db";
 import { parseDeviceIds } from "@/data/crypto/v2/ownRosterDiff";
 import { bytesOfHex, hexOf, type GlogHybridPublic } from "@/data/crypto/v2/glogWire";
 import {
@@ -344,11 +344,26 @@ function stateOf(r: LogRow): LogState {
   };
 }
 
+/**
+ * A fresh read of its own on the write connection (`LocalDb.getFresh`): what a caller that
+ * holds no transaction reads one row with, in place of a transaction around one SELECT.
+ */
+export interface GroupLogFreshReader {
+  getFresh<T = Record<string, unknown>>(sql: string, args?: readonly SqlArg[]): Promise<T | null>;
+}
+
 export class GroupLogStore {
-  async load(conversationId: string, tx: Tx): Promise<LogState | null> {
-    const r = await tx.get<LogRow>(`SELECT * FROM group_logs WHERE conversation_id = ?`, [
-      conversationId,
-    ]);
+  /**
+   * The log's row: through the caller's transaction, or, for a caller that opens none, a fresh
+   * read of its own. One statement either way; the fresh read sees everything committed before
+   * its turn, as the transaction's first read did, without a BEGIN and a COMMIT around it.
+   */
+  async load(conversationId: string, via: Tx | GroupLogFreshReader): Promise<LogState | null> {
+    const sql = `SELECT * FROM group_logs WHERE conversation_id = ?`;
+    const r =
+      "getFresh" in via
+        ? await via.getFresh<LogRow>(sql, [conversationId])
+        : await via.get<LogRow>(sql, [conversationId]);
     return r ? stateOf(r) : null;
   }
 

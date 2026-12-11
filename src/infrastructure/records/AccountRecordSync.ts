@@ -119,8 +119,12 @@ export function isRecordVersionConflict(err: unknown): err is RpcError {
 export interface AccountRecords {
   /** Write locally (cache + projection) and queue `account-record.put`, in the caller's transaction. */
   put(kind: RecordKind, key: string, body: unknown, tx: Tx): Promise<void>;
-  /** The record's body, or null when this device holds none or holds its tombstone. */
-  read(kind: RecordKind, key: string, tx?: Tx): Promise<RecordBody | null>;
+  /**
+   * The record's body, or null when this device holds none or holds its tombstone. Through the
+   * caller's `tx`; `"fresh"` for a caller holding no transaction that must see a commit that
+   * just landed (one read on the write connection); else the read connection.
+   */
+  read(kind: RecordKind, key: string, via?: Tx | "fresh"): Promise<RecordBody | null>;
   /** Every live record of a kind (tombstones left out). */
   list(kind: RecordKind, tx?: Tx): Promise<Array<{ key: string; body: RecordBody }>>;
 }
@@ -249,8 +253,8 @@ export class AccountRecordSync implements AccountRecords {
     await this.queuePut(self, recordId, tx);
   }
 
-  async read(kind: RecordKind, key: string, tx?: Tx): Promise<RecordBody | null> {
-    const held = await this.deps.repo.findByKindKey(kind, key, tx);
+  async read(kind: RecordKind, key: string, via?: Tx | "fresh"): Promise<RecordBody | null> {
+    const held = await this.deps.repo.findByKindKey(kind, key, via);
     return held && !held.deleted ? held.body : null;
   }
 
