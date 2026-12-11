@@ -79,6 +79,7 @@ import { mediaRootFor, setMediaAccount } from "@/shared/mediaPaths";
 import {
   holdMediaKey,
   openPlainMedia,
+  plainMediaReturnEpoch,
   writeSealedMedia,
   type PlainMedia,
 } from "@/shared/plainMedia";
@@ -287,6 +288,31 @@ describe("the vault closed means no decrypted copy on disk", () => {
     mockPlatform.OS = "ios";
     await appGoes("background");
     expect(vault.isOpen()).toBe(false);
+    expect(plainFiles()).toHaveLength(1);
+    expect(sweeps()).toEqual([]);
+  });
+});
+
+describe("no vault wired (the login picker): the leave is the close", () => {
+  beforeEach(() => {
+    unwire!();
+    unwire = null;
+  });
+
+  it("behind with nothing held: the copy goes, and the return opens it again", async () => {
+    await appGoes("background");
+    // MUTATION: the leave not swept with no vault wired — the picker's avatar stays on disk.
+    expect(plainFiles()).toEqual([]);
+    expect(sweeps()).toHaveLength(1);
+    expect(sweeps()[0][1]).toEqual(expect.objectContaining({ reason: "background" }));
+    const before = plainMediaReturnEpoch();
+    await appGoes("active");
+    expect(plainMediaReturnEpoch()).toBe(before + 1);
+  });
+
+  it("a held excursion keeps it", async () => {
+    beginAppExcursion("picker");
+    await appGoes("background");
     expect(plainFiles()).toHaveLength(1);
     expect(sweeps()).toEqual([]);
   });

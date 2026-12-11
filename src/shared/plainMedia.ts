@@ -1201,7 +1201,8 @@ export async function sweepPlainMediaForBackground(): Promise<BackgroundSweepRes
 }
 
 /**
- * The history vaults closed (the screen off, a lock, the user leaving; `historyDrain.ts`): the
+ * The history vaults closed (the screen off, a lock, the user leaving; `historyDrain.ts`), or the
+ * user left with no vault wired (the login picker; `usePlainMediaSweep.ts`): the
  * decrypted copies go with them, at once, so a copy lives exactly as long as the key that opened
  * it is held. On Android `plain/` has no protection class: a picture left on disk is readable from
  * a copy of the app's data while the phone is locked. A held excursion (a photo picker) keeps the

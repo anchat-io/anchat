@@ -12,8 +12,10 @@
  * vaults close, not here: the vault's close sweeps them (`plainMediaVaultsClosed`,
  * called from `historyDrain.ts` at the screen off, a lock and the user leaving).
  * A held excursion (a photo picker, the camera) keeps the vault open, and the
- * pictures on screen with it. The views open theirs again on the return
- * (`plainMediaReturned`).
+ * pictures on screen with it. With no vault wired (the login picker, which opens
+ * each account's avatar with that root's key read on the spot) nothing closes,
+ * so the user leaving is the close here (`vaultCloseHeard`). The views open
+ * theirs again on the return (`plainMediaReturned`).
  *
  * "The return" is the app's standing coming back to front (`onAppStanding`), not
  * every `active`: an `inactive → active` blip (the control centre, a system alert)
@@ -27,8 +29,9 @@
 import { useEffect } from "react";
 
 import { logger } from "@/infrastructure/logger";
+import { vaultCloseHeard } from "@/infrastructure/db/historyDrain";
 import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
-import { plainMediaReturned, sweepPlainMedia } from "@/shared/plainMedia";
+import { plainMediaReturned, plainMediaVaultsClosed, sweepPlainMedia } from "@/shared/plainMedia";
 
 function sweep(when: "launch" | "foreground"): Promise<void> {
   return sweepPlainMedia().then(
@@ -41,7 +44,14 @@ export function usePlainMediaSweep(): void {
   useEffect(() => {
     void sweep("launch");
     return onAppStanding(edge => {
-      if (edge !== "return") return;
+      if (edge === "leave") {
+        // No vault wired (the login picker: a root's key read on the spot): nothing closes, so
+        // the leave itself is the close. With one wired, its close sweeps (`historyDrain.ts`).
+        // MUTATION: left out — the picker's avatars stay on disk with the phone put away.
+        // MUTATION: unconditional — a signed-in leave sweeps twice.
+        if (!vaultCloseHeard()) plainMediaVaultsClosed("background");
+        return;
+      }
       // The views reopen after the sweep has read the directory: a copy made
       // meanwhile is not one it lists as nobody's.
       void sweep("foreground").then(plainMediaReturned);

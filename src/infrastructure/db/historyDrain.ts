@@ -342,6 +342,11 @@ export function wireHistoryVault(vault: HistoryVault, wiring: HistoryVaultWiring
 let lockEventUsers = 0;
 let stopLockEvents: (() => void) | null = null;
 
+/** Whether a wired vault's close is being heard: that close sweeps the decrypted copies. */
+export function vaultCloseHeard(): boolean {
+  return lockEventUsers > 0;
+}
+
 /**
  * The device's lock and unlock, for every registered vault: a lock zeroes their
  * keys, an unlock reads them again (the read is the fact; the event is the trigger).
