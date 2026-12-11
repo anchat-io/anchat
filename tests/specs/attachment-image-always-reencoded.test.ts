@@ -109,12 +109,8 @@ jest.mock("@/data/attachments/outgoingFiles", () => ({
     void mockDiscarded.push(attachments.map(a => a.attachment_id)),
 }));
 
-import {
-  ImageReencodeFailedError,
-  useSendWithAttachments,
-} from "@/features/chats/hooks/useSendWithAttachments";
+import { useSendWithAttachments } from "@/features/chats/hooks/useSendWithAttachments";
 import { logger } from "@/infrastructure/logger";
-import { humanizeUploadError } from "@/shared/errorMessages";
 
 beforeEach(() => {
   mockSealed.length = 0;
@@ -153,31 +149,24 @@ describe("a picked image is sent re-encoded", () => {
     info.mockRestore();
   });
 
-  it("is refused, never the picked file, when one of two images cannot be re-encoded", async () => {
+  it("goes as picked, as before, when it cannot be re-encoded", async () => {
     mockUndecodable.add(SECOND);
     const warn = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
     const { h, sendMessage } = hook();
-    await expect(
-      h.sendMultipleAttachments(
-        [
-          { uri: PICKED, type: "IMAGE", name: "small.png", mimeType: "image/png", size: 16_000 },
-          { uri: SECOND, type: "IMAGE", name: "second.heic", mimeType: "image/heic", size: 9_000 },
-        ] as never,
-        undefined,
-        {},
-        () => undefined,
-      ),
-    ).rejects.toBeInstanceOf(ImageReencodeFailedError);
-    // MUTATION (fallback to the picked file): the second is sealed from its picked uri.
-    expect(mockSealed.map(x => x.uri)).toEqual([REENCODED]);
-    // The first image's sealed file is discarded, and no message is written.
-    expect(mockDiscarded).toEqual([["att-1"]]);
-    expect(sendMessage).not.toHaveBeenCalled();
-    // The alert stays the existing generic one.
-    expect(humanizeUploadError(new ImageReencodeFailedError(new Error("x")))).toMatchObject({
-      message: "Couldn't send attachment. Try again.",
-      code: "UPL-001",
-    });
+    await h.sendMultipleAttachments(
+      [
+        { uri: PICKED, type: "IMAGE", name: "small.png", mimeType: "image/png", size: 16_000 },
+        { uri: SECOND, type: "IMAGE", name: "second.heic", mimeType: "image/heic", size: 9_000 },
+      ] as never,
+      undefined,
+      {},
+      () => undefined,
+    );
+    // The file is its owner's to send: an image the compressor cannot take is sealed as picked.
+    // MUTATION (a refused send): nothing is written and the second is never sealed.
+    expect(mockSealed.map(x => x.uri)).toEqual([REENCODED, SECOND]);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("attachment.image_reencode_failed", expect.any(Object));
     warn.mockRestore();
   });
 

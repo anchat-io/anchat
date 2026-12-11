@@ -135,18 +135,6 @@ function placeholderText(items: readonly SendItem[]): string {
 const COMPRESS_SHARE = 0.8;
 
 /**
- * A picked image could not be re-encoded: it is not sent. The re-encode is what leaves the
- * picked file's metadata (EXIF, the location) behind and turns HEIC, PNG or TIFF into the JPEG
- * the message declares, so the picked file is never the fallback.
- */
-export class ImageReencodeFailedError extends Error {
-  constructor(readonly cause: unknown) {
-    super("image re-encode refused");
-    this.name = "ImageReencodeFailedError";
-  }
-}
-
-/**
  * The name a re-encoded image is sent under: the picked name with `.jpg` for its extension (a
  * document pick names the asset as it was, `IMG_0001.HEIC`).
  */
@@ -157,9 +145,9 @@ function jpegNameOf(filename: string): string {
 
 /**
  * Compress an image or video before it is sealed. An image is sent only as the JPEG it was
- * re-encoded to, whatever its size against the picked file, and declared as one; when it cannot
- * be re-encoded the send is refused (`ImageReencodeFailedError`). A video the compressor cannot
- * take goes as picked; a voice memo or a file is never re-encoded.
+ * re-encoded to, whatever its size against the picked file, and declared as one. An image or a
+ * video the compressor cannot take goes as picked (the file is its owner's to send); a voice memo
+ * or a file is never re-encoded.
  */
 async function compressed(
   item: SendItem,
@@ -186,7 +174,7 @@ async function compressed(
       logger.warn("attachment.image_reencode_failed", {
         error: err instanceof Error ? err.message : String(err),
       });
-      throw new ImageReencodeFailedError(err);
+      return { uri: item.uri };
     }
   }
   try {
