@@ -37,6 +37,7 @@ import * as FileSystem from "expo-file-system/legacy";
 
 import { logger } from "@/infrastructure/logger";
 import { ChangeEmitter } from "./changeEmitter";
+import { jsLongTask } from "./jsLongTask";
 import {
   applyDbKey,
   DbKeyError,
@@ -327,6 +328,8 @@ class WriteLane {
       behind,
     });
     this.holder = turn;
+    // Named for `js.long_task`: the turn's origin, else its statement's head.
+    jsLongTask.turnBegan(turn, ask.origin ?? ask.sql ?? ask.kind);
     return turn;
   }
 
@@ -348,6 +351,7 @@ class WriteLane {
     // leaves the connection mid-transaction: the next turn clears it.
     if (turn.transactionOpen) this.rollbackOwed = true;
     this.holder = null;
+    jsLongTask.turnEnded(turn);
     // Counted before the next grant, so the next waiter's `behind` includes it.
     const key = turn.measure.origin ?? UNLABELLED;
     this.released.set(key, (this.released.get(key) ?? 0) + 1);
@@ -406,6 +410,7 @@ class WriteLane {
     turn.abandon(holderError);
     if (turn.transactionOpen) this.rollbackOwed = true;
     this.holder = null;
+    jsLongTask.turnEnded(turn);
     for (const w of waiting) {
       w.reject(new LocalDbStalledError({ ...base, role: "waiter", statement: w.kind, sql: w.sql }));
     }
@@ -1132,6 +1137,8 @@ export class LocalDb {
   // only). get()/getAll() route here; writes + in-txn reads stay on `db`.
   // Null in tests (custom openFn, no accountId) → reads fall back to `db`.
   private readDb: SQLiteDatabase | null = null;
+  /** This instance keeps the `js.long_task` probe running (`initialize` to `releaseHandles`). */
+  private probingLongTasks = false;
   private initialized = false;
   private initFailed = false;
   private readonly accountId: string | null;
@@ -1290,6 +1297,12 @@ export class LocalDb {
       // timer, a reader kept it busy, it failed) runs now.
       await this.erasureCheckpoint.resume();
       this.initialized = true;
+      // An account's database names what holds the JS thread (`jsLongTask.ts`) for as long
+      // as it is open.
+      if (this.accountId && !this.probingLongTasks) {
+        this.probingLongTasks = true;
+        jsLongTask.attach();
+      }
       // Where the init spent its time (instrumentation).
       logger.info(
         "db.init_timing",
@@ -1362,6 +1375,10 @@ export class LocalDb {
    */
   releaseHandles(): void {
     this.erasureCheckpoint.cancel();
+    if (this.probingLongTasks) {
+      this.probingLongTasks = false;
+      jsLongTask.detach();
+    }
     this.db = null;
     this.lane = null;
     this.readDb = null;
@@ -1824,6 +1841,8 @@ export class LocalDb {
     const note = (sql: string) => {
       statements++;
       if (unlabelled && heads.length < 3) heads.push(sqlHead(sql));
+      // An unlabelled transaction is named for `js.long_task` by its first statement too.
+      if (unlabelled && statements === 1) jsLongTask.turnNamed(lease, sqlHead(sql));
     };
     const heldFrom = performance.now();
     // Every statement of the transaction checks the lease first: a transaction
@@ -2298,6 +2317,7 @@ export class LocalDb {
   private readsCoalesced = 0;
 
   private noteRead(sql: string): void {
+    jsLongTask.readBegan(sqlHead(sql));
     this.readsInFlight++;
     this.readsStarted++;
     const m = /\bfrom\s+([a-z_][a-z0-9_]*)/i.exec(sql);
