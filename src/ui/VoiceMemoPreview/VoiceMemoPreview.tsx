@@ -2,13 +2,15 @@ import { useTheme } from "@/ui/theme";
 import { IconSymbol } from "@/ui/IconSymbol";
 import { logger } from "@/infrastructure/logger";
 import { usePlainMediaState } from "@/presentation/hooks/usePlainMedia";
+import { usePlayerStatus } from "@/presentation/hooks/usePlayerStatus";
 import { formatUserError, voiceMemoUnplayable } from "@/shared/errorMessages";
 import {
   decideVoiceMemoLoad,
   VOICE_MEMO_LOAD_BOUND_MS,
   type VoiceMemoLoadState,
 } from "@/shared/voiceMemoLoad";
-import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
+import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
+import type { AudioStatus } from "expo-audio";
 import { useEventListener } from "expo";
 import * as Haptics from "expo-haptics";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -61,7 +63,7 @@ export function VoiceMemoPreview({
   const plain = usePlainMediaState(memoUri);
   const playable = plain.kind === "ready" ? plain.uri : null;
   const player = useAudioPlayer(playable, { updateInterval: 100 });
-  const status = useAudioPlayerStatus(player);
+  const { status, reread } = usePlayerStatus<AudioStatus>(player);
 
   // The first error the player reported BEFORE it loaded this copy, latched per
   // player: expo-audio clears `error` on the next status, so the rendered status
@@ -71,15 +73,21 @@ export function VoiceMemoPreview({
   // The bound ran out for this player (VOICE_MEMO_LOAD_BOUND_MS, voiceMemoLoad.ts):
   // its clock starts when the player is given the decrypted copy.
   const [timedOutPlayer, setTimedOutPlayer] = useState<string | null>(null);
-  // useAudioPlayerStatus keeps the PREVIOUS player's last status until the new one
-  // emits: an `isLoaded` counts only from a status of this player.
-  const isLoaded = status.id === player.id && status.isLoaded;
+  // The status is this player's own, read after subscribing (`usePlayerStatus`): a player that
+  // became ready before its listener was attached is still seen loaded.
+  const isLoaded = status !== null && status.isLoaded;
   useEffect(() => {
     if (playable === null || isLoaded) return;
     const playerId = player.id;
-    const timer = setTimeout(() => setTimedOutPlayer(playerId), VOICE_MEMO_LOAD_BOUND_MS);
+    const timer = setTimeout(() => {
+      // The bound's verdict is taken from the player's state NOW, not from what this thread
+      // has heard so far: a JS thread stalled for the whole bound has a ready event still queued.
+      // MUTATION: no reread — a loaded memo is called unplayable for the moment before its event.
+      reread();
+      setTimedOutPlayer(playerId);
+    }, VOICE_MEMO_LOAD_BOUND_MS);
     return () => clearTimeout(timer);
-  }, [player, playable, isLoaded]);
+  }, [player, playable, isLoaded, reread]);
 
   // The opening phase's own clock (voiceMemoLoad.ts): from the moment the gate
   // starts opening the copy; stopped (and forgotten) when it settles, the phone
@@ -125,8 +133,8 @@ export function VoiceMemoPreview({
     });
   }, [loadState]);
 
-  const isPlaying = status.playing;
-  const playbackPosition = Math.floor(status.currentTime * 1000);
+  const isPlaying = status?.playing ?? false;
+  const playbackPosition = Math.floor((status?.currentTime ?? 0) * 1000);
 
   // Playback mode — the same two keys the rest of the app uses (useMemoAudioPlayer).
   // Set only while actually playing, so it never claims the session away from a
@@ -197,7 +205,9 @@ export function VoiceMemoPreview({
     }
     // If parked at the end, rewind BEFORE playing — and await it, or play()
     // resumes from the end and the take finishes instantly.
-    if (status.duration > 0 && status.currentTime >= status.duration) {
+    const duration = status?.duration ?? 0;
+    const at = status?.currentTime ?? 0;
+    if (duration > 0 && at >= duration) {
       await rewind();
     }
     try {
@@ -208,7 +218,7 @@ export function VoiceMemoPreview({
     } catch (err) {
       logger.warn("voicememo.preview.play_failed", { err: String(err) });
     }
-  }, [canPlay, player, isPlaying, status.currentTime, status.duration, rewind]);
+  }, [canPlay, player, isPlaying, status?.currentTime, status?.duration, rewind]);
 
   const formatDuration = (milliseconds: number) => {
     const totalSeconds = Math.floor(milliseconds / 1000);

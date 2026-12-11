@@ -11,6 +11,9 @@ import {
   voiceMemoSendRefusal,
   type VoiceMemoLoadInput,
 } from "@/shared/voiceMemoLoad";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { ERROR_CODES, voiceMemoUnplayable } from "@/shared/errorMessages";
 
 const ready = (over: Partial<VoiceMemoLoadInput> = {}): VoiceMemoLoadInput => ({
@@ -120,5 +123,26 @@ describe("the composer's send refusal", () => {
   it("the failure is told by a registered code", () => {
     expect(voiceMemoUnplayable.code).toBe("MEDIA-014");
     expect(ERROR_CODES["MEDIA-014"]).toBeDefined();
+  });
+});
+
+describe("the preview reads its player's own status", () => {
+  // The component needs the native player: its wiring is read from source.
+  const source = readFileSync(
+    join(__dirname, "..", "..", "src/ui/VoiceMemoPreview/VoiceMemoPreview.tsx"),
+    "utf8",
+  );
+
+  it("through usePlayerStatus, never expo's render-time status read", () => {
+    // MUTATION: back to useAudioPlayerStatus — a player ready before its listener is never loaded.
+    expect(source).not.toMatch(/useAudioPlayerStatus/);
+    expect(source).toMatch(/usePlayerStatus</);
+  });
+
+  it("asks the player again before the bound calls it unplayable", () => {
+    const bound = source.slice(source.indexOf("const timer = setTimeout(() => {"));
+    // MUTATION: reread removed from the bound — a loaded memo on a stalled thread is refused.
+    expect(bound.indexOf("reread()")).toBeGreaterThan(-1);
+    expect(bound.indexOf("reread()")).toBeLessThan(bound.indexOf("setTimedOutPlayer("));
   });
 });
