@@ -147,8 +147,10 @@ export class AccountRecordRepository {
    *
    * Without `tx`, on the read connection: no turn on the write lane for a question whose callers
    * all take "not yet" as "list first" (`AccountRecordSync.ensureListed`, the push wake's pull).
-   * A listing committed a moment before may not be seen yet, and the next listing only lays the
-   * same records again; "listed" is never seen before its commit.
+   * A stale answer can only be "not yet": the row is only ever upserted (`markListed`) and never
+   * deleted (a wipe removes the database whole), so "listed" is never seen before its commit nor
+   * after it stopped being true. A "not yet" for a listing committed a moment before costs one
+   * more whole listing, which lays the same records again.
    */
   async listedOnce(tx?: Tx): Promise<boolean> {
     const sql = `SELECT EXISTS (SELECT 1 FROM account_records_listed) AS listed`;
