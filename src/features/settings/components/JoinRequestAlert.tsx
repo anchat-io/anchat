@@ -33,7 +33,8 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 
 import { useTheme } from "@/ui/theme";
 import { logger } from "@/infrastructure/logger";
@@ -94,18 +95,16 @@ export function JoinRequestAlert(): React.ReactElement | null {
   const [held, setHeld] = useState<AccountJoinRequestRow | null>(null);
 
   // A missed event must not hide a request: re-read once the device acts, and
-  // on every return to the foreground.
+  // on every return of the user (`onAppStanding`: a photo picked is none).
   useEffect(
     () =>
       startJoinRequestReconcile({
         serving,
         reconcile,
-        onForeground: listener => {
-          const sub = AppState.addEventListener("change", next => {
-            if (next === "active") listener();
-          });
-          return () => sub.remove();
-        },
+        onForeground: listener =>
+          onAppStanding(edge => {
+            if (edge === "return") listener();
+          }),
         onFailure: err => logStepFailure("joinRequestAlert.reconcile_failed", err),
       }),
     [serving, reconcile],

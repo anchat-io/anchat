@@ -197,3 +197,85 @@ describe("the raw AppState is heard only while someone listens", () => {
     expect(edges).toEqual(["return"]);
   });
 });
+
+describe("who hears the raw AppState, and who the standing (sources)", () => {
+  const { readFileSync, readdirSync, statSync } =
+    jest.requireActual<typeof import("node:fs")>("node:fs");
+  const { join } = jest.requireActual<typeof import("node:path")>("node:path");
+  const SRC = join(__dirname, "../../src");
+  const walk = (d: string): string[] =>
+    readdirSync(d).flatMap(n => {
+      const p = join(d, n);
+      return statSync(p).isDirectory() ? walk(p) : [p];
+    });
+  const sources = walk(SRC).filter(p => /\.(ts|tsx)$/.test(p));
+  const rel = (p: string) => p.slice(SRC.length + 1);
+
+  /**
+   * The listeners that must see every raw edge: the App Lock and its clocks, the calls, the
+   * keyboard, the vault and its key reads, the outbox's background time, the erase debts (every
+   * chance to run is taken), the permission reads an excursion's prompt changes, the wallet app's
+   * hand-back, the push tap left by the native side, the session's checks, the notification
+   * display, the standing itself, and the socket check's `inactive` blip.
+   */
+  const RAW = [
+    "calling/components/GlobalCallOverlay.tsx",
+    "calling/managers/CallManager.ts",
+    "calling/native/CallKeepService.ios.ts",
+    "features/auth/appLock/lockAppStateSource.ts",
+    "features/auth/appLock/useLockoutRemaining.ts",
+    "features/auth/appLock/usePendingVanishRetry.ts",
+    "features/auth/services/WalletAuthService.ts",
+    "features/auth/stepUp/useStepUpLockout.ts",
+    "features/chats/components/ComposerLift.tsx",
+    "features/permissions/usePermSetupGate.ts",
+    "features/settings/hooks/usePendingPurgeRetry.ts",
+    "infrastructure/auth/JwtSessionManager.ts",
+    "infrastructure/auth/SessionRecoveryController.ts",
+    "infrastructure/db/historyDrain.ts",
+    "infrastructure/keychain/historyKeySettle.ts",
+    "infrastructure/lifecycle/OutboxLifecycleGuard.ts",
+    "infrastructure/lifecycle/appExcursion.ts",
+    "infrastructure/permissions/permissions.ts",
+    "providers/BiometricAuthGate.tsx",
+    "providers/BiometricLockScreen.tsx",
+    "providers/DeviceRemovedGate.tsx",
+    "providers/deviceStopEraser.ts",
+    "services/PushNotificationService.ts",
+    "shared/hooks/useAppLifecycle.ts",
+    "shared/hooks/useKeyboardHeight.ts",
+    "shared/hooks/useSyncOnReconnect.ts",
+  ];
+
+  /** The work of "the user left / the user is back": the standing's, never the raw edge. */
+  const STANDING = [
+    "channels/direct/DirectPaymentsHost.tsx",
+    "channels/store/StorePaymentsHost.tsx",
+    "features/settings/components/JoinRequestAlert.tsx",
+    "features/settings/hooks/usePlainMediaSweep.ts",
+    "features/wallet/components/PendingTxWatcher.tsx",
+    "features/wallet/hooks/useNftLiveReread.ts",
+    "features/wallet/hooks/useWalletFreshness.ts",
+    "infrastructure/CompositionRoot.ts",
+    "presentation/hooks/useAccountRestore.ts",
+    "presentation/hooks/useOwnHandover.ts",
+    "shared/hooks/useNotificationSetup.ts",
+    "shared/hooks/usePresenceManager.ts",
+    "shared/hooks/useSyncOnReconnect.ts",
+  ];
+
+  it("only the listeners that must see every raw edge register on AppState", () => {
+    // MUTATION: a return's work back on `AppState.addEventListener` — a photo picked runs it.
+    const raw = sources.filter(p => readFileSync(p, "utf8").includes("AppState.addEventListener("));
+    expect(raw.map(rel).sort()).toEqual([...RAW].sort());
+  });
+
+  it("the return work hears the standing", () => {
+    for (const file of STANDING) {
+      expect([file, readFileSync(join(SRC, file), "utf8").includes("onAppStanding(")]).toEqual([
+        file,
+        true,
+      ]);
+    }
+  });
+});

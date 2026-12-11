@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { AppState } from "react-native";
+import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 
 import { OWN_HANDOVER_CHANGED } from "@/data/repositories/OwnHandoverRepository";
 import { MAILBOX_STATE_CHANGED } from "@/data/repositories/MailboxStateRepository";
@@ -101,14 +101,15 @@ export function useOwnHandover(): OwnHandoverState {
     };
     read().catch(fail);
     const off = infra.emitter.on(OWN_HANDOVER_CHANGED, () => void read().catch(fail));
-    const foreground = AppState.addEventListener("change", next => {
-      if (next === "active") read().catch(fail);
+    // The user's return (`onAppStanding`): a photo picked reads nothing again.
+    const offForeground = onAppStanding(edge => {
+      if (edge === "return") read().catch(fail);
     });
     return () => {
       alive = false;
       off();
       listenWhileOpen(false);
-      foreground.remove();
+      offForeground();
     };
   }, [infra, userId]);
 

@@ -22,7 +22,7 @@
  */
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { AppState } from "react-native";
+import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 
 import {
   AccountRestoreRepository,
@@ -155,13 +155,14 @@ export function useAccountRestore(path: RestorePath | null): {
         void readFacts().catch(fail);
       }),
     ];
-    const foreground = AppState.addEventListener("change", next => {
-      if (next === "active") readFacts().catch(fail);
+    // The user's return (`onAppStanding`): a photo picked reads nothing again.
+    const offForeground = onAppStanding(edge => {
+      if (edge === "return") readFacts().catch(fail);
     });
     return () => {
       alive = false;
       for (const off of offs) off();
-      foreground.remove();
+      offForeground();
     };
   }, [infra, userId, path]);
 

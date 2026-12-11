@@ -10,8 +10,8 @@
  * asks until it is answered.
  */
 import { useEffect, useRef } from "react";
-import { AppState } from "react-native";
 import { logger } from "@/infrastructure/logger";
+import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 import { resumePayments } from "./payFlow";
 import { useRootId } from "./paymentSession";
 import { usePayDeps } from "./usePayDeps";
@@ -50,13 +50,14 @@ export function DirectPaymentsHost(_props: { userId: string }) {
     const offState = onConnection(connected => {
       if (connected) void pass();
     });
-    const appState = AppState.addEventListener("change", s => {
-      if (s === "active") void pass();
+    // The user's return (`onAppStanding`): a photo picked resumes nothing.
+    const offStanding = onAppStanding(edge => {
+      if (edge === "return") void pass();
     });
     return () => {
       live = false;
       offState();
-      appState.remove();
+      offStanding();
     };
   }, [deps, onConnection]);
 

@@ -9,8 +9,8 @@
  *   in the store's own settings shows without waiting for the server's pull.
  */
 import { useEffect, useRef } from "react";
-import { AppState } from "react-native";
 import { logger } from "@/infrastructure/logger";
+import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 import { useSubscription } from "@/features/subscription/hooks/useSubscription";
 import { holdsLineOf } from "./paywallPlan";
 import { refreshDue } from "./refreshPolicy";
@@ -31,9 +31,10 @@ export function makeStorePaymentsHost(store: StoreKind) {
         .catch(err => logger.error("payments.store_start_failed", err, { store }));
     }, [userId]);
 
+    // The user's return (`onAppStanding`): a photo picked refreshes nothing.
     useEffect(() => {
-      const sub = AppState.addEventListener("change", next => {
-        if (next !== "active") return;
+      return onAppStanding(edge => {
+        if (edge !== "return") return;
         const now = Date.now();
         if (!refreshDue(holdsRef.current, lastRefresh.current, now)) return;
         lastRefresh.current = now;
@@ -44,7 +45,6 @@ export function makeStorePaymentsHost(store: StoreKind) {
             err => logger.error("payments.store_refresh_failed", err, { store }),
           );
       });
-      return () => sub.remove();
     }, []);
 
     return null;

@@ -18,6 +18,7 @@
  */
 import { useEffect } from "react";
 import { AppState, DeviceEventEmitter } from "react-native";
+import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 import { logger } from "@/infrastructure/logger";
 import { authStore } from "@/state/stores/authStore";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
@@ -152,8 +153,9 @@ export function PendingTxWatcher() {
     const timer = setInterval(() => {
       if (AppState.currentState === "active") checkAll();
     }, POLL_MS);
-    const appStateSub = AppState.addEventListener("change", state => {
-      if (state === "active") checkAll();
+    // The user's return (`onAppStanding`): a photo picked reads no chain.
+    const offStanding = onAppStanding(edge => {
+      if (edge === "return") checkAll();
     });
 
     return () => {
@@ -161,7 +163,7 @@ export function PendingTxWatcher() {
       unsubAuth();
       unsub();
       clearInterval(timer);
-      appStateSub.remove();
+      offStanding();
     };
   }, []);
 
