@@ -1017,6 +1017,25 @@ describe("following the records topic", () => {
       await f.close();
     });
 
+    it("an intent the server answers below stays owed, and does not keep the records from being current", async () => {
+      const server = recordServer();
+      const fb = await makeLocalDb();
+      const b = makeRecords(fb, { userId: USER, rpc: server, deviceId: "device-b" });
+      b.sync.start();
+      b.sync.noteCaughtUp();
+      await b.settle();
+      const ids = await threeWritten(server);
+      // An event for version 2 while the server still answers version 1.
+      await fb.db.runInTransaction(tx =>
+        applyRecordChanged(b.sync)({ record_id: ids[0], version: 2 }, tx, {} as never),
+      );
+      await b.settle();
+      expect(wantedOf(fb)).toEqual([{ record_id: ids[0], version: 2 }]);
+      // MUTATION (counted as owed): never current until some later event.
+      expect(b.sync.current()).toBe(true);
+      await fb.close();
+    });
+
     it("a later version raises the intent; a lay at a lower version leaves it owed", async () => {
       const f = await makeLocalDb();
       const repo = new AccountRecordRepository(f.db as never);

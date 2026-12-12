@@ -255,6 +255,12 @@ export const applyUserTierChanged =
 // could never decrypt. Removed.
 
 /**
+ * The version of the purge below: raised whenever it gains a statement, so every tombstone is
+ * replayed once more under it (`reconcilePurgedUsers`, `purged_users.swept_version`).
+ */
+export const PURGE_SWEEP_VERSION = 1;
+
+/**
  * The complete local purge — erase EVERY trace of a vanished user from this
  * device and record the tombstone so no replayed event resurrects
  * them. Shared by the `account.purged` apply handler (live sync) and the
@@ -265,12 +271,6 @@ export const applyUserTierChanged =
  * `call_blocking` is intentionally omitted — it is server-only (absent from the
  * local schema); a DELETE would throw `no such table` and fail the transaction.
  */
-/**
- * The version of the purge below: raised whenever it gains a statement, so every tombstone is
- * replayed once more under it (`reconcilePurgedUsers`, `purged_users.swept_version`).
- */
-export const PURGE_SWEEP_VERSION = 1;
-
 export async function purgeUserLocally(
   uid: string,
   purgedAt: string,
@@ -281,6 +281,8 @@ export async function purgeUserLocally(
   // The rows this connection wrote before the purge: the lists are told only of a purge that
   // wrote one (one writer lane, so the difference is this purge's own).
   const changesBefore = await totalChanges(tx);
+  /** Rows written for the avatar debt alone: not a change to the lists (see below). */
+  let avatarDebtWrites = 0;
   // Tombstone FIRST: from here on, every re-introduction path (applyUserCreated,
   // upsertProfileFromSync, participant upsertFromSync, backfill) rejects this
   // user, so a concurrent/replayed event can't resurrect them mid- or post-purge.
@@ -368,8 +370,13 @@ export async function purgeUserLocally(
         WHERE m.sender_id = ? AND m.${NOT_BEING_ERASED}`,
       [selfUserId, purgedAt, uid],
     );
-    // Their avatars too, read before their row goes (0094).
+    // Their avatars too, read before their row goes (0094). The debt is the drain's, not a
+    // change any list shows: its insert is not counted (a hidden peer's replay owes it again
+    // after each drain, and told every list to re-read at every sync).
+    // MUTATION: counted — a vanished friend still open re-reads the lists at every sync.
+    const beforeAvatars = await totalChanges(tx);
     const avatars = await oweUserAvatars(tx, selfUserId, uid, purgedAt);
+    avatarDebtWrites += (await totalChanges(tx)) - beforeAvatars;
     // The drain runs now, as for an armed erase.
     if (owed.rowsAffected > 0 || avatars) tx.emit(CONVERSATION_WIPE_ARMED);
   }
@@ -509,7 +516,7 @@ export async function purgeUserLocally(
   // told every list to re-read once per vanished user.
   // MUTATION: told unconditionally — the chat list replays a re-read per vanished user, about one
   //   a second, at every network sync.
-  const changed = (await totalChanges(tx)) !== changesBefore;
+  const changed = (await totalChanges(tx)) - changesBefore - avatarDebtWrites > 0;
   // Done under this version: the replay passes over it from now on. A peer only hidden (its
   // contact still open) stays owed, and its replay finishes it once the contact closes.
   // MUTATION: stamped while hidden — a vanished friend's keys are never forgotten.

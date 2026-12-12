@@ -175,8 +175,8 @@ export class AccountRecordRepository {
     );
   }
 
-  /** Every record this device still owes itself a fetch of, with the version it waits for. */
   /**
+   * Every record this device still owes itself a fetch of, with the version it waits for.
    * Read on the write connection, in its turn: the drain starts while the apply that wrote an
    * intent is still open, and the read connection, which lags the write stream, would not see it
    * (the change then waited for the next event). A fresh read waits for that commit.

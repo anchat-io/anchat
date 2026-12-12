@@ -312,6 +312,34 @@ describe("a contact reached by nothing is looked up by its recorded handle and h
     }
   });
 
+  it("a door a removed own device handed is no ask: the explicit reach goes", async () => {
+    const liveIntro = {
+      door_id: hex(0xbd),
+      token: "bob-intro-live.mac",
+      expires_min: NOW_MIN + 600,
+    };
+    // Handed after Bob's last door ran out, but by `me-old`, which the own roster no longer lists.
+    await seed(
+      bob({
+        ...recorded,
+        peer_intro: liveIntro,
+        doors_to_peer: [
+          {
+            door_id: hex(0xa2),
+            token: "mine-gone.mac",
+            expires_min: NOW_MIN + 600,
+            issued_by_device: "me-old",
+            handed_at: NOW - 60_000,
+          },
+        ],
+      }),
+      null,
+    );
+    const { finder } = finderOf(async () => null);
+    // MUTATION (the issuer not asked): "already-asked" over a door that died with its device.
+    expect(await keeper().reachNow(BOB, finder)).toBe("handed-over");
+  });
+
   it("the explicit reach ignores the daily stamp and the cap, takes the record's live intro door with no lookup, and checks the found account", async () => {
     const liveIntro = {
       door_id: hex(0xbd),

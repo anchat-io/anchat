@@ -560,13 +560,6 @@ export class AccountRecordSync implements AccountRecords {
   // ---------------------------------------------------------------------------
 
   /**
-   * `record.changed`: the server holds `version` of `recordId`. The intent is written in `tx`
-   * (`account_records_wanted`, migration 0366), so it commits with the cursor that passed the
-   * event; the drain fetches it after. A fetch that fails, or a kill before it, leaves the row
-   * for the next start or catch-up.
-   * MUTATION: the intent kept in memory — a failed fetch or a kill loses the change for good.
-   */
-  /**
    * The account's records are current on this device: the sync caught up in this stack, a whole
    * listing committed, and no fetch is owed or in flight. A device that is not the primary does
    * the account's door duties only then (`dutyHere`): one back after days would otherwise judge
@@ -589,6 +582,13 @@ export class AccountRecordSync implements AccountRecords {
     this.wasCurrent = now;
   }
 
+  /**
+   * `record.changed`: the server holds `version` of `recordId`. The intent is written in `tx`
+   * (`account_records_wanted`, migration 0366), so it commits with the cursor that passed the
+   * event; the drain fetches it after. A fetch that fails, or a kill before it, leaves the row
+   * for the next start or catch-up.
+   * MUTATION: the intent kept in memory — a failed fetch or a kill loses the change for good.
+   */
   async noteChanged(recordId: string, version: number, tx?: Tx): Promise<void> {
     // Owed a fetch: not current until it is laid, and said again when it is.
     this.nothingOwed = false;
@@ -667,15 +667,20 @@ export class AccountRecordSync implements AccountRecords {
             const refusedIds = new Set<string>();
             for (const { recordId, version } of await this.deps.repo.wanted()) {
               try {
-                await this.fetchOne(recordId, version);
+                // Answered below the version owed: kept for the next event, and no bar to
+                // being current (as a refusal is not).
+                // MUTATION: counted as owed — the records never count current, and a sibling of
+                //   a closed primary keeps no door, until some later event.
+                if (await this.fetchOne(recordId, version)) refusedIds.add(recordId);
               } catch (err) {
                 if (isPassingFailure(err)) throw err;
                 refused ??= err;
                 refusedIds.add(recordId);
               }
             }
-            // A record refused for good does not keep the device from being current: it would
-            // never be, and its door duties would wait for a primary for good.
+            // A record refused for good, or answered below the version owed, does not keep the
+            // device from being current: it would not be until some later event, and its door
+            // duties would wait for a primary meanwhile.
             const left = await this.deps.repo.wanted();
             this.nothingOwed = left.every(w => refusedIds.has(w.recordId));
             if (refused !== null) throw refused;
@@ -689,23 +694,31 @@ export class AccountRecordSync implements AccountRecords {
     );
   }
 
-  private async fetchOne(recordId: string, version: number): Promise<void> {
+  /**
+   * Fetch `recordId` and lay it. True when the server answered a version below the one owed: the
+   * intent stays (the server may not show the change yet) for the next event or start, and does
+   * not keep the records from counting current meanwhile.
+   */
+  private async fetchOne(recordId: string, version: number): Promise<boolean> {
     const held = await this.deps.repo.find(recordId, "fresh");
     if (held && held.version >= version) {
       // Held at that version already: owed nothing, and no request.
       await this.deps.db.runInTransaction(tx => this.deps.repo.unwant(recordId, held.version, tx));
-      return;
+      return false;
     }
     const below = recordIdBelow(recordId);
     const page = await this.listPage(below, 1);
     const hit = page.records.find(r => r.record_id === recordId);
-    if (hit) await this.lay([hit], null);
-    else {
+    if (hit) {
+      await this.lay([hit], null);
+      return hit.version < version;
+    } else {
       await this.deps.db.runInTransaction(async tx => {
         await this.layGone(recordId, tx);
         await this.deps.repo.unwant(recordId, version, tx);
       });
     }
+    return false;
   }
 
   private async listPage(

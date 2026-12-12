@@ -1593,12 +1593,23 @@ function withIdentities(
  * A live hand-over door of ours of the current generation was handed at or after the last door of
  * the peer's closed or ran out: the ask of this loss is on its way (`handoverDue`'s rule).
  */
-function askedSinceLoss(contact: ContactBody, nowMin: number): boolean {
+function askedSinceLoss(
+  contact: ContactBody,
+  nowMin: number,
+  ownStandingDevices: ReadonlySet<string> | null,
+): boolean {
   const lostAtMs = Math.max(
     0,
     ...contact.doors_from_peer.map(d => d.closed_at ?? d.expires_min * 60_000),
   );
-  return handOverDoors(contact).some(d => d.expires_min > nowMin && d.handed_at >= lostAtMs);
+  // A door handed by an own device since removed died with it: no ask (`handoverDue`'s rule).
+  // MUTATION: the issuer not asked — a removed phone's door stands for an ask that never comes.
+  return handOverDoors(contact).some(
+    d =>
+      d.expires_min > nowMin &&
+      d.handed_at >= lostAtMs &&
+      (ownStandingDevices === null || ownStandingDevices.has(d.issued_by_device)),
+  );
 }
 
 /** No open door of the peer's and no live intro door: nothing reaches the peer from here. */
@@ -3497,7 +3508,7 @@ export class DoorKeeper implements DoorSource {
     // reach; nothing more is spent (a door, a lookup, the peer's one-time prekey) however often
     // the person opens Verify or sends a request.
     // MUTATION: no check — every Verify open on a silent friend hands one more door.
-    if (askedSinceLoss(contact, nowMin)) return "already-asked";
+    if (askedSinceLoss(contact, nowMin, await this.deps.ownDeviceIds())) return "already-asked";
     // The record's intro door, when alive, is the road: no lookup is spent.
     const introAlive =
       !!contact.peer_intro &&
@@ -3536,7 +3547,9 @@ export class DoorKeeper implements DoorSource {
       if (!held || held.state !== "active") return "moot";
       if (await blockedByRecord(tx, peerUserId)) return "moot";
       if (openDoors(held.doors_from_peer, this.nowMin()).length > 0) return "moot";
-      if (askedSinceLoss(held, this.nowMin())) return "already-asked";
+      if (askedSinceLoss(held, this.nowMin(), await this.deps.ownDeviceIds(tx))) {
+        return "already-asked";
+      }
       const next: ContactBody = intro
         ? {
             ...held,

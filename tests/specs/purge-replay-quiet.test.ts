@@ -59,6 +59,25 @@ const swept = (uid = GONE) =>
       { swept_version: number | null } | undefined
   )?.swept_version ?? null;
 const settle = () => new Promise(r => setImmediate(r));
+/** GONE is still an open contact of this account: the purge only hides them. */
+function openContact() {
+  f.raw
+    .prepare(
+      `INSERT INTO account_records_local (record_id, kind, key, epoch, version, set_at, body, deleted) VALUES ('c1', 'contact', ?, 1, 1, 1, ?, 0)`,
+    )
+    .run(
+      GONE,
+      JSON.stringify({
+        conversation_id: "dm-gone",
+        generation: 1,
+        state: "active",
+        state_at: 1,
+        doors_from_peer: [],
+        doors_to_peer: [],
+        exempt: { ghost_trail: false, wallet_cloak: false, voice_mask: false, set_at: 1 },
+      }),
+    );
+}
 
 describe("a purge tells the lists what it changed", () => {
   it("the first purge tells all five and stamps the tombstone", async () => {
@@ -91,25 +110,25 @@ describe("a purge tells the lists what it changed", () => {
   });
 
   it("a peer whose contact is still open is hidden, not stamped", async () => {
-    f.raw
-      .prepare(
-        `INSERT INTO account_records_local (record_id, kind, key, epoch, version, set_at, body, deleted) VALUES ('c1', 'contact', ?, 1, 1, 1, ?, 0)`,
-      )
-      .run(
-        GONE,
-        JSON.stringify({
-          conversation_id: "dm-gone",
-          generation: 1,
-          state: "active",
-          state_at: 1,
-          doors_from_peer: [],
-          doors_to_peer: [],
-          exempt: { ghost_trail: false, wallet_cloak: false, voice_mask: false, set_at: 1 },
-        }),
-      );
+    openContact();
     await purge();
     // MUTATION (stamped while hidden): the replay never finishes the vanished friend.
     expect(swept()).toBeNull();
+  });
+
+  it("a hidden peer's replay after the avatar debt drained tells no list", async () => {
+    openContact();
+    await purge();
+    await settle();
+    // The drain spends the debt; the next sync's replay owes it again.
+    f.raw.prepare(`DELETE FROM avatar_erase_owed`).run();
+    heard = [];
+    await purge();
+    await settle();
+    // MUTATION (the debt counted as a change): a vanished friend still open re-reads every list
+    //   at every sync.
+    expect(heard).toEqual([]);
+    expect(f.raw.prepare(`SELECT COUNT(*) AS n FROM avatar_erase_owed`).get()).toEqual({ n: 1 });
   });
 });
 
