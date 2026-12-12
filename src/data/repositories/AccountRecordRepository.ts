@@ -46,6 +46,7 @@ interface DbHandle {
   get: <T>(sql: string, args?: readonly SqlArg[]) => Promise<T | null>;
   getAll: <T>(sql: string, args?: readonly SqlArg[]) => Promise<T[]>;
   getFresh: <T>(sql: string, args?: readonly SqlArg[]) => Promise<T | null>;
+  getAllFresh: <T>(sql: string, args?: readonly SqlArg[]) => Promise<T[]>;
 }
 
 /** Where a read is answered from: a transaction, the write connection (`fresh`), or the read connection. */
@@ -175,8 +176,14 @@ export class AccountRecordRepository {
   }
 
   /** Every record this device still owes itself a fetch of, with the version it waits for. */
+  /**
+   * Read on the write connection, in its turn: the drain starts while the apply that wrote an
+   * intent is still open, and the read connection, which lags the write stream, would not see it
+   * (the change then waited for the next event). A fresh read waits for that commit.
+   * MUTATION: the read connection — a sibling's mute or seen position waits for the next event.
+   */
   async wanted(): Promise<Array<{ recordId: string; version: number }>> {
-    const rows = await this.db.getAll<{ record_id: string; version: number }>(
+    const rows = await this.db.getAllFresh<{ record_id: string; version: number }>(
       `SELECT record_id, version FROM account_records_wanted ORDER BY record_id`,
     );
     return rows.map(r => ({ recordId: r.record_id, version: Number(r.version) }));
@@ -191,11 +198,6 @@ export class AccountRecordRepository {
       recordId,
       upToVersion,
     ]);
-  }
-
-  /** A whole listing answers every fetch owed: called in the listing's own transaction. */
-  async unwantAll(tx: Tx): Promise<void> {
-    await tx.execute(`DELETE FROM account_records_wanted`);
   }
 
   /** Every record this device holds at a server version: what a whole listing compares against. */

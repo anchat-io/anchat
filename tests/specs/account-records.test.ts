@@ -928,6 +928,31 @@ describe("following the records topic", () => {
       await fb.close();
     });
 
+    it("the drain sees an intent its apply has not committed yet: the read connection lags", async () => {
+      const server = recordServer();
+      const fb = await makeLocalDb();
+      const b0 = makeRecords(fb, { userId: USER, rpc: server, deviceId: "device-b" });
+      await b0.sync.ensureListed();
+      const ids = await threeWritten(server);
+      // The read connection as a phone's: it lags the write stream, so it never sees the intent.
+      const readAll = fb.db.getAll.bind(fb.db);
+      fb.db.getAll = (async (sql: string, args?: unknown[]) =>
+        sql.includes("account_records_wanted") ? [] : readAll(sql, args as never)) as never;
+      const b = makeRecords(fb, { userId: USER, rpc: server, deviceId: "device-b" });
+      await fb.db.runInTransaction(tx =>
+        applyRecordChanged(b.sync)({ record_id: ids[0], version: 1 }, tx, {} as never),
+      );
+      await b.settle();
+      // MUTATION (the read connection): the sibling's mute waits for the next event.
+      expect(
+        fb.raw
+          .prepare(`SELECT record_id FROM account_records_local WHERE record_id = ?`)
+          .get(ids[0]),
+      ).toEqual({ record_id: ids[0] });
+      expect(wantedOf(fb)).toEqual([]);
+      await fb.close();
+    });
+
     it("an intent for a record already held at that version is dropped with no request", async () => {
       const server = recordServer();
       const f = await makeLocalDb();
@@ -964,6 +989,34 @@ describe("following the records topic", () => {
       await f.close();
     });
 
+    it("an intent for a newer version, written while the listing read its pages, outlives the listing", async () => {
+      const server = recordServer();
+      const ids = await threeWritten(server);
+      const f = await makeLocalDb();
+      let changedMidway = false;
+      const rpc = {
+        invoke: (async (op: string, p: Record<string, unknown>) => {
+          const answer = await server.invoke(op as never, p as never);
+          if (op === "account-records.list" && !changedMidway) {
+            // A sibling changes the record after this page was read; its event is applied here.
+            changedMidway = true;
+            server.rows.set(ids[1], { ...server.rows.get(ids[1])!, version: 2 });
+            await f.db.runInTransaction(tx => h.repo.want(ids[1], 2, tx));
+          }
+          return answer;
+        }) as unknown as RpcClient["invoke"],
+      };
+      const h = makeRecords(f, { userId: USER, rpc, deviceId: "device-b" });
+      h.sync.start();
+      await h.settle();
+      // MUTATION (every intent cleared by the listing): the record stays at the version listed.
+      expect(
+        f.raw.prepare(`SELECT version FROM account_records_local WHERE record_id = ?`).get(ids[1]),
+      ).toEqual({ version: 2 });
+      expect(wantedOf(f)).toEqual([]);
+      await f.close();
+    });
+
     it("a later version raises the intent; a lay at a lower version leaves it owed", async () => {
       const f = await makeLocalDb();
       const repo = new AccountRecordRepository(f.db as never);
@@ -981,7 +1034,7 @@ describe("following the records topic", () => {
       await f.close();
     });
 
-    it("the migration makes every device list whole once; the listing answers every intent", async () => {
+    it("the migration makes every device list whole once; the listing answers the intents it saw", async () => {
       const server = recordServer();
       const ids = await threeWritten(server);
       const f = await makeLocalDb();
@@ -996,7 +1049,8 @@ describe("following the records topic", () => {
       );
       const h = makeRecords(f, { userId: USER, rpc: server, deviceId: "device-b" });
       expect(await h.sync.read("mute", "c1")).toBeNull();
-      await f.db.runInTransaction(tx => h.repo.want(ids[0], 9, tx));
+      // An intent of the old process for the version the listing reads: answered by its lay.
+      await f.db.runInTransaction(tx => h.repo.want(ids[0], 1, tx));
       h.sync.start();
       await h.settle();
       // MUTATION (migration without the delete): listed already, so nothing is listed or laid.

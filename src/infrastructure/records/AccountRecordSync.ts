@@ -161,7 +161,6 @@ export interface AccountRecordSyncDeps {
     | "want"
     | "wanted"
     | "unwant"
-    | "unwantAll"
   >;
   projections: Omit<RecordProjectionDeps, "records">;
   outbox: { enqueue(tx: Tx, op: OutboxOpInput): Promise<{ outbox_id: string }> };
@@ -828,8 +827,10 @@ export class AccountRecordSync implements AccountRecords {
         for (const recordId of (await this.deps.repo.serverVersions(tx)).keys()) {
           if (!listed.has(recordId)) await this.layGone(recordId, tx);
         }
-        // A whole listing answers every fetch owed.
-        await this.deps.repo.unwantAll(tx);
+        // Each record laid above answered its own fetch owed, at or below the version listed.
+        // An intent written while the listing read its pages, for a newer version, stays and is
+        // fetched: the listing is no answer to a change it did not see.
+        // MUTATION: every intent cleared — a change made while the first listing ran is lost.
         await this.deps.repo.markListed(this.now(), tx);
         tx.emit(ACCOUNT_RECORDS_LISTED);
       }
