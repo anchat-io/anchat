@@ -1144,13 +1144,13 @@ describe("what a carried proof may stand in for", () => {
         type: "door.handover",
       },
     ]);
-    // The page reads no door: the deposit is held, woken, for the retry pass.
-    // MUTATION (the door read in the page): one read here, before the page ends.
-    expect(c.doorReads).toHaveLength(0);
-    expect(c.heldWhys()).toEqual([{ seq: 20, why: "roster-stale" }]);
-    await c.retry();
+    // The page reads her door where it judges the deposit: nothing is held to be read again.
+    // MUTATION (held "stale" in the page): no read here, the deposit opened again later.
     // MUTATION: `listed` alone answers "ready" — no door read, the phone opened against v2.
     expect(c.doorReads).toHaveLength(1);
+    // Judged by what the read served: the removed phone is not listed at v3, and its deposit waits
+    // as unverified (never opened on its old proof).
+    expect(c.heldWhys()).toEqual([{ seq: 20, why: "sender-unverified" }]);
     expect(c.trust.state.roster?.roster_version).toBe(3);
     expect(c.opened.at(-1)).toMatchObject({ seq: 20, listed: false });
     expect(c.applied).toEqual([]);
@@ -1192,8 +1192,7 @@ describe("what a carried proof may stand in for", () => {
         type: "door.handover",
       },
     ]);
-    expect(c.doorReads).toEqual([]);
-    await c.retry();
+    // Read in the page, where the deposit is judged: no retry pass is needed.
     // MUTATION: DOOR_CLOSED rethrown — the hand-over carrying the new door is dropped.
     expect(c.doorsOfAlice.marked).toEqual(["1".repeat(32), "2".repeat(32)]);
     expect(c.doorReads).toEqual([{ dead: "1".repeat(32) }, { dead: "2".repeat(32) }]);
@@ -1514,9 +1513,7 @@ describe("A revoked device's carried proof never stands for it", () => {
         },
       ]),
     ).toBe(40);
-    // Its doors are walked by the retry pass, never the page.
-    expect(c.doorsOfAlice.marked).toEqual([]);
-    await c.retry();
+    // Its doors are walked where the deposit is judged, in the page.
     expect(c.doorsOfAlice.marked).toEqual(["1".repeat(32), "2".repeat(32)]);
     // MUTATION (the closed doors' issuers not asked): the stolen phone's hand-over is taken.
     expect(c.applied).toEqual([]);
@@ -1876,7 +1873,7 @@ describe("A proof of an account this device never pinned (`anchor-unpinned`)", (
     expect(await c.waiting.wakePinnedWaits(Date.now())).toBe(0);
   });
 
-  it("with a contact door of Alice's: the retry pass reads it (which pins), and the hand-over opens — no pin wait", async () => {
+  it("with a contact door of Alice's: the page reads it (which pins), and the hand-over opens — no pin wait", async () => {
     const c = await carol({ unpinned: true });
     c.doorsOfAlice.open = {
       doorId: "d".repeat(32),
@@ -1893,8 +1890,8 @@ describe("A proof of an account this device never pinned (`anchor-unpinned`)", (
         type: "door.handover",
       },
     ]);
-    expect(pinWait()!.why).toBe("roster-stale");
-    await c.retry();
+    // Read where it is judged: nothing held, no retry pass needed.
+    // MUTATION (held "stale" in the page): a roster-stale wait, opened again later.
     expect(c.trust.state.anchor).not.toBeNull();
     expect(c.applied).toEqual([{ seq: SEQ, type: "door.handover" }]);
     expect(pinWait()).toBeUndefined();

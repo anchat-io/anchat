@@ -8,6 +8,7 @@
  * No legacy orchestrator/pubsub usage.
  */
 
+import { holdWhileCatchingUp } from "./holdWhileCatchingUp";
 import { freshReader } from "@/infrastructure/sync/deviceOnlyConversation";
 import { isPrivateGroupIn } from "@/core/use-cases/groups/privateGroup";
 import { groupFlowsOf } from "@/core/use-cases/groups/groupFlowsRuntime";
@@ -530,7 +531,9 @@ export function useMessageRequests({
     // list. There is no event of its own for requests: `refresh` below emits
     // this one (it used to emit a per-user `requests_changed` beside it, which
     // fetched a second time for the same change).
-    const off = infra.emitter.on("conversations_changed", () => void fetch());
+    // Held while the mailbox catches up, then read once at its end (`holdWhileCatchingUp`).
+    const held = holdWhileCatchingUp(infra.emitter, () => void fetch());
+    const off = infra.emitter.on("conversations_changed", held.handler);
     // Every card draws a person — the sender, the inviter, the requester — whose
     // profile may land AFTER the card: the profile apply says `users_changed`
     // (ProfileSync), and a card that did not listen kept its placeholder until the
@@ -556,6 +559,7 @@ export function useMessageRequests({
     return () => {
       cancelled = true;
       off();
+      held.off();
       offUsers();
       offContacts();
       offSuspension();

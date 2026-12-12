@@ -18,7 +18,6 @@ import { unreadReactionCountSql } from "@/data/sql/unreadReactions";
 import { pastReadPositionSql } from "@/data/sql/unreadMessages";
 import { CatchUpCoalescer } from "@/shared/catchUpCoalescer";
 import {
-  MAILBOX_CATCH_UP_COMMITTED,
   MAILBOX_CATCHING_UP,
   MAILBOX_ORIGIN,
   mailboxCatchingUpNow,
@@ -760,8 +759,7 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
 
     void load();
 
-    // While the mailbox catches up: one re-read per commit of a page or a
-    // retry pass, never one per row; released at the catch-up's end so the last state is read.
+    // While the mailbox catches up: no re-read until it ends, then one, so the last state is read.
     // MUTATION: nothing held — a long absence's backlog re-reads the list after every deposit.
     const catchUp = new CatchUpCoalescer(what => {
       if (what.kind === "all" || what.conversationIds.length > 8) {
@@ -773,9 +771,6 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
     catchUp.setCatchingUp(mailboxCatchingUpNow(infra.emitter));
     const offCatchingUp = infra.emitter.on<{ active?: boolean }>(MAILBOX_CATCHING_UP, p =>
       catchUp.setCatchingUp(p?.active === true),
-    );
-    const offCatchUpCommitted = infra.emitter.on(MAILBOX_CATCH_UP_COMMITTED, () =>
-      catchUp.committed(),
     );
 
     // Only the mailbox's own changes are held (`MAILBOX_ORIGIN`, `CatchUpCoalescer.hold`): a
@@ -900,7 +895,6 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
 
     return () => {
       offCatchingUp();
-      offCatchUpCommitted();
       off1();
       off3();
       off6();

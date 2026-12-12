@@ -348,17 +348,18 @@ describe("a page in seq order: a sibling's read and acts", () => {
     expect(await unread()).toBe(0);
   });
 
-  it("with the peer stale: the message is held, lands from the retry pass, read at every commit", async () => {
+  it("with the peer stale: its keys read in the page, the message lands in order, read once the page committed", async () => {
     fresh.delete(PEER);
     peerMessage(10);
     ownReceipt(11);
     const p = pipeline();
     expect(await pageOf(p, [served(10, PEER), served(11, ME)])).toBe(11);
-    await p.senderReadsSettled();
-    await p.retryWaiting();
+    // As a fresh peer's: nothing held to be opened again from the network.
+    // MUTATION (held "stale" in the page): a waiting row, and the message lands after the pass.
+    expect(f.raw.prepare(`SELECT COUNT(*) AS n FROM deposits_waiting`).get()).toEqual({ n: 0 });
     expect(f.raw.prepare(`SELECT COUNT(*) AS n FROM messages`).get()).toEqual({ n: 1 });
-    expect(unreadAtCommits.length).toBeGreaterThanOrEqual(3);
-    expect(unreadAtCommits.every(n => n === 0)).toBe(true);
+    expect(unreadAtCommits).toEqual([1, 0]);
+    expect(await unread()).toBe(0);
   });
 
   it("a page [peer group message, own delete of it] ends with the message deleted", async () => {

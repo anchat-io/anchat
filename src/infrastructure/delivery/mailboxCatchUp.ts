@@ -16,8 +16,9 @@
  * mounts during a catch-up reads the fact as it stands (`mailboxCatchingUpNow`), so it never waits
  * for the next change to learn it. The header's own debounce keeps a short pull from flashing it.
  *
- * While it stands the chat list orders by recency alone and `useSummaries` re-reads once per
- * commit of a page or a pass instead of once per row.
+ * While it stands the chat list orders by recency alone, and the list-level screens re-read
+ * nothing: they re-read once when it ends (`CatchUpCoalescer`, `holdWhileCatchingUp`), so a long
+ * catch-up never draws every state on its way.
  */
 
 import { logger } from "@/infrastructure/logger";
@@ -31,12 +32,6 @@ export const MAILBOX_ORIGIN = "mailbox";
 
 /** `{ active: boolean }`, emitted immediately on every change. */
 export const MAILBOX_CATCHING_UP = "mailbox_catching_up";
-
-/**
- * While catching up, a page's cursor committed or a retry pass ended: what a screen held back
- * re-reads now, once (`CatchUpCoalescer`). Emitted immediately, only while catching up.
- */
-export const MAILBOX_CATCH_UP_COMMITTED = "mailbox_catch_up_committed";
 
 interface CatchUpEmitter {
   emitImmediate(topic: string, payload?: Record<string, unknown>): void;
@@ -64,16 +59,6 @@ export class MailboxCatchUp {
   heldWoken(left: boolean): void {
     this.heldWokenLeft = left;
     this.judge();
-  }
-
-  /**
-   * A page's cursor committed, or a retry pass ended: said while catching up, so a screen that
-   * holds its re-reads makes one now. Nothing is said outside a catch-up (re-reads run as ever).
-   */
-  committed(): void {
-    // MUTATION: said outside a catch-up too — every page of a quiet day re-reads the list twice.
-    if (!this.active) return;
-    this.emitter.emitImmediate(MAILBOX_CATCH_UP_COMMITTED, {});
   }
 
   isActive(): boolean {

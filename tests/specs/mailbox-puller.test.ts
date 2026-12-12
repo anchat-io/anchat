@@ -556,9 +556,11 @@ describe("what waits", () => {
     await pipeline.retryWaiting();
     // MUTATION (the sender device not passed): a sibling admitted a moment ago is judged by keys
     // read before it published, and its ask refused NOT_STANDING.
-    // The retry first asks of the account alone, holding no bytes (`prejudge`), then judges the
-    // deposit it read with its own hinted device.
+    // The page asks twice with the hinted device (whether to start the sender's read, then at
+    // the judge); the retry first asks of the account alone, holding no bytes (`prejudge`), then
+    // judges the deposit it read with its own hinted device.
     expect(freshAsked.map(a => [a.userId, a.sender?.deviceId])).toEqual([
+      [BOB, BOB_DEVICE],
       [BOB, BOB_DEVICE],
       [BOB, undefined],
       [BOB, BOB_DEVICE],

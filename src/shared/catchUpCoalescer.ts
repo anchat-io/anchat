@@ -1,13 +1,13 @@
 /**
- * The chat list's re-reads while the mailbox catches up:
- * one per commit of a page or a retry pass, never one per row.
+ * The chat list's re-reads while the mailbox catches up: one, at its end, never one per row.
  *
  * Opened after a long time, the phone lays its missed history in deposit by deposit, each its own
  * transaction, each a change the list re-read on. While the catch-up stands (`MAILBOX_CATCHING_UP`)
  * a change is HELD here (`hold`): the conversations it names are gathered, or "all" for one that
- * names none, and re-read once when a page's cursor or a pass commits (`committed`) — and, so the
- * last state is never lost, when the catch-up ends (`setCatchingUp(false)`). Outside a catch-up
- * nothing is held: the caller's own debounce runs as before.
+ * names none, and re-read once when the catch-up ends (`setCatchingUp(false)`): a page's commit
+ * re-reads nothing, so a long catch-up never replays its backlog on the list.
+ * Outside a catch-up nothing is held: the caller's own debounce runs as before.
+ * MUTATION: a re-read per committed page — the list draws every intermediate state.
  *
  * Pure: no React, no I/O. `useSummaries` owns one per mount.
  */
@@ -45,11 +45,6 @@ export class CatchUpCoalescer {
     if (conversationId === null) this.all = true;
     else this.ids.add(conversationId);
     return true;
-  }
-
-  /** A page's cursor or a retry pass committed: one re-read of what was held. */
-  committed(): void {
-    if (this.catchingUp) this.release();
   }
 
   private release(): void {

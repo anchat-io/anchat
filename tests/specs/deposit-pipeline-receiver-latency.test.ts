@@ -285,173 +285,144 @@ describe("the wiring", () => {
   });
 });
 
-describe("a page reads no door", () => {
-  it("a sender whose held keys are stale is filed held; its read starts at the hold, and its landing releases the row to be read at once", async () => {
-    const wakes: string[] = [];
-    const p = pipeline({ wake: () => void wakes.push("wake") });
+describe("a page reads a not-fresh sender's door where it judges, and holds nothing to open again", () => {
+  it("one deposit after the sender's keys aged: one door read, no deposit read back, opened in the page", async () => {
+    const p = pipeline();
     fresh = false;
     doorHeld = true;
+    headMoved = true;
+    expect(await pageOf(p, [20])).toBe(20);
+    // MUTATION (held "stale" in the page): no read here; a row, read back from the server later.
+    expect(refreshes).toBe(1);
+    expect(applied).toEqual([20]);
+    expect(rows()).toEqual([]);
+    expect(server.heldReads).toEqual([]);
+  });
+
+  it("two deposits of one sender share one read, started before the page settles, and open in order", async () => {
+    const p = pipeline();
+    fresh = false;
+    doorHeld = true;
+    headMoved = true;
     let land!: () => void;
     refreshGate = new Promise<void>(r => (land = r));
-    // The page settles while the read is still in flight: it never waits for a door.
-    // MUTATION (the door read in the page): the page waits on the read and this never resolves.
-    expect(await pageOf(p, [20])).toBe(20);
+    const page = pageOf(p, [22, 23]);
+    // The read is asked before the first deposit is judged (the page started it).
+    // MUTATION (not started together): no read until the first deposit's judge.
+    for (let i = 0; i < 50 && refreshes === 0; i++) await new Promise(r => setImmediate(r));
+    expect(refreshes).toBe(1);
     expect(applied).toEqual([]);
-    expect(rows()).toEqual([
-      { seq: 20, form: "held", reason: "sender-unknown", why: "roster-stale", woken: 1 },
-    ]);
-    // The read started at the hold, after the commit.
-    // MUTATION (not started at the hold): no read until the retry pass's prejudge reaches it.
-    expect(refreshes).toBe(1);
-    expect(wakes).toEqual(["wake"]);
-
-    // A pass meanwhile asks no second read, and counts no try against the row: it stays due.
-    await p.retryWaiting();
-    // MUTATION (prejudge reads again): two reads of one sender at once.
-    expect(refreshes).toBe(1);
-    expect(rows()).toEqual([
-      { seq: 20, form: "held", reason: "sender-unknown", why: "roster-stale", woken: 1 },
-    ]);
-    expect(logged("mailbox.retry_pass")).toContainEqual(
-      expect.objectContaining({ prejudge_in_flight: 1, prejudge_door_reads: 0 }),
-    );
-    expect(
-      f.raw.prepare(`SELECT tries FROM deposits_waiting WHERE mailbox_seq = 20`).get(),
-    ).toEqual({ tries: 1 });
-
-    // The read lands: the row is released to the read lane and a pass is asked for at once.
     land();
-    await p.senderReadsSettled();
-    expect(rows()).toEqual([
-      { seq: 20, form: "held", reason: "sender-unknown", why: "sender-known", woken: 1 },
-    ]);
-    expect(wakes).toEqual(["wake", "wake"]);
-    headMoved = true;
-    await p.retryWaiting();
-    // Read back and opened with no further wait, and no second roster read.
+    expect(await page).toBe(23);
+    // MUTATION (read again at the judge): two reads of one sender.
     expect(refreshes).toBe(1);
-    expect(server.heldReads).toEqual([[20]]);
-    expect(applied).toEqual([20]);
+    expect(applied).toEqual([22, 23]);
     expect(rows()).toEqual([]);
   });
 
-  it("two stale deposits of one sender share the read the first one's hold started", async () => {
-    const p = pipeline();
-    fresh = false;
-    doorHeld = true;
-    let land!: () => void;
-    refreshGate = new Promise<void>(r => (land = r));
-    expect(await pageOf(p, [22, 23])).toBe(23);
-    // MUTATION (no single flight at the hold): a read per held deposit.
-    expect(refreshes).toBe(1);
-    land();
-    await p.senderReadsSettled();
-    expect(rows().map(r => [r.seq, r.why])).toEqual([
-      [22, "sender-known"],
-      [23, "sender-known"],
-    ]);
-  });
-
-  it("a hold's read that does not answer files the sender's waits by that name", async () => {
-    const p = pipeline();
-    fresh = false;
-    doorHeld = true;
-    let fail!: (e: Error) => void;
-    refreshGate = new Promise<void>((_r, reject) => (fail = reject));
-    expect(await pageOf(p, [24])).toBe(24);
-    fail(
-      new RpcError({ code: "RATE_LIMITED", message: "the door is out of reads", retryable: true }),
+  it("two not-fresh senders: both reads are asked before either is awaited", async () => {
+    const CAROL = "33333333-3333-4333-8333-333333333333";
+    const carolBlob = toBase64(
+      sealDeposit({
+        suite: 1,
+        mailboxId: MAILBOX,
+        recipient: {
+          x25519Pub: keys.x25519Pub,
+          mlkemPub: keys.mlkemPub,
+          deliveryKeysHash: keys.hash,
+        },
+        kind: DEPOSIT_KIND.RATCHET,
+        senderUserId: CAROL,
+        senderDeviceId: "c".repeat(64),
+        body: new Uint8Array([ENVELOPE_RATCHET, 7]),
+        tell: DEPOSIT_TELL.NOTHING,
+      }),
     );
-    await p.senderReadsSettled();
-    expect(rows().map(r => [r.seq, r.why, r.woken])).toEqual([[24, "roster-rate-limited", 0]]);
+    const asked: string[] = [];
+    const freshNow = new Set<string>();
+    let release!: () => void;
+    const gate = new Promise<void>(r => (release = r));
+    const base = (
+      pipeline() as unknown as { deps: ConstructorParameters<typeof DepositPipeline>[0] }
+    ).deps;
+    const p = new DepositPipeline({
+      ...base,
+      rosters: {
+        ...base.rosters,
+        isFresh: async (userId: string) => freshNow.has(userId),
+        holdsReadDoor: async () => true,
+        refreshViaHeldDoor: async (userId: string) => {
+          asked.push(userId);
+          await gate;
+          freshNow.add(userId);
+          return true;
+        },
+      },
+    });
+    headMoved = true;
+    const deposits = [
+      served(70),
+      { seq: 71, blob: carolBlob, deposited_min: NOW_MIN, door_kind: "contact" } as ServedDeposit,
+    ];
+    server.deposits.push(...deposits);
+    const page = p.processPage(MAILBOX, deposits as never);
+    for (let i = 0; i < 50 && asked.length < 2; i++) await new Promise(r => setImmediate(r));
+    // MUTATION (not started together): Carol's read waits for Bob's, one door after another.
+    expect(asked).toEqual([BOB, CAROL]);
+    release();
+    expect(await page).toBe(71);
+    expect(asked).toEqual([BOB, CAROL]);
   });
 
-  it("a hold's failed read leaves a row of the sender that is not due untouched", async () => {
+  it("a read that does not answer holds that sender's deposits by name, and is not waited for again in the same pull", async () => {
     const p = pipeline();
     fresh = false;
-    // A deposit filed before any door: `no-roster`, in its backoff, not woken.
-    doorHeld = false;
-    expect(await pageOf(p, [60])).toBe(60);
-    const before = f.raw
-      .prepare(`SELECT tries, next_try_ms, payload FROM deposits_waiting WHERE mailbox_seq = 60`)
-      .get();
-    // A door now: the next deposit is held stale, and its read fails.
     doorHeld = true;
-    let fail!: (e: Error) => void;
-    refreshGate = new Promise<void>((_r, reject) => (fail = reject));
-    expect(await pageOf(p, [61])).toBe(61);
-    fail(new RpcError({ code: "RATE_LIMITED", message: "out of reads", retryable: true }));
-    await p.senderReadsSettled();
-    // MUTATION (`prejudgedOf` without the lane's due predicate): seq 60 spends a try.
-    expect(
-      f.raw
-        .prepare(`SELECT tries, next_try_ms, payload FROM deposits_waiting WHERE mailbox_seq = 60`)
-        .get(),
-    ).toEqual(before);
-    expect(rows().map(r => [r.seq, r.why])).toEqual([
-      [60, "no-roster"],
-      [61, "roster-rate-limited"],
-    ]);
-  });
-
-  it("a pass running while a landed read settles its rows does not judge them a second time", async () => {
-    let settle!: () => void;
-    const gate = new Promise<void>(r => (settle = r));
-    let reached!: () => void;
-    const atSettle = new Promise<void>(r => (reached = r));
-    const waiting = new DepositWaitingRepository(f.db as never);
-    const prejudgedOf = waiting.prejudgedOf.bind(waiting);
-    waiting.prejudgedOf = async (...args) => {
-      reached();
-      await gate;
-      return prejudgedOf(...args);
-    };
-    const p = pipeline({ waiting });
-    fresh = false;
-    doorHeld = true;
-    expect(await pageOf(p, [62])).toBe(62);
-    await atSettle;
-    // The read landed (the sender is fresh now) and its settle is held: a pass runs meanwhile.
-    await p.retryWaiting();
-    // MUTATION (the sender released before its rows are settled): the pass judges seq 62 too.
-    expect(logged("mailbox.retry_pass").at(-1)).toMatchObject({ prejudge_in_flight: 1 });
-    expect(rows().map(r => [r.seq, r.why])).toEqual([[62, "roster-stale"]]);
-    settle();
-    await p.senderReadsSettled();
-    expect(rows().map(r => [r.seq, r.why])).toEqual([[62, "sender-known"]]);
-    expect(refreshes).toBe(1);
-  });
-
-  it("a read that lands after the stack began stopping touches no row and wakes nothing", async () => {
-    const wakes: string[] = [];
-    const p = pipeline({ wake: () => void wakes.push("wake") });
-    fresh = false;
-    doorHeld = true;
-    let fail!: (e: Error) => void;
-    refreshGate = new Promise<void>((_r, reject) => (fail = reject));
-    expect(await pageOf(p, [63, 64])).toBe(64);
-    const before = rows();
-    expect(wakes).toEqual(["wake", "wake"]);
-    p.stop();
-    fail(
+    refreshGate = Promise.reject(
       new DoorSocketError("unopened", "door.keys: the socket closed", {
         attempts: 1,
         retryAtMs: 0,
       }),
     );
-    await p.senderReadsSettled();
-    // MUTATION (settled at the stop): both rows spend an `unreadable` try, and a pass is asked of
-    //   the stopped stack.
-    expect(rows()).toEqual(before);
-    expect(wakes).toEqual(["wake", "wake"]);
-    expect(logged("mailbox.sender_read_abandoned_at_stop")).toEqual([{}]);
+    refreshGate.catch(() => undefined);
+    p.pullRunBegan();
+    expect(await pageOf(p, [24, 25])).toBe(25);
+    expect(rows().map(r => [r.seq, r.why])).toEqual([
+      [24, "roster-unreadable"],
+      [25, "roster-unreadable"],
+    ]);
+    expect(refreshes).toBe(1);
+    // The next page of the same pull: no second wait for that door.
+    // MUTATION (the unreadable set reset per page): a second read, a second wait.
+    expect(await pageOf(p, [26])).toBe(26);
+    expect(refreshes).toBe(1);
+    // A new pull run asks again.
+    refreshGate = null;
+    headMoved = true;
+    p.pullRunBegan();
+    expect(await pageOf(p, [27])).toBe(27);
+    expect(refreshes).toBe(2);
+    expect(applied).toEqual([27]);
   });
 
-  it("a stale sender with no door to read is judged in the page as before: unknown", async () => {
+  it("a read out of reads holds the deposit as rate limited, and the page goes on", async () => {
+    const p = pipeline();
+    fresh = false;
+    doorHeld = true;
+    refreshGate = Promise.reject(
+      new RpcError({ code: "RATE_LIMITED", message: "the door is out of reads", retryable: true }),
+    );
+    refreshGate.catch(() => undefined);
+    expect(await pageOf(p, [28])).toBe(28);
+    expect(rows().map(r => [r.seq, r.why, r.woken])).toEqual([[28, "roster-rate-limited", 0]]);
+  });
+
+  it("a stale sender with no door to read is judged in the page as before: unknown, no read", async () => {
     const p = pipeline();
     fresh = false;
     doorHeld = false;
     expect(await pageOf(p, [21])).toBe(21);
+    // MUTATION (no door read as a read): a read asked of a sender with no door.
     expect(refreshes).toBe(0);
     expect(rows()).toEqual([
       { seq: 21, form: "held", reason: "sender-unknown", why: "no-roster", woken: 0 },
@@ -499,12 +470,18 @@ describe("a held deposit read back says what it became", () => {
     doorHeld = true;
     headMoved = true;
     outcomes.set(42, { kind: "refused", reason: "open:bad-envelope" } as OpenOutcome);
-    // The sender's read lands after the page: both deposits are held, and read back together.
-    let land!: () => void;
-    refreshGate = new Promise<void>(r => (land = r));
+    // The sender's door does not answer in the page: both deposits are held, and read back
+    // together once it does.
+    refreshGate = Promise.reject(
+      new DoorSocketError("unopened", "door.keys: the socket closed", {
+        attempts: 1,
+        retryAtMs: 0,
+      }),
+    );
+    refreshGate.catch(() => undefined);
     expect(await pageOf(p, [41, 42])).toBe(42);
-    land();
-    await p.senderReadsSettled();
+    refreshGate = null;
+    f.raw.prepare(`UPDATE deposits_waiting SET next_try_ms = 0`).run();
     await p.retryWaiting();
     expect(applied).toEqual([41]);
     expect(logged("mailbox.held_retried")).toEqual([
@@ -550,13 +527,18 @@ describe("a retry pass says each phase's time; a phase that did not run is null"
     const p = pipeline();
     fresh = false;
     doorHeld = true;
-    let land!: () => void;
-    refreshGate = new Promise<void>(r => (land = r));
+    // Held in the page (its door did not answer), then back in the prejudge lane, as a 1.1.0
+    // roster-stale filing: the pass makes the read itself.
+    refreshGate = Promise.reject(
+      new DoorSocketError("unopened", "door.keys: the socket closed", {
+        attempts: 1,
+        retryAtMs: 0,
+      }),
+    );
+    refreshGate.catch(() => undefined);
     expect(await pageOf(p, [50])).toBe(50);
-    land();
-    // The row back in the prejudge lane, as if the hold's read had died with its process: the
-    // pass makes the read itself.
-    await p.senderReadsSettled();
+    refreshGate = null;
+    f.raw.prepare(`UPDATE deposits_waiting SET next_try_ms = 0`).run();
     f.raw
       .prepare(`UPDATE deposits_waiting SET payload = json_set(payload, '$.why', 'roster-stale')`)
       .run();

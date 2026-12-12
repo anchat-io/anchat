@@ -117,13 +117,13 @@ export interface MailboxPullerDeps {
    * not measure leaves every field of it null, never zero.
    */
   pipeline: Pick<DepositPipeline, "processPage" | "serverAnswered"> &
-    Partial<Pick<DepositPipeline, "lastPageMeasure">>;
+    Partial<Pick<DepositPipeline, "lastPageMeasure" | "pullRunBegan" | "retryWaiting">>;
   /** The app's state when a page is read (`AppState.currentState`); absent: null in the log. */
   appState?: () => string;
   /** The held seqs of an ack's window, and the releases owed. */
   waiting: Pick<
     DepositWaitingRepository,
-    "heldInWindow" | "releasesOwed" | "releasesSent" | "releasesDue"
+    "heldInWindow" | "releasesOwed" | "releasesSent" | "releasesDue" | "wokenHeldCount"
   >;
   /**
    * The public half of this device's peek key (iPhone notification extension),
@@ -163,7 +163,7 @@ export interface MailboxPullerDeps {
    * The mailbox's catch-up (`mailboxCatchUp.ts`): told what each page said of the tip (`more`),
    * and that the run ended. Absent where nothing shows it (the headless pull of a push).
    */
-  catchUp?: Pick<MailboxCatchUp, "pullBehind" | "committed">;
+  catchUp?: Pick<MailboxCatchUp, "pullBehind" | "heldWoken">;
   now?: () => number;
   pageLimit?: number;
   acksPerPull?: number;
@@ -395,6 +395,8 @@ export class MailboxPuller {
     // The acks this pull may still send, across all its pages.
     const acks = { left: this.deps.acksPerPull ?? MAILBOX_PULL.acksPerPull, windowAcked: false };
     await this.deps.told?.before();
+    // A new run: a sender whose doors did not answer in the last may answer now.
+    this.deps.pipeline.pullRunBegan?.();
     for (;;) {
       if (this.stopped) return;
       const pullAt = this.now();
@@ -471,13 +473,25 @@ export class MailboxPuller {
         after = settled;
         // The wake's timeline (`wakeMark`): the page's rows and its cursor committed.
         wakeMark("first_page_committed");
-        // While catching up, the screens that held their re-reads make one for this page.
-        this.deps.catchUp?.committed();
       }
-      // At the tip, the page laid in: the pull is caught up.
+      // At the tip, the page laid in: the pull is caught up. Woken held rows left (senders that
+      // became readable): the held half is raised BEFORE the pull's falls and their pass started,
+      // so the fact never falls between the tip and the pass that follows it (the list would
+      // re-read once at the tip and again after the pass).
       // MUTATION: lowered before the page settled — "Updating…" clears and the list's order flips
       //   while the last page is still being laid in.
-      if (!page.more) this.deps.catchUp?.pullBehind(false);
+      // MUTATION: the held half raised by the pass alone — the list re-reads twice.
+      if (!page.more) {
+        if (this.deps.catchUp && (await this.deps.waiting.wokenHeldCount()) > 0) {
+          this.deps.catchUp.heldWoken(true);
+          void this.deps.pipeline.retryWaiting?.().catch(err =>
+            logger.warn("mailbox.retry_after_tip_failed", {
+              error: err instanceof Error ? err.name : "unknown",
+            }),
+          );
+        }
+        this.deps.catchUp?.pullBehind(false);
+      }
       // Every pass, not only one that read deposits: a telling that failed
       // (a post refused) is owed again by the next pull, which reads none.
       await this.deps.told?.after(reason);

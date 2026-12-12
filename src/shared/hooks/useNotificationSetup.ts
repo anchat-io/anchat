@@ -16,6 +16,7 @@
  * Called at BootstrapProvider level to ensure it runs before any message activity
  */
 
+import { holdWhileCatchingUp } from "@/presentation/hooks/holdWhileCatchingUp";
 import { useEffect, useRef } from "react";
 import { Platform } from "react-native";
 import { onAppStanding, type AppStandingEdge } from "@/infrastructure/lifecycle/appExcursion";
@@ -235,6 +236,7 @@ export function useNotificationSetup() {
     let offReceipts: (() => void) | null = null;
     let offConversations: (() => void) | null = null;
     let offOwnRead: (() => void) | null = null;
+    let offHeld: (() => void) | null = null;
 
     const refreshBadge = () => {
       if (debounceTimer) clearTimeout(debounceTimer);
@@ -270,6 +272,8 @@ export function useNotificationSetup() {
       offReceipts?.();
       offConversations?.();
       offOwnRead?.();
+      offHeld?.();
+      offHeld = null;
       offMessages = null;
       offReceipts = null;
       offConversations = null;
@@ -277,15 +281,18 @@ export function useNotificationSetup() {
 
       const infra = tryGetLocalFirstInfra();
       if (!infra) return;
-      offMessages = infra.emitter.on("messages_changed_global", refreshBadge);
-      offReceipts = infra.emitter.on("receipts_changed_global", refreshBadge);
+      // Held while the mailbox catches up, then read once at its end (`holdWhileCatchingUp`).
+      const held = holdWhileCatchingUp(infra.emitter, refreshBadge);
+      offHeld = held.off;
+      offMessages = infra.emitter.on("messages_changed_global", held.handler);
+      offReceipts = infra.emitter.on("receipts_changed_global", held.handler);
       // Also recompute on conversation-level changes (leave / delete / soft-
       // delete). markLeftLocal + markDeletedLocal emit `conversations_changed`
       // (NOT messages/receipts_changed_global), so without this the badge stayed
       // stale after leaving or after an owner deleted a group — it only cleared
       // on the next inbound message or the next app foreground transition. The
       // 300ms debounce already collapses the burst these ops can emit.
-      offConversations = infra.emitter.on("conversations_changed", refreshBadge);
+      offConversations = infra.emitter.on("conversations_changed", held.handler);
       // A chat read on another device of the account, applied here (`ownReadLanded.ts`): its
       // notifications are taken down, and the icon's number follows. A DM's or a private
       // group's receipt moves the cursor without `receipts_changed_global`.
@@ -301,6 +308,7 @@ export function useNotificationSetup() {
       offReceipts?.();
       offConversations?.();
       offOwnRead?.();
+      offHeld?.();
       if (debounceTimer) clearTimeout(debounceTimer);
     };
   }, []);

@@ -299,17 +299,16 @@ const UNPINNED_REFUSAL = "anchor-unpinned";
 
 /** A sender's verdict that holds its deposit, unjudged, and the `why` it is filed under. */
 type UnjudgedVerdict = "unknown" | "limited" | "unreadable" | "unpinned" | "proofUnread";
-const WHY_OF: Record<UnjudgedVerdict | "stale", string> = {
+const WHY_OF: Record<UnjudgedVerdict, string> = {
   proofUnread: WHY_PROOF_DOOR_UNREAD,
   unknown: WHY_NO_ROSTER,
   limited: WHY_ROSTER_RATE_LIMITED,
   unreadable: WHY_ROSTER_UNREADABLE,
-  stale: WHY_ROSTER_STALE,
   unpinned: WHY_ANCHOR_UNPINNED,
 };
 
 /** When a held wait filed (or asked) now under `verdict` is next reached by the sweep. */
-function nextSweepAfter(verdict: UnjudgedVerdict | "stale", nowMs: number): number {
+function nextSweepAfter(verdict: UnjudgedVerdict, nowMs: number): number {
   return (
     nowMs +
     (verdict === "unpinned" ? DEPOSITS_WAITING.pinWaitEveryMs : DEPOSITS_WAITING.retryEveryMs)
@@ -472,7 +471,7 @@ export interface DepositPipelineDeps {
    * The mailbox's catch-up (`mailboxCatchUp.ts`): told, as each retry pass begins, whether woken
    * held rows remain, and that the passes ended. Absent where nothing shows it (a headless pull).
    */
-  catchUp?: Pick<MailboxCatchUp, "heldWoken" | "committed">;
+  catchUp?: Pick<MailboxCatchUp, "heldWoken">;
 }
 
 /** The bound a position must keep: not after its deposit's minute and the window. */
@@ -522,10 +521,12 @@ function isTransient(err: unknown): boolean {
 }
 
 /**
- * What a sender's verdict says of its deposit (`senderJudged` / `senderReady`). `stale`: the held
- * keys are not fresh and a door read would decide; only a page says it, the retry pass reads.
+ * What a sender's verdict says of its deposit (`senderJudged` / `senderReady`). A sender whose
+ * held keys are not fresh is read where it is judged, in a page as in a retry: no deposit is
+ * held only to be opened again from the network (a roster-stale filing of 1.1.0 is still judged
+ * by the prejudge lane).
  */
-type SenderVerdict = "ready" | UnjudgedVerdict | "stale" | "dropped";
+type SenderVerdict = "ready" | UnjudgedVerdict | "dropped";
 
 /**
  * A deposit after its carried roster proof was taken (`takeRosterProof`): the handshake it
@@ -611,7 +612,18 @@ export class DepositPipeline {
    * deposits in it wait by the same name without another socket attempt (an outage of one door
    * costs it one upgrade a page, not one a deposit). Null outside a page.
    */
-  private unreadableInPage: Set<string> | null = null;
+  /**
+   * The senders whose contact doors did not answer in this pull run (`pullRunBegan`): their
+   * other deposits are filed by that name with no second wait, in this page and the next.
+   * MUTATION: reset per page — a door that times out costs every page of the pull its wait.
+   */
+  private unreadableInRun = new Set<string>();
+  /**
+   * The door reads this page started (`startPageSenderReads`), by sender: the judge awaits the
+   * same read and its outcome, never a second socket for a read that failed.
+   * MUTATION: read again at the judge — a door that does not answer is asked twice per page.
+   */
+  private pageReads = new Map<string, Promise<{ read: boolean } | { err: unknown }>>();
   /**
    * The same for the retry pass running (the door reads are there): a sender whose doors did
    * not answer is asked once a pass, its other waits filed by the same name without a socket.
@@ -782,12 +794,15 @@ export class DepositPipeline {
     // (one recovered contact's unreadable roster stopped every page, its own
     // hand-overs behind it). Only a fault stops the page here.
     // MUTATION: a page stop for an unreadable sender — every other sender queues behind it.
-    this.unreadableInPage = new Set();
+    // Every deposit's outer layer first (local), then every not-fresh sender's door read started
+    // at once, so their waits overlap; the page then settles in seq order, each deposit's judge
+    // joining its sender's read (`refreshViaHeldDoor` is single flight).
+    const openedPage = page.map(d => ({ d, opened: this.outerOpen(mailboxId, keys, d) }));
+    await this.startPageSenderReads(openedPage, pulledAtMs);
     let settledThrough: number | null = null;
     try {
-      for (const d of page) {
+      for (const { d, opened } of openedPage) {
         try {
-          const opened = this.outerOpen(mailboxId, keys, d);
           if (opened !== null) await this.settleOpened(mailboxId, opened, d, pulledAtMs);
         } catch (err) {
           // The stack's own end (a seam of the closed stack, the door pool stopped) refused this
@@ -810,11 +825,64 @@ export class DepositPipeline {
         settledThrough = d.seq;
       }
     } finally {
-      this.unreadableInPage = null;
+      this.pageReads = new Map();
       this.pageCost = null;
       this.lastPageCost = cost;
     }
     return settledThrough;
+  }
+
+  /**
+   * A pull run begins (`MailboxPuller.pullAll`): the senders whose doors did not answer in the
+   * last run may answer now.
+   */
+  pullRunBegan(): void {
+    this.unreadableInRun = new Set();
+  }
+
+  /**
+   * The door reads a page will wait for, started together before any is awaited: one per
+   * distinct sender of a deposit judged by its held roster (not a decoy, a call's frame, an
+   * introduction or a roster handshake) whose held keys are not fresh and who is read through a held door. Each
+   * failure is left to the judge, which reads again by the same single-flight read and names it.
+   * MUTATION: not started — the page waits for each sender's door in turn.
+   */
+  private async startPageSenderReads(
+    openedPage: ReadonlyArray<{ opened: OpenedDeposit | null }>,
+    pulledAtMs: number,
+  ): Promise<void> {
+    const started = new Set<string>();
+    for (const { opened } of openedPage) {
+      if (opened === null) continue;
+      // A roster handshake is judged by the proof it carries first (a door-form proof's door is
+      // read off the page): its sender's read, when owed, is made at its judge.
+      if (
+        opened.kind === DEPOSIT_KIND.DECOY ||
+        opened.kind === DEPOSIT_KIND.INTRO_HANDSHAKE ||
+        opened.kind === DEPOSIT_KIND.ROSTER_HANDSHAKE
+      ) {
+        continue;
+      }
+      if (isCallDepositKind(opened.kind)) continue;
+      const userId = opened.senderUserId;
+      if (started.has(userId) || this.unreadableInRun.has(userId)) continue;
+      started.add(userId);
+      try {
+        const sender = { deviceId: opened.senderDeviceId, pulledAtMs };
+        if (await this.deps.rosters.isFresh(userId, sender)) continue;
+        if (!(await this.readsADoor(userId))) continue;
+      } catch {
+        continue;
+      }
+      // Never rejects: the judge awaits it (`readSender`) and names its failure.
+      this.pageReads.set(
+        userId,
+        this.deps.rosters.refreshViaHeldDoor(userId).then(
+          read => ({ read }),
+          (err: unknown) => ({ err }),
+        ),
+      );
+    }
   }
 
   /**
@@ -903,7 +971,6 @@ export class DepositPipeline {
       sender === "unknown" ||
       sender === "limited" ||
       sender === "unreadable" ||
-      sender === "stale" ||
       sender === "proofUnread"
     ) {
       // HELD: the deposit stays on the server; nothing of it but its seq is kept here. Its filing
@@ -931,9 +998,7 @@ export class DepositPipeline {
           sender_user_id: opened.senderUserId,
           reason: "sender-unknown",
           next_try_ms: nextSweepAfter(held, this.now()),
-          // A stale sender is read by the retry pass at once, out of the page.
-          // MUTATION: filed unwoken — the deposit waits for the ten-minute sweep.
-          woken_ms: sender === "stale" ? this.dueNow() : this.wokenNow(opened.senderUserId, mark),
+          woken_ms: this.wokenNow(opened.senderUserId, mark),
           tries: 1,
           created_ms: this.now(),
         }),
@@ -942,11 +1007,6 @@ export class DepositPipeline {
       this.saidFiled(filed, d.seq, "sender-unknown", why);
       // A sender whose door is out of reads is known; only an unknown one is asked for.
       if (sender === "unknown" && filed === "filed") this.deps.senderUnknown(opened.senderUserId);
-      // A stale sender's roster is read NOW, after the commit and without the page waiting for it
-      // (the page reads no door): on a cold wake the read used to wait for the retry pass's
-      // turn, behind the expiry, the session sweep, the opened rows and the pinned waits, ~6 s.
-      // MUTATION: not started — the deposit waits for the pass's prejudge lane to reach it.
-      if (held === "stale" && filed === "filed") this.startSenderRead(opened.senderUserId);
       // The proof's door is read NOW, after the commit, off the page: once per token.
       if (held === "proofUnread" && filed === "filed" && carried.readOwed) {
         this.startProofDoorRead(opened.senderUserId, carried.readOwed);
@@ -1224,7 +1284,7 @@ export class DepositPipeline {
    * whose carried proof was refused for want of a pin waits for that pin (`anchor-unpinned`),
    * said by name. A stale sender keeps "stale" — the retry pass reads its door, which pins.
    */
-  private unpinnedOr<V extends UnjudgedVerdict | "stale">(
+  private unpinnedOr<V extends UnjudgedVerdict>(
     sender: V,
     carried: CarriedProof,
     seq: number,
@@ -1245,9 +1305,9 @@ export class DepositPipeline {
    * MUTATION: `listed` alone answers "ready" — a removed device's handshake opens on its old
    *   credential with no freshness read.
    *
-   * `where`: a page never reads a door — a sender whose held keys are not fresh is "stale",
-   * filed woken, and the retry pass (`where: "retry"`) makes the read with the deposit read back.
-   * MUTATION: the door read in the page — every other sender's deposits wait behind one door.
+   * `where`: a page and a retry both read a not-fresh sender's door where it is judged; the page
+   * started its senders' reads together (`startPageSenderReads`), and a door that does not answer
+   * holds that sender's deposits only, by name, for the rest of the pull run.
    */
   private async senderJudged(
     opened: OpenedDeposit,
@@ -1260,14 +1320,14 @@ export class DepositPipeline {
     try {
       const sender = { deviceId: opened.senderDeviceId, pulledAtMs };
       if (await this.deps.rosters.isFresh(opened.senderUserId, sender)) return "ready";
-      // Its contact doors did not answer earlier in this page: it waits by that name again.
+      // Its contact doors did not answer earlier in this run: it waits by that name again.
       if (this.unreadableIn(where)?.has(opened.senderUserId)) return "unreadable";
-      // In a page the door read is the retry pass's; with no door there is nothing to read.
-      if (where === "page") {
-        if (await this.readsADoor(opened.senderUserId)) return "stale";
-      } else if (await this.deps.rosters.refreshViaHeldDoor(opened.senderUserId)) {
-        return "ready";
-      }
+      // Read where it is judged, in a page as in a retry (the page started it already).
+      // MUTATION: held "stale" in a page — the deposit is opened again from the network later,
+      //   and a long catch-up draws every state on its way.
+      // With no door held there is nothing to read (as before): the page asks for none.
+      const noDoor = where === "page" && !(await this.readsADoor(opened.senderUserId));
+      if (!noDoor && (await this.readSender(opened.senderUserId, where))) return "ready";
       // Read through a contact door: what it serves is what the opener judges by. The doors the
       // contact still holds may all be the old devices' (closed, each marked and the next asked);
       // none left, the carried proof stands — it is the one fact of the account here — but only
@@ -1337,9 +1397,21 @@ export class DepositPipeline {
     return holds ? holds(senderUserId) : true;
   }
 
-  /** The senders whose doors did not answer in this page, or in this retry pass. */
+  /**
+   * A not-fresh sender's roster read through a held door: in a page, the read the page started
+   * for it (its outcome, a failure rethrown), else a read now. True: read; false: no door.
+   */
+  private async readSender(senderUserId: string, where: "page" | "retry"): Promise<boolean> {
+    const started = where === "page" ? this.pageReads.get(senderUserId) : undefined;
+    if (!started) return this.deps.rosters.refreshViaHeldDoor(senderUserId);
+    const outcome = await started;
+    if ("err" in outcome) throw outcome.err;
+    return outcome.read;
+  }
+
+  /** The senders whose doors did not answer in this pull run, or in this retry pass. */
   private unreadableIn(where: "page" | "retry"): Set<string> | null {
-    return where === "page" ? this.unreadableInPage : this.unreadableInPass;
+    return where === "page" ? this.unreadableInRun : this.unreadableInPass;
   }
 
   /** A sender whose contact doors did not answer: said by name, remembered for the page or pass. */
@@ -1380,14 +1452,10 @@ export class DepositPipeline {
       const sender = { deviceId: opened.senderDeviceId, pulledAtMs };
       if (await this.deps.rosters.isFresh(opened.senderUserId, sender)) return "ready";
       if (this.unreadableIn(where)?.has(opened.senderUserId)) return "unreadable";
-      // Not fresh: the door read is the retry pass's, never the page's; with no door there is
-      // nothing to read, and the deposit waits for one.
-      if (where === "page")
-        return (await this.readsADoor(opened.senderUserId)) ? "stale" : "unknown";
-      // No contact door: the named fact, no socket asked (the read says it); the deposit waits.
-      return (await this.deps.rosters.refreshViaHeldDoor(opened.senderUserId))
-        ? "ready"
-        : "unknown";
+      // Not fresh: read where it is judged (the page started it already). No contact door: the
+      // named fact, no socket asked (the read says it); the deposit waits.
+      if (where === "page" && !(await this.readsADoor(opened.senderUserId))) return "unknown";
+      return (await this.readSender(opened.senderUserId, where)) ? "ready" : "unknown";
     } catch (err) {
       // One sender's door out of reads must not hold the mailbox: the deposit is
       // held, the page goes on.
@@ -1872,8 +1940,6 @@ export class DepositPipeline {
             this.deps.catchUp.heldWoken((await this.deps.waiting.wokenHeldCount()) > 0);
           }
           await this.retryPass();
-          // While catching up, the screens that held their re-reads make one for this pass.
-          this.deps.catchUp?.committed();
           // A wake that came during the pass: one more round, so what it made due is not left
           // to the ten-minute timer.
         } while (this.retryAgain);
@@ -2312,11 +2378,10 @@ export class DepositPipeline {
         return;
       }
       try {
-        // Its doors did not answer: the page still being settled files its later deposits by
-        // that name, with no second socket (`unreadableInPage`, as a read in the page did); and
-        // `prejudgeFailed` records it for a retry pass running beside this (`unreadableInPass`).
-        // With neither running, both sets are null and only the rows below are written.
-        if ("err" in outcome && isTransient(outcome.err)) this.unreadableInPage?.add(senderUserId);
+        // Its doors did not answer: the pull run files its later deposits by that name, with no
+        // second socket (`unreadableInRun`, as a read in the page does); and `prejudgeFailed`
+        // records it for a retry pass running beside this (`unreadableInPass`).
+        if ("err" in outcome && isTransient(outcome.err)) this.unreadableInRun.add(senderUserId);
         // Only the rows the lane itself would judge now (due or woken): one in backoff keeps it.
         // MUTATION: every row of the sender — a row in backoff spends a try, and a refusal
         //   releases rows the lane would not have judged yet.
@@ -2510,8 +2575,6 @@ export class DepositPipeline {
               "retry",
             );
     this.addHeldCost("held_judge_ms", this.measureNow() - judgeAt);
-    // A retry reads the door itself: "stale" is a page's verdict only.
-    if (sender === "stale") throw new Error("a retried sender was judged stale");
     if (sender === "unreadable" || sender === "unknown" || sender === "limited") {
       // Still unknown: counted (every ask is), and the group asked again.
       // MUTATION: rescheduled uncounted — the wait sorts first for ever.

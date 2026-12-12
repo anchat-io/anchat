@@ -3,6 +3,7 @@
  * Manages rooms/channels within a group conversation
  */
 
+import { holdWhileCatchingUp } from "@/presentation/hooks/holdWhileCatchingUp";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   RoomWithConversation as GroupRoomWithConversation,
@@ -190,15 +191,19 @@ export function useGroupRooms({
         void loadRooms();
       }, 500);
     };
-    const unsubscribeMessages = infra.emitter.on("messages_changed_global", reloadSoon);
+    // Held while the mailbox catches up, then read once at its end: a long catch-up never
+    // replays its backlog on the room strip.
+    const held = holdWhileCatchingUp(infra.emitter, reloadSoon);
+    const unsubscribeMessages = infra.emitter.on("messages_changed_global", held.handler);
     // (3) Reactions move a room's badge too, and they arrive on their OWN
     // event. Without this the count is computed correctly and then sits there
     // unshown until some unrelated message happens to land — which reads as the
     // reaction badge working intermittently rather than not at all.
-    const unsubscribeReactions = infra.emitter.on("reactions_changed_global", reloadSoon);
+    const unsubscribeReactions = infra.emitter.on("reactions_changed_global", held.handler);
     messagesSubRef.current = () => {
       unsubscribeMessages();
       unsubscribeReactions();
+      held.off();
     };
 
     return () => {
