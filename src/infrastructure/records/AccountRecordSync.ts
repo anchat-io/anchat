@@ -94,6 +94,9 @@ export const RECORD_CHANGED_EVENT = "record.changed";
  */
 export const ACCOUNT_RECORDS_LISTED = "account_records_listed";
 
+/** The account's records became current on this device (`AccountRecordSync.current`). */
+export const ACCOUNT_RECORDS_CURRENT = "account_records_current";
+
 /** The account topic the server appends `record.changed` to. */
 export const recordsTopic = (userId: string): string => `user/${userId}/records`;
 
@@ -172,6 +175,8 @@ export interface AccountRecordSyncDeps {
    * that records its version: from now on another device of the account can deliver here.
    */
   ownPoolLanded?: (tx: Tx) => Promise<void>;
+  /** `current()` turned true in this stack (the door pass runs on it: `ACCOUNT_RECORDS_CURRENT`). */
+  onCurrent?: () => void;
   now?: () => number;
 }
 
@@ -200,6 +205,13 @@ export class AccountRecordSync implements AccountRecords {
   private listing: Promise<void> | null = null;
   private draining = false;
   private rerun = false;
+  /** The sync engine caught up in this stack (`noteCaughtUp`). */
+  private caughtUp = false;
+  /** A whole listing committed (read once per stack by `ensureListed`). */
+  private listed = false;
+  /** No fetch owed after the last drain round, and none noted since. */
+  private nothingOwed = false;
+  private wasCurrent = false;
   /** This device's id once read (`ownDeviceId`), for the lines a laid record writes. */
   private deviceId: string | null = null;
 
@@ -555,7 +567,33 @@ export class AccountRecordSync implements AccountRecords {
    * for the next start or catch-up.
    * MUTATION: the intent kept in memory — a failed fetch or a kill loses the change for good.
    */
+  /**
+   * The account's records are current on this device: the sync caught up in this stack, a whole
+   * listing committed, and no fetch is owed or in flight. A device that is not the primary does
+   * the account's door duties only then (`dutyHere`): one back after days would otherwise judge
+   * every renewal by records its siblings have since changed.
+   * MUTATION: always true — a device opened after a week hands every contact a door.
+   */
+  current(): boolean {
+    return this.caughtUp && this.listed && this.nothingOwed && !this.draining;
+  }
+
+  /** The sync engine reached the tip of every topic in this stack. */
+  noteCaughtUp(): void {
+    this.caughtUp = true;
+    this.drain();
+  }
+
+  private sayIfCurrent(): void {
+    const now = this.current();
+    if (now && !this.wasCurrent) this.deps.onCurrent?.();
+    this.wasCurrent = now;
+  }
+
   async noteChanged(recordId: string, version: number, tx?: Tx): Promise<void> {
+    // Owed a fetch: not current until it is laid, and said again when it is.
+    this.nothingOwed = false;
+    this.wasCurrent = false;
     if (tx) await this.deps.repo.want(recordId, version, tx);
     else await this.deps.db.runInTransaction(own => this.deps.repo.want(recordId, version, own));
     this.drain();
@@ -627,18 +665,25 @@ export class AccountRecordSync implements AccountRecords {
             // other failure leaves that record owed and goes on: one record never blocks the rest.
             // MUTATION: stop at any failure — a record that always fails blocks those after it.
             let refused: unknown = null;
+            const refusedIds = new Set<string>();
             for (const { recordId, version } of await this.deps.repo.wanted()) {
               try {
                 await this.fetchOne(recordId, version);
               } catch (err) {
                 if (isPassingFailure(err)) throw err;
                 refused ??= err;
+                refusedIds.add(recordId);
               }
             }
+            // A record refused for good does not keep the device from being current: it would
+            // never be, and its door duties would wait for a primary for good.
+            const left = await this.deps.repo.wanted();
+            this.nothingOwed = left.every(w => refusedIds.has(w.recordId));
             if (refused !== null) throw refused;
           } while (this.rerun);
         } finally {
           this.draining = false;
+          this.sayIfCurrent();
         }
       },
       err => logStepFailure("account_records.fetch_failed", err),
@@ -701,6 +746,7 @@ export class AccountRecordSync implements AccountRecords {
       this.listing = (async () => {
         const listed = await this.deps.repo.listedOnce();
         if (!listed) await this.listWhole("first");
+        this.listed = true;
       })();
       this.listing.catch(() => {
         this.listing = null;

@@ -6,6 +6,8 @@
 
 import { useCallback } from "react";
 import { showAlert } from "@/shared/alert";
+import type { UnblockResult } from "@/core/use-cases/blocks/blockPerson";
+import { unblockText } from "@/presentation/utils/unblockText";
 
 interface UseBlockUserReturn {
   handleBlockAction: () => void;
@@ -18,8 +20,10 @@ export function useBlockUser(
   isBlocked: boolean,
   onBlockStatusChange: (blocked: boolean) => void,
   blockUser: (id: string) => Promise<void>,
-  unblockUser: (id: string) => Promise<void>,
+  unblockUser: (id: string) => Promise<UnblockResult>,
   onBlockSuccess?: () => void,
+  /** What the screen shows for them, for the unblock's text. */
+  name = "them",
 ): UseBlockUserReturn {
   const handleBlockAction = useCallback(async () => {
     if (!userId || isCurrentUser) return;
@@ -27,9 +31,9 @@ export function useBlockUser(
     if (isBlocked) {
       // Unblock
       try {
-        await unblockUser(profileUserId);
+        const result = await unblockUser(profileUserId);
         onBlockStatusChange(false);
-        showAlert("Success", "Friend has been unblocked");
+        showAlert("Unblocked", unblockText(result, name));
       } catch (error) {
         console.error("[useBlockUser] Error unblocking user:", error);
         showAlert("Error", "Failed to unblock user");
@@ -68,6 +72,7 @@ export function useBlockUser(
     unblockUser,
     onBlockStatusChange,
     onBlockSuccess,
+    name,
   ]);
 
   return {

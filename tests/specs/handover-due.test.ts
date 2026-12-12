@@ -18,11 +18,13 @@ import {
   HANDOVER_SEAL_WAIT_MS,
   HANDED_DOORS_KEPT_PER_PEER,
   HANDOVER_POOL_RESERVE,
+  NON_PRIMARY_DUTY_DELAY_MS,
   NON_PRIMARY_STATEMENT_DELAY_MS,
   STATED_DOOR_MARGIN_MS,
 } from "@/config/deliveryTiming";
 import {
   DoorPoolEmptyError,
+  dutyHere,
   handoverDue,
   heldDoorToState,
   peerWordAtLocal,
@@ -84,12 +86,20 @@ const contact = (over: Partial<ContactBody> = {}): ContactBody => ({
 const due = (
   c: ContactBody,
   now = NOW,
-  opts: { canRenew?: boolean; serverNowMs?: number; primary?: boolean } = {},
+  opts: {
+    canRenew?: boolean;
+    serverNowMs?: number;
+    primary?: boolean;
+    recordsCurrent?: boolean;
+    tokensSpare?: boolean;
+  } = {},
 ) =>
   handoverDue(c, now, OWN, DOOR_EPOCH_MS, {
     serverNowMs: opts.serverNowMs ?? now,
     canRenew: opts.canRenew ?? true,
     primary: opts.primary ?? opts.canRenew ?? true,
+    recordsCurrent: opts.recordsCurrent,
+    tokensSpare: opts.tokensSpare,
   });
 
 describe("handoverDue", () => {
@@ -350,6 +360,95 @@ describe("handoverDue", () => {
     expect(due(contact({ doors_to_peer: [] }), NOW, { canRenew: false })).toBeNull();
     // Told within the rotation interval: no second statement (the record's `named`).
     expect(due({ ...owed, named: { door_id: hex(999), at: NOW - 60_000 } })).toBeNull();
+  });
+
+  describe("any device keeps the doors once the primary is late (the primary goes first)", () => {
+    const sibling = { primary: false, recordsCurrent: true };
+    it("a sibling with current records renews only once the duty has stood five minutes", () => {
+      const epochAt = (ago: number) =>
+        contact({ doors_to_peer: [handed(1, { handed_at: NOW - DOOR_EPOCH_MS - ago })] });
+      // MUTATION (no delay in `dutyHere`): two devices open at once both hand the same door.
+      expect(due(epochAt(4 * 60_000), NOW, sibling)).toBeNull();
+      expect(due(epochAt(NON_PRIMARY_DUTY_DELAY_MS), NOW, sibling)).toBe("renew");
+      // The primary: at once.
+      expect(due(epochAt(0), NOW, { primary: true })).toBe("renew");
+    });
+
+    it("a sibling whose records are not current renews nothing, however overdue", () => {
+      const overdue = contact({
+        doors_to_peer: [handed(1, { handed_at: NOW - DOOR_EPOCH_MS - DAY })],
+      });
+      // MUTATION (`recordsCurrent` not asked): a phone opened after a week hands every contact a door.
+      expect(due(overdue, NOW, { primary: false, recordsCurrent: false })).toBeNull();
+      expect(due(overdue, NOW, sibling)).toBe("renew");
+    });
+
+    it("the duty rule itself", () => {
+      const base = { primary: false, recordsCurrent: true, dueSinceMs: NOW, nowMs: NOW };
+      expect(dutyHere({ ...base, primary: true })).toBe(true);
+      expect(dutyHere(base)).toBe(false);
+      expect(dutyHere({ ...base, nowMs: NOW + NON_PRIMARY_DUTY_DELAY_MS })).toBe(true);
+      expect(
+        dutyHere({ ...base, recordsCurrent: false, nowMs: NOW + NON_PRIMARY_DUTY_DELAY_MS }),
+      ).toBe(false);
+    });
+  });
+
+  describe("a phone with no door of an active contact asks through the contact's intro door, once per loss", () => {
+    const intro = { door_id: hex(300), token: "intro.mac", expires_min: NOW_MIN + 1440 };
+    // Our doors live and fresh, the peer's last door closed an hour ago.
+    const lost = (over: Partial<ContactBody> = {}) =>
+      contact({
+        doors_from_peer: [from(1, { closed_at: NOW - 3600_000 })],
+        doors_to_peer: [handed(1, { handed_at: NOW - 2 * 3600_000 })],
+        peer_intro: intro,
+        ...over,
+      });
+
+    it("asks, then asks no more for that loss, also past the hourly floor", () => {
+      // MUTATION (no ask reason): silent until the epoch, as the pair that stopped for a week.
+      expect(due(lost())).toBe("renew");
+      const asked = lost({
+        doors_to_peer: [
+          handed(1, { handed_at: NOW - 2 * 3600_000 }),
+          handed(2, { handed_at: NOW - 30 * 60_000 }),
+        ],
+      });
+      expect(due(asked)).toBeNull();
+      // MUTATION (no `asked`): a door every hour to a peer that cannot answer.
+      expect(due(asked, NOW + 2 * ROTATION_MIN_INTERVAL_MS)).toBeNull();
+    });
+
+    it("a second loss asks once more", () => {
+      const relost = lost({
+        doors_from_peer: [
+          from(1, { closed_at: NOW - 3600_000 }),
+          from(2, { closed_at: NOW - 60_000, received_at: NOW - 20 * 60_000 }),
+        ],
+        doors_to_peer: [
+          handed(1, { handed_at: NOW - 2 * 3600_000 }),
+          handed(2, { handed_at: NOW - 50 * 60_000 - ROTATION_MIN_INTERVAL_MS }),
+        ],
+      });
+      expect(due(relost)).toBe("renew");
+    });
+
+    it("no ask while the intro tokens are at their reserve", () => {
+      // MUTATION (`tokensSpare` not asked): the person's own search finds no token.
+      expect(due(lost(), NOW, { tokensSpare: false })).toBeNull();
+    });
+
+    it("a sibling asks too once its records are current and the loss stood five minutes", () => {
+      const sibling = { primary: false, recordsCurrent: true };
+      expect(
+        due(lost({ doors_from_peer: [from(1, { closed_at: NOW - 60_000 })] }), NOW, sibling),
+      ).toBeNull();
+      expect(due(lost(), NOW, sibling)).toBe("renew");
+    });
+
+    it("a co-member is never asked this way: its box is its road", () => {
+      expect(due(lost({ state: "co_member" }))).toBeNull();
+    });
   });
 
   it("the margin's arithmetic: a door handed with the pool's least life, renewed an epoch and a pass later, still covers by the margin — the renewal seals plain", () => {

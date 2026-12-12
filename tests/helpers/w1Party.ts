@@ -122,7 +122,18 @@ export function makeParty(
    * rows closed by an end) reads what was queued; delivered rows are SYNCED there and a row an end
    * closed for good is not delivered. Off: the table stays empty, as the older specs expect.
    */
-  opts: { primary?: boolean; nowMs?: number; deviceId?: string; outboxTable?: boolean } = {},
+  opts: {
+    primary?: boolean;
+    nowMs?: number;
+    deviceId?: string;
+    outboxTable?: boolean;
+    /** A device that is not the primary: whether its account records are current. */
+    recordsCurrent?: boolean;
+    /** The contacts this device has something waiting on a door of. */
+    wantsDoor?: (peerUserId: string) => boolean;
+    /** Whether more intro tokens than the reserve are held. */
+    introTokensSpare?: boolean;
+  } = {},
 ): Party {
   const db = makeTestDb();
   addW1Tables(db.raw);
@@ -187,6 +198,9 @@ export function makeParty(
     selfUserId: userId,
     deviceId,
     isPrimary: async () => opts.primary ?? true,
+    recordsCurrent: () => opts.recordsCurrent ?? false,
+    wantsDoor: async peerUserId => opts.wantsDoor?.(peerUserId) ?? false,
+    introTokensSpare: async () => opts.introTokensSpare ?? true,
     ghostTrailOn: async _tx => ghostTrail.on,
     republishDirectory: async () => {
       republished.n++;

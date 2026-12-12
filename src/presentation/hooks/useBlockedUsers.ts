@@ -13,6 +13,7 @@ import {
   unblockUser as unblockUserUseCase,
 } from "@/core/use-cases/blocks";
 import { closeDmSilently } from "@/core/use-cases/dm/closeDm";
+import type { UnblockResult } from "@/core/use-cases/blocks/blockPerson";
 import { logger } from "@/infrastructure/logger";
 
 interface UseBlockedUsersOptions {
@@ -39,7 +40,8 @@ export interface UseBlockedUsersReturn {
   /** Read both lists again now (the pickers' retry after `error`). */
   retry: () => void;
   blockUser: (blockedUserId: string) => Promise<void>;
-  unblockUser: (blockedUserId: string) => Promise<void>;
+  /** What happened to the connection (`unblockText` says it). */
+  unblockUser: (blockedUserId: string) => Promise<UnblockResult>;
   blockAndDeleteConversation: (blockedUserId: string) => Promise<void>;
   isUserBlocked: (userId: string) => boolean;
   isUserBlockedByOther: (userId: string) => boolean;
@@ -118,9 +120,9 @@ export function useBlockedUsers({
   );
 
   const unblockUser = useCallback(
-    async (blockedUserId: string): Promise<void> => {
+    async (blockedUserId: string): Promise<UnblockResult> => {
       const infra = getLocalFirstInfra();
-      await unblockUserUseCase({ blockerUserId: userId, blockedUserId }, infra.relations.block);
+      return unblockUserUseCase({ blockerUserId: userId, blockedUserId }, infra.relations.block);
     },
     [userId],
   );

@@ -31,10 +31,12 @@ import { peerDisplayName, verifiedHandle } from "@/shared/formatters/userDisplay
 import { REQUEST_SHARES_IDENTITY_TEXT } from "@/shared/requestCopy";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import {
+  DM_ALREADY_CONTACT,
   DM_REQUEST_TIER_GATE,
   DM_REQUEST_TIER_UNKNOWN,
   requestDm,
 } from "@/core/use-cases/dm/requestDm";
+import { logger } from "@/infrastructure/logger";
 import { DomainError } from "@/core/use-cases/messages";
 import {
   forgetFoundIntroDoor,
@@ -194,6 +196,19 @@ export default function ComposeScreen() {
         showAlert("Try again", formatUserError(contactTierUnknown));
       } else if (code === DM_REQUEST_NO_DOOR) {
         showAlert("Search again", "Look this account up again to send the request.");
+      } else if (code === DM_ALREADY_CONTACT) {
+        // A friend already: looking them up is the way back when this phone holds no open
+        // door of theirs (`reachNow`); with a door open nothing is done.
+        // MUTATION: refused only — a friend gone silent can never be reached from here.
+        const outcome = await getLocalFirstInfra()
+          .relations.reconnect(targetUserId)
+          .catch(() => "lookup-failed" as const);
+        logger.info("compose.reconnect", { outcome });
+        if (outcome === "reached" || outcome === "handed-over") {
+          showAlert("Reconnecting", `Reconnecting with ${peerDisplayName(targetUser)}.`);
+        } else {
+          showAlert("Already friends", "You're already friends.");
+        }
       } else {
         console.error("[ComposeScreen] Error sending request:", error);
         showAlert("Error", "Failed to send request. Please try again.");
@@ -201,7 +216,7 @@ export default function ComposeScreen() {
     } finally {
       setIsSending(false);
     }
-  }, [userId, targetUserId, isSending, router]);
+  }, [userId, targetUserId, targetUser, isSending, router]);
 
   // Loading state
   if (!targetUser) {

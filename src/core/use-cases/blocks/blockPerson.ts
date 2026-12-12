@@ -27,6 +27,7 @@
  * for this.
  */
 import type { Tx } from "@/infrastructure/db";
+import type { ReachOutcome } from "@/infrastructure/delivery/doorKeeper";
 import { DomainError } from "@/core/use-cases/messages";
 import {
   blockedByRecord,
@@ -51,6 +52,51 @@ export interface BlockPersonDeps {
   senderKeys: Pick<SenderKeyRepository, "markRotationOwed">;
   /** A 1:1 call with them that is ringing or live ends here and now, after the commit. */
   endCallsOnBlock(blockerUserId: string, blockedUserId: string, scope: "USER"): Promise<void>;
+  /**
+   * An unblocked contact with nothing of theirs open to us is reached again at once, after the
+   * unblock's commit (`DoorKeeper.reachNow` with the name lookup). Absent: told "needs-lookup".
+   */
+  reach?(peerUserId: string): Promise<ReachOutcome>;
+}
+
+/** What the person is told after an unblock: the connection's state, never left unsaid. */
+export type UnblockResult =
+  /** Nothing stood. */
+  | "not-blocked"
+  /** Unblocked; no chat with them to resume. */
+  | "unblocked"
+  /** Unblocked; a door of ours is on its way to them, through their door or their intro door. */
+  | "reconnecting"
+  /** Unblocked; they cannot be found by the name on record: their username or pair code. */
+  | "needs-pair"
+  /** Unblocked; the lookup failed (offline): tried again by the door pass. */
+  | "retry-later";
+
+/**
+ * An unblock, then the reach it owes (I8: the person is always told what happened to the
+ * connection). The unblock is one local transaction; the reach runs after its commit.
+ * MUTATION: the reach's outcome discarded — "Unblocked" over a contact that stays silent.
+ */
+export async function unblockAndReach(
+  input: { blockedUserId: string },
+  deps: Omit<BlockPersonDeps, "endCallsOnBlock" | "senderKeys">,
+): Promise<UnblockResult> {
+  const outcome = await unblockPerson(input, deps);
+  if (outcome === "not-blocked" || outcome === "unblocked") return outcome;
+  if (outcome === "handed-over") return "reconnecting";
+  if (!deps.reach) return "needs-pair";
+  const reached = await deps.reach(input.blockedUserId);
+  switch (reached) {
+    case "handed-over":
+    case "reached":
+      return "reconnecting";
+    case "moot":
+      return "unblocked";
+    case "lookup-failed":
+      return "retry-later";
+    default:
+      return "needs-pair";
+  }
 }
 
 /** Whether this account blocked `peerUserId`, by its `block` record. */

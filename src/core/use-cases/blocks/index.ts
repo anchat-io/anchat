@@ -28,9 +28,9 @@ import { blockOpFor, blockPayload, type BlockOp, isUnblockOp, pairOfPayload } fr
 import {
   blockPerson,
   blockPersonWithin,
-  unblockPerson,
+  unblockAndReach,
   type BlockPersonDeps,
-  type UnblockOutcome,
+  type UnblockResult,
 } from "./blockPerson";
 import { blockCalls, unblockCalls, type BlockCallsDeps } from "./blockCalls";
 
@@ -132,9 +132,9 @@ export async function blockUser(
 export async function unblockUser(
   input: { blockerUserId: string; blockedUserId: string },
   deps: Omit<BlockPersonDeps, "endCallsOnBlock" | "senderKeys">,
-): Promise<UnblockOutcome> {
+): Promise<UnblockResult> {
   if (input.blockerUserId !== deps.selfUserId) throw new DomainError("BLOCKER_NOT_THIS_ACCOUNT");
-  return unblockPerson({ blockedUserId: input.blockedUserId }, deps);
+  return unblockAndReach({ blockedUserId: input.blockedUserId }, deps);
 }
 
 /** Block 1:1 calls from a person (messaging unaffected), as the account's own

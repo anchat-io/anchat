@@ -234,6 +234,19 @@ const REFUSE_IF_NOT_MEMBER_SQL = `UPDATE deposit_jobs
 export class DepositJobRepository {
   constructor(private readonly db: DbHandle) {}
 
+  /**
+   * A copy to `userId` (never an own copy) waits `AWAITING_DOOR`: this device holds no open door
+   * of the account. The door pass looks up such a contact first.
+   */
+  async awaitsDoorFor(userId: string): Promise<boolean> {
+    const rows = await this.db.getAllFresh<{ one: number }>(
+      `SELECT 1 AS one FROM deposit_jobs
+        WHERE recipient_user_id = ? AND own_copy = 0 AND state = 'AWAITING_DOOR' LIMIT 1`,
+      [userId],
+    );
+    return rows.length > 0;
+  }
+
   /** The jobs of a row are planned once, in the plan transaction. */
   async insertPlanned(tx: Tx, jobs: readonly NewDepositJob[]): Promise<void> {
     for (const j of jobs) {

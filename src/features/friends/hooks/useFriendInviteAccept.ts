@@ -308,6 +308,14 @@ export function useFriendInviteAccept(): {
           return;
         }
         if (err instanceof DomainError && err.code === DM_ALREADY_CONTACT) {
+          // Friends already: the scan is also the way back when this phone holds no open door
+          // of theirs (`reachNow`: the record's intro door or the name it verified; the QR's own
+          // door is minted for a request, never used for this). With a door open, nothing.
+          // MUTATION: not asked — a friend gone silent stays silent after an in-person scan.
+          void infra.relations.reconnect(qr.userId).then(
+            outcome => logger.info("friend_qr.reconnect", { outcome }),
+            (e: unknown) => logger.error("friend_qr.reconnect_failed", e),
+          );
           // Friends already: the scan's result is the friendship itself.
           // A relation that cannot be read is said, and the refusal's own words
           // ("You're already friends.") stand in for the result.

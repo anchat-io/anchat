@@ -70,6 +70,7 @@ export function makeRecords(
     now?: () => number;
     isPrimary?: boolean;
     ownPoolLanded?: (tx: Tx) => Promise<void>;
+    onCurrent?: () => void;
   },
 ): RecordsHarness {
   ensureRecordTables(f);
@@ -130,6 +131,7 @@ export function makeRecords(
     },
     isRunning: () => true,
     ...(opts.ownPoolLanded ? { ownPoolLanded: opts.ownPoolLanded } : {}),
+    ...(opts.onCurrent ? { onCurrent: opts.onCurrent } : {}),
     now: opts.now,
   });
   return {

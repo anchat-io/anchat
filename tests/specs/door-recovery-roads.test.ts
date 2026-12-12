@@ -48,7 +48,14 @@ let now: number;
 let republished: number;
 let minted: Array<Record<string, unknown>>;
 
-function keeper(opts: { staleReads?: boolean } = {}): DoorKeeper {
+function keeper(
+  opts: {
+    staleReads?: boolean;
+    primary?: boolean;
+    recordsCurrent?: boolean;
+    wants?: ReadonlySet<string>;
+  } = {},
+): DoorKeeper {
   // `staleReads`: the read connection answers from before any record was written.
   const reads = {
     get: async <T>(sql: string, args: readonly (string | number | null)[] = []) =>
@@ -84,7 +91,9 @@ function keeper(opts: { staleReads?: boolean } = {}): DoorKeeper {
     },
     selfUserId: ME,
     deviceId: "me-new",
-    isPrimary: async () => true,
+    isPrimary: async () => opts.primary ?? true,
+    recordsCurrent: () => opts.recordsCurrent ?? false,
+    wantsDoor: async peer => opts.wants?.has(peer) ?? false,
     ghostTrailOn: async () => false,
     republishDirectory: async () => {
       republished += 1;
@@ -256,6 +265,98 @@ describe("a contact reached by nothing is looked up by its recorded handle and h
     expect(await keeper().reachDoorlessContacts(finder)).toEqual({ reached: 0 });
     expect(enqueued).toEqual([]);
     expect(await keeper().openDoorFor(BOB)).toBeNull();
+  });
+
+  it("a sibling of the primary looks up only the contacts it has something waiting on, those first", async () => {
+    await seed(bob(recorded), null);
+    const CAROL = "33333333-3333-4333-8333-333333333333";
+    await put("contact", CAROL, { ...bob(recorded), conversation_id: "dm-carol" });
+    const { finder, asked } = finderOf(async () => null);
+    // Records not current: nothing.
+    expect(
+      await keeper({
+        primary: false,
+        recordsCurrent: false,
+        wants: new Set([BOB]),
+      }).reachDoorlessContacts(finder),
+    ).toEqual({ reached: 0 });
+    expect(asked).toEqual([]);
+    // MUTATION (the primary alone): a copy to Bob waits for as long as the primary is closed.
+    // MUTATION (`wantsDoor` not asked): Carol, with nothing waiting, is looked up too.
+    await keeper({
+      primary: false,
+      recordsCurrent: true,
+      wants: new Set([CAROL]),
+    }).reachDoorlessContacts(finder);
+    expect(asked).toHaveLength(1);
+    expect((await readContact(f.db, CAROL))?.doorless_lookup_at).toBe(NOW);
+    expect((await readContact(f.db, BOB))?.doorless_lookup_at).toBeUndefined();
+  });
+
+  it("the primary looks up first the contacts something waits on, within the cap", async () => {
+    await seed(bob(recorded), null);
+    const others = Array.from(
+      { length: 20 },
+      (_, i) => `3333${String(i).padStart(4, "0")}-3333-4333-8333-333333333333`,
+    );
+    for (const [i, id] of others.entries()) {
+      await put("contact", id, { ...bob(recorded), conversation_id: `dm-${i}` });
+    }
+    const { finder } = finderOf(async () => null);
+    // Three passes a day apart: Bob, whose copy waits, is in each (by chance: 1 in 10 a pass).
+    // MUTATION (wanted not first): Bob's waiting copy is left to chance among twenty-one.
+    for (let pass = 0; pass < 3; pass++) {
+      await keeper({ wants: new Set([BOB]) }).reachDoorlessContacts(finder);
+      expect((await readContact(f.db, BOB))?.doorless_lookup_at).toBe(now);
+      now += DOORLESS_LOOKUP_EVERY_MS;
+    }
+  });
+
+  it("the explicit reach ignores the daily stamp and the cap, takes the record's live intro door with no lookup, and checks the found account", async () => {
+    const liveIntro = {
+      door_id: hex(0xbd),
+      token: "bob-intro-live.mac",
+      expires_min: NOW_MIN + 600,
+    };
+    await seed(bob({ ...recorded, doorless_lookup_at: NOW - 60_000, peer_intro: liveIntro }), null);
+    const { finder, asked } = finderOf(async () => ({ userId: BOB, introDoor: foundIntro }));
+    // MUTATION (held by the stamp): an unblock right after a failed pass reaches nobody.
+    expect(await keeper().reachNow(BOB, finder)).toBe("handed-over");
+    expect(asked).toEqual([]);
+    expect(
+      enqueued.filter(o => (o.payload as { type?: string }).type === "door.handover"),
+    ).toHaveLength(1);
+    // The intro door dead: looked up under the pinned key.
+    await put("contact", BOB, {
+      ...(await readContact(f.db, BOB))!,
+      doors_to_peer: [],
+      peer_intro: { ...liveIntro, expires_min: NOW_MIN - 1 },
+    });
+    expect(await keeper().reachNow(BOB, finder)).toBe("reached");
+    expect(asked).toEqual([{ name: "bob", key: BOB_KEY }]);
+    // A name taken over since: refused by name, nothing handed.
+    // MUTATION (the found account not compared): our door handed to the name's new holder.
+    await put("contact", BOB, {
+      ...(await readContact(f.db, BOB))!,
+      peer_intro: { ...liveIntro, expires_min: NOW_MIN - 1 },
+    });
+    const before = enqueued.length;
+    const other = finderOf(async () => ({ userId: ME, introDoor: foundIntro }));
+    expect(await keeper().reachNow(BOB, other.finder)).toBe("other-account");
+    expect(enqueued.length).toBe(before);
+    // An open door of theirs: nothing to do.
+    await put("contact", BOB, {
+      ...(await readContact(f.db, BOB))!,
+      doors_from_peer: [
+        {
+          door_id: hex(0xb9),
+          token: "open.mac",
+          expires_min: NOW_MIN + 60,
+          issuer_device: "bob-1",
+        },
+      ],
+    });
+    expect(await keeper().reachNow(BOB, finder)).toBe("moot");
   });
 
   it("the projection keeps the verified handle and the pinned key in the contact record", async () => {

@@ -737,6 +737,50 @@ describe("the intro door and the ring key", () => {
     expect(A.republished.n).toBe(2);
   });
 
+  it("a sibling of the primary keeps the intro door once the held one has a day or less left", async () => {
+    // Records not current: nothing, whatever the door's age.
+    const cold = makeParty("carol", { primary: false, recordsCurrent: false });
+    expect(await cold.doors.rotateIntroIfDue()).toBe("not-primary");
+    const A = makeParty("alice", { primary: false, recordsCurrent: true });
+    // None held (the primary closed past its life): minted at once.
+    // MUTATION (the primary alone): the account has no intro door while the primary is closed.
+    expect(await A.doors.rotateIntroIfDue()).toBe("rotated");
+    // 25 hours left: the primary's turn still.
+    A.clock.now += 7 * DAY - 25 * 3600_000;
+    // MUTATION (the primary's threshold): a sibling mints a second intro door every epoch.
+    expect(await A.doors.rotateIntroIfDue()).toBe("not-primary");
+    A.clock.now += 2 * 3600_000;
+    expect(await A.doors.rotateIntroIfDue()).toBe("rotated");
+    expect(A.mints.filter(m => m.kind === "intro")).toHaveLength(2);
+    expect(A.republished.n).toBe(2);
+  });
+
+  it("a sibling of the primary keeps the own doors once none has more than a day left", async () => {
+    const cold = makeParty("carol", { primary: false, recordsCurrent: false });
+    await goLive(cold);
+    expect(await cold.doors.ensureOwnDoors()).toBe("not-primary");
+    const A = makeParty("alice", { primary: false, recordsCurrent: true });
+    await goLive(A);
+    // MUTATION (the primary alone): own copies wait while the primary is closed.
+    expect(await A.doors.ensureOwnDoors()).toBe("added");
+    expect(await A.doors.ensureOwnDoors()).toBe("not-primary");
+    const held = async () =>
+      (
+        JSON.parse(
+          (
+            A.db.raw
+              .prepare(`SELECT body FROM account_records_local WHERE kind = 'own-doors'`)
+              .get() as { body: string }
+          ).body,
+        ) as { doors: { expires_min: number }[] }
+      ).doors;
+    const life = Math.max(...(await held()).map(d => d.expires_min)) * 60_000 - A.clock.now;
+    A.clock.now += life - 25 * 3600_000;
+    expect(await A.doors.ensureOwnDoors()).toBe("not-primary");
+    A.clock.now += 2 * 3600_000;
+    expect(await A.doors.ensureOwnDoors()).toBe("added");
+  });
+
   it("the hand-over carries this account's ring key for that contact, and raises its door first", async () => {
     const A = makeParty("alice");
     const B = makeParty("bob");

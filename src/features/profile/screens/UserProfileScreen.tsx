@@ -207,6 +207,7 @@ export default function UserProfileScreen() {
     // Navigate to chats after blocking (pop to the existing tabs root,
     // not a duplicate (tabs) — UserProfile is pushed on top of the tabs here).
     () => exitToTabs(router),
+    user ? peerDisplayName(user) : undefined,
   );
 
   // Mute functionality for direct conversations

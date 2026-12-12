@@ -67,6 +67,8 @@ import {
   HANDOVER_POOL_RESERVE,
   HANDOVER_SEAL_WAIT_MS,
   NON_PRIMARY_STATEMENT_DELAY_MS,
+  NON_PRIMARY_DUTY_DELAY_MS,
+  STAND_IN_DOOR_MARGIN_MS,
   STATED_DOOR_MARGIN_MS,
 } from "@/config/deliveryTiming";
 import { FIRST_OF_RELATION_FIELD, HANDOVER_DOOR_REVOKED, type HandoverSeal } from "./interfaces";
@@ -452,6 +454,17 @@ export function peerDeviceWaitChangesAtMin(contact: ContactBody, nowMin: number)
  * the record pinned) before any of the served roster is believed: the account found and its
  * intro door, or null when the name finds nothing. A key that differs throws by name.
  */
+/** What an explicit reach of a contact did (`DoorKeeper.reachNow`). */
+export type ReachOutcome =
+  | "handed-over"
+  | "reached"
+  | "moot"
+  | "no-name"
+  | "no-pinned-key"
+  | "not-found"
+  | "other-account"
+  | "lookup-failed";
+
 export interface IntroDoorFinder {
   /** Whether more than `reserve` lookup and intro tokens are held. */
   spare(reserve: number): Promise<boolean>;
@@ -800,6 +813,26 @@ export function coverageEndMs(
 }
 
 /**
+ * Who does a duty of the account's doors that is due: the primary at once; any other device once
+ * the duty has been due `NON_PRIMARY_DUTY_DELAY_MS` and is still not done, and only while its
+ * account records are current (a device back after days would otherwise see every renewal as
+ * overdue before its records arrive, and hand a door to every contact).
+ * Pure; `handover-due.test.ts`.
+ * MUTATION: no delay — two devices of the account open at once both hand the same door.
+ * MUTATION: records not asked — a device opened after a week hands every contact a door its
+ *   sibling already handed.
+ */
+export function dutyHere(o: {
+  primary: boolean;
+  recordsCurrent: boolean;
+  dueSinceMs: number;
+  nowMs: number;
+}): boolean {
+  if (o.primary) return true;
+  return o.recordsCurrent && o.nowMs - o.dueSinceMs >= NON_PRIMARY_DUTY_DELAY_MS;
+}
+
+/**
  * What the door pass owes a contact now: a new door
  * (`renew`), a statement of the door held (`state`: `{ doors: [], holds_door }`, plain), or nothing.
  *
@@ -841,7 +874,16 @@ export function handoverDue(
   nowMs: number,
   ownStandingDevices: ReadonlySet<string> | null,
   epochMs: number,
-  opts: { serverNowMs: number; canRenew: boolean; primary: boolean },
+  opts: {
+    serverNowMs: number;
+    /** The pool has doors to spare for a renewal. */
+    canRenew: boolean;
+    primary: boolean;
+    /** This device's account records are current (`AccountRecordSync.current`): see `dutyHere`. */
+    recordsCurrent?: boolean;
+    /** An ask through the intro door may spend a token (`DoorKeeperDeps.introTokensSpare`). */
+    tokensSpare?: boolean;
+  },
 ): "renew" | "state" | null {
   const nowMin = Math.floor(nowMs / 60_000);
   if (contact.state === "co_member") {
@@ -867,11 +909,31 @@ export function handoverDue(
   // MUTATION (T3/U1): any hand-over not proofed renews — one on its way, or through a stranger's
   //   door, is handed again every hour, and an absent peer's one-time prekeys drain.
   const sealedPlain = newestEntry?.plain === true && newestEntry.proofed !== true;
-  const wanted =
-    live.length === 0 ||
-    nowMs - newest >= epochMs ||
-    (!covered && (sinceWord || sealedPlain)) ||
-    (owed && (!covered || nowMs - newest >= epochMs / 2));
+  // An active contact of whom this device holds no open door, the intro door alive: it asks
+  // through the intro door, once per loss — a door handed at or after the last door it held of
+  // the peer closed or ran out is the ask, and stands on the record.
+  // MUTATION (no `asked`): a door every hour to a peer that cannot answer.
+  // MUTATION (no reason): silent until the epoch, as the pair that stopped talking for a week.
+  const lostAtMs =
+    contact.state === "active" && heldDoorToState(contact, nowMin) === null
+      ? Math.max(0, ...contact.doors_from_peer.map(d => d.closed_at ?? d.expires_min * 60_000))
+      : null;
+  const asking =
+    lostAtMs !== null && !live.some(d => d.handed_at >= lostAtMs) && opts.tokensSpare !== false;
+  // When each reason became true, on this device's clock: a device that is not the primary
+  // acts only once the earliest has stood `NON_PRIMARY_DUTY_DELAY_MS` (`dutyHere`).
+  const since: number[] = [];
+  if (live.length === 0) since.push(0);
+  if (nowMs - newest >= epochMs) since.push(newest + epochMs);
+  if (!covered && sinceWord) since.push(peerWordAtLocal(contact, nowMs, opts.serverNowMs));
+  if (!covered && sealedPlain) since.push(end === null ? 0 : end - STATED_DOOR_MARGIN_MS);
+  if (owed && (!covered || nowMs - newest >= epochMs / 2)) {
+    const got = heldDoorEntry(contact, nowMin)?.received_at ?? 0;
+    since.push(covered ? Math.max(got, newest + epochMs / 2) : got);
+  }
+  if (asking) since.push(lostAtMs as number);
+  const wanted = since.length > 0;
+  const wantedSince = wanted ? Math.min(...since) : nowMs;
   // MUTATION: not asked — every pass hands a door while the last one waits for a door,
   //   a session or a socket.
   const named = contact.peer_names?.door_id ?? null;
@@ -883,7 +945,13 @@ export function handoverDue(
   //   back-off standing for hours past its end.
   const refused = contact.handover_refused;
   const backingOff = refused !== undefined && opts.serverNowMs - refused.at < refused.wait_ms;
-  if (wanted && !pending && !floored && !backingOff && opts.canRenew) return "renew";
+  const here = dutyHere({
+    primary: opts.primary,
+    recordsCurrent: opts.recordsCurrent === true,
+    dueSinceMs: wantedSince,
+    nowMs,
+  });
+  if (wanted && !pending && !floored && !backingOff && opts.canRenew && here) return "renew";
   const told = contact.named;
   const toldLately = told !== undefined && opts.serverNowMs - told.at < ROTATION_MIN_INTERVAL_MS;
   // MUTATION: no wait — every device of the account states a new door at once, before the
@@ -1669,8 +1737,25 @@ export interface DoorKeeperDeps {
   outbox: { enqueue(tx: Tx, op: OutboxOpInput): Promise<{ outbox_id: string }> };
   selfUserId: string;
   deviceId: string;
-  /** Whether this device is the account's primary (it renews, rotates, keeps own doors). */
+  /** Whether this device is the account's primary (it renews, rotates, keeps own doors first). */
   isPrimary(): Promise<boolean>;
+  /**
+   * This device's account records are current (`AccountRecordSync.current`): a device that is not
+   * the primary does the account's door duties only then (`dutyHere`). Absent: never current, so
+   * only the primary does them.
+   */
+  recordsCurrent?(): boolean;
+  /**
+   * More than `reserve` intro tokens are held (`IntroDoorFinder.spare`): an ask through a
+   * contact's intro door spends one. Absent: spare.
+   */
+  introTokensSpare?(reserve: number): Promise<boolean>;
+  /**
+   * This device has something waiting on a door of `peerUserId`: a copy to it `AWAITING_DOOR`, or
+   * a deposit from it held `sender-unknown`. A device that is not the primary looks up only such
+   * contacts. Absent: none.
+   */
+  wantsDoor?(peerUserId: string): Promise<boolean>;
   /**
    * Ghost Trail, read through the caller's transaction. Every reader is inside
    * one (a request, a hand-over, the flags' sync), and a read on the write
@@ -2638,13 +2723,20 @@ export class DoorKeeper implements DoorSource {
    * counted from the records, so the passes a burst of `DOORS_CHANGED` runs share it): each
    * such seal is forced. An idle contact costs one control deposit per epoch per contact
    * device; a co-member pair settles at one forced hand-over and one statement.
+   * A renewal goes from the primary, or from any other device whose records are current once it
+   * has been due `NON_PRIMARY_DUTY_DELAY_MS` (`dutyHere`): a primary left closed never leaves a
+   * contact without a door.
    * MUTATION: the primary alone — a statement owed while the primary is away waits for it.
    * MUTATION: the empty pool rethrown — every contact after the first unserved waits, its
    *   statement included, and the same contacts starve every pass.
    */
   async handoverPass(): Promise<{ renewed: number; stated: number }> {
     const primary = await this.deps.isPrimary();
-    if (primary) await this.ensurePool();
+    const recordsCurrent = this.deps.recordsCurrent?.() ?? false;
+    // Any device may renew (`dutyHere`): its pool is filled first. The pass's own `pool` step
+    // runs on every device already.
+    if (primary || recordsCurrent) await this.ensurePool();
+    const tokensSpare = (await this.deps.introTokensSpare?.(DOORLESS_TOKEN_RESERVE)) ?? true;
     // A co-member's pair doors are renewed as a contact's are.
     const held = await this.listContacts(["active", "co_member"]);
     const own = await this.deps.ownDeviceIds();
@@ -2697,6 +2789,8 @@ export class DoorKeeper implements DoorSource {
             serverNowMs: this.deps.serverNowMs(),
             canRenew,
             primary,
+            recordsCurrent,
+            tokensSpare,
           });
         let due = dueWith(mayRenew);
         if (due === "renew" && capped) {
@@ -2712,7 +2806,7 @@ export class DoorKeeper implements DoorSource {
     for (const { peerUserId } of order) {
       let done: "renew" | "state" | null;
       try {
-        done = await passOne(peerUserId, primary && !poolEmpty);
+        done = await passOne(peerUserId, (primary || recordsCurrent) && !poolEmpty);
       } catch (err) {
         // The one expected failure: the pool, short of its reserve. The transaction rolled
         // back; the contact is passed again without a renewal (a statement may still be owed).
@@ -2724,6 +2818,7 @@ export class DoorKeeper implements DoorSource {
       if (done === "renew") renewed++;
       else if (done === "state") stated++;
     }
+    if (!tokensSpare) logger.info("doors.ask_deferred", { reason: "token-reserve" });
     if (renewed + stated > 0) logger.info("doors.handovers_due", { renewed, stated });
     if (deferred > 0) logger.info("doors.handovers_deferred_forced_cap", { deferred });
     return { renewed, stated };
@@ -3204,7 +3299,9 @@ export class DoorKeeper implements DoorSource {
    *   where a name exists, believes the account the server serves for it (trust on first use).
    */
   async recordContactIdentities(): Promise<{ recorded: number }> {
-    if (!(await this.deps.isPrimary())) return { recorded: 0 };
+    // Any device: it sets only values equal on every device, and writes only on a change.
+    // MUTATION: the primary alone — a contact first verified while the primary is closed has
+    //   no name to be looked up by.
     let recorded = 0;
     // A request of ours too: its re-ask looks the peer up by them once their
     // intro door has run out (`reaskUnansweredRequests`).
@@ -3267,18 +3364,31 @@ export class DoorKeeper implements DoorSource {
    *   never reached again.
    */
   async reachDoorlessContacts(finder: IntroDoorFinder): Promise<{ reached: number }> {
-    if (!(await this.deps.isPrimary())) return { reached: 0 };
+    // The primary looks up every due contact; any other device whose records are current only
+    // those it has something waiting on (`wantsDoor`): a primary left closed never leaves a
+    // waiting copy or a held deposit without a lookup. Those with a want go first.
+    // MUTATION: the primary alone — a copy waits AWAITING_DOOR for as long as the primary is closed.
+    const primary = await this.deps.isPrimary();
+    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) return { reached: 0 };
     const due: string[] = [];
+    const wanting = new Set<string>();
     for (const { peerUserId } of await this.listContacts(["active"])) {
       const contact = await readContact(this.freshReader, peerUserId);
       if (!contact || !doorless(contact, this.nowMin())) continue;
       if (this.now() - (contact.doorless_lookup_at ?? 0) < DOORLESS_LOOKUP_EVERY_MS) continue;
       if (await blockedByRecord(this.freshReader, peerUserId)) continue;
+      const wants = (await this.deps.wantsDoor?.(peerUserId)) ?? false;
+      if (!primary && !wants) continue;
+      if (wants) wanting.add(peerUserId);
       due.push(peerUserId);
     }
     let reached = 0;
     // MUTATION: every due contact in one pass, in order — a burst of lookups links them.
-    for (const peerUserId of shuffled(due).slice(0, DOORLESS_LOOKUPS_PER_PASS)) {
+    const ordered = [
+      ...shuffled(due.filter(id => wanting.has(id))),
+      ...shuffled(due.filter(id => !wanting.has(id))),
+    ];
+    for (const peerUserId of ordered.slice(0, DOORLESS_LOOKUPS_PER_PASS)) {
       // MUTATION: no reserve — a recovery's lookups leave the person's own search exhausted.
       if (!(await finder.spare(DOORLESS_TOKEN_RESERVE))) {
         logger.info("doors.doorless_lookup_deferred", { reason: "token-reserve" });
@@ -3351,6 +3461,68 @@ export class DoorKeeper implements DoorSource {
       }
       emitDoorsChanged(tx, peerUserId);
       return "reached";
+    });
+  }
+
+  /**
+   * The explicit reach of an `active`, unblocked contact this device holds no open door of (an
+   * unblock, a search or a pair code of an existing friend, the Verify screen): not held by the
+   * daily stamp or the per-pass cap. The road, in order: the record's live intro door, else a
+   * lookup of the verified name under the account key the record pinned (a name taken over since
+   * finds another account, refused by name). Then a hand-over through it, as the doorless reach
+   * does. The relation and its conversation are kept: nothing is closed, erased or asked again.
+   * MUTATION: the found account not compared — our door handed to whoever holds the name now.
+   */
+  async reachNow(peerUserId: string, finder: IntroDoorFinder | null): Promise<ReachOutcome> {
+    const contact = await readContact(this.freshReader, peerUserId);
+    if (!contact || contact.state !== "active") return "moot";
+    if (await blockedByRecord(this.freshReader, peerUserId)) return "moot";
+    const nowMin = this.nowMin();
+    if (openDoors(contact.doors_from_peer, nowMin).length > 0) return "moot";
+    // The record's intro door, when alive, is the road: no lookup is spent.
+    const introAlive =
+      !!contact.peer_intro &&
+      contact.peer_intro.closed_at === undefined &&
+      contact.peer_intro.expires_min > nowMin;
+    let intro: HandedDoor | null = null;
+    let looked = false;
+    if (!introAlive) {
+      const handle = contact.verified_handle ?? null;
+      const key = contact.pinned_account_key ?? null;
+      if (!handle) return "no-name";
+      if (!key) return "no-pinned-key";
+      if (!finder) return "lookup-failed";
+      try {
+        const hit = await finder.find(handle, key);
+        if (!hit) return "not-found";
+        if (hit.userId !== peerUserId) return "other-account";
+        intro = hit.introDoor;
+        looked = true;
+      } catch (err) {
+        logger.warn("doors.reach_lookup_failed", {
+          error: err instanceof Error ? err.name : "unknown",
+        });
+        return "lookup-failed";
+      }
+    }
+    return this.deps.db.runInTransaction(async tx => {
+      const held = await readContact(tx, peerUserId);
+      if (!held || held.state !== "active") return "moot";
+      if (await blockedByRecord(tx, peerUserId)) return "moot";
+      if (openDoors(held.doors_from_peer, this.nowMin()).length > 0) return "moot";
+      const next: ContactBody = intro
+        ? {
+            ...held,
+            peer_intro: handedIntro(held.peer_intro, intro),
+            doorless_lookup_at: this.now(),
+          }
+        : held;
+      const handed = await this.queueHandover(tx, peerUserId, next);
+      if (acceptUnconfirmed(held))
+        await this.resendAccept(tx, peerUserId, next, handed, "doorless");
+      emitDoorsChanged(tx, peerUserId);
+      logger.info("doors.reached_now", { looked });
+      return looked ? ("reached" as const) : ("handed-over" as const);
     });
   }
 
@@ -4047,7 +4219,13 @@ export class DoorKeeper implements DoorSource {
    * directory republished so a stranger's lookup finds the new one.
    */
   async rotateIntroIfDue(): Promise<"current" | "rotated" | "not-primary"> {
-    if (!(await this.deps.isPrimary())) return "not-primary";
+    // Any other device whose records are current keeps it once the held one has
+    // `STAND_IN_DOOR_MARGIN_MS` or less left: a primary left closed never leaves the account
+    // without an intro door. "not-primary" means "not due here".
+    // MUTATION: the primary alone — a primary closed past the door's life makes the account
+    //   unreachable to every contact that lost its doors.
+    const primary = await this.deps.isPrimary();
+    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) return "not-primary";
     // Fresh: a rotation that just committed must be seen, or the next pass mints and
     // republishes a second intro door.
     const raw = await this.introDoorRaw(this.freshReader);
@@ -4057,7 +4235,13 @@ export class DoorKeeper implements DoorSource {
     const held = raw ? liveOwnDoors([raw], await this.deps.ownDeviceIds())[0] : undefined;
     const epochMin = this.deps.timing.doorEpochMs / 60_000;
     // An intro door is minted with the full TTL; it is due once an epoch of it is spent.
-    if (held && held.expires_min - this.nowMin() > INTRO_TTL_MIN - epochMin) return "current";
+    if (primary && held && held.expires_min - this.nowMin() > INTRO_TTL_MIN - epochMin) {
+      return "current";
+    }
+    // MUTATION: the primary's threshold here — a sibling mints a second intro door every epoch.
+    if (!primary && held && (held.expires_min - this.nowMin()) * 60_000 > STAND_IN_DOOR_MARGIN_MS) {
+      return "not-primary";
+    }
     const res = await this.deps.rpc.invoke<{ doors?: unknown }>("door.mint", {
       kind: "intro",
       count: 1,
@@ -4090,7 +4274,21 @@ export class DoorKeeper implements DoorSource {
    * own copies on an anonymous socket.
    */
   async ensureOwnDoors(): Promise<"current" | "added" | "not-primary"> {
-    if (!(await this.deps.isPrimary())) return "not-primary";
+    // Any other device whose records are current keeps them once no own door has more than
+    // `STAND_IN_DOOR_MARGIN_MS` left: own copies (read positions, a call's answer) never wait
+    // for a primary left closed. "not-primary" means "not due here".
+    const primary = await this.deps.isPrimary();
+    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) return "not-primary";
+    if (!primary) {
+      const held = liveOwnDoors(
+        await readPool(this.freshReader, "own-doors", "self"),
+        await this.deps.ownDeviceIds(),
+      );
+      const nowMin = this.nowMin();
+      if (held.some(d => (d.expires_min - nowMin) * 60_000 > STAND_IN_DOOR_MARGIN_MS)) {
+        return "not-primary";
+      }
+    }
     await this.ensurePool();
     return this.deps.db.runInTransaction(async tx => {
       // Only the doors of a device the current own roster lists count, and only they are kept:

@@ -78,6 +78,8 @@ import {
   type PeerVanished,
 } from "@/infrastructure/delivery/interfaces";
 import { DOORS_CHANGED, depositDoorState } from "@/infrastructure/delivery/DepositScheduler";
+/** Something waits on a contact's door (a held deposit, a copy): the door pass is asked for. */
+const DOOR_PASS_WANTED = "door_pass_wanted";
 import { makeRosterProofSource } from "@/infrastructure/delivery/rosterProofSource";
 import {
   blockedByRecord,
@@ -422,6 +424,7 @@ import {
   AccountRecordSync,
   recordsTopic,
   registerAccountRecordApplyHandlers,
+  ACCOUNT_RECORDS_CURRENT,
 } from "@/infrastructure/records/AccountRecordSync";
 import { keptRecordsRoot } from "@/infrastructure/records/recordsRoot";
 import { isDeviceOnlyConversation } from "@/infrastructure/sync/deviceOnlyConversation";
@@ -3611,6 +3614,8 @@ export async function createLocalFirstInfra(
   // the local tables the screens read in the transaction that writes them.
   const accountRecords = new AccountRecordSync({
     selfUserId: () => opts.currentUserId ?? null,
+    // A sibling of the primary may now keep the account's doors (`dutyHere`): the pass runs.
+    onCurrent: () => emitter.emit(ACCOUNT_RECORDS_CURRENT),
     ownDeviceId: async () => {
       const deviceId = (await devicePrekeySecretRepo.findIdentity())?.device_id;
       if (!deviceId)
@@ -3705,6 +3710,7 @@ export async function createLocalFirstInfra(
     catchUp,
     onCaughtUp: async startedAtIso => {
       await noteRetryFact(SELF, "synced", startedAtIso);
+      accountRecords.noteCaughtUp();
     },
     // "" before provisioning: the server floors a device it does not know yet at
     // now, which is right — nothing written before it exists was sealed to it.
@@ -4953,7 +4959,10 @@ export async function createLocalFirstInfra(
     },
     // A deposit from a sender this device holds no roster of: a private group's co-member is
     // reached through the group (`reachSender`), whose adopted door makes the deposit due again.
-    senderUnknown: senderUserId =>
+    senderUnknown: senderUserId => {
+      // A contact's deposit waits for a door of theirs: the door pass asks for one.
+      // MUTATION: not wired — the deposit waits for the hourly pass.
+      emitter.emit(DOOR_PASS_WANTED, { reason: "sender_waits" });
       lifetime.run(
         "glog.reach_sender",
         async () => {
@@ -4968,11 +4977,14 @@ export async function createLocalFirstInfra(
           }
         },
         err => logStepFailure("glog.reach_sender_failed", err),
-      ),
+      );
+    },
     // A copy waits for a door (any kind): the account is reached through every live private group
     // listing it (`reachForAwaitingCopy`), whose adopted door makes the copy due again
     // (DOORS_CHANGED, emitted by the adoption's own transaction).
-    peerCopyAwaitsDoor: userId =>
+    peerCopyAwaitsDoor: userId => {
+      // The door pass asks the contact for a door (or looks it up).
+      emitter.emit(DOOR_PASS_WANTED, { reason: "copy_waits" });
       lifetime.run(
         "glog.reach_awaiting_copy",
         async () => {
@@ -4989,7 +5001,8 @@ export async function createLocalFirstInfra(
           );
         },
         err => logStepFailure("glog.reach_awaiting_copy_failed", err),
-      ),
+      );
+    },
     // A carried roster proof advanced a sender's roster: the private groups listing the account
     // read their logs once for that advance.
     carriedRosterAdvanced: (senderUserId, rosterVersion) =>
@@ -5516,6 +5529,13 @@ export async function createLocalFirstInfra(
         selfUserId: deliveryUserId,
         deviceId,
         isPrimary,
+        // Any device whose records are current keeps the doors once the primary is late
+        // (`dutyHere`).
+        recordsCurrent: () => accountRecords.current(),
+        introTokensSpare: reserve => findIntroDoorByName.spare(reserve),
+        wantsDoor: async peerUserId =>
+          (await new DepositJobRepository(dbHandle).awaitsDoorFor(peerUserId)) ||
+          (await new DepositWaitingRepository(dbHandle).heldUnknownFrom(peerUserId)),
         ghostTrailOn: tx => ownGhostTrailOn(tx, deliveryUserId),
         republishDirectory: async () => {
           await publisher.republish();
@@ -6679,7 +6699,12 @@ export async function createLocalFirstInfra(
             now: () => Date.now(),
             senderKeys: senderKeyRepo,
             endCallsOnBlock,
+            // An unblocked contact with nothing of theirs open is reached again at once.
+            reach: peerUserId => keeper.reachNow(peerUserId, findIntroDoorByName),
           },
+          // A friend this device holds no open door of, reached again at once: a search or a
+          // pair code of them, the Verify screen. The relation and its chat are kept.
+          reconnect: peerUserId => keeper.reachNow(peerUserId, findIntroDoorByName),
         },
         ports: {
           doors: transportDoorSource(keeper),
@@ -6975,13 +7000,23 @@ export async function createLocalFirstInfra(
   // A contact's doors changed (a hand-over or a statement merged, a box adopted): what the pass
   // owes for it (a statement, a hand-over) is decided once for the burst.
   let doorPassSoon: (() => void) | null = null;
-  const unwireDoorPassOnDoors = emitter.on(DOORS_CHANGED, () => {
+  const doorPassDebounced = (reason: string) => {
     if (doorPassSoon) return;
     doorPassSoon = lifetime.after(DOOR_PASS_DEBOUNCE_MS, () => {
       doorPassSoon = null;
-      doorPass("doors_changed");
+      doorPass(reason);
     });
-  });
+  };
+  const unwireDoorPassOnDoors = emitter.on(DOORS_CHANGED, () => doorPassDebounced("doors_changed"));
+  // Something waits on a contact's door (a held deposit, a copy): the pass asks for one, once
+  // for the burst. Never DOORS_CHANGED: that wakes the waiting rows, which would wait again.
+  const unwireDoorPassOnWait = emitter.on(DOOR_PASS_WANTED, payload =>
+    doorPassDebounced(String((payload as { reason?: string } | undefined)?.reason ?? "wait")),
+  );
+  // The account's records became current: a sibling of the primary may keep the doors now.
+  const unwireDoorPassOnRecords = emitter.on(ACCOUNT_RECORDS_CURRENT, () =>
+    doorPassDebounced("records_current"),
+  );
   // The account's Ghost Trail moved: every door we handed is flagged as it says
   // now. Raised by every writer of the own flag (`profileRows`): this
   // device's toggle, and another device's arriving in the own profile — the
@@ -8886,6 +8921,8 @@ export async function createLocalFirstInfra(
         doorPassOnOwnRoster: unwireDoorPassOnOwnRoster,
         doorPassTimer: () => clearInterval(doorPassTimer),
         doorPassOnDoors: unwireDoorPassOnDoors,
+        doorPassOnWait: unwireDoorPassOnWait,
+        doorPassOnRecords: unwireDoorPassOnRecords,
         // The debounced door pass a DOORS_CHANGED scheduled ends with the stack.
         doorPassDebounce: () => doorPassSoon?.(),
         ghostTrailFlags: unwireGhostTrailFlags,

@@ -103,6 +103,22 @@ export const HANDOVER_POOL_RESERVE = 4;
 export const NON_PRIMARY_STATEMENT_DELAY_MS = 5 * 60 * 1000;
 
 /**
+ * How long a duty of the account's doors (a renewal, the intro door, the own doors) must have been
+ * due and still undone before a device that is not the primary does it: the primary goes first,
+ * and what a sibling did first is heard through the records before this device acts. One figure,
+ * one reason, with `NON_PRIMARY_STATEMENT_DELAY_MS`. An order of turns, not a bound: a primary
+ * left closed for days makes no contact wait longer than this.
+ */
+export const NON_PRIMARY_DUTY_DELAY_MS = NON_PRIMARY_STATEMENT_DELAY_MS;
+
+/**
+ * A device that is not the primary keeps the account's intro door and own doors once the one held
+ * has this long or less left: a phone opened once a day keeps the account reachable while the
+ * primary is closed. The primary keeps its own epoch rule.
+ */
+export const STAND_IN_DOOR_MARGIN_MS = 24 * 60 * 60 * 1000;
+
+/**
  * How long a fresh hand-over of the current generation stands in for a group's door box while
  * the peer has named none of ours: the hand-over carries its own door
  * and, uncovered, its roster proof, so the peer can open it without the box. It is the delivery

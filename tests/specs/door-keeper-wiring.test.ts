@@ -113,17 +113,49 @@ describe("the door keeper is wired", () => {
     });
 
     it("runs the pass again on a contact's doors changing, once per burst, by the stack's lifetime", () => {
+      const debounce = root.slice(
+        root.indexOf("const doorPassDebounced"),
+        root.indexOf("const doorPassDebounced") + 300,
+      );
+      // MUTATION: a raw timer — the pass outlives the stack that closed.
+      expect(debounce).toContain("lifetime.after(DOOR_PASS_DEBOUNCE_MS");
+      expect(debounce).toContain("doorPass(reason)");
       const onDoors = root.slice(
         root.indexOf("const unwireDoorPassOnDoors"),
-        root.indexOf("const unwireDoorPassOnDoors") + 400,
+        root.indexOf("const unwireDoorPassOnDoors") + 900,
       );
       // MUTATION: not run on DOORS_CHANGED — a statement owed waits up to an hour.
-      expect(onDoors).toContain("emitter.on(DOORS_CHANGED");
-      // MUTATION: a raw timer — the pass outlives the stack that closed.
-      expect(onDoors).toContain("lifetime.after(DOOR_PASS_DEBOUNCE_MS");
-      expect(onDoors).toContain('doorPass("doors_changed")');
+      expect(onDoors).toContain(
+        'emitter.on(DOORS_CHANGED, () => doorPassDebounced("doors_changed"))',
+      );
       // Torn down with the stack, in the shutdown disposers' form (`name: unwireX,`).
       expect(root).toContain("doorPassOnDoors: unwireDoorPassOnDoors,");
+    });
+
+    it("runs the pass, once per burst, when something waits on a contact's door, and when the records turn current", () => {
+      const onDoors = root.slice(
+        root.indexOf("const unwireDoorPassOnDoors"),
+        root.indexOf("const unwireDoorPassOnDoors") + 900,
+      );
+      // MUTATION (not wired): a held deposit or a waiting copy waits for the hourly pass.
+      expect(onDoors).toContain("emitter.on(DOOR_PASS_WANTED");
+      // MUTATION (not wired): a sibling of a closed primary keeps no door until the hourly pass.
+      expect(onDoors).toContain("emitter.on(ACCOUNT_RECORDS_CURRENT");
+      expect(root).toContain('emitter.emit(DOOR_PASS_WANTED, { reason: "sender_waits" })');
+      expect(root).toContain('emitter.emit(DOOR_PASS_WANTED, { reason: "copy_waits" })');
+      // Never DOORS_CHANGED for a wait: that wakes the waiting rows, which would wait again.
+      const sender = root.slice(
+        root.indexOf("senderUnknown: senderUserId =>"),
+        root.indexOf("senderUnknown: senderUserId =>") + 250,
+      );
+      expect(sender).not.toContain("emit(DOORS_CHANGED");
+      expect(root).toContain("onCurrent: () => emitter.emit(ACCOUNT_RECORDS_CURRENT)");
+      expect(root).toContain("accountRecords.noteCaughtUp()");
+      expect(root).toContain("doorPassOnWait: unwireDoorPassOnWait,");
+      expect(root).toContain("doorPassOnRecords: unwireDoorPassOnRecords,");
+      // The keeper is told whether the records are current, and what waits on a door.
+      expect(root).toContain("recordsCurrent: () => accountRecords.current()");
+      expect(root).toContain("wantsDoor: async peerUserId =>");
     });
 
     it("prunes a removed own device's doors before the hand-overs, which re-hand each contact once", () => {

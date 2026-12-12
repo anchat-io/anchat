@@ -8,7 +8,7 @@
  * records exist for the account; until it does, reaching it throws
  * `RelationsNotWiredError` by name — never a silent no-op.
  */
-import type { DoorKeeper } from "./doorKeeper";
+import type { DoorKeeper, ReachOutcome } from "./doorKeeper";
 import type { PresenceByDoor } from "./presenceByDoor";
 import type { DoorProfiles } from "./doorProfile";
 import type { IncomingRequestDeps } from "@/core/use-cases/dm/requestDm";
@@ -37,6 +37,11 @@ export interface RelationsRuntime {
   /** request / accept / close, and the appliers. */
   relation: IncomingRequestDeps;
   block: BlockPersonDeps;
+  /**
+   * An `active` friend this device holds no open door of is reached again at once
+   * (`DoorKeeper.reachNow`): a search or a pair code of them, the Verify screen.
+   */
+  reconnect: (peerUserId: string) => Promise<ReachOutcome>;
   /** The in-person verification a friend QR carries (`verifyFriendQr.ts`). */
   friendQr: FriendQrVerification;
 }

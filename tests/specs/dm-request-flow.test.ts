@@ -21,7 +21,9 @@ import {
 } from "@/core/use-cases/friends/friendQr";
 import { acceptDm } from "@/core/use-cases/dm/acceptDm";
 import { closeDm } from "@/core/use-cases/dm/closeDm";
-import { blockPerson, unblockPerson } from "@/core/use-cases/blocks/blockPerson";
+import { blockPerson, unblockAndReach, unblockPerson } from "@/core/use-cases/blocks/blockPerson";
+import type { ReachOutcome } from "@/infrastructure/delivery/doorKeeper";
+import { unblockText } from "@/presentation/utils/unblockText";
 import {
   POOL_MINT_COUNT,
   readContact,
@@ -407,6 +409,56 @@ describe("block and unblock", () => {
     ).toBe("handed-over");
     await deliver(B, A);
     expect((await A.doors.openDoorFor(B.userId))?.kind).toBe("contact");
+  });
+
+  it("an unblock with nothing of theirs open reaches them at once and says what happened", async () => {
+    await befriend();
+    const blockDeps = {
+      ...B.deps,
+      now: () => B.clock.now,
+      senderKeys: { markRotationOwed: async () => undefined },
+      endCallsOnBlock: async () => undefined,
+    };
+    const blockAgain = () => blockPerson({ blockedUserId: A.userId }, blockDeps);
+    await blockAgain();
+    // Everything of A's B holds has run out: its doors and its intro door.
+    B.clock.now += 30 * 24 * 3600_000;
+    const asked: string[] = [];
+    const unblock = (outcome: ReachOutcome) =>
+      unblockAndReach(
+        { blockedUserId: A.userId },
+        {
+          ...B.deps,
+          now: () => B.clock.now,
+          reach: async peer => {
+            asked.push(peer);
+            return outcome;
+          },
+        },
+      );
+    // MUTATION (the reach not run, or its outcome discarded): "Unblocked" over a silent friend.
+    expect(await unblock("reached")).toBe("reconnecting");
+    expect(asked).toEqual([A.userId]);
+    await blockAgain();
+    expect(await unblock("not-found")).toBe("needs-pair");
+    await blockAgain();
+    expect(await unblock("lookup-failed")).toBe("retry-later");
+    await blockAgain();
+    expect(await unblock("other-account")).toBe("needs-pair");
+    // Nothing stood: nothing reached.
+    expect(await unblock("reached")).toBe("not-blocked");
+    expect(asked).toHaveLength(4);
+    // Each says what happened, with the name the screen shows.
+    expect(unblockText("reconnecting", "Tony")).toBe(
+      "Unblocked. You'll be reconnected with Tony shortly.",
+    );
+    expect(unblockText("needs-pair", "Tony")).toBe(
+      "Unblocked. To talk again, add Tony by username or pair code.",
+    );
+    expect(unblockText("retry-later", "Tony")).toBe(
+      "Unblocked. Reconnecting with Tony will be tried again when you're online.",
+    );
+    expect(unblockText("unblocked", "Tony")).toBe("Unblocked.");
   });
 });
 

@@ -34,6 +34,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAlert } from "@/shared/alert";
 import { NoSharedConversationError } from "@/core/use-cases/peerTrust/noSharedConversation";
 import { logger } from "@/infrastructure/logger";
+import { tryGetLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
 import { useTheme } from "@/ui/theme";
 import { InnerGlassHeader } from "@/ui";
@@ -43,6 +44,7 @@ import type { PeerTrustStatus } from "@/data/crypto/v2/peerTrust";
 import {
   describeRefreshOutcome,
   NOT_SHARED_WARNING,
+  RECONNECTING_WARNING,
   describeScanOutcome,
 } from "@/features/profile/safetyNumberMessages";
 import QRCode from "react-native-qrcode-svg";
@@ -78,6 +80,7 @@ export default function SafetyNumberScreen() {
   // before (a contact since blocked) is no basis for a comparison, and the
   // screen says so instead of showing it.
   const [notShared, setNotShared] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
 
   // Refreshed on open rather than on every render of every conversation: this
   // is the one place the user is actively looking at the numbers, so it is the
@@ -88,12 +91,30 @@ export default function SafetyNumberScreen() {
       try {
         const result = await refresh();
         setNotShared(false);
+        setReconnecting(false);
         const warning = result ? describeRefreshOutcome(result) : null;
         if (warning) showAlert(warning.title, warning.body);
       } catch (err) {
         // Not served to this account at all: said, never shown
         // as stale numbers. The stored numbers, the code and the buttons all
         // go: a comparison made against them would verify nothing current.
+        // A friend with no open door: reconnecting, said as such, and asked for once.
+        // MUTATION: shown as "not shared" — the friend's Verify says they share nothing.
+        if (err instanceof NoSharedConversationError && err.reason === "no-open-door") {
+          setReconnecting(true);
+          setScanning(false);
+          const infra = tryGetLocalFirstInfra();
+          if (infra) {
+            void infra.relations.reconnect(peerUserId).then(
+              outcome => logger.info("safetyNumber.reconnect", { outcome }),
+              e =>
+                logger.warn("safetyNumber.reconnect_failed", {
+                  error: e instanceof Error ? e.name : "unknown",
+                }),
+            );
+          }
+          return;
+        }
         if (err instanceof NoSharedConversationError) {
           setNotShared(true);
           // A scan opened before the answer came would compare against them too.
@@ -177,10 +198,14 @@ export default function SafetyNumberScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <InnerGlassHeader title="Verify contact" onBackPress={() => router.back()} />
 
-      {notShared ? (
+      {notShared || reconnecting ? (
         <View style={styles.centered}>
-          <Text style={styles.notSharedTitle}>{NOT_SHARED_WARNING.title}</Text>
-          <Text style={styles.emptyText}>{NOT_SHARED_WARNING.body}</Text>
+          <Text style={styles.notSharedTitle}>
+            {(reconnecting ? RECONNECTING_WARNING : NOT_SHARED_WARNING).title}
+          </Text>
+          <Text style={styles.emptyText}>
+            {(reconnecting ? RECONNECTING_WARNING : NOT_SHARED_WARNING).body}
+          </Text>
         </View>
       ) : loading ? (
         <View style={styles.centered}>

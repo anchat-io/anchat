@@ -559,6 +559,19 @@ export class DepositWaitingRepository {
     );
   }
 
+  /**
+   * A deposit from `senderUserId` is held unopened as `sender-unknown`: this device holds no door
+   * or roster of the sender to read it by. The door pass looks up such a contact first.
+   */
+  async heldUnknownFrom(senderUserId: string): Promise<boolean> {
+    const rows = await this.db.getAllFresh<{ one: number }>(
+      `SELECT 1 AS one FROM deposits_waiting
+        WHERE sender_user_id = ? AND reason = 'sender-unknown' LIMIT 1`,
+      [senderUserId],
+    );
+    return rows.length > 0;
+  }
+
   /** The opened rows due at `nowMs`, longest due first, at most `limit` (they are local). */
   async dueOpened(nowMs: number, limit: number): Promise<DepositWaitingRow[]> {
     return this.db.getAllFresh<DepositWaitingRow>(

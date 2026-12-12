@@ -3,6 +3,7 @@
  * Shows list of blocked users and allows unblocking
  */
 
+import { unblockText } from "@/presentation/utils/unblockText";
 import React, { useMemo, useEffect, useState } from "react";
 import { View, Text, FlatList, TouchableOpacity, StyleSheet } from "react-native";
 import { showAlert } from "@/shared/alert";
@@ -97,8 +98,8 @@ export default function BlockedUsersScreen() {
         style: "destructive",
         onPress: async () => {
           try {
-            await unblockUser(blockedUserId);
-            showAlert("Success", "User has been unblocked");
+            const result = await unblockUser(blockedUserId);
+            showAlert("Unblocked", unblockText(result, name));
           } catch (error) {
             console.error("[BlockedUsers] Error unblocking user:", error);
             showAlert("Error", "Failed to unblock user");

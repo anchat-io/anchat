@@ -889,6 +889,45 @@ describe("following the records topic", () => {
       await fb.close();
     });
 
+    it("the records are current only once caught up, listed and owing no fetch; said once when they turn so", async () => {
+      const server = recordServer();
+      const fb = await makeLocalDb();
+      let said = 0;
+      const b = makeRecords(fb, {
+        userId: USER,
+        rpc: server,
+        deviceId: "device-b",
+        onCurrent: () => {
+          said += 1;
+        },
+      });
+      b.sync.start();
+      await b.settle();
+      // MUTATION (always true): a device opened after a week judges its doors by old records.
+      expect(b.sync.current()).toBe(false);
+      b.sync.noteCaughtUp();
+      await b.settle();
+      expect(b.sync.current()).toBe(true);
+      expect(said).toBe(1);
+      const ids = await threeWritten(server);
+      await fb.db.runInTransaction(tx => b.repo.want(ids[0], 1, tx));
+      await b.sync.noteChanged(ids[1], 1);
+      // Owed fetches: not current until they are laid.
+      expect(b.sync.current()).toBe(false);
+      await b.settle();
+      expect(b.sync.current()).toBe(true);
+      expect(said).toBe(2);
+      // A fetch that failed for the network: still owed, so not current, the drain at rest.
+      server.invoke = (async () => {
+        throw new RpcError({ code: "NETWORK_ERROR" as never, message: "down", retryable: true });
+      }) as never;
+      await b.sync.noteChanged(ids[2], 2);
+      await b.settle();
+      // MUTATION (owed fetches ignored): current while a sibling's change is still unread.
+      expect(b.sync.current()).toBe(false);
+      await fb.close();
+    });
+
     it("an intent for a record already held at that version is dropped with no request", async () => {
       const server = recordServer();
       const f = await makeLocalDb();

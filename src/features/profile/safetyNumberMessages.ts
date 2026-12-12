@@ -232,3 +232,15 @@ export function describeScanOutcome(outcome: ScannedCodeOutcome): SafetyNumberWa
       };
   }
 }
+
+/**
+ * A friend this device holds no open door of: their keys cannot be read now, so the numbers stay
+ * hidden (a comparison against stored ones would verify nothing current) and the screen asks for
+ * a reconnect (`relations.reconnect`).
+ */
+export const RECONNECTING_WARNING: SafetyNumberWarning = {
+  title: "Reconnecting",
+  body:
+    "AnChat is reconnecting with this contact. The numbers will be shown again once you're " +
+    "connected.",
+};
