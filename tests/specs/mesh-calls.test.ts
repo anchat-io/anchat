@@ -2204,17 +2204,24 @@ describe("in the call", () => {
 
     it("an add to a group call writes nothing for its invitee until the server's answer rings them", async () => {
       const t = await inCall();
-      let answerAdd: () => void = () => {};
+      // The add reaches the server only after the veto round, which aAgrees answers on a real
+      // interval: wait for the server call itself, never a fixed number of flushes, or a slow
+      // machine answers the add before it was asked and the add waits forever.
+      let answerAdd!: () => void;
+      const answered = new Promise<void>(r => (answerAdd = r));
+      let addAsked!: () => void;
+      const asked = new Promise<void>(r => (addAsked = r));
       t.kit.seats.add.mockImplementationOnce(async (...args: unknown[]) => {
         t.ops.push({ op: "add", args });
         const fresh = args[2] as Array<{ seatId: string }>;
-        await new Promise<void>(r => (answerAdd = r));
+        addAsked();
+        await answered;
         const { parseGroupCallState } = await import("@/calling/mesh/groupCallWire");
         return parseGroupCallState(wire(3, [...base, seat(fresh[0]!.seatId, "ringing", 0)]), "add");
       });
       const agree = aAgrees(t);
       const adding = t.calls.add(t.current()!, ["d"]);
-      for (let i = 0; i < 50 && !t.ops.some(o => o.op === "add"); i++) await flush();
+      await asked;
       // The "Adding…" tile is the screen's, from the running add: no participant for it.
       // MUTATION: an "adding" participant written into the call (the old path).
       expect(t.current()?.participants.has("d")).toBe(false);
