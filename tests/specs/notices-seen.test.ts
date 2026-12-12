@@ -366,7 +366,7 @@ describe("a notice seen on one device is seen on every device of the account", (
     await mark(a, [N2]);
     await flush(a);
     const [[id, row]] = [...server.rows.entries()];
-    b.h.sync.noteChanged(id, row.version);
+    await b.h.sync.noteChanged(id, row.version);
     await b.h.settle();
     expect(await keys(b)).toEqual([N1.key, N2.key]);
   });
@@ -386,7 +386,7 @@ describe("a notice seen on one device is seen on every device of the account", (
     await flush(b);
     expect(await keys(b)).toEqual([N1.key, N2.key]);
     const id = [...server.rows.keys()].find(k => server.rows.get(k)!.version === 2)!;
-    a.h.sync.noteChanged(id, 2);
+    await a.h.sync.noteChanged(id, 2);
     await a.h.settle();
     expect(await keys(a)).toEqual([N1.key, N2.key]);
   });

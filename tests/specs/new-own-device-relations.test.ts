@@ -231,7 +231,7 @@ describe("a device added to the account shows its contacts", () => {
     await f1.db.runInTransaction(tx => a1.sync.put("contact", B, contactOf("closed"), tx));
     await flushRecords(f1, a1);
     const [[recordId, { version }]] = [...server.rows.entries()];
-    a2.sync.noteChanged(recordId, version);
+    await a2.sync.noteChanged(recordId, version);
     await a2.settle();
     // MUTATION (closed never erases): the sibling's chat stays open after the close.
     expect(wipeOf(f2)).toEqual({ conversation_id: DM, reason: "deleted" });

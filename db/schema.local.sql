@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 18 migration(s) applied, through 0364_account_restore_serving_and_ask_taken.sql.
+-- 19 migration(s) applied, through 0366_account_records_wanted_local.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -36,6 +36,11 @@ CREATE TABLE account_records_local (
     set_at    INTEGER NOT NULL,
     body      TEXT NOT NULL,
     deleted   INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1))
+);
+
+CREATE TABLE account_records_wanted (
+  record_id TEXT PRIMARY KEY,
+  version INTEGER NOT NULL
 );
 
 CREATE TABLE account_recovery_state (

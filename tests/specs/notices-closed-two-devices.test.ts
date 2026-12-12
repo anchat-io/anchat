@@ -135,7 +135,7 @@ async function flush(d: Device) {
 
 /** B hears every record the server changed (the topic's wake), and lays it. */
 async function hear(d: Device, server: ReturnType<typeof recordServer>) {
-  for (const [id, row] of server.rows) d.h.sync.noteChanged(id, row.version);
+  for (const [id, row] of server.rows) await d.h.sync.noteChanged(id, row.version);
   await d.h.settle();
 }
 

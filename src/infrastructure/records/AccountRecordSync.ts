@@ -155,6 +155,10 @@ export interface AccountRecordSyncDeps {
     | "setVersion"
     | "raiseVersion"
     | "remove"
+    | "want"
+    | "wanted"
+    | "unwant"
+    | "unwantAll"
   >;
   projections: Omit<RecordProjectionDeps, "records">;
   outbox: { enqueue(tx: Tx, op: OutboxOpInput): Promise<{ outbox_id: string }> };
@@ -194,7 +198,6 @@ export class AccountRecordSync implements AccountRecords {
   /** The record-ID key of this stack's account: maps (kind, key) to an id, opens nothing (recordsRoot.ts). */
   private idKey: Uint8Array | null = null;
   private listing: Promise<void> | null = null;
-  private readonly wanted = new Map<string, number>();
   private draining = false;
   private rerun = false;
   /** This device's id once read (`ownDeviceId`), for the lines a laid record writes. */
@@ -529,7 +532,7 @@ export class AccountRecordSync implements AccountRecords {
       if (!isRecordVersionConflict(err)) throw err;
       // Written again since this device judged it old: the delete is moot, the new version is fetched.
       const current = err.details?.version;
-      if (Number.isSafeInteger(current)) this.noteChanged(recordId, current as number);
+      if (Number.isSafeInteger(current)) await this.noteChanged(recordId, current as number);
       return { kind: "skipped", why: "put-again" };
     }
     const removed = await this.deps.db.runInTransaction(async tx => {
@@ -545,10 +548,16 @@ export class AccountRecordSync implements AccountRecords {
   // following
   // ---------------------------------------------------------------------------
 
-  /** `record.changed`: the server holds `version` of `recordId`. Fetched by the drain. */
-  noteChanged(recordId: string, version: number): void {
-    const had = this.wanted.get(recordId) ?? 0;
-    if (version > had) this.wanted.set(recordId, version);
+  /**
+   * `record.changed`: the server holds `version` of `recordId`. The intent is written in `tx`
+   * (`account_records_wanted`, migration 0366), so it commits with the cursor that passed the
+   * event; the drain fetches it after. A fetch that fails, or a kill before it, leaves the row
+   * for the next start or catch-up.
+   * MUTATION: the intent kept in memory — a failed fetch or a kill loses the change for good.
+   */
+  async noteChanged(recordId: string, version: number, tx?: Tx): Promise<void> {
+    if (tx) await this.deps.repo.want(recordId, version, tx);
+    else await this.deps.db.runInTransaction(own => this.deps.repo.want(recordId, version, own));
     this.drain();
   }
 
@@ -584,6 +593,8 @@ export class AccountRecordSync implements AccountRecords {
       "account_records.start",
       async () => {
         await this.listFirst();
+        // The fetches a failure or a kill left owed (migration 0366).
+        this.drain();
         await this.pruneTombstones();
       },
       err => logStepFailure("account_records.start_failed", err),
@@ -594,7 +605,6 @@ export class AccountRecordSync implements AccountRecords {
   dispose(): void {
     this.idKey?.fill(0);
     this.idKey = null;
-    this.wanted.clear();
   }
 
   private drain(): void {
@@ -609,15 +619,24 @@ export class AccountRecordSync implements AccountRecords {
         try {
           do {
             this.rerun = false;
-            if (!this.deps.isRunning()) {
-              this.wanted.clear();
-              return;
-            }
+            if (!this.deps.isRunning()) return;
             await this.ensureListed();
-            const batch = [...this.wanted.entries()];
-            this.wanted.clear();
-            for (const [recordId, version] of batch) await this.fetchOne(recordId, version);
-          } while (this.rerun || this.wanted.size > 0);
+            // Read each round: the rows another apply committed meanwhile are in the next one.
+            // A failure that says nothing about the record (the network, a rate limit) ends the
+            // round and leaves its row and those after it, for the next start or catch-up. Any
+            // other failure leaves that record owed and goes on: one record never blocks the rest.
+            // MUTATION: stop at any failure — a record that always fails blocks those after it.
+            let refused: unknown = null;
+            for (const { recordId, version } of await this.deps.repo.wanted()) {
+              try {
+                await this.fetchOne(recordId, version);
+              } catch (err) {
+                if (isPassingFailure(err)) throw err;
+                refused ??= err;
+              }
+            }
+            if (refused !== null) throw refused;
+          } while (this.rerun);
         } finally {
           this.draining = false;
         }
@@ -628,12 +647,21 @@ export class AccountRecordSync implements AccountRecords {
 
   private async fetchOne(recordId: string, version: number): Promise<void> {
     const held = await this.deps.repo.find(recordId, "fresh");
-    if (held && held.version >= version) return;
+    if (held && held.version >= version) {
+      // Held at that version already: owed nothing, and no request.
+      await this.deps.db.runInTransaction(tx => this.deps.repo.unwant(recordId, held.version, tx));
+      return;
+    }
     const below = recordIdBelow(recordId);
     const page = await this.listPage(below, 1);
     const hit = page.records.find(r => r.record_id === recordId);
     if (hit) await this.lay([hit], null);
-    else await this.deps.db.runInTransaction(tx => this.layGone(recordId, tx));
+    else {
+      await this.deps.db.runInTransaction(async tx => {
+        await this.layGone(recordId, tx);
+        await this.deps.repo.unwant(recordId, version, tx);
+      });
+    }
   }
 
   private async listPage(
@@ -703,6 +731,8 @@ export class AccountRecordSync implements AccountRecords {
    */
   private async lay(records: ServerRecord[], listed: Set<string> | null): Promise<void> {
     const self = this.self();
+    /** Fetched and refused by name: the fetch owed for them is done, the record stays as held. */
+    const unreadable: Array<{ recordId: string; version: number }> = [];
     const opened = await this.deps.root.withRoot(root =>
       records.flatMap(r => {
         try {
@@ -721,6 +751,7 @@ export class AccountRecordSync implements AccountRecords {
           const reason = unreadableRecordReason(err);
           if (reason === null) throw err;
           // Left as this device holds it, never laid as absent: unreadable is its own fact.
+          unreadable.push({ recordId: r.record_id, version: r.version });
           logger.warn("account_record.unreadable", {
             recordId: r.record_id,
             version: r.version,
@@ -735,6 +766,9 @@ export class AccountRecordSync implements AccountRecords {
     this.deviceId = ownDeviceId;
     await this.deps.db.runInTransaction(async tx => {
       for (const { version, rec } of opened) {
+        // The fetch owed for this record at this version is answered by this lay, in its tx.
+        // MUTATION: unwanted outside the lay's transaction — a crash between them owes nothing.
+        await this.deps.repo.unwant(rec.recordId, version, tx);
         const held = await this.deps.repo.find(rec.recordId, tx);
         if (held && held.version >= version) continue;
         const merged =
@@ -743,10 +777,13 @@ export class AccountRecordSync implements AccountRecords {
             : rec;
         await this.store(cachedOf(rec.recordId, merged, version), tx, "laid");
       }
+      for (const u of unreadable) await this.deps.repo.unwant(u.recordId, u.version, tx);
       if (listed) {
         for (const recordId of (await this.deps.repo.serverVersions(tx)).keys()) {
           if (!listed.has(recordId)) await this.layGone(recordId, tx);
         }
+        // A whole listing answers every fetch owed.
+        await this.deps.repo.unwantAll(tx);
         await this.deps.repo.markListed(this.now(), tx);
         tx.emit(ACCOUNT_RECORDS_LISTED);
       }
@@ -858,9 +895,15 @@ function strictBase64(text: string): Uint8Array {
   return bytes;
 }
 
+/** A failure that says nothing about the record: the network, a timeout, a rate limit. */
+function isPassingFailure(err: unknown): boolean {
+  if (err instanceof RpcError) return err.retryable;
+  return err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+}
+
 /** `record.changed {record_id, version}` on the records topic: the intent, fetched after. */
 export function applyRecordChanged(sync: Pick<AccountRecordSync, "noteChanged">): ApplyHandler {
-  return async data => {
+  return async (data, tx) => {
     const recordId = data.record_id;
     const version = data.version;
     if (
@@ -870,7 +913,7 @@ export function applyRecordChanged(sync: Pick<AccountRecordSync, "noteChanged">)
     ) {
       throw new Error("record.changed without its record_id and version");
     }
-    sync.noteChanged(recordId, version as number);
+    await sync.noteChanged(recordId, version as number, tx);
   };
 }
 

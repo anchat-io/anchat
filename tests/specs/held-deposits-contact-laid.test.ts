@@ -162,7 +162,7 @@ async function iphoneWrites(acc: Account, body: ContactBody): Promise<void> {
   await acc.iphone.f.db.runInTransaction(tx => acc.iphone.rec.sync.put("contact", B, body, tx));
   await flushRecords(acc.iphone.f, acc.iphone.rec);
   const recordId = [...acc.server.rows.keys()][0];
-  acc.pixel.rec.sync.noteChanged(recordId, acc.server.rows.get(recordId)!.version);
+  await acc.pixel.rec.sync.noteChanged(recordId, acc.server.rows.get(recordId)!.version);
   await acc.pixel.rec.settle();
 }
 

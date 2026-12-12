@@ -21,6 +21,7 @@ import vectors from "../vectors/account-record.json";
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 import { makeRecords, TEST_SEED, type RecordsHarness } from "../helpers/accountRecords";
 import { makeRow } from "../helpers/outbox";
+import { AccountRecordRepository } from "@/data/repositories/AccountRecordRepository";
 import { fromBase64, toBase64, toHex } from "@/data/crypto/utils/encoding";
 import { UnsupportedSuiteError } from "@/data/crypto/v2/cipherSuite";
 import {
@@ -784,6 +785,190 @@ describe("following the records topic", () => {
     expect(recordIdBelow("00000000000000000000000000000000")).toBeNull();
     await fa.close();
     await fb.close();
+  });
+
+  describe("the fetches owed are kept in the database, not in memory", () => {
+    const wantedOf = (f: LocalDbFixture) =>
+      f.raw
+        .prepare(`SELECT record_id, version FROM account_records_wanted ORDER BY record_id`)
+        .all() as { record_id: string; version: number }[];
+
+    /** A writes three records; B listed nothing before. Returns the ids in fetch order. */
+    async function threeWritten(server: ReturnType<typeof recordServer>) {
+      const fa = await makeLocalDb();
+      const a = makeRecords(fa, { userId: USER, rpc: server });
+      await fa.db.runInTransaction(async tx => {
+        await a.sync.put("mute", "c1", { muted_until: null }, tx);
+        await a.sync.put("mute", "c2", { muted_until: null }, tx);
+        await a.sync.put("mute", "c3", { muted_until: null }, tx);
+      });
+      await flush(fa, a);
+      await fa.close();
+      return [...server.rows.keys()].sort();
+    }
+
+    it("a fetch that fails leaves its intent and those after it; the next start fetches them", async () => {
+      const server = recordServer();
+      const fb = await makeLocalDb();
+      const b0 = makeRecords(fb, { userId: USER, rpc: server, deviceId: "device-b" });
+      await b0.sync.ensureListed();
+      const ids = await threeWritten(server);
+      // The second fetch throws once, as a socket closed by the screen turning off.
+      let failed = false;
+      const flaky = {
+        invoke: (async (op: string, p: Record<string, unknown>) => {
+          if (
+            op === "account-records.list" &&
+            !failed &&
+            p.after_record_id === recordIdBelow(ids[1])
+          ) {
+            failed = true;
+            throw new RpcError({
+              code: "NETWORK_ERROR" as never,
+              message: "closed",
+              retryable: true,
+            });
+          }
+          return server.invoke(op as never, p as never);
+        }) as unknown as RpcClient["invoke"],
+      };
+      const b = makeRecords(fb, { userId: USER, rpc: flaky, deviceId: "device-b" });
+      await fb.db.runInTransaction(async tx => {
+        for (const id of ids) {
+          await applyRecordChanged(b.sync)({ record_id: id, version: 1 }, tx, {} as never);
+        }
+      });
+      await b.settle();
+      expect(failed).toBe(true);
+      // MUTATION (the intent kept in memory and cleared before fetching): nothing left owed.
+      expect(wantedOf(fb)).toEqual([
+        { record_id: ids[1], version: 1 },
+        { record_id: ids[2], version: 1 },
+      ]);
+      expect(
+        fb.raw.prepare(`SELECT record_id FROM account_records_local ORDER BY record_id`).all(),
+      ).toEqual([{ record_id: ids[0] }]);
+
+      // The process ends; a new stack's start fetches what was owed, with no new event.
+      b.sync.dispose();
+      const again = makeRecords(fb, { userId: USER, rpc: server, deviceId: "device-b" });
+      again.sync.start();
+      await again.settle();
+      expect(wantedOf(fb)).toEqual([]);
+      expect(await again.sync.read("mute", "c2")).toEqual({ muted_until: null });
+      expect(await again.sync.read("mute", "c3")).toEqual({ muted_until: null });
+      await fb.close();
+    });
+
+    it("a record whose fetch is refused stays owed and does not block the records after it", async () => {
+      const server = recordServer();
+      const fb = await makeLocalDb();
+      const b0 = makeRecords(fb, { userId: USER, rpc: server, deviceId: "device-b" });
+      await b0.sync.ensureListed();
+      const ids = await threeWritten(server);
+      const refusing = {
+        invoke: (async (op: string, p: Record<string, unknown>) => {
+          if (op === "account-records.list" && p.after_record_id === recordIdBelow(ids[0])) {
+            throw new RpcError({ code: "INTERNAL" as never, message: "no", retryable: false });
+          }
+          return server.invoke(op as never, p as never);
+        }) as unknown as RpcClient["invoke"],
+      };
+      const b = makeRecords(fb, { userId: USER, rpc: refusing, deviceId: "device-b" });
+      await fb.db.runInTransaction(async tx => {
+        for (const id of ids) {
+          await applyRecordChanged(b.sync)({ record_id: id, version: 1 }, tx, {} as never);
+        }
+      });
+      await b.settle();
+      // MUTATION (stop at any failure): the second and third never laid.
+      expect(
+        fb.raw.prepare(`SELECT record_id FROM account_records_local ORDER BY record_id`).all(),
+      ).toEqual([{ record_id: ids[1] }, { record_id: ids[2] }]);
+      expect(wantedOf(fb)).toEqual([{ record_id: ids[0], version: 1 }]);
+      await fb.close();
+    });
+
+    it("an intent for a record already held at that version is dropped with no request", async () => {
+      const server = recordServer();
+      const f = await makeLocalDb();
+      const h = makeRecords(f, { userId: USER, rpc: server });
+      await f.db.runInTransaction(tx => h.sync.put("mute", "c1", { muted_until: null }, tx));
+      await flush(f, h);
+      const [id] = [...server.rows.keys()];
+      server.calls.length = 0;
+      await f.db.runInTransaction(tx =>
+        applyRecordChanged(h.sync)({ record_id: id, version: 1 }, tx, {} as never),
+      );
+      await h.settle();
+      // MUTATION (always request): a list call here.
+      expect(server.calls).toEqual([]);
+      expect(wantedOf(f)).toEqual([]);
+      await f.close();
+    });
+
+    it("the intent commits with the apply: a rolled-back apply owes nothing", async () => {
+      const server = recordServer();
+      const f = await makeLocalDb();
+      const h = makeRecords(f, { userId: USER, rpc: server });
+      await h.sync.ensureListed();
+      const id = "0000000000000000000000000000abcd";
+      await expect(
+        f.db.runInTransaction(async tx => {
+          await applyRecordChanged(h.sync)({ record_id: id, version: 3 }, tx, {} as never);
+          throw new Error("the batch failed");
+        }),
+      ).rejects.toThrow("the batch failed");
+      await h.settle();
+      // MUTATION (`want` outside the apply's tx): the row stays though the cursor did not move.
+      expect(wantedOf(f)).toEqual([]);
+      await f.close();
+    });
+
+    it("a later version raises the intent; a lay at a lower version leaves it owed", async () => {
+      const f = await makeLocalDb();
+      const repo = new AccountRecordRepository(f.db as never);
+      const id = "0000000000000000000000000000abcd";
+      await f.db.runInTransaction(async tx => {
+        await repo.want(id, 3, tx);
+        await repo.want(id, 2, tx);
+      });
+      expect(await repo.wanted()).toEqual([{ recordId: id, version: 3 }]);
+      await f.db.runInTransaction(tx => repo.unwant(id, 2, tx));
+      // MUTATION (unwant whatever the version): the newer change is forgotten.
+      expect(await repo.wanted()).toEqual([{ recordId: id, version: 3 }]);
+      await f.db.runInTransaction(tx => repo.unwant(id, 3, tx));
+      expect(await repo.wanted()).toEqual([]);
+      await f.close();
+    });
+
+    it("the migration makes every device list whole once; the listing answers every intent", async () => {
+      const server = recordServer();
+      const ids = await threeWritten(server);
+      const f = await makeLocalDb();
+      // A device from before the migration: listed once, intents lost with the old process.
+      f.raw.exec(`INSERT INTO account_records_listed (id, listed_ms) VALUES (1, 1)`);
+      f.raw.exec(`DROP TABLE account_records_wanted`);
+      f.raw.exec(
+        readFileSync(
+          join(__dirname, "..", "..", "db", "migrations", "0366_account_records_wanted_local.sql"),
+          "utf8",
+        ),
+      );
+      const h = makeRecords(f, { userId: USER, rpc: server, deviceId: "device-b" });
+      expect(await h.sync.read("mute", "c1")).toBeNull();
+      await f.db.runInTransaction(tx => h.repo.want(ids[0], 9, tx));
+      h.sync.start();
+      await h.settle();
+      // MUTATION (migration without the delete): listed already, so nothing is listed or laid.
+      expect(await h.sync.read("mute", "c1")).toEqual({ muted_until: null });
+      expect(await h.sync.read("mute", "c3")).toEqual({ muted_until: null });
+      expect(wantedOf(f)).toEqual([]);
+      expect(f.raw.prepare(`SELECT COUNT(*) AS n FROM account_records_listed`).get()).toEqual({
+        n: 1,
+      });
+      await f.close();
+    });
   });
 
   it("merges a fetched record over this device's unsent change, and the unsent row puts the merge", async () => {

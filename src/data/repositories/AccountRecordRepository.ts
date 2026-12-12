@@ -148,9 +148,10 @@ export class AccountRecordRepository {
    * Without `tx`, on the read connection: no turn on the write lane for a question whose callers
    * all take "not yet" as "list first" (`AccountRecordSync.ensureListed`, the push wake's pull).
    * A stale answer can only be "not yet": the row is only ever upserted (`markListed`) and never
-   * deleted (a wipe removes the database whole), so "listed" is never seen before its commit nor
-   * after it stopped being true. A "not yet" for a listing committed a moment before costs one
-   * more whole listing, which lays the same records again.
+   * deleted while the app runs (a wipe removes the database whole; migration 0366 deleted it once,
+   * before any stack started), so "listed" is never seen before its commit nor after it stopped
+   * being true. A "not yet" for a listing committed a moment before costs one more whole listing,
+   * which lays the same records again.
    */
   async listedOnce(tx?: Tx): Promise<boolean> {
     const sql = `SELECT EXISTS (SELECT 1 FROM account_records_listed) AS listed`;
@@ -158,6 +159,43 @@ export class AccountRecordRepository {
       ? await tx.get<{ listed: number }>(sql)
       : await this.db.get<{ listed: number }>(sql);
     return row?.listed === 1;
+  }
+
+  /**
+   * A `record.changed` this device applied: it owes itself a fetch of `recordId` at `version`
+   * (migration 0366). Written in the transaction that applies the event, so the intent commits
+   * with the topic's cursor that passed it. Keeps the higher version.
+   */
+  async want(recordId: string, version: number, tx: Tx): Promise<void> {
+    await tx.execute(
+      `INSERT INTO account_records_wanted (record_id, version) VALUES (?, ?)
+       ON CONFLICT (record_id) DO UPDATE SET version = MAX(version, excluded.version)`,
+      [recordId, version],
+    );
+  }
+
+  /** Every record this device still owes itself a fetch of, with the version it waits for. */
+  async wanted(): Promise<Array<{ recordId: string; version: number }>> {
+    const rows = await this.db.getAll<{ record_id: string; version: number }>(
+      `SELECT record_id, version FROM account_records_wanted ORDER BY record_id`,
+    );
+    return rows.map(r => ({ recordId: r.record_id, version: Number(r.version) }));
+  }
+
+  /**
+   * `recordId` is laid at `upToVersion`: the fetch owed for it at that version or below is
+   * done. Called in the transaction that lays the record, so the intent goes only with it.
+   */
+  async unwant(recordId: string, upToVersion: number, tx: Tx): Promise<void> {
+    await tx.execute(`DELETE FROM account_records_wanted WHERE record_id = ? AND version <= ?`, [
+      recordId,
+      upToVersion,
+    ]);
+  }
+
+  /** A whole listing answers every fetch owed: called in the listing's own transaction. */
+  async unwantAll(tx: Tx): Promise<void> {
+    await tx.execute(`DELETE FROM account_records_wanted`);
   }
 
   /** Every record this device holds at a server version: what a whole listing compares against. */
