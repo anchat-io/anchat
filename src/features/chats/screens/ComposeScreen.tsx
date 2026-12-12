@@ -204,7 +204,7 @@ export default function ComposeScreen() {
           .relations.reconnect(targetUserId)
           .catch(() => "lookup-failed" as const);
         logger.info("compose.reconnect", { outcome });
-        if (outcome === "reached" || outcome === "handed-over") {
+        if (outcome === "reached" || outcome === "handed-over" || outcome === "already-asked") {
           showAlert("Reconnecting", `Reconnecting with ${peerDisplayName(targetUser)}.`);
         } else {
           showAlert("Already friends", "You're already friends.");

@@ -74,6 +74,14 @@ describe("a confirmed credential is a trigger; the read is the fact", () => {
     expect(calls.refused).toBe(1);
   });
 
+  it("one held answer right after the PIN is not a refusal: the next answer decides", async () => {
+    const answers: Array<"held" | "opened"> = ["held", "opened"];
+    const { deps, calls } = fakeDeps({ nextAnswer: async () => answers.shift() ?? "opened" });
+    await askDeviceCredentialForHistory(deps);
+    // MUTATION (refused at the first held answer): "relock" flashes after a PIN that opened it.
+    expect(calls.refused).toBe(0);
+  });
+
   it("cancelled or locked out: nothing asked, nothing refused", async () => {
     for (const answer of ["cancelled", "locked_out"] as const) {
       const { deps, calls } = fakeDeps({ confirm: async () => answer });
@@ -143,7 +151,10 @@ describe('the real settle: from "ask" to open, or to "relock"', () => {
     stub.__credential({ answer: "confirmed", opens: false });
     const asked = askDeviceCredentialForHistory();
     await flush();
+    // Two answers after the PIN, both held: refused.
     jest.advanceTimersByTime(UNLOCK_SETTLE_WAITS_MS[0]);
+    await flush();
+    jest.advanceTimersByTime(UNLOCK_SETTLE_WAITS_MS[1]);
     await flush();
     expect(await asked).toBe("confirmed");
     expect(historyKeyHeldBackState()).toBe("relock");

@@ -76,7 +76,12 @@ async function run(deps: CredentialUnlockDeps): Promise<DeviceCredentialOutcome 
   // MUTATION: no trigger — the history stays closed until the slow ask, thirty seconds on.
   const answer = deps.nextAnswer();
   deps.unlock(CREDENTIAL_TRIGGER);
-  if ((await answer) === "held") {
+  let said = await answer;
+  // The read right after the PIN can land before the Keystore heard it: one more answer decides,
+  // as the held-back state itself is decided (two refusals in a row).
+  // MUTATION: refused at the first held answer — "relock" flashes after a PIN that opened it.
+  if (said === "held") said = await deps.nextAnswer();
+  if (said === "held") {
     // MUTATION: not said — the sheet opens again by itself, a loop of PIN prompts.
     logger.error("atrest.credential_did_not_unlock_keystore", {});
     deps.refused();

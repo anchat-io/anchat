@@ -445,9 +445,27 @@ describe("block and unblock", () => {
     expect(await unblock("lookup-failed")).toBe("retry-later");
     await blockAgain();
     expect(await unblock("other-account")).toBe("needs-pair");
+    // A reach that throws after the committed unblock: the unblock stands, the reach is retried.
+    // MUTATION (rethrown): "Failed to unblock user" over an unblock that stands.
+    await blockAgain();
+    await expect(
+      unblockAndReach(
+        { blockedUserId: A.userId },
+        {
+          ...B.deps,
+          now: () => B.clock.now,
+          reach: async () => {
+            throw new Error("the door pool is empty");
+          },
+        },
+      ),
+    ).resolves.toBe("retry-later");
+    // A door already on its way since the loss: said as reconnecting, nothing more spent.
+    await blockAgain();
+    expect(await unblock("already-asked")).toBe("reconnecting");
     // Nothing stood: nothing reached.
     expect(await unblock("reached")).toBe("not-blocked");
-    expect(asked).toHaveLength(4);
+    expect(asked).toHaveLength(5);
     // Each says what happened, with the name the screen shows.
     expect(unblockText("reconnecting", "Tony")).toBe(
       "Unblocked. You'll be reconnected with Tony shortly.",

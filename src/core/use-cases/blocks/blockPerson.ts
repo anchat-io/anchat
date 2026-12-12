@@ -28,6 +28,7 @@
  */
 import type { Tx } from "@/infrastructure/db";
 import type { ReachOutcome } from "@/infrastructure/delivery/doorKeeper";
+import { logger } from "@/infrastructure/logger";
 import { DomainError } from "@/core/use-cases/messages";
 import {
   blockedByRecord,
@@ -85,10 +86,22 @@ export async function unblockAndReach(
   if (outcome === "not-blocked" || outcome === "unblocked") return outcome;
   if (outcome === "handed-over") return "reconnecting";
   if (!deps.reach) return "needs-pair";
-  const reached = await deps.reach(input.blockedUserId);
+  // The unblock committed: a failure of the reach after it never reports the unblock as failed.
+  // It is said by name, and the door pass asks again.
+  // MUTATION: rethrown — "Failed to unblock user" over an unblock that stands.
+  let reached: ReachOutcome;
+  try {
+    reached = await deps.reach(input.blockedUserId);
+  } catch (err) {
+    logger.warn("blocks.unblock_reach_failed", {
+      error: err instanceof Error ? err.name : "unknown",
+    });
+    return "retry-later";
+  }
   switch (reached) {
     case "handed-over":
     case "reached":
+    case "already-asked":
       return "reconnecting";
     case "moot":
       return "unblocked";

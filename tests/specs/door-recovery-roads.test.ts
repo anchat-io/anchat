@@ -326,6 +326,12 @@ describe("a contact reached by nothing is looked up by its recorded handle and h
     expect(
       enqueued.filter(o => (o.payload as { type?: string }).type === "door.handover"),
     ).toHaveLength(1);
+    // Asked again before the peer answers (a second Verify open): nothing more is spent.
+    // MUTATION (no once-per-loss check): a second door, and the peer's prekey, for each open.
+    expect(await keeper().reachNow(BOB, finder)).toBe("already-asked");
+    expect(
+      enqueued.filter(o => (o.payload as { type?: string }).type === "door.handover"),
+    ).toHaveLength(1);
     // The intro door dead: looked up under the pinned key.
     await put("contact", BOB, {
       ...(await readContact(f.db, BOB))!,
@@ -334,15 +340,30 @@ describe("a contact reached by nothing is looked up by its recorded handle and h
     });
     expect(await keeper().reachNow(BOB, finder)).toBe("reached");
     expect(asked).toEqual([{ name: "bob", key: BOB_KEY }]);
-    // A name taken over since: refused by name, nothing handed.
+    // Asked again with the intro door still dead: no second lookup (no lookup token spent).
+    // MUTATION (checked only after the lookup): a lookup token per Verify open.
+    await put("contact", BOB, {
+      ...(await readContact(f.db, BOB))!,
+      peer_intro: { ...liveIntro, expires_min: NOW_MIN - 1 },
+    });
+    expect(await keeper().reachNow(BOB, finder)).toBe("already-asked");
+    expect(asked).toEqual([{ name: "bob", key: BOB_KEY }]);
+    // A name taken over since: refused by name, nothing handed (the earlier asks long gone).
     // MUTATION (the found account not compared): our door handed to the name's new holder.
     await put("contact", BOB, {
       ...(await readContact(f.db, BOB))!,
+      doors_to_peer: [],
       peer_intro: { ...liveIntro, expires_min: NOW_MIN - 1 },
     });
     const before = enqueued.length;
     const other = finderOf(async () => ({ userId: ME, introDoor: foundIntro }));
     expect(await keeper().reachNow(BOB, other.finder)).toBe("other-account");
+    // The name found an account serving another key: another account, never "try again".
+    // MUTATION (a key mismatch read as a failed lookup): "tried again when online" for good.
+    const mismatch = finderOf(async () => {
+      throw Object.assign(new Error("key"), { code: "FOUND_ACCOUNT_KEY_MISMATCH" });
+    });
+    expect(await keeper().reachNow(BOB, mismatch.finder)).toBe("other-account");
     expect(enqueued.length).toBe(before);
     // An open door of theirs: nothing to do.
     await put("contact", BOB, {

@@ -457,6 +457,8 @@ export function peerDeviceWaitChangesAtMin(contact: ContactBody, nowMin: number)
 /** What an explicit reach of a contact did (`DoorKeeper.reachNow`). */
 export type ReachOutcome =
   | "handed-over"
+  /** A door of ours is already on its way since the last of theirs was lost: nothing spent. */
+  | "already-asked"
   | "reached"
   | "moot"
   | "no-name"
@@ -1585,6 +1587,18 @@ function withIdentities(
     ...(ids.handle ? { verified_handle: ids.handle } : {}),
     ...(ids.key ? { pinned_account_key: ids.key } : {}),
   };
+}
+
+/**
+ * A live hand-over door of ours of the current generation was handed at or after the last door of
+ * the peer's closed or ran out: the ask of this loss is on its way (`handoverDue`'s rule).
+ */
+function askedSinceLoss(contact: ContactBody, nowMin: number): boolean {
+  const lostAtMs = Math.max(
+    0,
+    ...contact.doors_from_peer.map(d => d.closed_at ?? d.expires_min * 60_000),
+  );
+  return handOverDoors(contact).some(d => d.expires_min > nowMin && d.handed_at >= lostAtMs);
 }
 
 /** No open door of the peer's and no live intro door: nothing reaches the peer from here. */
@@ -3479,6 +3493,11 @@ export class DoorKeeper implements DoorSource {
     if (await blockedByRecord(this.freshReader, peerUserId)) return "moot";
     const nowMin = this.nowMin();
     if (openDoors(contact.doors_from_peer, nowMin).length > 0) return "moot";
+    // Once per loss: a door of ours already on its way since the last of theirs was lost is the
+    // reach; nothing more is spent (a door, a lookup, the peer's one-time prekey) however often
+    // the person opens Verify or sends a request.
+    // MUTATION: no check — every Verify open on a silent friend hands one more door.
+    if (askedSinceLoss(contact, nowMin)) return "already-asked";
     // The record's intro door, when alive, is the road: no lookup is spent.
     const introAlive =
       !!contact.peer_intro &&
@@ -3499,6 +3518,13 @@ export class DoorKeeper implements DoorSource {
         intro = hit.introDoor;
         looked = true;
       } catch (err) {
+        // The name found an account serving another key than the record pinned: another
+        // account, never a failure to retry (`FoundAccountKeyMismatchError`).
+        // MUTATION: a key mismatch reported as a failed lookup — "tried again" for good.
+        if ((err as { code?: unknown } | null)?.code === "FOUND_ACCOUNT_KEY_MISMATCH") {
+          logger.warn("doors.reach_other_account", {});
+          return "other-account";
+        }
         logger.warn("doors.reach_lookup_failed", {
           error: err instanceof Error ? err.name : "unknown",
         });
@@ -3510,6 +3536,7 @@ export class DoorKeeper implements DoorSource {
       if (!held || held.state !== "active") return "moot";
       if (await blockedByRecord(tx, peerUserId)) return "moot";
       if (openDoors(held.doors_from_peer, this.nowMin()).length > 0) return "moot";
+      if (askedSinceLoss(held, this.nowMin())) return "already-asked";
       const next: ContactBody = intro
         ? {
             ...held,
