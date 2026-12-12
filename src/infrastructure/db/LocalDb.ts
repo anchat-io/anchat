@@ -225,7 +225,13 @@ export const UNLABELLED_HOLD_LOG_MS = 150;
  * Origins that are the background, not a person waiting (`TxOptions.origin`). `glog-tokens` is
  * the group log's token wallet (its refill held the lane unlabelled).
  */
-const BACKGROUND_ORIGINS: ReadonlySet<string> = new Set(["sync", "outbox", "glog-tokens"]);
+const BACKGROUND_ORIGINS: ReadonlySet<string> = new Set([
+  "sync",
+  "outbox",
+  "glog-tokens",
+  // `reconcilePurgedUsers`: the replay of the vanished users' tombstones.
+  "purge-replay",
+]);
 
 /** How a turn with no origin is counted in another turn's `behind`. */
 const UNLABELLED = "unlabelled";

@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 19 migration(s) applied, through 0366_account_records_wanted_local.sql.
+-- 20 migration(s) applied, through 0367_purged_users_swept_local.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -1364,7 +1364,7 @@ CREATE TABLE profile_wants_out (
 CREATE TABLE purged_users (
     user_id   TEXT PRIMARY KEY,
     purged_at TEXT NOT NULL
-, vanish_verified_at TEXT);
+, vanish_verified_at TEXT, swept_version INTEGER);
 
 CREATE TABLE "ratchet_sessions" (
     peer_user_id    TEXT    NOT NULL,

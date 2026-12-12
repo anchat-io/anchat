@@ -16,6 +16,7 @@ import { FakeMailboxServer, type ServedDeposit } from "../helpers/fakeMailboxSer
 import { ChangeEmitter } from "@/infrastructure/db/changeEmitter";
 import {
   MAILBOX_CATCHING_UP,
+  MAILBOX_LISTS_HELD,
   MAILBOX_ORIGIN,
   MailboxCatchUp,
   mailboxCatchingUpNow,
@@ -109,7 +110,7 @@ describe("the catch-up rises and falls on its facts, said once per change", () =
     const { catchUp, said, emitter } = recorded();
     catchUp.pullBehind(true);
     // MUTATION (a commit said per page): the list re-reads on every page of a catch-up.
-    expect(said.map(s => s.topic)).toEqual([MAILBOX_CATCHING_UP]);
+    expect(said.map(s => s.topic)).toEqual([MAILBOX_CATCHING_UP, MAILBOX_LISTS_HELD]);
     catchUp.dispose();
     expect(actives(said)).toEqual([true, false]);
     expect(mailboxCatchingUpNow(emitter)).toBe(false);
@@ -171,7 +172,9 @@ describe("the puller tells the tip", () => {
     expect(catchUp.isActive()).toBe(false);
     expect(actives(said)).toEqual([true, false]);
     // Only the fact: nothing per page.
-    expect(said.every(s => s.topic === MAILBOX_CATCHING_UP)).toBe(true);
+    expect(said.every(s => s.topic === MAILBOX_CATCHING_UP || s.topic === MAILBOX_LISTS_HELD)).toBe(
+      true,
+    );
     // One pull run, one start told to the pipeline (its unreadable senders asked again).
     // MUTATION (not told): a door that timed out once is never asked again in this stack.
     expect(runsBegun).toBe(1);
@@ -244,6 +247,143 @@ describe("the puller tells the tip", () => {
     catchUp.pullBehind(false);
     expect(reads).toBe(2);
     held.off();
+  });
+
+  it("a one-page backlog raises no catch-up, and a held list still reads once, after the page", async () => {
+    const server = new FakeMailboxServer(MAILBOX);
+    for (let seq = 1; seq <= 3; seq++) {
+      server.deposits.push({
+        seq,
+        blob: "x",
+        deposited_min: 1,
+        door_kind: "contact",
+      } as ServedDeposit);
+    }
+    const emitter = new ChangeEmitter();
+    const catchUp = new MailboxCatchUp(emitter);
+    const facts: boolean[] = [];
+    emitter.on<{ active?: boolean }>(MAILBOX_CATCHING_UP, p => void facts.push(p?.active === true));
+    let reads = 0;
+    const held = holdWhileCatchingUp(emitter, () => {
+      reads += 1;
+    });
+    let readsDuringPage = -1;
+    const puller = new MailboxPuller({
+      rpc: {
+        invoke: async (op: string, payload: Record<string, unknown>) =>
+          op === "mailbox.register" ? { mailbox_id: MAILBOX } : server.handle(op, payload),
+      } as never,
+      networkBack: () => undefined,
+      db: f.db,
+      state: new MailboxStateRepository(f.db as never),
+      pipeline: {
+        processPage: async (_m, page) => {
+          // Each deposit its own commit, each the mailbox's change.
+          for (let i = 0; i < page.length; i++) held.handler(undefined, MAILBOX_ORIGIN);
+          readsDuringPage = reads;
+          return page[page.length - 1].seq;
+        },
+        serverAnswered: () => undefined,
+      },
+      waiting: new DepositWaitingRepository(f.db as never),
+      peekPublicKey: async () => "peek",
+      emitter: { emit: () => undefined },
+      catchUp,
+    });
+    await puller.register();
+    await puller.pull("wake");
+    // No "Updating…" for one page.
+    expect(facts).toEqual([]);
+    // MUTATION (the page not told): three re-reads during the page, one per deposit.
+    expect(readsDuringPage).toBe(0);
+    expect(reads).toBe(1);
+    // A person's own act re-reads at once, page or not.
+    held.handler(undefined, "mute");
+    expect(reads).toBe(2);
+    held.off();
+  });
+
+  it("the page's re-read comes as the page lands, before the pull's acknowledgements", async () => {
+    const server = new FakeMailboxServer(MAILBOX);
+    server.deposits.push({
+      seq: 1,
+      blob: "x",
+      deposited_min: 1,
+      door_kind: "contact",
+    } as ServedDeposit);
+    const emitter = new ChangeEmitter();
+    const catchUp = new MailboxCatchUp(emitter);
+    let reads = 0;
+    const held = holdWhileCatchingUp(emitter, () => {
+      reads += 1;
+    });
+    let readsAtAck = -1;
+    const puller = new MailboxPuller({
+      rpc: {
+        invoke: async (op: string, payload: Record<string, unknown>) => {
+          if (op === "mailbox.register") return { mailbox_id: MAILBOX };
+          if (op === "mailbox.ack") readsAtAck = reads;
+          return server.handle(op, payload);
+        },
+      } as never,
+      networkBack: () => undefined,
+      db: f.db,
+      state: new MailboxStateRepository(f.db as never),
+      pipeline: {
+        processPage: async (_m, page) => {
+          held.handler(undefined, MAILBOX_ORIGIN);
+          return page[page.length - 1].seq;
+        },
+        serverAnswered: () => undefined,
+      },
+      waiting: new DepositWaitingRepository(f.db as never),
+      peekPublicKey: async () => "peek",
+      emitter: { emit: () => undefined },
+      catchUp,
+      acksPerPull: 1,
+    });
+    await puller.register();
+    await puller.pull("wake");
+    // MUTATION (lowered only at the run's end): the list waits for the acknowledgements' round trips.
+    expect(readsAtAck).toBe(1);
+    held.off();
+  });
+
+  it("a page whose cursor fails to commit leaves the lists held by nothing", async () => {
+    const server = new FakeMailboxServer(MAILBOX);
+    server.deposits.push({
+      seq: 1,
+      blob: "x",
+      deposited_min: 1,
+      door_kind: "contact",
+    } as ServedDeposit);
+    const emitter = new ChangeEmitter();
+    const catchUp = new MailboxCatchUp(emitter);
+    const state = new MailboxStateRepository(f.db as never);
+    const puller = new MailboxPuller({
+      rpc: {
+        invoke: async (op: string, payload: Record<string, unknown>) =>
+          op === "mailbox.register" ? { mailbox_id: MAILBOX } : server.handle(op, payload),
+      } as never,
+      networkBack: () => undefined,
+      db: f.db,
+      state,
+      pipeline: {
+        processPage: async (_m, page) => page[page.length - 1].seq,
+        serverAnswered: () => undefined,
+      },
+      waiting: new DepositWaitingRepository(f.db as never),
+      peekPublicKey: async () => "peek",
+      emitter: { emit: () => undefined },
+      catchUp,
+    });
+    await puller.register();
+    state.advance = async () => {
+      throw new Error("the disk is full");
+    };
+    await puller.pull("wake").catch(() => undefined);
+    // MUTATION (not lowered at the run's end): the chat list frozen for good.
+    expect(catchUp.listsHeldNow()).toBe(false);
   });
 
   it("a pull that fails on its second page lowers the fact, and the held list reads once", async () => {
@@ -581,8 +721,9 @@ describe("the list's re-reads, one per page or pass while catching up, the last 
     expect(src).toContain("if (catchUp.hold(null, origin)) return;");
     expect(src).toContain("if (catchUp.hold(conversationId, origin)) return;");
     expect(src).toContain("}, MAILBOX_ORIGIN);");
-    expect(src).toContain("catchUp.setCatchingUp(mailboxCatchingUpNow(infra.emitter));");
-    expect(src).toMatch(/emitter\.on<\{ active\?: boolean \}>\(MAILBOX_CATCHING_UP/);
+    expect(src).toContain("catchUp.setCatchingUp(mailboxListsHeldNow(infra.emitter));");
+    // MUTATION (the catch-up alone): a one-page backlog replays on the list.
+    expect(src).toMatch(/emitter\.on<\{ active\?: boolean \}>\(MAILBOX_LISTS_HELD/);
     // MUTATION (a release per committed page): the list replays the backlog.
     expect(src).not.toContain("MAILBOX_CATCH_UP_COMMITTED");
   });

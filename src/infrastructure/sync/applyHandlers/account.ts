@@ -265,6 +265,12 @@ export const applyUserTierChanged =
  * `call_blocking` is intentionally omitted — it is server-only (absent from the
  * local schema); a DELETE would throw `no such table` and fail the transaction.
  */
+/**
+ * The version of the purge below: raised whenever it gains a statement, so every tombstone is
+ * replayed once more under it (`reconcilePurgedUsers`, `purged_users.swept_version`).
+ */
+export const PURGE_SWEEP_VERSION = 1;
+
 export async function purgeUserLocally(
   uid: string,
   purgedAt: string,
@@ -272,6 +278,9 @@ export async function purgeUserLocally(
   /** This device's account — the one whose copy of a vanished peer's DM is erased. */
   selfUserId: string | null,
 ): Promise<void> {
+  // The rows this connection wrote before the purge: the lists are told only of a purge that
+  // wrote one (one writer lane, so the difference is this purge's own).
+  const changesBefore = await totalChanges(tx);
   // Tombstone FIRST: from here on, every re-introduction path (applyUserCreated,
   // upsertProfileFromSync, participant upsertFromSync, backfill) rejects this
   // user, so a concurrent/replayed event can't resurrect them mid- or post-purge.
@@ -482,7 +491,8 @@ export async function purgeUserLocally(
   // other way and the boot's replay of this purge (`reconcilePurgedUsers`) finds it closed.
   // MUTATION: `forgetPeer` whatever the contact — the verified notice after it is unverifiable.
   const contact = selfUserId && selfUserId !== uid ? await readContact(tx, uid) : null;
-  if (contact && contact.state !== "closed") await hidePurgedPeer(uid, tx);
+  const contactOpen = !!contact && contact.state !== "closed";
+  if (contactOpen) await hidePurgedPeer(uid, tx);
   else await forgetPeer(uid, tx);
   await tx.execute(`DELETE FROM subscriptions WHERE user_id = ?`, [uid]);
   await tx.execute(`DELETE FROM wallets WHERE user_id = ?`, [uid]);
@@ -494,7 +504,23 @@ export async function purgeUserLocally(
   // Repaint every surface that could have shown them — per-conversation signals
   // so an OPEN group member list / chat refreshes LIVE (this is what made the
   // vanished user linger in the group until a reload), plus the global list
-  // signals for the chats / friends screens.
+  // signals for the chats / friends screens. Only when this purge wrote a row: the replay of a
+  // tombstone already swept (every network sync, `reconcilePurgedUsers`) changes nothing, and
+  // told every list to re-read once per vanished user.
+  // MUTATION: told unconditionally — the chat list replays a re-read per vanished user, about one
+  //   a second, at every network sync.
+  const changed = (await totalChanges(tx)) !== changesBefore;
+  // Done under this version: the replay passes over it from now on. A peer only hidden (its
+  // contact still open) stays owed, and its replay finishes it once the contact closes.
+  // MUTATION: stamped while hidden — a vanished friend's keys are never forgotten.
+  if (!contactOpen) {
+    await tx.execute(
+      `UPDATE purged_users SET swept_version = ?
+        WHERE user_id = ? AND (swept_version IS NULL OR swept_version < ?)`,
+      [PURGE_SWEEP_VERSION, uid, PURGE_SWEEP_VERSION],
+    );
+  }
+  if (!changed) return;
   for (const c of convs) {
     tx.emit(`participants_changed:${c.conversation_id}`);
     tx.emit(`messages_changed:${c.conversation_id}`);
@@ -642,4 +668,10 @@ export function registerAccountApplyHandlers(engine: SyncEngine, deps: AccountAp
   engine.registerHandler("member.purged", applyMemberPurged(deps));
   engine.registerHandler("roster.changed", applyRosterChanged(deps));
   engine.registerHandler("group-state.changed", applyGroupStateChanged(deps));
+}
+
+/** The rows written on this connection so far (SQLite `total_changes()`), read through `tx`. */
+async function totalChanges(tx: Tx): Promise<number> {
+  const row = await tx.get<{ n: number }>("SELECT total_changes() AS n");
+  return Number(row?.n ?? 0);
 }

@@ -165,8 +165,8 @@ async function stillShown(db: WipeDeps["db"], key: string): Promise<boolean> {
 /**
  * Owe a vanished contact's avatars (migration 0094): every one cached under
  * their id, and the public one under its URL — read from their row, so this
- * runs before the purge deletes it. Always owed: a boot re-purge owes the
- * prefix again, which costs one listing of the index. Whether their row was
+ * runs before the purge deletes it. A debt still waiting is not owed twice; one drained is owed
+ * again by a later purge (one listing of the index). Whether their row was
  * still here (a first purge, worth draining now).
  */
 export async function oweUserAvatars(
@@ -183,10 +183,19 @@ export async function oweUserAvatars(
     [userId],
   );
   const exact = row?.profile_picture_url ? [row.profile_picture_url] : [];
+  // Owed once: the same debt still waiting (the prefix and the exact keys alike) is not owed
+  // again, so a replay that changes nothing writes nothing (`purgeUserLocally` tells the lists only
+  // of a purge that wrote a row).
+  // MUTATION: owed again on every replay — the purge of a swept user reads as a change each time.
+  const prefix = `user_avatar_${userId}_`;
+  const exactKeys = JSON.stringify(exact);
   await tx.execute(
     `INSERT INTO avatar_erase_owed (account_id, key_prefix, exact_keys, armed_at)
-     VALUES (?, ?, ?, ?)`,
-    [accountId, `user_avatar_${userId}_`, JSON.stringify(exact), at],
+     SELECT ?, ?, ?, ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM avatar_erase_owed
+         WHERE account_id = ? AND key_prefix = ? AND exact_keys = ?)`,
+    [accountId, prefix, exactKeys, at, accountId, prefix, exactKeys],
   );
   // Worth a drain now only on the purge that found them here: the boot replay
   // of every purge leaves its rows to the launch drain, not one pass each.

@@ -33,6 +33,15 @@ export const MAILBOX_ORIGIN = "mailbox";
 /** `{ active: boolean }`, emitted immediately on every change. */
 export const MAILBOX_CATCHING_UP = "mailbox_catching_up";
 
+/**
+ * `{ active: boolean }`: the list-level screens hold their re-reads (`holdWhileCatchingUp`,
+ * `CatchUpCoalescer`) — while the mailbox catches up, AND while any page of a pull is being
+ * settled. A short backlog is one page and never raises the catch-up (nor "Updating…"), and its
+ * deposits land one transaction each: without this the list drew them one by one. Emitted
+ * immediately on every change; the header follows `MAILBOX_CATCHING_UP` alone.
+ */
+export const MAILBOX_LISTS_HELD = "mailbox_lists_held";
+
 interface CatchUpEmitter {
   emitImmediate(topic: string, payload?: Record<string, unknown>): void;
 }
@@ -44,6 +53,9 @@ export class MailboxCatchUp {
   private pullNotAtTip = false;
   private heldWokenLeft = false;
   private active = false;
+  /** A page of a pull is being settled (`pageSettling`). */
+  private settlingPage = false;
+  private listsHeld = false;
 
   constructor(private readonly emitter: CatchUpEmitter) {
     byEmitter.set(emitter, this);
@@ -65,10 +77,26 @@ export class MailboxCatchUp {
     return this.active;
   }
 
+  /**
+   * A page of a pull is being settled (true), or settled and its cursor committed (false): the
+   * lists hold their re-reads meanwhile and read once at its end, whatever the catch-up says.
+   * MUTATION: not told — a one-page backlog replays its deposits on the list one by one.
+   */
+  pageSettling(on: boolean): void {
+    this.settlingPage = on;
+    this.judgeLists();
+  }
+
+  /** Whether the list-level screens hold their re-reads now (`MAILBOX_LISTS_HELD`). */
+  listsHeldNow(): boolean {
+    return this.listsHeld;
+  }
+
   /** The stack is torn down: nothing catches up any more, said if it stood. */
   dispose(): void {
     this.pullNotAtTip = false;
     this.heldWokenLeft = false;
+    this.settlingPage = false;
     this.judge();
     if (byEmitter.get(this.emitter) === this) byEmitter.delete(this.emitter);
   }
@@ -76,7 +104,10 @@ export class MailboxCatchUp {
   private judge(): void {
     const next = this.pullNotAtTip || this.heldWokenLeft;
     // MUTATION: said on every call — the header and the list re-render on every page.
-    if (next === this.active) return;
+    if (next === this.active) {
+      this.judgeLists();
+      return;
+    }
     this.active = next;
     // Each change once, with the clause that holds it: the list's order follows this fact, so a
     // device log that shows the order moving must also show when and why the fact moved.
@@ -86,6 +117,15 @@ export class MailboxCatchUp {
       held: this.heldWokenLeft,
     });
     this.emitter.emitImmediate(MAILBOX_CATCHING_UP, { active: next });
+    this.judgeLists();
+  }
+
+  /** The lists' hold: the catch-up, or a page being settled. Said once per change. */
+  private judgeLists(): void {
+    const next = this.active || this.settlingPage;
+    if (next === this.listsHeld) return;
+    this.listsHeld = next;
+    this.emitter.emitImmediate(MAILBOX_LISTS_HELD, { active: next });
   }
 }
 
@@ -95,4 +135,9 @@ export class MailboxCatchUp {
  */
 export function mailboxCatchingUpNow(emitter: object): boolean {
   return byEmitter.get(emitter)?.isActive() ?? false;
+}
+
+/** Whether the list-level screens of the stack built on `emitter` hold their re-reads now. */
+export function mailboxListsHeldNow(emitter: object): boolean {
+  return byEmitter.get(emitter)?.listsHeldNow() ?? false;
 }

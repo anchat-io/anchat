@@ -163,7 +163,7 @@ export interface MailboxPullerDeps {
    * The mailbox's catch-up (`mailboxCatchUp.ts`): told what each page said of the tip (`more`),
    * and that the run ended. Absent where nothing shows it (the headless pull of a push).
    */
-  catchUp?: Pick<MailboxCatchUp, "pullBehind" | "heldWoken">;
+  catchUp?: Pick<MailboxCatchUp, "pullBehind" | "heldWoken" | "pageSettling">;
   now?: () => number;
   pageLimit?: number;
   acksPerPull?: number;
@@ -340,6 +340,8 @@ export class MailboxPuller {
         // The run ended (at the tip, stopped short, failed or stopped): no pull is catching up.
         // MUTATION: not told — a pull stopped short by the network leaves "Updating…" up for good.
         this.deps.catchUp?.pullBehind(false);
+        // Nor is any page being settled: the lists are never left held.
+        this.deps.catchUp?.pageSettling(false);
       }
     })();
     this.inFlight = run;
@@ -436,61 +438,71 @@ export class MailboxPuller {
       }
       const fresh = page.deposits.filter(d => d.seq > after);
       const processAt = this.now();
-      const settled =
-        fresh.length > 0 ? await this.deps.pipeline.processPage(mailboxId, fresh) : null;
-      // Every page that brought something, whatever pulled it (a wake, the minute,
-      // the foreground): the receiver's half of a delivery's time, beside the
-      // sender's `delivery.row_settled`.
-      if (fresh.length > 0) {
-        // Where the page's time went. A step nobody measured is null, never 0.
-        const cost = this.deps.pipeline.lastPageMeasure?.() ?? null;
-        logger.info("mailbox.page_read", {
-          reason,
-          deposits: fresh.length,
-          pull_ms: pullMs,
-          process_ms: this.now() - processAt,
-          keys_ms: cost?.keys_ms ?? null,
-          open_ms: cost?.open_ms ?? null,
-          proof_ms: cost?.proof_ms ?? null,
-          sender_ms: cost?.sender_ms ?? null,
-          tx_wait_ms: cost?.tx_wait_ms ?? null,
-          tx_ms: cost?.tx_ms ?? null,
-          retry_pass_running: cost?.retry_pass_running ?? null,
-          app_state: this.deps.appState?.() ?? null,
-        });
-      }
-      if (settled !== null && settled > after) {
-        // What the page owes is judged in the cursor's own transaction: one turn on the
-        // write lane for both, and the post after the commit needs none.
-        // MUTATION: judged outside it — each of the teller's reads waits its own turn on the lane.
-        // `told.inCommit` MUST stay read-only and must never open history (no `openHistory`, no
-        // key read that can meet the lock): it runs inside this transaction, and a throw there
-        // rolls the cursor's advance back — the page is read again, and nothing is acknowledged.
-        await this.deps.db.runInTransaction(async tx => {
-          await this.deps.state.advance(tx, mailboxId, settled);
-          await this.deps.told?.inCommit?.(tx);
-        });
-        after = settled;
-        // The wake's timeline (`wakeMark`): the page's rows and its cursor committed.
-        wakeMark("first_page_committed");
-      }
-      // At the tip, the page laid in: the pull is caught up. Woken held rows left (senders that
-      // became readable): the held half is raised BEFORE the pull's falls and their pass started,
-      // so the fact never falls between the tip and the pass that follows it (the list would
-      // re-read once at the tip and again after the pass).
-      // MUTATION: lowered before the page settled — "Updating…" clears and the list's order flips
-      //   while the last page is still being laid in.
-      // MUTATION: the held half raised by the pass alone — the list re-reads twice.
-      if (!page.more) {
-        if (this.deps.catchUp && (await this.deps.waiting.wokenHeldCount()) > 0) {
-          this.deps.catchUp.heldWoken(true);
-          void this.deps.pipeline.retryWaiting?.().catch(err =>
-            logger.warn("mailbox.retry_after_tip_failed", {
-              error: err instanceof Error ? err.name : "unknown",
-            }),
-          );
+      // The lists hold their re-reads while the page is settled, and read once at its end (its
+      // cursor committed below): a one-page backlog is no catch-up and showed one by one.
+      if (fresh.length > 0) this.deps.catchUp?.pageSettling(true);
+      let settled: number | null = null;
+      // Lowered once the page and its cursor committed (and the catch-up was judged), or when
+      // either failed; the run's own `finally` is the backstop.
+      try {
+        settled = fresh.length > 0 ? await this.deps.pipeline.processPage(mailboxId, fresh) : null;
+        // Every page that brought something, whatever pulled it (a wake, the minute,
+        // the foreground): the receiver's half of a delivery's time, beside the
+        // sender's `delivery.row_settled`.
+        if (fresh.length > 0) {
+          // Where the page's time went. A step nobody measured is null, never 0.
+          const cost = this.deps.pipeline.lastPageMeasure?.() ?? null;
+          logger.info("mailbox.page_read", {
+            reason,
+            deposits: fresh.length,
+            pull_ms: pullMs,
+            process_ms: this.now() - processAt,
+            keys_ms: cost?.keys_ms ?? null,
+            open_ms: cost?.open_ms ?? null,
+            proof_ms: cost?.proof_ms ?? null,
+            sender_ms: cost?.sender_ms ?? null,
+            tx_wait_ms: cost?.tx_wait_ms ?? null,
+            tx_ms: cost?.tx_ms ?? null,
+            retry_pass_running: cost?.retry_pass_running ?? null,
+            app_state: this.deps.appState?.() ?? null,
+          });
         }
-        this.deps.catchUp?.pullBehind(false);
+        if (settled !== null && settled > after) {
+          const through = settled;
+          // What the page owes is judged in the cursor's own transaction: one turn on the
+          // write lane for both, and the post after the commit needs none.
+          // MUTATION: judged outside it — each of the teller's reads waits its own turn on the lane.
+          // `told.inCommit` MUST stay read-only and must never open history (no `openHistory`, no
+          // key read that can meet the lock): it runs inside this transaction, and a throw there
+          // rolls the cursor's advance back — the page is read again, and nothing is acknowledged.
+          await this.deps.db.runInTransaction(async tx => {
+            await this.deps.state.advance(tx, mailboxId, through);
+            await this.deps.told?.inCommit?.(tx);
+          });
+          after = settled;
+          // The wake's timeline (`wakeMark`): the page's rows and its cursor committed.
+          wakeMark("first_page_committed");
+        }
+        // At the tip, the page laid in: the pull is caught up. Woken held rows left (senders that
+        // became readable): the held half is raised BEFORE the pull's falls and their pass started,
+        // so the fact never falls between the tip and the pass that follows it (the list would
+        // re-read once at the tip and again after the pass).
+        // MUTATION: lowered before the page settled — "Updating…" clears and the list's order flips
+        //   while the last page is still being laid in.
+        // MUTATION: the held half raised by the pass alone — the list re-reads twice.
+        if (!page.more) {
+          if (this.deps.catchUp && (await this.deps.waiting.wokenHeldCount()) > 0) {
+            this.deps.catchUp.heldWoken(true);
+            void this.deps.pipeline.retryWaiting?.().catch(err =>
+              logger.warn("mailbox.retry_after_tip_failed", {
+                error: err instanceof Error ? err.name : "unknown",
+              }),
+            );
+          }
+          this.deps.catchUp?.pullBehind(false);
+        }
+      } finally {
+        this.deps.catchUp?.pageSettling(false);
       }
       // Every pass, not only one that read deposits: a telling that failed
       // (a post refused) is owed again by the next pull, which reads none.

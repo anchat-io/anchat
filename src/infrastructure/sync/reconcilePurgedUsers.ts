@@ -35,11 +35,14 @@ import type { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { authRpcInvoke } from "@/auth/authRpc";
 import { readRelationOf } from "@/infrastructure/delivery/planeOf";
 import { logger } from "@/infrastructure/logger";
-import { purgeUserLocally } from "@/infrastructure/sync/applyHandlers/account";
+import { PURGE_SWEEP_VERSION, purgeUserLocally } from "@/infrastructure/sync/applyHandlers/account";
 import { endExceptionsOfDeletedConversation } from "@/data/repositories/ConversationPrivacyExceptionRepository";
 import { CONVERSATION_WIPE_ARMED } from "@/data/repositories/conversationWipes";
 
 type Infra = ReturnType<typeof getLocalFirstInfra>;
+
+/** The origin of the replay's transactions: background work, named in the lane's logs. */
+export const PURGE_REPLAY_ORIGIN = "purge-replay";
 
 // Stay under the serverless `maxUserIDs` (900) cap with headroom.
 const CHUNK = 500;
@@ -48,14 +51,20 @@ export async function reconcilePurgedUsers(infra: Infra, selfUserId: string): Pr
   const now = new Date().toISOString();
   let purged = 0;
 
-  // Pass 1 — sweep orphans for every locally-tombstoned user.
+  // Pass 1 — finish the purge of every tombstoned user not yet swept under this version
+  // (`purged_users.swept_version`): one whose contact was still open, or one swept by an older
+  // purge. A swept one is passed over: it costs nothing and tells no list.
+  // MUTATION: every tombstone at every sync — 46 statements and a list re-read per vanished user.
   const tombstoned = await infra.db.getAll<{ user_id: string }>(
-    `SELECT user_id FROM purged_users WHERE user_id != ?`,
-    [selfUserId],
+    `SELECT user_id FROM purged_users
+      WHERE user_id != ? AND (swept_version IS NULL OR swept_version < ?)`,
+    [selfUserId, PURGE_SWEEP_VERSION],
   );
   for (const { user_id } of tombstoned) {
     if (!user_id) continue;
-    await infra.db.runInTransaction(tx => purgeUserLocally(user_id, now, tx, selfUserId));
+    await infra.db.runInTransaction(tx => purgeUserLocally(user_id, now, tx, selfUserId), {
+      origin: PURGE_REPLAY_ORIGIN,
+    });
   }
   // The avatars a replay owes (migration 0094) are drained once, here — not a
   // pass per purged contact, and not left to some later settle.
@@ -92,7 +101,9 @@ export async function reconcilePurgedUsers(infra: Infra, selfUserId: string): Pr
       logger.info("users.reconcile_unrelated", { dropped: unrelated, asked: ids.length });
     }
     for (const uid of serverPurged) {
-      await infra.db.runInTransaction(tx => purgeUserLocally(uid, now, tx, selfUserId));
+      await infra.db.runInTransaction(tx => purgeUserLocally(uid, now, tx, selfUserId), {
+        origin: PURGE_REPLAY_ORIGIN,
+      });
       purged++;
     }
   }

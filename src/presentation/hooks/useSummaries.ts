@@ -18,9 +18,9 @@ import { unreadReactionCountSql } from "@/data/sql/unreadReactions";
 import { pastReadPositionSql } from "@/data/sql/unreadMessages";
 import { CatchUpCoalescer } from "@/shared/catchUpCoalescer";
 import {
-  MAILBOX_CATCHING_UP,
+  MAILBOX_LISTS_HELD,
   MAILBOX_ORIGIN,
-  mailboxCatchingUpNow,
+  mailboxListsHeldNow,
 } from "@/infrastructure/delivery/mailboxCatchUp";
 import { isSealedMessageContent } from "@/data/crypto/v2/secretStore";
 import { HISTORY_LOCKED_TOPIC, HISTORY_UNLOCKED_TOPIC, isHistoryLocked } from "./historyLocked";
@@ -768,8 +768,9 @@ export function useSummaries({ userId, limit = 100 }: UseSummariesOptions): UseS
       }
       for (const id of what.conversationIds) void loadRef.current?.(true, id);
     }, MAILBOX_ORIGIN);
-    catchUp.setCatchingUp(mailboxCatchingUpNow(infra.emitter));
-    const offCatchingUp = infra.emitter.on<{ active?: boolean }>(MAILBOX_CATCHING_UP, p =>
+    // Held while the mailbox catches up or settles a page (`MAILBOX_LISTS_HELD`).
+    catchUp.setCatchingUp(mailboxListsHeldNow(infra.emitter));
+    const offCatchingUp = infra.emitter.on<{ active?: boolean }>(MAILBOX_LISTS_HELD, p =>
       catchUp.setCatchingUp(p?.active === true),
     );
 
