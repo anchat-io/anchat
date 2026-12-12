@@ -353,10 +353,14 @@ describe("the Android module (source)", () => {
     expect(kt).not.toMatch(/postDelayed|LOCK_POLL_MS|lockPoll/);
   });
 
-  it("SCREEN_ON sends the keyguard's answer, USER_PRESENT the unlock", () => {
+  it("SCREEN_ON sends whether the lock screen shows, USER_PRESENT the unlock", () => {
     const receiver = between("override fun onReceive", "val filter");
+    // The lock screen, as the key's read judges it: GrapheneOS answers isDeviceLocked with no
+    // lock screen after a wake inside the lock delay, and a lock sent then cleared the read that
+    // holds the history back for the phone's PIN. The Keystore still decides whether the key opens.
+    // MUTATION (isDeviceLocked): with App Lock off the PIN sheet never comes.
     expect(receiver).toMatch(
-      /Intent\.ACTION_SCREEN_ON -> \{\s*val keyguard = [^\n]+\n\s*emitLock\(keyguard\.isDeviceLocked\)\s*\}/,
+      /Intent\.ACTION_SCREEN_ON -> \{\s*val keyguard = [^\n]+\n\s*emitLock\(keyguard\.isKeyguardLocked\)\s*\}/,
     );
     expect(receiver).toMatch(
       /Intent\.ACTION_USER_PRESENT -> \{\s*dreaming = false\s*emitLock\(false\)\s*\}/,
@@ -385,7 +389,7 @@ describe("the Android module (source)", () => {
   it("a listener started with the screen off or the device locked sends the lock", () => {
     const start = between("private fun startLockListener() {", "\n  }\n");
     expect(start).toMatch(
-      /if \(!screenOn\(c\) \|\| keyguard\(\)\.isDeviceLocked\) lockHandler\.post\(lockAtStart\)/,
+      /if \(!screenOn\(c\) \|\| lockedNow\(\)\) lockHandler\.post\(lockAtStart\)/,
     );
     expect(between("private fun stopLockListener() {", "\n  }\n")).toMatch(
       /lockHandler\.removeCallbacks\(lockAtStart\)/,

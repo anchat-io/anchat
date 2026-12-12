@@ -475,8 +475,8 @@ class AnchatDeviceKeyModule : Module() {
   // itself. Waiting for the keyguard to say locked (the lock delay) is not
   // safe: a process backgrounded by the screen-off can be frozen by the
   // cached-app freezer before it asks, and the key then stays in memory for
-  // the whole lock. SCREEN_ON is "deviceUnlocked" while the keyguard is not
-  // locked (back within the lock delay) and "deviceLocked" again while it is;
+  // the whole lock. SCREEN_ON is "deviceUnlocked" while no lock screen shows
+  // (back within the lock delay) and "deviceLocked" again while one does;
   // USER_PRESENT is "deviceUnlocked". A screensaver (DREAMING_STARTED) is a
   // lock too, since the phone can lock under it with no SCREEN_OFF, and its
   // end (DREAMING_STOPPED) is answered as SCREEN_ON. Nothing about what was
@@ -515,9 +515,12 @@ class AnchatDeviceKeyModule : Module() {
         override fun onReceive(c: Context, intent: Intent) {
           when (intent.action) {
             Intent.ACTION_SCREEN_OFF -> emitLock(true)
+            // The lock screen showing, as the key's read judges it (`lockedNow`): on a wake inside
+            // the lock delay GrapheneOS answers isDeviceLocked with no lock screen ever shown, and
+            // a "deviceLocked" here cleared the read that holds the history back for the PIN.
             Intent.ACTION_SCREEN_ON -> {
               val keyguard = c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-              emitLock(keyguard.isDeviceLocked)
+              emitLock(keyguard.isKeyguardLocked)
             }
             // The user is in: no dream shows (a DREAMING_STOPPED missed must not hold the key back).
             Intent.ACTION_USER_PRESENT -> {
@@ -534,7 +537,7 @@ class AnchatDeviceKeyModule : Module() {
             Intent.ACTION_DREAMING_STOPPED -> {
               dreaming = false
               val keyguard = c.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-              emitLock(keyguard.isDeviceLocked)
+              emitLock(keyguard.isKeyguardLocked)
             }
           }
         }
@@ -551,7 +554,7 @@ class AnchatDeviceKeyModule : Module() {
     c.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
     lockContext = c
     lockReceiver = receiver
-    if (!screenOn(c) || keyguard().isDeviceLocked) lockHandler.post(lockAtStart)
+    if (!screenOn(c) || lockedNow()) lockHandler.post(lockAtStart)
   }
 
   private fun stopLockListener() {

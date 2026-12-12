@@ -1154,7 +1154,7 @@ describe("the sources", () => {
       /Intent\.ACTION_DREAMING_STARTED -> \{\s*dreaming = true\s*emitLock\(true\)\s*\}/,
     );
     expect(receiver).toMatch(
-      /Intent\.ACTION_DREAMING_STOPPED -> \{\s*dreaming = false\s*val keyguard = [^\n]+\n\s*emitLock\(keyguard\.isDeviceLocked\)\s*\}/,
+      /Intent\.ACTION_DREAMING_STOPPED -> \{\s*dreaming = false\s*val keyguard = [^\n]+\n\s*emitLock\(keyguard\.isKeyguardLocked\)\s*\}/,
     );
     expect(kt).toMatch(/addAction\(Intent\.ACTION_DREAMING_STARTED\)/);
     expect(kt).toMatch(/addAction\(Intent\.ACTION_DREAMING_STOPPED\)/);
