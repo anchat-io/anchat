@@ -92,7 +92,7 @@ describe("the history key as bytes", () => {
     );
     const failure = kt.slice(kt.indexOf("private fun historyFailure("));
     expect(failure.slice(0, failure.indexOf("\n  }\n"))).toMatch(
-      /Log\.w\(LOG_TAG, "history key refused \(keyguard locked: \$locked\): \$\{keystoreRefusal\(e\)\}"\)/,
+      /"history key refused \(lock screen: \$locked, before: \$lockedBefore, device locked: \$deviceLocked\): " \+\s*keystoreRefusal\(e\)/,
     );
     const refusal = kt.slice(kt.indexOf("private fun keystoreRefusal("));
     expect(refusal.slice(0, refusal.indexOf("\n  }\n"))).toMatch(/numericErrorCode/);

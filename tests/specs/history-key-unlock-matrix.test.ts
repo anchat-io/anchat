@@ -84,6 +84,7 @@ import {
   stopHistoryKeySettle,
   forgetHistoryKeySettleRoot,
   releaseHistoryKeyAwaitingUnlock,
+  historyKeyHeldBackState,
 } from "@/infrastructure/keychain/historyKeySettle";
 import { sessionRecoveryController } from "@/infrastructure/auth/SessionRecoveryController";
 import { mediaKeyHeldEpoch } from "@/shared/plainMedia";
@@ -264,18 +265,20 @@ describe("1. state transitions", () => {
     s.off();
   });
 
-  it("1.3 pending that never settles: one ERROR after the short waits, then the 30 s repeat", async () => {
+  it("1.3 pending that never settles: no ERROR and nothing held back, then the 30 s repeat", async () => {
     const a = await wiredVault("root-a");
     lockPhone();
     await unlockPhone(true);
     await throughShortWaits();
-    expect(said("error", "atrest.vault_unlock_still_pending")).toHaveLength(1);
+    // A lag is no state, however long: the count chooses the pace only.
+    // MUTATION (the count as the bound): an ERROR and a held-back state after the waits.
+    expect(said("error", "atrest.vault_unlock_still_pending")).toHaveLength(0);
+    expect(historyKeyHeldBackState()).toBe("no");
     expect(asksPending()).toBe(1);
     const probes = stub.__historyCalls().probes;
     await tick(UNLOCK_SETTLE_SLOW_MS);
     await tick(UNLOCK_SETTLE_SLOW_MS);
     expect(stub.__historyCalls().probes).toBe(probes + 2);
-    expect(said("error", "atrest.vault_unlock_still_pending")).toHaveLength(1);
     keystoreCatchesUp();
     await tick(UNLOCK_SETTLE_SLOW_MS);
     expect(a.vault.isOpen()).toBe(true);
@@ -811,6 +814,55 @@ describe("10. a root with no key: the device answers, never another root's key",
     expect(stub.__probeKey().replaced).toBe(1);
     expect(asksPending()).toBe(0);
     s.off();
+  });
+
+  it("10.10 the Keystore's two unlock refusals are told apart by the keyguard before the read; the sheet allows the phone's credential alone", () => {
+    const kt = readFileSync(
+      join(
+        __dirname,
+        "../../modules/anchat-device-key/android/src/main/java/expo/modules/anchatdevicekey/AnchatDeviceKeyModule.kt",
+      ),
+      "utf8",
+    );
+    const failure = kt.slice(
+      kt.indexOf("private fun historyFailure"),
+      kt.indexOf("private fun keystoreRefusal"),
+    );
+    // MUTATION (no before-state): every refusal on an unlocked phone is the lag, asked for ever.
+    expect(failure).toContain("lockedBefore: Boolean");
+    expect(failure).toMatch(
+      /refusedForUnlock\(e\) && lockedBefore ->\s*DeviceKeyException\(\s*"HISTORY_UNLOCK_PENDING"/,
+    );
+    expect(failure).toMatch(
+      /refusedForUnlock\(e\) ->\s*DeviceKeyException\(\s*"HISTORY_KEYSTORE_LOCKED"/,
+    );
+    // Every Keystore read and the probe pass the keyguard's word from before the operation.
+    const open = kt.slice(
+      kt.indexOf("private fun openHistoryKeyFrom"),
+      kt.indexOf("private fun deviceUnlockedForKeystore"),
+    );
+    expect(open).toContain("val lockedBefore = lockedNow()");
+    expect(
+      open.match(/historyFailure\(e, "HISTORY_KEY_UNAVAILABLE", lockedBefore\)/g),
+    ).toHaveLength(2);
+    const probe = kt.slice(
+      kt.indexOf("private fun probeWithUnlockKey"),
+      kt.indexOf("private fun isUnlockRefusal"),
+    );
+    expect(probe).toContain("val lockedBefore = lockedNow()");
+    expect(kt).toMatch(/fun isUnlockRefusal[^}]*HISTORY_KEYSTORE_LOCKED/);
+    const sheet = kt.slice(
+      kt.indexOf("private fun confirmDeviceCredential"),
+      kt.indexOf("private fun pinEntry"),
+    );
+    // MUTATION (a biometric allowed): a fingerprint passes the sheet and the Keystore stays locked.
+    expect(sheet).toContain(
+      "setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL)",
+    );
+    expect(sheet).not.toMatch(/BIOMETRIC_STRONG|BIOMETRIC_WEAK/);
+    // Never with the screen off; one sheet at a time.
+    expect(sheet).toContain("requireScreenOn()");
+    expect(sheet).toContain('"CREDENTIAL_IN_PROGRESS"');
   });
 
   it("10.9 the Android probe key is replaced once, its cause logged by name; null only if that fails too", () => {

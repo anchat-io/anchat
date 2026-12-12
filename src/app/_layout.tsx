@@ -11,6 +11,7 @@ import { useEffect, useState, lazy, Suspense } from "react";
 import { View, Appearance, Text, StyleSheet } from "react-native";
 import { AppProviders } from "../providers/AppProviders";
 import { BiometricAuthGate } from "../providers/BiometricAuthGate";
+import { HistoryHeldBackBar } from "@/features/auth/historyUnlock/HistoryHeldBackBar";
 import { OwnDeviceMaintenance } from "@/providers/OwnDeviceMaintenance";
 import { InactiveDeviceBanner } from "@/providers/InactiveDeviceBanner";
 import { AppRefusalBanner } from "@/providers/AppRefusalBanner";
@@ -368,6 +369,10 @@ export default function RootLayout() {
               admission screens, a call and the App Lock screen itself. */}
           <PermissionSetupGate />
           <TrialWelcomeHost />
+          {/* Android: the history held back by a Keystore that stays locked on an unlocked
+              phone — the phone's own PIN sheet, and a bar. Inside the lock gate: never over
+              App Lock. */}
+          <HistoryHeldBackBar />
         </BiometricAuthGate>
         {/* A duress destruct that raised its blank and could not finish keeps
             it — over everything, the lock included. */}

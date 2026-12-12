@@ -1,6 +1,9 @@
 package expo.modules.anchatdevicekey
 
 import android.app.KeyguardManager
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -16,7 +19,9 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
 import android.util.Log
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.math.BigInteger
@@ -268,6 +273,7 @@ class AnchatDeviceKeyModule : Module() {
       val file = historyFile(id)
       if (file.exists()) throw DeviceKeyException("HISTORY_KEY_EXISTS", "a history key is already stored under this id")
       val wrapping = createHistoryWrappingKey(id)
+      val lockedBefore = lockedNow()
       val sealed =
         try {
           val cipher = Cipher.getInstance(HISTORY_CIPHER)
@@ -276,7 +282,7 @@ class AnchatDeviceKeyModule : Module() {
           if (iv.size != GCM_IV_BYTES) throw IllegalStateException("GCM IV is ${iv.size} bytes")
           iv + cipher.doFinal(raw)
         } catch (e: Exception) {
-          throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
+          throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE", lockedBefore)
         } finally {
           raw.fill(0)
         }
@@ -366,6 +372,14 @@ class AnchatDeviceKeyModule : Module() {
     // a setUnlockedDeviceRequired key is always usable.
     AsyncFunction("isDeviceSecure") { keyguard().isDeviceSecure }
 
+    // Android's own sheet for the phone's PIN, pattern or password, and nothing else: typing it
+    // is what tells the Keystore the device is unlocked again (a fingerprint only adds an auth
+    // token, and leaves a Keystore locked at a timeout locked). "confirmed", "cancelled" or
+    // "locked_out"; no credential, PIN or token ever reaches JS. One sheet at a time.
+    AsyncFunction("confirmDeviceCredential") { title: String, subtitle: String, promise: Promise ->
+      confirmDeviceCredential(title, subtitle, promise)
+    }.runOnQueue(Queues.MAIN)
+
     Events("deviceLocked", "deviceUnlocked")
 
     OnStartObserving("deviceLocked") { startLockListener() }
@@ -376,7 +390,72 @@ class AnchatDeviceKeyModule : Module() {
     // A reload or a recreated React host tears the module down without
     // OnStopObserving, while the process, its main Handler and a receiver
     // registered on the application context live on.
-    OnDestroy { stopLockListener() }
+    OnDestroy {
+      stopLockListener()
+      credentialSignal?.cancel()
+      credentialSignal = null
+    }
+  }
+
+  /** The credential sheet showing, if any: one at a time, cancelled with the module. */
+  @Volatile private var credentialSignal: CancellationSignal? = null
+
+  private fun confirmDeviceCredential(title: String, subtitle: String, promise: Promise) {
+    try {
+      requireScreenOn()
+    } catch (e: DeviceKeyException) {
+      promise.reject(e.code, e.message, e)
+      return
+    }
+    val activity = appContext.currentActivity
+    if (activity == null) {
+      promise.reject("CREDENTIAL_NO_ACTIVITY", "no activity to show the credential sheet over", null)
+      return
+    }
+    if (!keyguard().isDeviceSecure) {
+      promise.reject("CREDENTIAL_NONE_SET", "the phone has no PIN, pattern or password", null)
+      return
+    }
+    if (credentialSignal != null) {
+      promise.reject("CREDENTIAL_IN_PROGRESS", "a credential sheet is already showing", null)
+      return
+    }
+    val signal = CancellationSignal()
+    credentialSignal = signal
+    // DEVICE_CREDENTIAL alone: a biometric here would not open the Keystore (see above).
+    val prompt =
+      BiometricPrompt.Builder(activity)
+        .setTitle(title)
+        .setSubtitle(subtitle)
+        .setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        .build()
+    val callback =
+      object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          credentialSignal = null
+          Log.i(LOG_TAG, "device credential confirmed")
+          promise.resolve("confirmed")
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+          credentialSignal = null
+          Log.i(LOG_TAG, "device credential sheet ended: $errorCode")
+          when (errorCode) {
+            BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
+            BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
+            BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> promise.resolve("cancelled")
+            BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+            BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> promise.resolve("locked_out")
+            else -> promise.reject("CREDENTIAL_FAILED", "the credential sheet failed ($errorCode)", null)
+          }
+        }
+      }
+    try {
+      prompt.authenticate(signal, activity.mainExecutor, callback)
+    } catch (e: Exception) {
+      credentialSignal = null
+      promise.reject("CREDENTIAL_FAILED", e.message ?: e.javaClass.simpleName, e)
+    }
   }
 
   private fun pinEntry(alias: String) = "$PIN_PREFIX$alias"
@@ -523,11 +602,14 @@ class AnchatDeviceKeyModule : Module() {
   }
 
   private fun openHistoryKeyFrom(id: String, file: File): ByteArray {
+    // The keyguard's state before the Keystore is asked: with the one after, it tells the moment
+    // of an unlock (locked before) from a Keystore that stays locked on an unlocked device.
+    val lockedBefore = lockedNow()
     val held: SecretKey? =
       try {
         keyStore().getKey(historyEntry(id), null) as SecretKey?
       } catch (e: Exception) {
-        throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
+        throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE", lockedBefore)
       }
     val wrapping =
       held ?: throw DeviceKeyException("HISTORY_KEY_LOST", "the wrapped history key is here and its Keystore key is not")
@@ -544,7 +626,7 @@ class AnchatDeviceKeyModule : Module() {
         cipher.init(Cipher.DECRYPT_MODE, wrapping, GCMParameterSpec(128, sealed.copyOfRange(0, GCM_IV_BYTES)))
         cipher.doFinal(sealed, GCM_IV_BYTES, sealed.size - GCM_IV_BYTES)
       } catch (e: Exception) {
-        throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
+        throw historyFailure(e, "HISTORY_KEY_UNAVAILABLE", lockedBefore)
       }
     if (opened.size != 32) {
       opened.fill(0)
@@ -577,19 +659,35 @@ class AnchatDeviceKeyModule : Module() {
   }
 
   /** One operation begun and finished with the probe key: null when it went through. */
-  private fun probeWithUnlockKey(): DeviceKeyException? =
-    try {
+  private fun probeWithUnlockKey(): DeviceKeyException? {
+    val lockedBefore = lockedNow()
+    return try {
       val cipher = Cipher.getInstance(HISTORY_CIPHER)
       cipher.init(Cipher.ENCRYPT_MODE, unlockProbeKey())
       // Finished, so the Keystore holds no operation open for it.
       cipher.doFinal()
       null
     } catch (e: Exception) {
-      historyFailure(e, "HISTORY_KEY_UNAVAILABLE")
+      historyFailure(e, "HISTORY_KEY_UNAVAILABLE", lockedBefore)
     }
+  }
 
   private fun isUnlockRefusal(e: DeviceKeyException): Boolean =
-    e.code == "HISTORY_LOCKED" || e.code == "HISTORY_UNLOCK_PENDING"
+    e.code == "HISTORY_LOCKED" || e.code == "HISTORY_UNLOCK_PENDING" || e.code == "HISTORY_KEYSTORE_LOCKED"
+
+  /**
+   * Whether the lock screen is showing now (`isKeyguardLocked`); false when it cannot be asked.
+   * Not `isDeviceLocked`: on a wake inside the lock delay (GrapheneOS, Android 17, 12/12) the
+   * device answers "locked" with no lock screen ever shown and the app in front, and only the
+   * phone's credential opens the Keystore again; a showing lock screen is the one the person
+   * passes, whose unlock asks again.
+   */
+  private fun lockedNow(): Boolean =
+    try {
+      keyguard().isKeyguardLocked
+    } catch (_: Exception) {
+      false
+    }
 
   /** The probe key, made once (in hardware where the phone has it) and kept. */
   private fun unlockProbeKey(): SecretKey {
@@ -626,22 +724,42 @@ class AnchatDeviceKeyModule : Module() {
    * user-authentication requirement of its own, so that refusal can only be its
    * unlocked-device requirement. It waits as a lock does and is asked again
    * shortly. Any other failure is `otherwise`, with its cause.
+   *
+   * `lockedBefore`, whether the lock screen showed before the Keystore was asked, tells the two
+   * refusals for the unlock state apart: showing before and gone after is the moment of an unlock
+   * (HISTORY_UNLOCK_PENDING, asked again); no lock screen before AND after is a Keystore that stays
+   * locked with the app in front (HISTORY_KEYSTORE_LOCKED; the JS side holds it back only when the
+   * next ask says it again, so the moment of an unlock that lands between is not mistaken for it): a wake inside the
+   * lock delay passed the keyguard with no credential, and only the phone's credential
+   * (`confirmDeviceCredential`) or a real lock and unlock opens it again. No count, no time.
    */
-  private fun historyFailure(e: Exception, otherwise: String): DeviceKeyException {
+  private fun historyFailure(e: Exception, otherwise: String, lockedBefore: Boolean = true): DeviceKeyException {
     if (e is DeviceKeyException) return e
-    val locked =
+    // The lock screen showing (see `lockedNow`), never the device's "locked" word alone.
+    val locked = lockedNow()
+    // The Keystore's own answer, whatever it is classified as below: the exception classes down
+    // the cause chain and, from API 33, the Keystore's numeric error code.
+    val deviceLocked =
       try {
         keyguard().isDeviceLocked
       } catch (_: Exception) {
         false
       }
-    // The Keystore's own answer, whatever it is classified as below: the exception classes down
-    // the cause chain and, from API 33, the Keystore's numeric error code.
-    Log.w(LOG_TAG, "history key refused (keyguard locked: $locked): ${keystoreRefusal(e)}")
+    Log.w(
+      LOG_TAG,
+      "history key refused (lock screen: $locked, before: $lockedBefore, device locked: $deviceLocked): " +
+        keystoreRefusal(e),
+    )
     return when {
       locked -> DeviceKeyException("HISTORY_LOCKED", "the device is locked", e)
-      refusedForUnlock(e) ->
+      refusedForUnlock(e) && lockedBefore ->
         DeviceKeyException("HISTORY_UNLOCK_PENDING", "the Keystore does not count the device unlocked yet", e)
+      refusedForUnlock(e) ->
+        DeviceKeyException(
+          "HISTORY_KEYSTORE_LOCKED",
+          "the Keystore stays locked on a device the keyguard calls unlocked",
+          e,
+        )
       else -> DeviceKeyException(otherwise, e.message ?: e.javaClass.simpleName, e)
     }
   }

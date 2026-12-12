@@ -77,6 +77,12 @@ let platform = "android";
 let probeKeyBroken = false;
 const probeKey = { made: false, replaced: 0, deleted: 0 };
 const lagging = () => unlockPending && platform === "android";
+// Android: the Keystore stays locked on a device the keyguard calls unlocked (a wake inside the
+// lock delay): reads, probes and stores refuse HISTORY_KEYSTORE_LOCKED until the credential sheet
+// is confirmed and (`credential.opens`) that opens it.
+let keystoreLocked = false;
+const keystoreStuck = () => keystoreLocked && platform === "android";
+const credential = { answer: "confirmed", opens: true, calls: 0, hold: null };
 let readFailure = null;
 let probeHold = null;
 const historyCalls = { reads: 0, probes: 0 };
@@ -87,6 +93,7 @@ module.exports = {
   historyKeyStore: async (id, key) => {
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
     if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
+    if (keystoreStuck()) throw coded("HISTORY_KEYSTORE_LOCKED", "stub: the Keystore stays locked");
     if (historyKeys.has(id)) throw coded("HISTORY_KEY_EXISTS", "stub: a history key is stored");
     // Bytes, as the module takes them: never a string of the key.
     if (!(key instanceof Uint8Array)) throw coded("HISTORY_KEY_INVALID", "stub: not bytes");
@@ -103,6 +110,7 @@ module.exports = {
     if (screenOff) throw coded("HISTORY_LOCKED", "stub: the screen went off during the read");
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
     if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
+    if (keystoreStuck()) throw coded("HISTORY_KEYSTORE_LOCKED", "stub: the Keystore stays locked");
     if (readFailure) throw coded(readFailure, `stub: ${readFailure}`);
     // A fresh copy each read, as the bridge hands over: the caller zeroes its own.
     return historyKeys.has(id) ? Uint8Array.from(historyKeys.get(id)) : null;
@@ -116,6 +124,7 @@ module.exports = {
     if (screenOff) throw coded("HISTORY_LOCKED", "stub: the screen is off");
     if (deviceLocked) throw coded("HISTORY_LOCKED", "stub: the device is locked");
     if (lagging()) throw coded("HISTORY_UNLOCK_PENDING", "stub: the Keystore lags the unlock");
+    if (keystoreStuck()) throw coded("HISTORY_KEYSTORE_LOCKED", "stub: the Keystore stays locked");
     if (historyKeys.has(id)) {
       if (probeFailure) throw coded(probeFailure, `stub: ${probeFailure}`);
       return true;
@@ -181,6 +190,21 @@ module.exports = {
       release();
     };
   },
+  // Android's own credential sheet: answers `credential.answer` (held while `credential.hold`);
+  // "confirmed" opens a stuck Keystore when `credential.opens`.
+  confirmDeviceCredential: async (_title, _subtitle) => {
+    if (platform !== "android") throw coded("CREDENTIAL_UNSUPPORTED", "stub: no sheet on iOS");
+    credential.calls += 1;
+    if (credential.hold) await credential.hold;
+    if (credential.answer === "confirmed" && credential.opens) keystoreLocked = false;
+    return credential.answer;
+  },
+  /** Test-only: the Keystore stays locked on an unlocked device (HISTORY_KEYSTORE_LOCKED), or not. */
+  __keystoreLocked: on => {
+    keystoreLocked = on;
+  },
+  /** Test-only: what the credential sheet answers, whether it opens the Keystore, how often asked. */
+  __credential: (over = {}) => Object.assign(credential, over),
   /** Test-only: the Keystore lags the unlock (reads refused HISTORY_UNLOCK_PENDING), or caught up. */
   __setUnlockPending: pending => {
     unlockPending = pending;
@@ -222,6 +246,8 @@ module.exports = {
     screenOff = false;
     readHold = null;
     unlockPending = false;
+    keystoreLocked = false;
+    Object.assign(credential, { answer: "confirmed", opens: true, calls: 0, hold: null });
     probeFailure = null;
     platform = "android";
     probeKeyBroken = false;

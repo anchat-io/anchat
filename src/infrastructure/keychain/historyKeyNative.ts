@@ -38,6 +38,12 @@ function mapped(err: unknown, what: string, rootId: string): Error {
       // Asked again shortly, whoever read (`historyKeySettle.ts`): its success is the signal.
       noteHistoryKeyPending(rootId);
       return new HistoryLockedError(what, { pending: true });
+    // The Keystore stays locked on a device the keyguard called unlocked before and after the
+    // read: held back (`historyKeySettle.ts`) at once, for the phone's credential to open. A wait,
+    // as every pending read: nothing fails, nothing is counted.
+    case "HISTORY_KEYSTORE_LOCKED":
+      noteHistoryKeyPending(rootId, { keystoreLocked: true });
+      return new HistoryLockedError(what, { pending: true });
     case "HISTORY_KEY_EXISTS":
       return new HistoryKeyExistsError();
     case "HISTORY_KEY_LOST":

@@ -42,6 +42,7 @@ interface NativeAnchatDeviceKey {
   historyKeyLevel(id: string): Promise<HistoryKeyHolder>;
   isDeviceLocked(): Promise<boolean>;
   isDeviceSecure(): Promise<boolean>;
+  confirmDeviceCredential?(title: string, subtitle: string): Promise<DeviceCredentialOutcome>;
   addListener(event: "deviceLocked" | "deviceUnlocked", listener: () => void): { remove(): void };
 }
 
@@ -179,7 +180,9 @@ export function historyKeyStore(id: string, key: Uint8Array): Promise<void> {
 
 /**
  * The key under `id` (32 bytes, the caller's to zero), or null when none is stored. Locked:
- * HISTORY_LOCKED; in the moment the Keystore lags the keyguard's unlock: HISTORY_UNLOCK_PENDING.
+ * HISTORY_LOCKED; in the moment the Keystore lags the keyguard's unlock: HISTORY_UNLOCK_PENDING;
+ * a Keystore that stays locked on a device the keyguard called unlocked before and after the
+ * read (Android): HISTORY_KEYSTORE_LOCKED.
  */
 export function historyKeyRead(id: string): Promise<Uint8Array | null> {
   return native().historyKeyRead(id);
@@ -222,6 +225,30 @@ export function isDeviceLocked(): Promise<boolean> {
 /** Whether the device has a passcode / secure lock screen at all. */
 export function isDeviceSecure(): Promise<boolean> {
   return native().isDeviceSecure();
+}
+
+/** What Android's own credential sheet answered (`confirmDeviceCredential`). */
+export type DeviceCredentialOutcome = "confirmed" | "cancelled" | "locked_out";
+
+/**
+ * Android's own sheet for the phone's PIN, pattern or password (no fingerprint): typing it tells
+ * the Keystore the device is unlocked again, which a wake inside the lock delay did not
+ * (HISTORY_KEYSTORE_LOCKED). The credential never reaches JS. iOS has no such state:
+ * CREDENTIAL_UNSUPPORTED.
+ */
+export function confirmDeviceCredential(
+  title: string,
+  subtitle: string,
+): Promise<DeviceCredentialOutcome> {
+  const confirm = native().confirmDeviceCredential;
+  if (!confirm) {
+    return Promise.reject(
+      Object.assign(new Error("no device credential sheet on this platform"), {
+        code: "CREDENTIAL_UNSUPPORTED",
+      }),
+    );
+  }
+  return confirm(title, subtitle);
 }
 
 /** Calls `onLocked` / `onUnlocked` as the device locks and unlocks; returns the unsubscribe. */
