@@ -145,12 +145,21 @@ export async function updateConversation(
   // made symmetric. Skipped when the caller sets `public_description` itself (it
   // owns the value then), and for private groups, where it stays null by the
   // same rule the create use case applies.
+  //
+  // The photo has the same two columns: `avatar_url`, and `public_avatar_cid`,
+  // which the public surfaces read first (`public_avatar_cid || avatar_url`).
+  // Setting a photo wrote both, removing one cleared only `avatar_url`, so the
+  // list kept showing the removed photo. A change to `avatar_url` on a public
+  // group carries the mirror too, unless the caller sets it itself.
   const nextDescription = changes.description;
   const setsDescription = typeof nextDescription === "string" || nextDescription === null;
-  if (setsDescription && !("public_description" in changes)) {
+  const mirrorsDescription = setsDescription && !("public_description" in changes);
+  const mirrorsAvatar = "avatar_url" in changes && !("public_avatar_cid" in changes);
+  if (mirrorsDescription || mirrorsAvatar) {
     const existing = await deps.conversationRepo.findById(conversationId);
     const isPublic = !!(existing as { is_public?: number | boolean } | null)?.is_public;
-    if (isPublic) changes.public_description = nextDescription;
+    if (isPublic && mirrorsDescription) changes.public_description = nextDescription;
+    if (isPublic && mirrorsAvatar) changes.public_avatar_cid = changes.avatar_url;
   }
 
   const updatedAt = (deps.now?.() ?? new Date()).toISOString();

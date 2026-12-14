@@ -112,6 +112,49 @@ describe("what an edit never carries", () => {
   });
 });
 
+describe("a public group's photo is one photo on every surface", () => {
+  const edit = (updates: Record<string, unknown>) =>
+    updateConversation({ conversationId: CONV, updates }, {
+      db: f.db,
+      conversationRepo: new ConversationRepository(f.db as never),
+      outbox: new OutboxRepository(f.db as never, "owner"),
+    } as never);
+  const makePublicWithPhoto = () =>
+    f.raw
+      .prepare(
+        `UPDATE conversations SET is_public = 1, avatar_url = 'QmOld', public_avatar_cid = 'QmOld' WHERE conversation_id = ?`,
+      )
+      .run(CONV);
+  const row = () =>
+    f.raw
+      .prepare(`SELECT avatar_url, public_avatar_cid FROM conversations WHERE conversation_id = ?`)
+      .get(CONV) as { avatar_url: string | null; public_avatar_cid: string | null };
+
+  it("removing the photo clears the public copy too, locally and in the queued change", async () => {
+    makePublicWithPhoto();
+    // MUTATION: the avatar mirror dropped — the list keeps the removed photo.
+    const r = await edit({ avatar_url: null });
+    expect(r?.changes).toEqual({ avatar_url: null, public_avatar_cid: null });
+    expect(row()).toEqual({ avatar_url: null, public_avatar_cid: null });
+  });
+
+  it("a new photo is mirrored when the caller names only avatar_url; one it names itself is kept", async () => {
+    makePublicWithPhoto();
+    expect((await edit({ avatar_url: "QmNew" }))?.changes).toEqual({
+      avatar_url: "QmNew",
+      public_avatar_cid: "QmNew",
+    });
+    expect(
+      (await edit({ avatar_url: "ipfs://QmNew2", public_avatar_cid: "QmNew2" }))?.changes,
+    ).toEqual({ avatar_url: "ipfs://QmNew2", public_avatar_cid: "QmNew2" });
+  });
+
+  it("a group that is not public gets no public copy", async () => {
+    // MUTATION: the is_public check dropped.
+    expect((await edit({ avatar_url: null }))?.changes).toEqual({ avatar_url: null });
+  });
+});
+
 describe("promote and demote are the owner's alone", () => {
   const change = (as: string, target: string, newRole: "ADMIN" | "MEMBER") =>
     changeMemberRole(
