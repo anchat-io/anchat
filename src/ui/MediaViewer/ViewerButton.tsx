@@ -14,7 +14,7 @@
  * taps away (`chromePointerEvents`).
  */
 import React, { useEffect } from "react";
-import { Pressable as PlainPressable, StyleSheet } from "react-native";
+import { Pressable as PlainPressable, StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { BlurView } from "expo-blur";
 import { GlassView, type GlassEffectStyleConfig } from "expo-glass-effect";
@@ -159,6 +159,55 @@ export function ViewerButton({
   );
 }
 
+/**
+ * A few words on the viewer's surface — the page counter of a collage ("2 / 5"): the same
+ * surface, height and fade as the buttons beside it, so the row reads as one set, and nothing
+ * to press. As wide as its words, never narrower than a button.
+ */
+export function ViewerPill({
+  text,
+  surface,
+  shown,
+}: {
+  text: string;
+  surface: ChromeSurface;
+  shown: boolean;
+}) {
+  const reduced = useReducedMotion();
+  const fade = useChromeFade(shown);
+  const words = <Text style={styles.pillText}>{text}</Text>;
+
+  if (surface === "glass") {
+    // As the glass button: the glass fades by its own style, the words inside by opacity.
+    const glassEffect: GlassEffectStyleConfig = {
+      style: shown ? "regular" : "none",
+      animate: true,
+      animationDuration: glassSeconds(chromeFadeMs(shown, reduced)),
+    };
+    return (
+      <GlassView style={styles.iosPill} glassEffectStyle={glassEffect} colorScheme="dark">
+        <Animated.View style={fade}>{words}</Animated.View>
+      </GlassView>
+    );
+  }
+
+  if (surface === "blur") {
+    return (
+      <Animated.View style={fade}>
+        <BlurView style={styles.iosPill} intensity={60} tint="dark">
+          {words}
+        </BlurView>
+      </Animated.View>
+    );
+  }
+
+  return (
+    <Animated.View style={fade}>
+      <View style={styles.materialPill}>{words}</View>
+    </Animated.View>
+  );
+}
+
 /** The footprint of one button, for a slot that holds none (a received photo has no Delete). */
 export function viewerButtonSlot(surface: ChromeSurface): number {
   return surface === "material" ? MATERIAL_SIZE + 2 * MATERIAL_MARGIN : IOS_SIZE;
@@ -175,6 +224,31 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+  },
+  iosPill: {
+    height: IOS_SIZE,
+    minWidth: IOS_SIZE,
+    borderRadius: IOS_SIZE / 2,
+    paddingHorizontal: 14,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  materialPill: {
+    height: MATERIAL_SIZE,
+    minWidth: MATERIAL_SIZE,
+    margin: MATERIAL_MARGIN,
+    borderRadius: MATERIAL_SIZE / 2,
+    paddingHorizontal: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.tonal,
+  },
+  pillText: {
+    color: colors.icon,
+    fontSize: 15,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   materialCircle: {
     width: MATERIAL_SIZE,

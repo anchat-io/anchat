@@ -69,6 +69,19 @@ describe("the viewer's buttons: the rules", () => {
 });
 
 describe("the viewer's buttons: the source", () => {
+  it("the page counter is drawn on the buttons' own surface, with their fade", () => {
+    const chrome = read(CHROME);
+    // MUTATION: the counter back on its own dark box — it reads as a different set from the
+    // round buttons beside it (glass on iOS, the Material circle on Android).
+    expect(chrome).toMatch(/<ViewerPill text=\{counter\} surface=\{surface\} shown=\{shown\} \/>/);
+    expect(chrome).not.toMatch(/styles\.counter\b/);
+    const button = read(BUTTON);
+    expect(button).toMatch(/export function ViewerPill\(/);
+    // The pill is as tall as the button on each surface.
+    expect(button).toMatch(/iosPill: \{\s+height: IOS_SIZE,/);
+    expect(button).toMatch(/materialPill: \{\s+height: MATERIAL_SIZE,/);
+  });
+
   it("the viewer's Modal is mounted whether or not the viewer is open", () => {
     const viewer = read(VIEWER);
     // MUTATION: wrap `<LockAwareModal>` in `visible &&`.

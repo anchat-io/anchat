@@ -1,5 +1,6 @@
 /**
- * The full-screen viewer's buttons: Close top-right, the page counter top-left,
+ * The full-screen viewer's buttons: Close top-right, the page counter top-left (on the
+ * buttons' own surface, `ViewerPill`),
  * and at the bottom Delete (the sender's own message), Save and Share. Drawn by
  * both viewers, the image viewer (`MediaViewer`) and the single video's player
  * (`AttachmentBubble`), so the two cannot drift apart again.
@@ -12,13 +13,11 @@
  * rows report their heights, which a video page is laid out between.
  */
 import React, { useMemo } from "react";
-import { Platform, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
-import Animated from "react-native-reanimated";
+import { Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { isLiquidGlassAvailable } from "expo-glass-effect";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { chromePointerEvents, chromeSurfaceOf } from "./viewerChrome";
-import { useChromeFade, ViewerButton, viewerButtonSlot } from "./ViewerButton";
-import { viewerColors } from "./MediaViewer.styles";
+import { ViewerButton, viewerButtonSlot, ViewerPill } from "./ViewerButton";
 
 export interface MediaViewerChromeProps {
   shown: boolean;
@@ -50,7 +49,6 @@ export function MediaViewerChrome({
     () => chromeSurfaceOf(Platform.OS, Platform.OS === "ios" && isLiquidGlassAvailable()),
     [],
   );
-  const counterFade = useChromeFade(shown);
   const pointerEvents = chromePointerEvents(shown);
   const slot = viewerButtonSlot(surface);
   // Hidden, a screen reader skips them as a finger does.
@@ -73,9 +71,7 @@ export function MediaViewerChrome({
         {...a11yHidden}
       >
         {counter ? (
-          <Animated.View style={[styles.counter, counterFade]}>
-            <Text style={styles.counterText}>{counter}</Text>
-          </Animated.View>
+          <ViewerPill text={counter} surface={surface} shown={shown} />
         ) : (
           <View style={{ width: slot }} />
         )}
@@ -147,16 +143,5 @@ const styles = StyleSheet.create({
     bottom: 0,
     zIndex: 999,
     paddingTop: 8,
-  },
-  counter: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 14,
-    backgroundColor: viewerColors.scrim,
-  },
-  counterText: {
-    color: viewerColors.white,
-    fontSize: 15,
-    fontWeight: "600",
   },
 });
