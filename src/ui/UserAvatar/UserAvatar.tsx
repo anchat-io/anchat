@@ -35,10 +35,13 @@ import {
   gatewayRetryDelayMs,
   outcomeOfFailure,
   rearmsOnAuthStatus,
+  keyHeldSinceLoad,
+  rearmsOnMediaKey,
   retryOnConnection,
   SETTLED_VIEW,
   startOfLoad,
   viewAfter,
+  waitsForMediaKey,
   type AvatarFetchOutcome,
   type AvatarLoadView,
   type FailureCause,
@@ -58,7 +61,7 @@ import {
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
 import { IconSymbol } from "@/ui";
 import { logger } from "@/infrastructure/logger";
-import { PlainMediaError } from "@/shared/plainMedia";
+import { mediaKeyHeldEpoch, onMediaKeyHeld } from "@/shared/plainMedia";
 
 interface UserAvatarProps {
   /**
@@ -312,6 +315,22 @@ function UserAvatarInner({
     if (readyEpoch > 0 && retryOnSessionRef.current) setRetryCount(c => c + 1);
   }, [readyEpoch]);
 
+  // A load that ended on the LOCK (the account's media key not held: the cache cannot be read
+  // yet) loads again when the key is held, the unlock. Its own counter, apart from
+  // `retryCount`: that one clears the sealed cache first, and a good cache must not be cleared
+  // because the phone was locked when the list mounted.
+  const [awaitingKey, setAwaitingKey] = useState(false);
+  const [keyRetry, setKeyRetry] = useState(0);
+  const awaitingKeyRef = useRef(awaitingKey);
+  awaitingKeyRef.current = awaitingKey;
+  useEffect(() => {
+    if (!avatarUrl) return;
+    return onMediaKeyHeld(() => {
+      // MUTATION: routed through retryCount — the unlock clears a good cache and downloads it.
+      if (rearmsOnMediaKey(awaitingKeyRef.current)) setKeyRetry(n => n + 1);
+    });
+  }, [avatarUrl]);
+
   // Initials come from the DISPLAY name, never the username. The prop
   // used to be called `username`, and callers dutifully passed one — so "Μαρία
   // Παπαδοπούλου" with the handle maria_p_1990 rendered "MA" instead of "ΜΠ"
@@ -372,6 +391,7 @@ function UserAvatarInner({
   useEffect(() => {
     // The whole view at once, so no state of an earlier load outlives the load that set it.
     const applyView = (view: AvatarLoadView) => {
+      setAwaitingKey(false);
       setImageLoading(view.imageLoading);
       setImageError(view.imageError);
       setAwaitingSession(view.awaitingSession);
@@ -412,6 +432,26 @@ function UserAvatarInner({
     const showFile = (key: string, uri: string) => {
       setLocalImage({ key, uri });
       applyView(SETTLED_VIEW);
+    };
+
+    // The cache could not be read because the phone is locked: the initials, no error to
+    // retry, and the next load when the media key is held. A key held while this load was
+    // refused (the unlock lands between the refusal and the wait being drawn, which the
+    // listener cannot see yet) is caught here by the epoch the load started at: it loads again
+    // at once instead of waiting for an unlock that already happened.
+    const keyAtLoad = mediaKeyHeldEpoch();
+    const waitForKey = () => {
+      if (cancelled) return;
+      logger.info("avatar.load_waits_unlock", { reason: "media.locked" });
+      setImageError(false);
+      setImageLoading(false);
+      // MUTATION: the epoch not compared — an unlock during the refusal leaves the initials.
+      if (keyHeldSinceLoad(keyAtLoad, mediaKeyHeldEpoch())) {
+        setKeyRetry(n => n + 1);
+        return;
+      }
+      awaitingKeyRef.current = true;
+      setAwaitingKey(true);
     };
 
     // A download that did not produce a file: record WHICH kind it was (failed
@@ -499,6 +539,10 @@ function UserAvatarInner({
             showFile(cacheKey, localUri);
             return;
           } catch (error) {
+            if (waitsForMediaKey(error)) {
+              waitForKey();
+              return;
+            }
             console.warn("[UserAvatar] Failed to load user avatar:", error);
             if (!cancelled) {
               setImageError(true);
@@ -583,6 +627,10 @@ function UserAvatarInner({
             showFile(cacheKey, groupLocalUri);
             return;
           } catch (error) {
+            if (waitsForMediaKey(error)) {
+              waitForKey();
+              return;
+            }
             console.warn("[UserAvatar] Failed to load encrypted avatar:", error);
             // Fall through to show placeholder if decryption fails
             if (!cancelled) {
@@ -687,12 +735,12 @@ function UserAvatarInner({
         showFile(avatarUrl, externalLocalUri);
       } catch (error) {
         // The media cache opens only while the device is unlocked: a locked phone shows the
-        // fallback, said as the state it is.
-        if (error instanceof PlainMediaError && error.code === "media.locked") {
-          logger.info("avatar.load_waits_unlock", { reason: error.code });
-        } else {
-          console.error("[UserAvatar] Failed to load avatar:", avatarUrl, error);
+        // initials and loads again at the unlock (`waitForKey`).
+        if (waitsForMediaKey(error)) {
+          waitForKey();
+          return;
         }
+        console.error("[UserAvatar] Failed to load avatar:", avatarUrl, error);
         if (!cancelled) {
           setImageError(true);
           setImageLoading(false);
@@ -723,6 +771,7 @@ function UserAvatarInner({
     retryCount,
     connectRetry,
     gatewayTick,
+    keyRetry,
     // A switch of the open account re-runs it: the load in flight is the old one's.
     mediaAccount,
   ]);

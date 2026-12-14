@@ -137,7 +137,7 @@ describe("SealedImage keys expo-image by the sealed path", () => {
 
   it("SealedImage hands expo-image those keys, from memory only", () => {
     const source = read("src/ui/SealedImage/SealedImage.tsx");
-    expect(source).toMatch(/\{\.\.\.sealedImageKeys\(uri as string, state\.uri\)\}/);
+    expect(source).toMatch(/\{\.\.\.sealedImageKeys\(uri as string, readCopy\)\}/);
     expect(source).toMatch(/cachePolicy="memory"/);
     expect(source).not.toMatch(/source=\{\{ uri: state\.uri \}\}/);
   });

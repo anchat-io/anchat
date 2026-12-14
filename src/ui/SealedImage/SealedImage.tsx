@@ -74,15 +74,23 @@ export function SealedImage({ uri, onError, style, whileLocked, ...rest }: Seale
   if (state.kind !== "ready" || readRetry.awaitingUnlock) {
     return <View style={style as StyleProp<ViewStyle>} />;
   }
+  const readCopy = state.uri;
   return (
     <Image
       {...rest}
-      key={readRetry.readEpoch}
+      // One view per decrypted copy (and per read after an unlock): the error event does not
+      // say which file it failed on, so a view never outlives the copy it was handed, and its
+      // failure is judged against that copy (`useShownPlainCopy`). The memory cache and the
+      // recycled view stay keyed by the sealed path (`sealedImageKeys`), so a new view of the
+      // same picture draws without a flash.
+      key={`${readCopy}#${readRetry.readEpoch}`}
       style={style}
       // `uri` is non-null here: the state is `ready` only for a path it was asked.
-      {...sealedImageKeys(uri as string, state.uri)}
+      {...sealedImageKeys(uri as string, readCopy)}
       cachePolicy="memory"
-      onError={event => (sealed ? copy.readFailed(() => onError?.(event)) : onError?.(event))}
+      onError={event =>
+        sealed ? copy.readFailed(readCopy, () => onError?.(event)) : onError?.(event)
+      }
     />
   );
 }

@@ -15,7 +15,7 @@ jest.mock("@/infrastructure/logger", () => ({
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import * as FileSystem from "expo-file-system/legacy";
 
-import { realPath, removeNodeFsRoot } from "../helpers/nodeFs";
+import { holdNextList, realPath, removeNodeFsRoot } from "../helpers/nodeFs";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import { mediaRootFor, setMediaAccount } from "@/shared/mediaPaths";
 import {
@@ -157,4 +157,41 @@ it("a copy a decrypt is still writing is deleted when the decrypt ends", async (
   expect(existsSync(realPath(media.uri))).toBe(false);
   await media.release();
   plainMediaReturned();
+});
+
+describe("a copy opened while the sweep awaits the disk is judged by the same rule", () => {
+  /** Run the background sweep with its directory listing held while `meanwhile` runs. */
+  async function sweepWhile<T>(meanwhile: () => Promise<T>): Promise<T> {
+    // A directory to list: the sweep returns before listing when there is none.
+    mkdirSync(plainDir, { recursive: true });
+    writeFileSync(`${plainDir}stale.jpg`, PLAIN);
+    let list!: () => void;
+    holdNextList(new Promise<void>(resolve => (list = resolve)));
+    const sweeping = sweepPlainMediaForBackground();
+    await new Promise(r => setTimeout(r, 10));
+    const value = await meanwhile();
+    list();
+    await sweeping;
+    return value;
+  }
+
+  it("an ordinary copy is taken from its holder, not deleted under it while still live", async () => {
+    const uri = sealedUri("attachment-mid.jpg");
+    await writeSealedMedia(uri, PLAIN);
+    const opened = await sweepWhile(() => openPlainMedia(uri));
+    // MUTATION: the held copies read once, before the awaits — the file is deleted while the
+    // gate still calls it the live copy, and a failed read of it clears an avatar's cache.
+    expect(existsSync(realPath(opened.uri))).toBe(false);
+    expect(plainCopyStillLive(uri, opened.uri)).toBe(false);
+    await opened.release();
+  });
+
+  it("a copy shown in the background, opened meanwhile, is kept", async () => {
+    const uri = sealedUri("attachment-pip.jpg");
+    await writeSealedMedia(uri, PLAIN);
+    const opened = await sweepWhile(() => openPlainMedia(uri, { shownInBackground: true }));
+    expect(existsSync(realPath(opened.uri))).toBe(true);
+    expect(plainCopyStillLive(uri, opened.uri)).toBe(true);
+    await opened.release();
+  });
 });

@@ -29,10 +29,16 @@ import { join } from "node:path";
 import * as React from "react";
 import * as FileSystem from "expo-file-system/legacy";
 
-import { realPath, removeNodeFsRoot } from "../helpers/nodeFs";
+import { holdNextList, realPath, removeNodeFsRoot } from "../helpers/nodeFs";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import { mediaRootFor, setMediaAccount } from "@/shared/mediaPaths";
-import { holdMediaKey, sweepPlainMediaForBackground, writeSealedMedia } from "@/shared/plainMedia";
+import {
+  holdMediaKey,
+  openPlainMedia,
+  sweepPlainMedia,
+  sweepPlainMediaForBackground,
+  writeSealedMedia,
+} from "@/shared/plainMedia";
 import { useShownPlainCopy, type ShownPlainCopy } from "@/presentation/hooks/usePlainMedia";
 
 const { createRoot } = jest.requireActual("react-dom/client") as {
@@ -76,10 +82,10 @@ function Probe(props: { uri: string }): null {
 }
 /** The path the image is handed. */
 const shownPath = () => (copy.state.kind === "ready" ? copy.state.uri : null);
-/** What SealedImage does with expo-image's `onError` for a decrypted copy. */
-const imageFails = () =>
+/** What SealedImage does with expo-image's `onError` for a decrypted copy: the copy it read. */
+const imageFails = (readCopy: string | null = shownPath()) =>
   act(async () => {
-    copy.readFailed(() => {
+    copy.readFailed(readCopy as string, () => {
       downloads += 1;
     });
   });
@@ -145,5 +151,44 @@ it("UserAvatar draws its sealed file through SealedImage, which reads it through
   expect(read("ui/UserAvatar/UserAvatar.tsx")).toMatch(/<SealedImage\s+uri=\{effectiveLocalUri\}/);
   const image = read("ui/SealedImage/SealedImage.tsx");
   expect(image).toContain("const copy = useShownPlainCopy(uri);");
-  expect(image).toMatch(/copy\.readFailed\(\(\) => onError\?\.\(event\)\)/);
+  expect(image).toMatch(/copy\.readFailed\(readCopy, \(\) => onError\?\.\(event\)\)/);
+  // MUTATION: keyed by the read epoch alone — one view outlives its copy, and a late failure of
+  // the copy it read before is judged against the one shown now.
+  expect(image).toContain("key={`${readCopy}#${readRetry.readEpoch}`}");
+});
+
+it("a failure of a copy no longer shown is dropped: nothing downloaded, the copy shown kept", async () => {
+  const first = shownPath();
+  await sweepPlainMediaForBackground();
+  await imageFails();
+  await settle();
+  const second = shownPath();
+  expect(second).not.toBe(first);
+
+  // The late error of the first view arrives now, after the holder moved to the second copy.
+  // MUTATION: judged against the copy shown now — the live second copy is taken for a bad file
+  // and the sealed avatar cache is cleared and downloaded again.
+  await imageFails(first);
+  await settle();
+  expect(downloads).toBe(0);
+  expect(shownPath()).toBe(second);
+  expect(plainFiles()).toHaveLength(1);
+});
+
+it("a copy opened while the return's sweep lists the directory is not deleted under its holder", async () => {
+  const other = `${mediaRootFor(ACCOUNT)}avatars/another.jpg`;
+  await writeSealedMedia(other, Buffer.from("another face"));
+  // The sweep has started and is listing the directory when another avatar opens its copy.
+  let list!: () => void;
+  holdNextList(new Promise<void>(resolve => (list = resolve)));
+  const sweeping = sweepPlainMedia();
+  await new Promise(r => setTimeout(r, 10));
+  const opened = await openPlainMedia(other);
+  list();
+  await sweeping;
+  // MUTATION: the live names taken once, before the listing — the new copy is deleted while
+  // live, and its image fails ENOENT on a copy the gate still calls live.
+  expect(existsSync(realPath(opened.uri))).toBe(true);
+  expect(existsSync(realPath(shownPath() as string))).toBe(true);
+  await opened.release();
 });

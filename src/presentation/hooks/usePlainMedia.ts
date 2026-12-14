@@ -60,6 +60,8 @@ interface Settled {
   epoch: number;
   /** The holder's own reopening it was opened for (`reopen`): an earlier copy is no answer. */
   reopen: number;
+  /** The media key's epoch when this open started: a `locked` answer is retried once it moves. */
+  keyAt: number;
   state: PlainMediaState;
 }
 
@@ -75,13 +77,25 @@ export function usePlainMediaState(uri: string | null | undefined, reopen = 0): 
   // Moves at each unlock (the media key held again): a copy the lock refused is opened
   // again then, and only that one (a shown copy is not reopened for it).
   const keyEpoch = useSyncExternalStore(onMediaKeyHeld, mediaKeyHeldEpoch);
-  const lockedAt =
-    settled !== null && settled.for === uri && settled.state.kind === "locked" ? keyEpoch : -1;
+  // ONE OPEN PER UNLOCK. The open runs again when the key has moved since the open the lock
+  // refused STARTED — a key held while that refusal was settling counts too. It is not a
+  // dependency on the state itself: leaving `locked` for `ready` must not run the open again,
+  // or its cleanup releases the copy just opened while the image is reading it (ENOENT under a
+  // mounted avatar) and a second copy is made.
+  const [lockRetry, setLockRetry] = useState(-1);
+  const refusedAt =
+    settled !== null && settled.for === uri && settled.state.kind === "locked"
+      ? settled.keyAt
+      : null;
+  useEffect(() => {
+    if (refusedAt !== null && keyEpoch !== refusedAt) setLockRetry(keyEpoch);
+  }, [refusedAt, keyEpoch]);
 
   useEffect(() => {
     if (!uri || !sealed) return;
     let cancelled = false;
     let release: (() => Promise<void>) | null = null;
+    const keyAt = mediaKeyHeldEpoch();
     openPlainMedia(uri).then(
       media => {
         if (cancelled) {
@@ -95,6 +109,7 @@ export function usePlainMediaState(uri: string | null | undefined, reopen = 0): 
           for: uri,
           epoch: returnEpoch,
           reopen,
+          keyAt,
           state: { kind: "ready", uri: media.uri },
         });
       },
@@ -102,7 +117,7 @@ export function usePlainMediaState(uri: string | null | undefined, reopen = 0): 
         if (cancelled) return;
         if (err instanceof PlainMediaError && err.code === "media.locked") {
           logger.debug("media.plain_open_locked", { area: mediaAreaOf(uri) });
-          setSettled({ for: uri, epoch: returnEpoch, reopen, state: { kind: "locked" } });
+          setSettled({ for: uri, epoch: returnEpoch, reopen, keyAt, state: { kind: "locked" } });
           return;
         }
         const code = err instanceof PlainMediaError ? err.code : "media.plain_open_failed";
@@ -123,6 +138,7 @@ export function usePlainMediaState(uri: string | null | undefined, reopen = 0): 
           for: uri,
           epoch: returnEpoch,
           reopen,
+          keyAt,
           state: { kind: "failed", code, reason },
         });
       },
@@ -135,7 +151,7 @@ export function usePlainMediaState(uri: string | null | undefined, reopen = 0): 
         );
       }
     };
-  }, [uri, sealed, returnEpoch, lockedAt, reopen]);
+  }, [uri, sealed, returnEpoch, lockRetry, reopen]);
 
   if (!uri) return { kind: "none" };
   if (!sealed) return { kind: "ready", uri };
@@ -258,22 +274,27 @@ export interface ShownPlainCopy {
   state: PlainMediaState;
   readRetry: PlainReadRetry;
   /**
-   * The reader failed to read the copy it was handed. `unreadable` runs only for a failure that
-   * is neither the lock (`usePlainReadRetry`) nor the copy being gone.
+   * The reader failed to read `readCopy`, the decrypted copy that load was handed. `unreadable`
+   * runs only for a failure of the copy shown now that is neither the lock
+   * (`usePlainReadRetry`) nor the copy being gone.
    */
-  readFailed: (unreadable: () => void) => void;
+  readFailed: (readCopy: string, unreadable: () => void) => void;
 }
 
 /**
  * The decrypted copy an image shows (`SealedImage`), and what its read failing means.
  *
- * A COPY THE VAULT'S CLOSE TOOK IS NOT A BAD FILE. The close of the history vault deletes the
- * decrypted copies (Android, `plainMediaVaultsClosed`) while the views still hold their paths; an
- * image that reads its path then fails ENOENT. That is "my decrypted copy is gone", not "the
- * sealed file is bad": the copy is opened again from the sealed file, at once, and the caller's
- * error path (an avatar's retry, which clears its sealed cache and downloads it again) never
- * hears it. Told apart by the gate (`plainCopyStillLive`), never by the error's text. A copy that
- * is still the live one and does not read goes on to the lock's judgement, as before.
+ * A FAILURE IS JUDGED AGAINST THE COPY THE LOAD READ, never against the copy shown when the
+ * failure arrives: the image's error event does not say which file it failed on, and it can
+ * arrive after the holder has moved to a new copy. So the reader hands back the copy it was
+ * given, and:
+ *   - a copy that is no longer the one shown: that load is over, nothing to do;
+ *   - a copy the vault's close took (Android, `plainMediaVaultsClosed`), no longer live: opened
+ *     again from the sealed file, at once;
+ *   - the live copy that does not read: the lock's judgement, then the caller.
+ * Only that last one reaches the caller's error path (an avatar's retry, which clears its
+ * sealed cache and downloads it again). A copy that is gone is not a bad sealed file. Told
+ * apart by the gate, never by the error's text.
  */
 export function useShownPlainCopy(uri: string | null | undefined): ShownPlainCopy {
   const [reopen, setReopen] = useState(0);
@@ -281,18 +302,31 @@ export function useShownPlainCopy(uri: string | null | undefined): ShownPlainCop
   const readRetry = usePlainReadRetry();
   const judge = readRetry.readFailed;
   const shown = state.kind === "ready" ? state.uri : null;
+  // The copy shown NOW: a failure that arrives after the holder moved on is that load's, over.
+  const shownNow = useRef(shown);
+  shownNow.current = shown;
   const readFailed = useCallback(
-    (unreadable: () => void) => {
+    (readCopy: string, unreadable: () => void) => {
+      // MUTATION: judged against the copy shown now — the late failure of a copy already
+      // replaced reaches the caller, and an avatar clears a good sealed cache.
+      if (readCopy !== shownNow.current) {
+        logger.debug("media.plain_read_stale", { area: uri ? mediaAreaOf(uri) : null });
+        return;
+      }
+      if (!uri || !isSealedMediaPath(uri)) {
+        judge(unreadable);
+        return;
+      }
       // MUTATION: judged as any failure — an avatar whose copy the close took clears its sealed
       // cache and downloads itself again.
-      if (uri && shown !== null && isSealedMediaPath(uri) && !plainCopyStillLive(uri, shown)) {
+      if (!plainCopyStillLive(uri, readCopy)) {
         logger.info("media.plain_copy_reopened", { area: mediaAreaOf(uri) });
         setReopen(n => n + 1);
         return;
       }
       judge(unreadable);
     },
-    [uri, shown, judge],
+    [uri, judge],
   );
   return { state, readRetry, readFailed };
 }

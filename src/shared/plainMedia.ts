@@ -996,9 +996,15 @@ export async function sweepPlainMedia(opts: { takeOwnedHandOffs?: boolean } = {}
   const dir = plainDirectory();
   const info = await FileSystem.getInfoAsync(dir);
   if (!info.exists) return 0;
-  const liveNames = Array.from(live.values(), file => file.plain.slice(dir.length));
+  // Asked of the live copies at each entry, not of a list taken before the directory was read:
+  // a copy opened while the sweep awaits the disk is live by the time its name is reached, and
+  // a list taken earlier would delete it from under the image that was just handed it.
+  // MUTATION: the live names read once, before the listing — a copy opened meanwhile is deleted.
   const spared = (name: string) =>
-    liveNames.some(liveName => name === liveName || isPartialOf(name, liveName));
+    Array.from(live.values()).some(file => {
+      const liveName = file.plain.slice(dir.length);
+      return name === liveName || isPartialOf(name, liveName);
+    });
   let removed = 0;
   let failed: unknown = null;
   const remove = async (path: string) => {
@@ -1146,16 +1152,22 @@ export async function sweepPlainMediaForBackground(): Promise<BackgroundSweepRes
   const dir = plainDirectory();
   const kept: string[] = [];
   const writing: string[] = [];
-  for (const [sealed, file] of Array.from(live.entries())) {
+  const judged = new Set<LiveFile>();
+  // One rule for every held copy, whenever the sweep meets it: kept while it is shown or played
+  // in the background, otherwise taken from its holders (and, still being written, deleted when
+  // the write ends).
+  const judge = async (sealed: string, file: LiveFile): Promise<void> => {
+    if (judged.has(file)) return;
+    judged.add(file);
     const name = file.plain.slice(dir.length);
     if (file.shownInBackground || file.playingHolds > 0) {
       kept.push(name);
       result.keptShownInBackground += 1;
-      continue;
+      return;
     }
     // Taken from the map: the next open makes a new file under a new name, and the
     // holders' releases find nothing of theirs to delete but their own path.
-    live.delete(sealed);
+    if (live.get(sealed) === file) live.delete(sealed);
     file.evicted = true;
     evictedSinceReturn = true;
     result.evicted += 1;
@@ -1179,7 +1191,8 @@ export async function sweepPlainMediaForBackground(): Promise<BackgroundSweepRes
         .then(() => FileSystem.deleteAsync(plain, { idempotent: true }))
         .catch(err => logger.warn("media.plain_delete_failed", { error: String(err) }));
     }
-  }
+  };
+  for (const [sealed, file] of Array.from(live.entries())) await judge(sealed, file);
   const info = await FileSystem.getInfoAsync(dir);
   if (!info.exists) return result;
   const spared = (name: string) =>
@@ -1188,6 +1201,15 @@ export async function sweepPlainMediaForBackground(): Promise<BackgroundSweepRes
     writing.some(w => name === w || isPartialOf(name, w));
   let failed: unknown = null;
   for (const name of await FileSystem.readDirectoryAsync(dir)) {
+    // A copy opened while the sweep awaited the disk is judged by the same rule before its file
+    // is touched: deleted from under a holder that still has it in the map, a failed read of it
+    // would be taken for a bad sealed file (the copy is "live") and its cache cleared.
+    // MUTATION: the held copies read once, before the awaits — a copy opened meanwhile is
+    // deleted while it is still the live one.
+    for (const [sealed, file] of Array.from(live.entries())) {
+      const liveName = file.plain.slice(dir.length);
+      if (name === liveName || isPartialOf(name, liveName)) await judge(sealed, file);
+    }
     if (spared(name)) continue;
     try {
       await FileSystem.deleteAsync(`${dir}${name}`, { idempotent: true });

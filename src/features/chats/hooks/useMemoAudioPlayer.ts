@@ -235,8 +235,11 @@ export function useMemoAudioPlayer(
         await setAudioModeAsync({
           allowsRecording: false, // Playback mode
           playsInSilentMode: true, // Play even with silent switch on
-          // A memo plays to its end with the screen off or locked by hand
-          // (it stopped when the screen turned off).
+          // Background audio, so the system does not cut the player itself. The memo
+          // does not outlive the history, though: going to the background (the screen
+          // off, a lock) closes the history and drops its decrypted text
+          // (`historyClosed.ts`), the memo's bubble leaves the screen, and the memo
+          // stops with it.
           shouldPlayInBackground: true,
         });
       } catch (error) {
@@ -250,9 +253,9 @@ export function useMemoAudioPlayer(
     }
   }, [audioAttachment, isPlaying]);
 
-  // The decrypted copy stays on disk while the memo PLAYS, so locking the phone does
-  // not delete it under the player (the at-rest sweep removed it
-  // and the memo stopped on unlock). Only while it plays: when it stops with the
+  // The decrypted copy stays on disk while the memo PLAYS, so a sweep does not delete it
+  // under the player while it still has it (the at-rest sweep removed it and the memo
+  // stopped on unlock). The memo itself stops when the history closes (above). Only while it plays: when it stops with the
   // user away, the sweep runs again and the file goes at once. Not during a held
   // excursion (a photo picker): the vault is open and the chat is still on screen.
   useEffect(() => {

@@ -48,6 +48,14 @@ export function holdNextDelete(until: Promise<void>): void {
   heldDelete = until;
 }
 
+/** A directory listing held open until a spec lets it go (a copy opened while a sweep lists). */
+let heldList: Promise<void> | null = null;
+
+/** Spec-side: the next `readDirectoryAsync` waits for `until` before it lists. */
+export function holdNextList(until: Promise<void>): void {
+  heldList = until;
+}
+
 export function nodeFs() {
   mkdirSync(join(ROOT, "docs"), { recursive: true });
   mkdirSync(join(ROOT, "cache"), { recursive: true });
@@ -110,7 +118,14 @@ export function nodeFs() {
       void fs.copyFileSync(toPath(from), toPath(to)),
     moveAsync: async ({ from, to }: { from: string; to: string }) =>
       void fs.renameSync(toPath(from), toPath(to)),
-    readDirectoryAsync: async (uri: string) => fs.readdirSync(toPath(uri)),
+    readDirectoryAsync: async (uri: string) => {
+      if (heldList) {
+        const wait = heldList;
+        heldList = null;
+        await wait;
+      }
+      return fs.readdirSync(toPath(uri));
+    },
   };
 }
 

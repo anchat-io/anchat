@@ -40,8 +40,11 @@ import { downloadUserAvatar } from "@/services/AttachmentService";
 import {
   outcomeOfFailure,
   rearmsOnAuthStatus,
+  keyHeldSinceLoad,
+  rearmsOnMediaKey,
   retriesOnConnection,
   viewAfter,
+  waitsForMediaKey,
 } from "@/ui/UserAvatar/avatarFetchOutcome";
 import { authStore } from "@/state/stores/authStore";
 import { ERROR_CODES, describeLoadFailure } from "@/shared/errorMessages";
@@ -252,5 +255,48 @@ describe("an avatar waiting for a session re-arms when one appears", () => {
     expect(source).toContain(
       "rearmsOnAuthStatus(previous, state.status, awaitingSessionRef.current)",
     );
+  });
+});
+
+describe("an avatar whose load met the lock loads again at the unlock, without clearing its cache", () => {
+  it("the lock is told by the gate's code, not by any failure", () => {
+    expect(waitsForMediaKey(Object.assign(new Error("x"), { code: "media.locked" }))).toBe(true);
+    expect(waitsForMediaKey(Object.assign(new Error("x"), { code: "media.file_missing" }))).toBe(
+      false,
+    );
+    expect(waitsForMediaKey(new Error("media.locked"))).toBe(false);
+    expect(waitsForMediaKey(null)).toBe(false);
+  });
+
+  it("only a view waiting for the key re-arms when it is held", () => {
+    expect(rearmsOnMediaKey(true)).toBe(true);
+    expect(rearmsOnMediaKey(false)).toBe(false);
+  });
+
+  it("a key held while the load was refused loads again at once, not at the next unlock", () => {
+    expect(keyHeldSinceLoad(3, 4)).toBe(true);
+    expect(keyHeldSinceLoad(3, 3)).toBe(false);
+    const source = readFileSync(
+      join(__dirname, "..", "..", "src/ui/UserAvatar/UserAvatar.tsx"),
+      "utf8",
+    );
+    // MUTATION: the wait drawn without asking whether the unlock already came — the listener
+    // was not armed yet, and the avatar stays on its initials until the next unlock.
+    expect(source).toContain("const keyAtLoad = mediaKeyHeldEpoch();");
+    expect(source).toContain("if (keyHeldSinceLoad(keyAtLoad, mediaKeyHeldEpoch())) {");
+    expect(source).toContain("awaitingKeyRef.current = true;");
+  });
+
+  it("the view hears the key being held and loads on a counter of its own, never retryCount", () => {
+    const source = readFileSync(
+      join(__dirname, "..", "..", "src/ui/UserAvatar/UserAvatar.tsx"),
+      "utf8",
+    );
+    expect(source).toContain("return onMediaKeyHeld(() => {");
+    // MUTATION: routed through retryCount — the unlock clears a good sealed cache and downloads.
+    expect(source).toContain(
+      "if (rearmsOnMediaKey(awaitingKeyRef.current)) setKeyRetry(n => n + 1);",
+    );
+    expect(source).toMatch(/gatewayTick,\n\s+keyRetry,/);
   });
 });

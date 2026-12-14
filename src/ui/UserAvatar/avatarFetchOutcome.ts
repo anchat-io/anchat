@@ -142,6 +142,34 @@ export function viewAfter(
 }
 
 /**
+ * Whether a load's failure is the device being locked: the account's media key is not held
+ * (`media.locked`, the gate's code), so the cache cannot be read yet. Not a failed download and
+ * not a bad file: the avatar waits for the key and loads again when it is held, without a retry
+ * that clears its cache. Judged by the gate's code, never by an error's text.
+ */
+export function waitsForMediaKey(err: unknown): boolean {
+  return (
+    typeof err === "object" && err !== null && (err as { code?: unknown }).code === "media.locked"
+  );
+}
+
+/**
+ * Whether the media key being held (an unlock) is the moment this avatar loads again: only for
+ * one whose load ended on the lock. A bump of any other view would reload a drawn avatar.
+ */
+export function rearmsOnMediaKey(awaitingKey: boolean): boolean {
+  return awaitingKey;
+}
+
+/**
+ * Whether the media key was held again since a load started (`mediaKeyHeldEpoch` moved): a load
+ * the lock refused then has already missed the unlock it would wait for, and loads again now.
+ */
+export function keyHeldSinceLoad(keyAtLoad: number, keyNow: number): boolean {
+  return keyNow !== keyAtLoad;
+}
+
+/**
  * Whether a change of the auth status is the session an avatar was waiting for:
  * the status TURNING `authenticated`. The JWT mint and the storage-ready epoch
  * are the other two signals; this one covers a session that appears without
