@@ -191,6 +191,9 @@ function NftThumb({ nft, size, radius }: { nft: any; size: number; radius: numbe
   );
 }
 
+/** Android cannot blur what scrolls behind the pinned buttons (see the buttons): it backs them. */
+const ANDROID_BACKED = Platform.OS === "android";
+
 export function ChainDetailScreen({
   chainKey,
   tokens,
@@ -652,11 +655,30 @@ export function ChainDetailScreen({
           >
             <Pressable
               onPress={onSendNative}
-              style={[styles.actionButton, styles.sendButton, local.pinnedButton]}
+              style={[
+                styles.actionButton,
+                styles.sendButton,
+                local.pinnedButton,
+                ANDROID_BACKED && local.pinnedButtonBacked,
+              ]}
             >
               {/* A light blur behind each button: what scrolls under them reads
-                  as passing behind, not through. Clipped to the button's own corners. */}
-              <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
+                  as passing behind, not through. Clipped to the button's own corners.
+                  Android blurs only a target it is pointed at, and these buttons scroll
+                  inside what would be blurred: a near-opaque dark backing there, the
+                  button's own tint drawn over it, keeps text behind from showing through. */}
+              {!ANDROID_BACKED && (
+                <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
+              )}
+              {ANDROID_BACKED && (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    { backgroundColor: styles.sendButton.backgroundColor },
+                  ]}
+                />
+              )}
               <IconSymbol
                 name="arrow.up.right"
                 size={ACTION_ICON_SIZE}
@@ -666,9 +688,25 @@ export function ChainDetailScreen({
             </Pressable>
             <Pressable
               onPress={onReceive}
-              style={[styles.actionButton, styles.receiveButton, local.pinnedButton]}
+              style={[
+                styles.actionButton,
+                styles.receiveButton,
+                local.pinnedButton,
+                ANDROID_BACKED && local.pinnedButtonBacked,
+              ]}
             >
-              <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
+              {!ANDROID_BACKED && (
+                <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFill} />
+              )}
+              {ANDROID_BACKED && (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    { backgroundColor: styles.receiveButton.backgroundColor },
+                  ]}
+                />
+              )}
               <IconSymbol
                 name="arrow.down.left"
                 size={ACTION_ICON_SIZE}
@@ -1257,6 +1295,10 @@ function createChainStyles(theme: Theme) {
     pinnedButton: {
       flex: 1,
       overflow: "hidden",
+    },
+    // Android: the button's fill is this near-opaque dark backing, its tint drawn over it.
+    pinnedButtonBacked: {
+      backgroundColor: "rgba(10, 10, 12, 0.94)",
     },
     actions: {
       flexDirection: "row",
