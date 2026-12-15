@@ -31,6 +31,7 @@ jest.mock("@/infrastructure/CompositionRoot", () => ({
         throw new Error("the network is not available");
       },
     },
+    selfUserId: () => "me",
     isThisDeviceMember: () => true,
   }),
 }));

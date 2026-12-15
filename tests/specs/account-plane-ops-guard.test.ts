@@ -671,6 +671,7 @@ describe("the deciders, over real SQLite and the real relationOf", () => {
           return { tiers: { gus: "PREMIUM", carol: "VIP", stranger: "VIP" } };
         },
       },
+      selfUserId: () => "me",
       isThisDeviceMember: () => true,
       whenRelationsWired: async () => true,
       relations: {

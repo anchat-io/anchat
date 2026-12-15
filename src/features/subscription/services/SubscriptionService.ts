@@ -16,7 +16,6 @@ import {
   TIER_USER_SQL,
 } from "@/features/subscription/tierWithin";
 import type { Subscription, Tier } from "@/features/subscription/types";
-import { authStore } from "@/state/stores/authStore";
 import { logger } from "@/infrastructure/logger";
 
 class SubscriptionServiceImpl {
@@ -24,8 +23,10 @@ class SubscriptionServiceImpl {
    * Last resolved tier per user, kept in memory so consumers can seed their
    * initial state synchronously and avoid a FREE→PREMIUM/VIP flash (e.g. the
    * gold avatar ring on a profile opened from a chat that already showed the
-   * badge). Every resolve writes here; the async resolve + realtime PubSub keep
-   * each entry fresh, so a stale seed self-corrects on the next load.
+   * badge). Every STATED answer is written here — the own account's, and the
+   * server's word on another — never the placeholder of an unknown one; the async
+   * resolve + realtime PubSub keep each entry fresh, so a stale seed self-corrects
+   * on the next load.
    */
   private tierCache = new Map<string, Tier>();
 
@@ -38,11 +39,17 @@ class SubscriptionServiceImpl {
    * with TIER_GATE. We ask the server (the tier authority) via the `user.tiers`
    * RPC and cache the answer briefly so list re-renders don't re-fetch.
    */
-  // `tier: null` is "the server did not say": the id is outside the caller's
-  // relation (`user.tiers` leaves it out and counts it), or the call
-  // failed. It is cached so a list re-render does not re-ask, and it is NEVER
-  // read as FREE.
-  private rpcTierCache = new Map<string, { tier: Tier | null; expiresAt: number }>();
+  // `tier: null` is "no tier for you": the id is outside the caller's relation
+  // (`user.tiers` leaves it out and counts it) or a contact with no open door — or,
+  // with `failed`, no answer at all. It is cached so a list re-render does not
+  // re-ask, and it is NEVER read as FREE.
+  // `failed`: the read itself failed (the network, the server, a door) — no answer from the
+  // server at all, kept only to spare a server that is down a re-ask per render, and dropped when
+  // the connection comes back (`forgetFailedReads`).
+  private rpcTierCache = new Map<
+    string,
+    { tier: Tier | null; expiresAt: number; failed: boolean }
+  >();
   private static readonly RPC_TIER_TTL_MS = 5 * 60 * 1000;
   // Short window for "unknown": on RPC failure — or an id outside the caller's
   // relation, which becomes related the moment a request is accepted — we
@@ -85,7 +92,14 @@ class SubscriptionServiceImpl {
    * with the lookup (`privateLookup`), which is not asked here. One answer
    * each, never two.
    */
-  private async askTiers(ids: string[]): Promise<{ tiers: Record<string, Tier>; dropped: number }> {
+  private async askTiers(ids: string[]): Promise<{
+    tiers: Record<string, Tier>;
+    dropped: number;
+    /** Ids no door was asked for (the relations ended before they were wired). */
+    unasked: Set<string>;
+    /** Ids whose read failed (the call or the door): the server said nothing about them. */
+    failed: Set<string>;
+  }> {
     const viaDoor: string[] = [];
     const viaAccount: string[] = [];
     let unrelated = 0;
@@ -113,13 +127,25 @@ class SubscriptionServiceImpl {
       this.askDoorTiers(viaDoor),
       this.askAccountTiers(viaAccount),
     ]);
-    return { tiers: { ...byAccount.tiers, ...byDoor }, dropped: byAccount.dropped };
+    return {
+      tiers: { ...byAccount.tiers, ...byDoor.tiers },
+      dropped: byAccount.dropped,
+      unasked: byDoor.unasked,
+      failed: new Set([...byDoor.failed, ...byAccount.failed]),
+    };
   }
 
-  /** Contacts' tiers through their doors (`door.profile`); one failing is that contact's. */
-  private async askDoorTiers(ids: string[]): Promise<Record<string, Tier>> {
+  /**
+   * Contacts' tiers through their doors (`door.profile`); one failing is that contact's.
+   * `unasked`: the contacts no door was asked for at all (the relations ended before they were
+   * wired), which is no answer to remember.
+   */
+  private async askDoorTiers(
+    ids: string[],
+  ): Promise<{ tiers: Record<string, Tier>; unasked: Set<string>; failed: Set<string> }> {
     const tiers: Record<string, Tier> = {};
-    if (ids.length === 0) return tiers;
+    const failed = new Set<string>();
+    if (ids.length === 0) return { tiers, unasked: new Set(), failed };
     // A contact's door is read through the account's relations, which are built only once the
     // delivery plane is wired for it (the device admitted, its mailbox registered). A read asked
     // at launch came before that and failed `RelationsNotWiredError` for every contact: it waits for that fact instead. Torn down first: these ids stay unknown, said.
@@ -127,7 +153,7 @@ class SubscriptionServiceImpl {
     const infra = getLocalFirstInfra();
     if (!(await infra.whenRelationsWired())) {
       logger.info("subscription.tiers_not_asked", { reason: "relations_ended", count: ids.length });
-      return tiers;
+      return { tiers, unasked: new Set(ids), failed };
     }
     for (const id of ids) {
       // One contact's read failing is that contact's: it stays unknown and the
@@ -138,21 +164,22 @@ class SubscriptionServiceImpl {
         const reading = await infra.relations.profiles.read(id);
         if (reading.kind === "read" && reading.tier !== null) tiers[id] = reading.tier;
       } catch (err) {
+        failed.add(id);
         logger.warn("subscription.tier_door_read_failed", {
           userId: id,
           error: err instanceof Error ? err.name : "unknown",
         });
       }
     }
-    return tiers;
+    return { tiers, unasked: new Set(), failed };
   }
 
-  /** Co-members' tiers from `user.tiers`; a failure leaves them unknown. */
+  /** Co-members' tiers from `user.tiers`; a failure leaves them unknown, said as failed. */
   private async askAccountTiers(
     viaAccount: string[],
-  ): Promise<{ tiers: Record<string, Tier>; dropped: number }> {
+  ): Promise<{ tiers: Record<string, Tier>; dropped: number; failed: Set<string> }> {
     const tiers: Record<string, Tier> = {};
-    if (viaAccount.length === 0) return { tiers, dropped: 0 };
+    if (viaAccount.length === 0) return { tiers, dropped: 0, failed: new Set() };
     let resp;
     try {
       resp = await getLocalFirstInfra().rpc.invoke<
@@ -165,40 +192,53 @@ class SubscriptionServiceImpl {
         count: viaAccount.length,
         error: String(err),
       });
-      return { tiers, dropped: 0 };
+      return { tiers, dropped: 0, failed: new Set(viaAccount) };
     }
     for (const id of viaAccount) {
       const tier = resp.tiers?.[id];
       if (tier !== undefined) tiers[id] = tier;
     }
-    return { tiers, dropped: resp.dropped ?? 0 };
+    return { tiers, dropped: resp.dropped ?? 0, failed: new Set() };
   }
 
   /**
    * Fetch server-authoritative tiers for users the device cannot resolve
    * locally. Batched + TTL-cached. The server answers only for the caller and
    * the accounts it is related to, a contact through its door: an id it leaves out is UNKNOWN —
-   * not in the returned map, and never FREE. Best-effort: on RPC failure the
+   * not in `tiers`, and never FREE. Best-effort: on RPC failure the
    * caller keeps its local baseline — the SERVER gate (TIER_GATE) stays the
    * authority, so a missed tier only affects a display badge / optimistic
    * pre-check, never correctness.
+   *
+   * `unanswered`: the ids the server could say NOTHING about this time — the device does not act
+   * for its account yet, the relations ended before a door was asked, or the read failed. That is
+   * not "the server left it out" (an answer: no tier for you), and a reader may keep the last
+   * stated tier for them until it can ask again (`DEVICE_ACTING`, the connection coming back).
    */
-  private async fetchAuthoritativeTiers(ids: string[]): Promise<Map<string, Tier>> {
+  private async fetchAuthoritativeTiers(
+    ids: string[],
+  ): Promise<{ tiers: Map<string, Tier>; unanswered: Set<string> }> {
     const out = new Map<string, Tier>();
+    const unanswered = new Set<string>();
     const now = Date.now();
     const stale: string[] = [];
     for (const id of ids) {
       const cached = this.rpcTierCache.get(id);
       if (cached && now < cached.expiresAt) {
         if (cached.tier !== null) out.set(id, cached.tier);
+        else if (cached.failed) unanswered.add(id);
       } else {
         stale.push(id);
       }
     }
-    if (stale.length === 0) return out;
-    // A device that is not a device of its account is refused this read. Nothing is cached for it: it is not an answer, and the
-    // caller's local baseline stands until the device is admitted.
-    if (!getLocalFirstInfra().isThisDeviceMember()) return out;
+    if (stale.length === 0) return { tiers: out, unanswered };
+    // A device that does not act for its account yet (not a member, or its session not bound) is
+    // refused this read: no answer, and nothing kept for it. The screens ask again when the
+    // stack announces `DEVICE_ACTING`.
+    if (!getLocalFirstInfra().isThisDeviceMember()) {
+      for (const id of stale) unanswered.add(id);
+      return { tiers: out, unanswered };
+    }
     const askedAtForget = this.forgetCount;
     try {
       const resp = await this.askTiers(stale);
@@ -207,38 +247,61 @@ class SubscriptionServiceImpl {
       for (const id of stale) {
         const tier = tiers[id] ?? null;
         if (tier !== null) out.set(id, tier);
+        // Never asked (the relations ended before they were wired): no answer, and none to keep,
+        // so the next ask — the admission that wires them again — reaches the door.
+        // MUTATION: cached like an answer — a contact's badge stays hidden after the relations
+        // come up again.
+        if (resp.unasked.has(id)) {
+          unanswered.add(id);
+          continue;
+        }
+        const failed = resp.failed.has(id);
+        if (failed) unanswered.add(id);
         // Asked before this account's tier was announced as changed: the answer
         // is shown to whoever asked, and never kept.
         if ((this.forgottenAt.get(id) ?? 0) > askedAtForget) continue;
         this.rpcTierCache.set(id, {
           tier,
+          failed,
           expiresAt:
             tier === null ? now + SubscriptionServiceImpl.RPC_TIER_UNKNOWN_TTL_MS : expiresAt,
         });
         if (tier !== null) this.tierCache.set(id, tier);
+        // Answered without a tier: the last stated one no longer holds for anyone.
+        else if (!failed) this.tierCache.delete(id);
       }
       if (resp.dropped) {
         logger.info("subscription.tiers_unrelated", { dropped: resp.dropped, asked: stale.length });
       }
     } catch (err) {
-      // Keep the caller's local baseline, but remember "unknown" briefly so a
-      // per-tick re-resolve doesn't re-invoke every tick while the server is down.
+      // No answer at all: kept briefly so a per-render re-resolve does not re-invoke while the
+      // server is down, as a failure, which the connection coming back drops.
       const expiresAt = now + SubscriptionServiceImpl.RPC_TIER_UNKNOWN_TTL_MS;
       for (const id of stale) {
-        this.rpcTierCache.set(id, { tier: null, expiresAt });
+        unanswered.add(id);
+        this.rpcTierCache.set(id, { tier: null, failed: true, expiresAt });
       }
       logger.warn("subscription.tiers_rpc_failed", { count: stale.length, error: String(err) });
     }
-    return out;
+    return { tiers: out, unanswered };
+  }
+
+  /**
+   * The connection came back: the reads that failed while it was down are no answer to keep, and
+   * the next resolve asks again at once instead of waiting out the failure's short window.
+   * MUTATION: kept — a badge hidden by a failed read stays hidden for up to 30 s after the
+   * reconnect, and nothing asks again after that.
+   */
+  forgetFailedReads(): void {
+    for (const [id, entry] of this.rpcTierCache) if (entry.failed) this.rpcTierCache.delete(id);
   }
 
   /**
    * The server's answer, or nothing. For DESTRUCTIVE decisions only.
    *
-   * `fetchAuthoritativeTiers` above negative-caches FREE when the RPC fails, so
-   * a FREE from it can mean "the server said FREE" OR "the server was
-   * unreachable". That is the right trade for a badge — show the smallest tier
-   * and move on — and the wrong one for anything that DELETES: a momentary
+   * `fetchAuthoritativeTiers` above caches "unknown" briefly when the read fails, and
+   * a badge draws unknown like FREE. That is the right trade for a badge — show
+   * nothing and move on — and the wrong one for anything that DELETES: a momentary
    * outage would read as a lapse and take a paying user's settings with it.
    *
    * This asks and reports what came back: a Tier when the server answered about
@@ -255,7 +318,7 @@ class SubscriptionServiceImpl {
     if (!getLocalFirstInfra().isThisDeviceMember()) return null;
     try {
       // The caller's own tier is the account plane's; anyone else's by its plane.
-      if (userId !== authStore.getState().userId) {
+      if (userId !== getLocalFirstInfra().selfUserId()) {
         return (await this.askTiers([userId])).tiers[userId] ?? null;
       }
       const resp = await getLocalFirstInfra().rpc.invoke<
@@ -292,15 +355,34 @@ class SubscriptionServiceImpl {
     options: { fresh?: boolean } = {},
   ): Promise<{
     tier: Tier;
+    /**
+     * Whether `tier` is a stated answer: the account's own local rows, or the server's word on
+     * another account. False when nobody answered: `tier` is then the FREE placeholder, to be
+     * drawn as unknown (no badge) and never decided on as Free.
+     */
+    known: boolean;
+    /**
+     * Unknown because the server could say nothing this time: the device does not act for its
+     * account yet, the relations ended before a door was asked, or the read failed. Nothing new
+     * is known about the account, so a reader may keep the last stated tier until it can ask
+     * again (`DEVICE_ACTING`, the connection coming back). False when the server answered
+     * without a tier (outside the relation, no open door): the last word no longer holds.
+     */
+    notYet: boolean;
     subscription: Subscription | null;
   }> {
     const infra = getLocalFirstInfra();
+    // The account this stack was built for, not the auth store's current user: the store can
+    // name another account (or none) while this stack's database is still the one being read,
+    // and the own account must never be asked about as a stranger.
+    const selfId = infra.selfUserId();
     const readAll = <T>(sql: string, args: string[]): Promise<T[]> =>
       options.fresh ? infra.db.getAllFresh<T>(sql, args) : infra.db.getAll<T>(sql, args);
 
     const users = await readAll<Pick<User, "user_id" | "preferences">>(TIER_USER_SQL, [userId]);
     const user = users[0];
-    if (!user) return { tier: "FREE", subscription: null };
+    // Another account this device holds no row of: nothing to say about it locally.
+    if (!user) return { tier: "FREE", known: userId === selfId, notYet: false, subscription: null };
 
     // The account's entitlement lines, synced into local SQLite (the
     // subscription.created / .updated / .switched handlers and the snapshot).
@@ -337,17 +419,33 @@ class SubscriptionServiceImpl {
     // subscription row — confirm with the server. subscription stays
     // null: it drives the SELF subscription card only, while a non-self resolve
     // is used purely for a tier badge / gate.
-    const selfId = authStore.getState().userId;
     if (userId !== selfId && tier === "FREE") {
-      const authoritative = (await this.fetchAuthoritativeTiers([userId])).get(userId);
-      if (authoritative && authoritative !== "FREE") {
-        this.tierCache.set(userId, authoritative);
-        return { tier: authoritative, subscription: null };
+      const fetched = await this.fetchAuthoritativeTiers([userId]);
+      const authoritative = fetched.tiers.get(userId);
+      // No answer (the device not acting yet, an account outside the relation, a failed read):
+      // UNKNOWN, never FREE — not returned as known and not kept as the warm seed, which a
+      // later mount would paint as a stated FREE.
+      // MUTATION: the placeholder written to `tierCache` — every row mounted after it starts as
+      // a known FREE, and a badge that was never refused stays hidden.
+      if (authoritative === undefined) {
+        // The server could say nothing this time (not acting yet, never asked, a failed read):
+        // nothing new is known, and the last stated tier may stand until it can ask again.
+        const notYet = fetched.unanswered.has(userId);
+        // Asked and answered without a tier (outside the relation, a contact whose door closed,
+        // a lapse whose announcement was missed): the last stated tier no longer holds, and no
+        // later mount is seeded with it.
+        // MUTATION: kept — a lapsed contact's paid seal stays on until the app restarts.
+        // MUTATION: dropped for every unknown — a failed read or a never-asked contact takes
+        //   down a badge the server never withdrew.
+        if (!notYet) this.tierCache.delete(userId);
+        return { tier: "FREE", known: false, notYet, subscription: null };
       }
+      this.tierCache.set(userId, authoritative);
+      return { tier: authoritative, known: true, notYet: false, subscription: null };
     }
 
     this.tierCache.set(userId, tier);
-    return { tier, subscription };
+    return { tier, known: true, notYet: false, subscription };
   }
 
   /**
@@ -370,13 +468,22 @@ class SubscriptionServiceImpl {
     const ids = [...new Set(users.map(u => u.user_id).filter((id): id is string => !!id))];
     if (ids.length === 0) return result;
 
-    const selfId = authStore.getState().userId;
+    const selfId = getLocalFirstInfra().selfUserId();
     const others = ids.filter(id => id !== selfId);
     if (selfId && ids.includes(selfId)) {
       result.set(selfId, (await this.resolveTier(selfId)).tier);
     }
     if (others.length > 0) {
-      for (const [id, tier] of await this.fetchAuthoritativeTiers(others)) result.set(id, tier);
+      const fetched = await this.fetchAuthoritativeTiers(others);
+      for (const [id, tier] of fetched.tiers) result.set(id, tier);
+      // The ones the server could say nothing about this time keep their last stated tier, as a
+      // single reader does (`useSubscription`): a list asked before the device acts, or while
+      // the network is down, does not take down a badge nobody withdrew.
+      // MUTATION: left out — the calls list drops a paid seal the chat row keeps.
+      for (const id of fetched.unanswered) {
+        const last = this.tierCache.get(id);
+        if (last !== undefined && !result.has(id)) result.set(id, last);
+      }
     }
     return result;
   }

@@ -831,7 +831,7 @@ import { DEVICE_MAIL_WAKE, drainDeviceMail } from "@/infrastructure/sync/deviceM
 import { wireBlocksReconcile } from "@/infrastructure/sync/reconcileBlocks";
 import { makeAccountVanishCheck } from "@/infrastructure/sync/accountVanishCheck";
 import { isVanishInProgress } from "@/shared/vanishInProgress";
-import { makeDeviceMembership } from "@/infrastructure/sync/deviceMembership";
+import { DEVICE_ACTING, makeDeviceMembership } from "@/infrastructure/sync/deviceMembership";
 import { restoreRefusedRoomDeletes } from "@/core/use-cases/groups/restoreRefusedRoomDelete";
 import { settleOwedAccountErase } from "@/features/settings/services/owedAccountErase";
 import { subscriptionService } from "@/features/subscription/services/SubscriptionService";
@@ -965,7 +965,8 @@ export interface LocalFirstInfra {
    * Whether this device acts for its account right now: a device of it whose session is bound to it. Account reads and
    * writes made in the background — presence, subscription tiers — are
    * refused to a pending, denied, removed or unbound device; they ask this
-   * first rather than be refused.
+   * first rather than be refused. A reader that got "not yet" listens for
+   * `DEVICE_ACTING` on `emitter` and asks again then.
    */
   isThisDeviceMember: () => boolean;
   /**
@@ -4578,6 +4579,16 @@ export async function createLocalFirstInfra(
   const unwireProfileSibling = emitter.on(PROFILE_SIBLING_UPDATED, () => {
     const me = opts.currentUserId;
     if (me) profileSync.request([me], "sibling-updated");
+  });
+  // The screens' reads that were answered "not yet" (a tier asked before the session was bound)
+  // are told the device acts now, and ask again (`DEVICE_ACTING`). A tier read that failed while
+  // the session was not in fact bound (the server refused it, a rebind followed) is no answer to
+  // keep through that: it is dropped first, so the re-ask reaches the server.
+  // MUTATION: not emitted — a cold start's tier badges stay hidden until some later sync.
+  // MUTATION: the failed reads kept — the re-ask after a rebind is answered from the failure.
+  const unwireActingNews = membership.onAdmitted(() => {
+    subscriptionService.forgetFailedReads();
+    emitter.emit(DEVICE_ACTING);
   });
   // A device that starts to act AFTER its connection came up has had its first look skipped.
   const unwireProfileAdmitted = membership.onAdmitted(() => {
@@ -8872,6 +8883,7 @@ export async function createLocalFirstInfra(
         profileSibling: unwireProfileSibling,
         keyringUpdated: unwireKeyringUpdated,
         profileAdmitted: unwireProfileAdmitted,
+        actingNews: unwireActingNews,
         ownRootReconnect: unwireOwnRootReconnect,
         ownRootForeground: unwireOwnRootForeground,
         groupKeysRecord: unwireGroupKeysRecord,

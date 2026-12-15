@@ -36,7 +36,7 @@ export function useGroupManagementGate(
   conversation: Conversation | null | undefined,
   userId: string | undefined,
 ): UseGroupManagementGateReturn {
-  const { tier, loading: subscriptionLoading } = useSubscription(userId);
+  const { tier, tierKnown, loading: subscriptionLoading } = useSubscription(userId);
   const [memberCount, setMemberCount] = useState(0);
   const [ownedPrivateCount, setOwnedPrivateCount] = useState(0);
   // Start `true` so the very first render reports loading — prevents the
@@ -113,8 +113,10 @@ export function useGroupManagementGate(
     ownedPrivateGroupCount: ownedPrivateCount,
   });
 
-  // Aggregate: still loading until both subscription tier + count queries resolve.
-  const loading = subscriptionLoading || countsLoading;
+  // Aggregate: still loading until both subscription tier + count queries resolve, and
+  // until the tier is a stated one: the FREE placeholder of an unknown tier must not lock a
+  // paying owner's group.
+  const loading = subscriptionLoading || (!!userId && !tierKnown) || countsLoading;
 
   return {
     canManage,

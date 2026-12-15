@@ -106,6 +106,7 @@ function fakeInfra(initial: Data) {
           return answer(committed, sql);
         },
       },
+      rpc: { getConnectionState: () => "connected", onStateChange: () => () => undefined },
       emitter: {
         on: (topic: string, cb: (p?: unknown) => void) => {
           const set = listeners.get(topic) ?? new Set();
@@ -114,6 +115,7 @@ function fakeInfra(initial: Data) {
           return () => set.delete(cb);
         },
       },
+      selfUserId: () => mockSelf.id,
       isThisDeviceMember: () => true,
     },
     /** The write connection commits; the plain reader has not seen it yet. */

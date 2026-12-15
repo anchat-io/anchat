@@ -13,10 +13,18 @@
  * payloads are dropped on purpose, and it means "any of them may have changed",
  * the same reading `useSubscription` gives it. Re-asking costs nothing while the
  * cache holds an answer.
+ *
+ * It also moves when the device starts to act for its account (`DEVICE_ACTING`): a
+ * read asked before that was answered "not yet" for every other account, and nothing
+ * else would ask it again. And when the connection comes back: a read that failed while
+ * it was down is asked again.
  */
 
 import { useEffect, useMemo, useState } from "react";
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
+import { DEVICE_ACTING } from "@/infrastructure/sync/deviceMembership";
+import { onConnectionRestored } from "@/shared/connectionRestored";
+import { subscriptionService } from "@/features/subscription/services/SubscriptionService";
 
 export function useTierRefreshTick(userIds: readonly (string | undefined)[]): number {
   const infra = useInfra();
@@ -30,9 +38,21 @@ export function useTierRefreshTick(userIds: readonly (string | undefined)[]): nu
   useEffect(() => {
     if (!infra || key === "") return;
     const ids = new Set(key.split(","));
-    return infra.emitter.on("users_changed", (payload?: { userId?: string }) => {
+    const offUsers = infra.emitter.on("users_changed", (payload?: { userId?: string }) => {
       if (!payload?.userId || ids.has(payload.userId)) setTick(t => t + 1);
     });
+    // MUTATION: not heard — a list asked before the device acted keeps every badge hidden.
+    const offActing = infra.emitter.on(DEVICE_ACTING, () => setTick(t => t + 1));
+    // MUTATION: not heard — a list whose read failed offline keeps its badges hidden.
+    const offRestored = onConnectionRestored(infra.rpc, () => {
+      subscriptionService.forgetFailedReads();
+      setTick(t => t + 1);
+    });
+    return () => {
+      offUsers?.();
+      offActing?.();
+      offRestored();
+    };
   }, [infra, key]);
 
   return tick;

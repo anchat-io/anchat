@@ -25,6 +25,14 @@
  * when the last hold is let go, if the device acts then. Nothing is lost: a
  * listener added during the hold hears that release like any other.
  */
+/**
+ * The stack's announcement that this device starts to act for its account: emitted on the
+ * account's emitter at each false → true transition (`onAdmitted`), so a screen that asked an
+ * account read while the answer was "not yet" (a tier, before the session was bound) asks
+ * again then. Not `DEVICE_SESSION_BOUND`: bound is not a member.
+ */
+export const DEVICE_ACTING = "device_acting";
+
 interface DeviceMembership {
   isMember(): boolean;
   /** Whether the server has this session bound to this device, whatever the roster says. */

@@ -15,6 +15,7 @@
  * disabled, but the hint never says the member is on the Free plan.
  */
 import type { GroupFlowsRuntime } from "@/core/use-cases/groups/groupFlowsRuntime";
+import type { Tier } from "@/features/subscription/types";
 import { logHead } from "@/infrastructure/grouplog/head";
 import { parseStrictTime } from "@/data/crypto/v2/strictTime";
 import {
@@ -63,3 +64,19 @@ export function adminButtonStateOf(gate: CertGate): AdminButtonState {
 /** A private group's button, from the proven tier. */
 export const privateAdminButtonState = (proven: ProvenTier): AdminButtonState =>
   adminButtonStateOf(privateGroupRoleGate(proven));
+
+/**
+ * A public group's button, from the tier the server vouches for. Decided on a STATED tier only:
+ * an unknown one (no answer yet, the device not acting yet) is the FREE placeholder, and drawing
+ * it as "needs a paid plan" would refuse a paying member for a read that has not been made. Open
+ * until then, as while it loads: the use case and the server still refuse a wrong promotion.
+ */
+export function publicAdminButtonState(
+  tier: Tier,
+  tierKnown: boolean,
+  canBeAdmin: (tier: Tier) => boolean,
+): AdminButtonState {
+  // MUTATION: decided once loading ends — a paid member shown as needing a plan.
+  if (!tierKnown || canBeAdmin(tier)) return ADMIN_OPEN;
+  return { blocked: true, hint: ADMIN_NEEDS_PAID_HINT };
+}

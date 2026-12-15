@@ -17,7 +17,7 @@ jest.mock("@/infrastructure/CompositionRoot", () =>
 );
 jest.mock("@/infrastructure/delivery/planeOf", () => ({
   readRelationOf: async (id: string) =>
-    ["me", "carol", "dora", "carl", "cora", "cleo", "clio"].includes(id)
+    ["me", "carol", "dora", "carl", "cora", "cleo", "clio", "clio-2"].includes(id)
       ? "delivery"
       : id === "zed"
         ? "none"
@@ -41,6 +41,7 @@ function infra(doors: Record<string, DoorProfileReading | Error>, tiers: Record<
         return { tiers };
       },
     },
+    selfUserId: () => "me",
     isThisDeviceMember: () => true,
     whenRelationsWired: async () => true,
     relations: {
@@ -208,6 +209,23 @@ describe("a contact's tier through its door, anyone else's from user.tiers", () 
         count: 1,
       });
       info.mockRestore();
+    });
+
+    it("a contact never asked is no answer kept: once the relations are up it is asked at once", async () => {
+      const t = unwired({ "clio-2": read("VIP") }, {});
+      const pending = subscriptionService.resolveTiersForUsers([{ user_id: "clio-2" }]);
+      await flush();
+      t.wire(false);
+      expect((await pending).has("clio-2")).toBe(false);
+      // The relations come up (the admission that runs the serving again).
+      (
+        getLocalFirstInfra() as unknown as { whenRelationsWired: () => Promise<boolean> }
+      ).whenRelationsWired = async () => true;
+      // MUTATION: the never-asked contact cached as unknown for 30 s — still hidden here.
+      expect(
+        (await subscriptionService.resolveTiersForUsers([{ user_id: "clio-2" }])).get("clio-2"),
+      ).toBe("VIP");
+      expect(t.doorReads).toEqual(["clio-2"]);
     });
   });
 });

@@ -12,9 +12,9 @@ import { isPrivateGroupIn } from "@/core/use-cases/groups/privateGroup";
 import { groupFlowsIfWired } from "@/core/use-cases/groups/groupFlowsRuntime";
 import { logger } from "@/infrastructure/logger";
 import {
-  ADMIN_NEEDS_PAID_HINT,
   ADMIN_OPEN,
   privateAdminButtonState,
+  publicAdminButtonState,
   provenTierOfMember,
   type AdminButtonState,
 } from "../memberAdminGate";
@@ -24,7 +24,7 @@ export function useMemberAdminGate(
   memberUserId: string | undefined,
 ): AdminButtonState {
   const infra = useInfra();
-  const { tier, loading } = useSubscription(memberUserId);
+  const { tier, tierKnown } = useSubscription(memberUserId);
   const [privateState, setPrivateState] = useState<AdminButtonState | null>(null);
   // Which kind of group this is, until read: unknown draws the open button, never a guess.
   const [kind, setKind] = useState<"unknown" | "public" | "private">("unknown");
@@ -51,6 +51,5 @@ export function useMemberAdminGate(
 
   if (kind === "unknown") return ADMIN_OPEN;
   if (kind === "private") return privateState ?? ADMIN_OPEN;
-  const blocked = !loading && !canBeGroupAdmin(tier);
-  return blocked ? { blocked, hint: ADMIN_NEEDS_PAID_HINT } : ADMIN_OPEN;
+  return publicAdminButtonState(tier, tierKnown, canBeGroupAdmin);
 }

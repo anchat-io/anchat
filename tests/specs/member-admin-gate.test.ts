@@ -110,7 +110,8 @@ describe("the wiring", () => {
     const hook = read("src/features/profile/hooks/useMemberAdminGate.ts");
     expect(hook).toContain("isPrivateGroupIn(freshReader(infra.db), conversationId)");
     expect(hook).toContain("provenTierOfMember(rt, conversationId, memberUserId, Date.now())");
-    expect(hook).toContain("canBeGroupAdmin(tier)");
+    // A public group's member by the tier the server vouches for, decided on a stated tier only.
+    expect(hook).toContain("return publicAdminButtonState(tier, tierKnown, canBeGroupAdmin);");
     // Unknown kind draws the open button, never a guess.
     expect(hook).toContain('if (kind === "unknown") return ADMIN_OPEN;');
   });

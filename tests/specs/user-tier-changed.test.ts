@@ -67,6 +67,8 @@ function fakeInfra(answers: Array<Record<string, string> | Promise<Record<string
   const infra = {
     db: { getAll: async () => [] },
     rpc: {
+      getConnectionState: () => "connected",
+      onStateChange: () => () => undefined,
       invoke: async (op: string, payload: { user_ids: string[] }) => {
         expect(op).toBe("user.tiers");
         asked.push(payload.user_ids);
@@ -82,6 +84,7 @@ function fakeInfra(answers: Array<Record<string, string> | Promise<Record<string
         return () => set.delete(cb);
       },
     },
+    selfUserId: () => "me",
     isThisDeviceMember: () => true,
     relations: ACCOUNT_PLANE_ONLY,
   };
@@ -289,8 +292,6 @@ describe("a list that stays mounted follows the announcement", () => {
 describe("every reader of other accounts' tiers hears the announcement", () => {
   /** Readers that ask again by another route, with the route. */
   const OTHER_ROUTE: Record<string, string> = {
-    // Reloaded on focus and by pull, with the send list it sits beside.
-    "src/features/wallet/hooks/useWalletShareFriends.ts": "refresh() on focus and pull",
     // The hook itself, and the service.
     "src/features/subscription/hooks/useTierBadgeColors.ts": "uses the tick (checked below)",
     "src/features/subscription/services/SubscriptionService.ts": "the service",

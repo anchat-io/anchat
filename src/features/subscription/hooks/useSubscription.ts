@@ -15,6 +15,8 @@ import {
 } from "@/features/subscription/tier";
 import { cancelLocalExpiryReminders } from "@/features/subscription/scheduling/expiryReminders";
 import type { Subscription, SubscriptionState, Tier } from "@/features/subscription/types";
+import { DEVICE_ACTING } from "@/infrastructure/sync/deviceMembership";
+import { onConnectionRestored } from "@/shared/connectionRestored";
 
 export interface UseSubscriptionReturn {
   tier: Tier;
@@ -27,7 +29,9 @@ export interface UseSubscriptionReturn {
   /**
    * Whether `tier` is known for this user — resolved, or seeded from the warm
    * cache. Until then `tier` reads "FREE" as a placeholder, and a gate that
-   * decides on it must treat it as unknown, not as Free.
+   * decides on it must treat it as unknown, not as Free. A read the server could say
+   * nothing about (the device not acting yet, a contact never asked, a failed read)
+   * keeps the last stated tier, known.
    */
   tierKnown: boolean;
   error: Error | null;
@@ -103,10 +107,28 @@ export function useSubscription(userId?: string): UseSubscriptionReturn {
         setError(null);
         const result = await subscriptionService.resolveTier(userId, { fresh });
         if (!isMountedRef.current || mine !== latestResolveRef.current) return;
-        setTier(result.tier);
+        if (result.known) {
+          setTier(result.tier);
+          setKnownFor(userId);
+        } else {
+          // Nobody answered. When the server could say nothing this time (the device not acting
+          // yet, a contact never asked, a failed read: `notYet`) the last stated word stands when
+          // there is one; when it answered without a tier (left out, no open door) the tier is
+          // unknown — the FREE placeholder with `tierKnown` false, never a stated FREE.
+          // MUTATION: the placeholder applied as an answer — a paid contact's badge is taken
+          // down by a read that could not be made.
+          // MUTATION: the last word kept for every unknown — a lapsed contact keeps the seal.
+          const last = result.notYet ? subscriptionService.peekTier(userId) : undefined;
+          if (last !== undefined) {
+            setTier(last);
+            setKnownFor(userId);
+          } else {
+            setTier("FREE");
+            setKnownFor(null);
+          }
+        }
         setSubscription(result.subscription);
         resolvedForUserRef.current = userId;
-        setKnownFor(userId);
 
         // Expiry reminders + activation/renewal notifications are all sent
         // SERVER-SIDE now (subscription-expiry-reminders cron + the function
@@ -163,9 +185,22 @@ export function useSubscription(userId?: string): UseSubscriptionReturn {
     };
     const offUsers = infra.emitter.on("users_changed", reloadIfMine);
     const offSubscription = infra.emitter.on("subscription_changed", reloadIfMine);
+    // The device starts to act for its account: another account's tier, answered "not yet"
+    // before that, can be asked now. A plain read: nothing was written.
+    // MUTATION: not heard — after a cold start every contact's badge stays hidden until some
+    // later sync happens to touch a user row.
+    const offActing = infra.emitter.on(DEVICE_ACTING, () => void resolve(false));
+    // The connection comes back: a read that failed while it was down is asked again.
+    // MUTATION: not heard — a badge hidden by a failed read stays hidden until a later sync.
+    const offRestored = onConnectionRestored(infra.rpc, () => {
+      subscriptionService.forgetFailedReads();
+      void resolve(false);
+    });
     return () => {
       offUsers?.();
       offSubscription?.();
+      offActing?.();
+      offRestored();
     };
   }, [userId, infra, resolve]);
 

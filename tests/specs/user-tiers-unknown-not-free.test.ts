@@ -47,6 +47,7 @@ function infraAnswering(answers: Array<Answer | Error>) {
         return next ?? {};
       },
     },
+    selfUserId: () => "me",
     isThisDeviceMember: () => true,
     relations: ACCOUNT_PLANE_ONLY,
   };
@@ -113,6 +114,7 @@ describe("a peer's tier is the server's word, never a field of their profile row
         },
       },
       rpc: { invoke: async () => ({ tiers: {} }) },
+      selfUserId: () => "me",
       isThisDeviceMember: () => true,
       relations: ACCOUNT_PLANE_ONLY,
     };
@@ -138,6 +140,7 @@ describe("a peer's tier is the server's word, never a field of their profile row
           return { tiers: { "friend-4": "VIP" } };
         },
       },
+      selfUserId: () => "me",
       isThisDeviceMember: () => true,
       relations: ACCOUNT_PLANE_ONLY,
     } as never);
