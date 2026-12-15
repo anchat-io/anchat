@@ -9,6 +9,7 @@ import {
   formatTokenAmount,
   shareOfBalance,
   typedAmount,
+  amountCursor,
 } from "@/features/wallet/sendAmount";
 
 it("takes the share exactly, never through a float", () => {
@@ -125,5 +126,47 @@ describe("Max of a token is the whole raw balance", () => {
   it("the shortcuts stay rounded down at full precision", () => {
     expect(shareOfBalance(RAW, 18, 50)).toBe("0.617283945061728394");
     expect(shareOfBalance(RAW, 18, 25)).toBe("0.308641972530864197");
+  });
+});
+
+describe("the amount field's cursor", () => {
+  it("a deletion keeps the cursor where the person is, however the events arrive", () => {
+    const c = amountCursor("");
+    c.focus();
+    for (const t of ["0", "0.", "0.0", "0.00", "0.001"]) {
+      c.typed(t);
+      c.selectionMoved();
+      expect(c.render(t)).toBeUndefined();
+    }
+    // Backspace: the text, then (iOS) the selection event, then the re-render.
+    c.typed("0.00");
+    c.selectionMoved();
+    expect(c.render("0.00")).toBeUndefined();
+  });
+
+  it("while editing the cursor is never forced: 25%, Max or a move, it stays the person's", () => {
+    const c = amountCursor("");
+    c.focus();
+    // MUTATION (amountCursor.render forced while focused): the cursor cannot be moved and
+    // backspace after 25% deletes nothing.
+    expect(c.render("0.075")).toBeUndefined();
+    c.selectionMoved();
+    expect(c.render("0.075")).toBeUndefined();
+    expect(c.render("0.123456789012345678")).toBeUndefined();
+    c.typed("0.07");
+    c.selectionMoved();
+    expect(c.render("0.07")).toBeUndefined();
+  });
+
+  it("a long Max written while not editing reads from its start; editing frees it", () => {
+    const c = amountCursor("");
+    const max = "0.123456789012345678";
+    expect(c.render(max)).toEqual({ start: 0, end: 0 });
+    c.selectionMoved();
+    expect(c.render(max)).toEqual({ start: 0, end: 0 });
+    c.focus();
+    expect(c.render(max)).toBeUndefined();
+    c.blur();
+    expect(c.render(max)).toBeUndefined();
   });
 });

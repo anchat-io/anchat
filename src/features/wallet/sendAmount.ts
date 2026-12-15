@@ -129,3 +129,52 @@ export function amountToSend(amount: string): string | null {
   const canonical = fraction ? `${whole}.${fraction}` : whole;
   return /[1-9]/.test(canonical) ? canonical : null;
 }
+
+/**
+ * Where the amount field's cursor is put. While the field is being edited (focused, the keyboard
+ * up) it is never forced: the person puts it where they want, and an amount a button wrote (25%,
+ * 50%, Max) lands with the cursor at its end, as a text field puts it. Only an amount a button
+ * wrote while the field is NOT being edited is shown from its start, so a long one (an 18-decimal
+ * Max) reads from its first digit.
+ *
+ * What the person typed is judged against the latest text they typed, not the value the field
+ * last rendered: on iOS a keystroke's selection event arrives after its text and before the
+ * re-render, and a rule that took the rendered (older) value as typed read every deletion as a
+ * button's write and threw the cursor to the start, where backspace deletes nothing.
+ *
+ * Pure: the component calls `render` with the amount it draws, `typed` with what the person
+ * typed, `focus` / `blur` with the field's focus, and `selectionMoved` on a selection change.
+ */
+export function amountCursor(initial: string) {
+  let shown = initial;
+  let typedValue = initial;
+  let focused = false;
+  return {
+    /** The selection to force for `amount`, or undefined to leave the cursor where it is. */
+    render(amount: string): { start: number; end: number } | undefined {
+      shown = amount;
+      // MUTATION: forced while focused — the person cannot move the cursor, and backspace after
+      // 25% deletes nothing.
+      if (focused) return undefined;
+      return amount === typedValue ? undefined : { start: 0, end: 0 };
+    },
+    typed(next: string): void {
+      typedValue = next;
+      // MUTATION: not recorded as shown — a deletion's selection event, which arrives before the
+      // re-render, marks the older value typed and the cursor jumps.
+      shown = next;
+    },
+    focus(): void {
+      focused = true;
+      // Whatever is shown is the person's to edit from here.
+      typedValue = shown;
+    },
+    blur(): void {
+      focused = false;
+    },
+    /** A selection change while the field is edited: what is shown is the person's now. */
+    selectionMoved(): void {
+      if (focused) typedValue = shown;
+    },
+  };
+}

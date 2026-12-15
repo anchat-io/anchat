@@ -36,7 +36,13 @@ import { TokenListRow } from "./TokenListRow";
 import { useBalancesHidden } from "../state/balancesVisibilityStore";
 import { authStore } from "@/state/stores/authStore";
 import { trackTransaction } from "../state/pendingTxStore";
-import { amountExceedsBalance, amountToSend, shareOfBalance, typedAmount } from "../sendAmount";
+import {
+  amountCursor,
+  amountExceedsBalance,
+  amountToSend,
+  shareOfBalance,
+  typedAmount,
+} from "../sendAmount";
 import {
   absorbedChangeNote,
   costLines,
@@ -938,8 +944,6 @@ function heldLessThan(token: TokenBalance, amount: string): boolean {
   return amountExceedsBalance(toSend, token.balanceRaw, token.decimals);
 }
 
-const START_SELECTION = { start: 0, end: 0 };
-
 /** A long amount (an 18-decimal Max) is drawn smaller, so more of it shows. */
 export function amountFontSize(amount: string): number {
   if (amount.length > 16) return 13;
@@ -970,8 +974,10 @@ function AmountInput({
   eurRate: number | null;
   styles: any;
 }) {
-  // The amount as the person last typed or touched it; anything else was a button's.
-  const typedRef = React.useRef(amount);
+  // Whether the amount is the person's (typed or touched) or a button's (`amountCursor`).
+  const [cursor] = React.useState(() => amountCursor(amount));
+  // The cursor's rule depends on focus (`amountCursor`): a re-render on each change applies it.
+  const [, setAmountFocused] = React.useState(false);
   // Prefer live price from tokens list (user may have selected before prices loaded).
   const liveToken =
     tokens.find(
@@ -1044,17 +1050,25 @@ function AmountInput({
           style={[styles.sheetInput, { flex: 1, fontSize: amountFontSize(amount) }]}
           value={amount}
           editable={scaleKnown}
-          // An amount a button wrote (25%, 50%, Max) shows from its start: an
-          // 18-decimal Max read from its end looked like another number.
-          selection={amount !== typedRef.current ? START_SELECTION : undefined}
+          // Never forced while the field is edited; an amount a button wrote (25%, 50%,
+          // Max) while it is not shows from its start (`amountCursor`).
+          selection={cursor.render(amount)}
           onChangeText={text => {
             if (decimals === null) return;
             const next = typedAmount(text, decimals);
-            typedRef.current = next;
+            cursor.typed(next);
             onSetAmount(next);
           }}
           onSelectionChange={() => {
-            typedRef.current = amount;
+            cursor.selectionMoved();
+          }}
+          onFocus={() => {
+            cursor.focus();
+            setAmountFocused(true);
+          }}
+          onBlur={() => {
+            cursor.blur();
+            setAmountFocused(false);
           }}
           placeholder={`0.0 ${token.symbol}`}
           placeholderTextColor="rgba(255,255,255,0.3)"
