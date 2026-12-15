@@ -13,15 +13,23 @@ import {
   dbChainOf,
   friendForCounterparty,
   friendsOnChain,
+  isPastedRecipient,
+  noFriendOnChainMessage,
   pastedRecipient,
   recipientOnChain,
+  unconfirmedFriendForAddress,
+  unconfirmedOnChain,
 } from "@/features/wallet/sendRecipient";
 
 const SOL = "GraUjrFEA5J4n25cX3pxZ2QNdZGjKkB2wyCWpVCGLdXP";
 const EVM = "0x267613734Fa2a01bE542d83ce2319D1Cd28F9cD9";
 const BTC = "bc1q8hwrqw7k9q9vrpra87xxva7cn9urn6l8e2xua0";
 
-function friend(id: string, addresses: Record<string, string>): FriendWallet {
+function friend(
+  id: string,
+  addresses: Record<string, string>,
+  standing: FriendWallet["standing"] = "confirmed",
+): FriendWallet {
   return {
     userId: id,
     username: id,
@@ -32,6 +40,7 @@ function friend(id: string, addresses: Record<string, string>): FriendWallet {
     isCustomAvatar: false,
     conversationId: `dm-${id}`,
     addresses,
+    standing,
   };
 }
 
@@ -90,4 +99,62 @@ it("names the friend a transaction's counterparty is, on any chain they list", (
   expect(friendForCounterparty([solOnly, all], SOL)?.userId).toBe("sol-only");
   // A Solana address is case-sensitive base58.
   expect(friendForCounterparty([solOnly], SOL.toLowerCase())).toBeUndefined();
+});
+
+describe("a friend who cannot be confirmed is never a recipient", () => {
+  const gone = friend("gone", { SOL, ETH: EVM, BTC }, "unconfirmed");
+  const unknown = friend("unknown", { SOL }, undefined);
+  unknown.standing = undefined;
+
+  it("is listed apart on every chain it shared, never among the recipients", () => {
+    for (const chain of ["SOL", "ETH", "BTC"] as const) {
+      // MUTATION (sendRecipient.confirmed → true): the gone friend is offered.
+      expect(friendsOnChain([all, gone], chain).map(f => f.userId)).toEqual(["all"]);
+      expect(unconfirmedOnChain([all, gone], chain).map(f => f.userId)).toEqual(["gone"]);
+    }
+    // A friend read without a standing (the share list's rows) is not a recipient either.
+    expect(friendsOnChain([unknown], "SOL")).toEqual([]);
+    expect(unconfirmedOnChain([all, gone], null)).toEqual([]);
+  });
+
+  it("cannot be made a recipient, even from a stale list", () => {
+    // MUTATION (recipientOnChain unchecked): a stale pick of a gone friend is sent to.
+    expect(() => recipientOnChain(gone, "ETH")).toThrow(/not confirmed/);
+    expect(() => recipientOnChain(gone, "SOL")).toThrow(/not confirmed/);
+  });
+
+  it("says friends who share are unreachable, not that none shares", () => {
+    expect(noFriendOnChainMessage([gone], "ETH", "Ethereum")).toMatch(/can be reached right now/);
+    expect(noFriendOnChainMessage([solOnly], "ETH", "Ethereum")).toMatch(
+      /shares a Ethereum wallet/,
+    );
+    expect(noFriendOnChainMessage([gone, all], "ETH", "Ethereum")).toBeNull();
+  });
+
+  it("names the friend whose held address is pasted, in the chain's own comparison", () => {
+    expect(unconfirmedFriendForAddress([all, gone], "ETH", EVM.toLowerCase())?.userId).toBe("gone");
+    expect(unconfirmedFriendForAddress([all, gone], "SOL", SOL)?.userId).toBe("gone");
+    // Solana is base58: case matters.
+    expect(unconfirmedFriendForAddress([gone], "SOL", SOL.toLowerCase())).toBeUndefined();
+    // A confirmed friend's address pasted is not warned about.
+    expect(unconfirmedFriendForAddress([all], "ETH", EVM)).toBeUndefined();
+  });
+
+  it("still labels history and checks lookalikes with every held address", () => {
+    expect(friendForCounterparty([gone], EVM)?.userId).toBe("gone");
+  });
+});
+
+it("tells a pasted recipient from a friend", () => {
+  expect(isPastedRecipient(pastedRecipient(EVM, "ETH", "x"))).toBe(true);
+  expect(isPastedRecipient(recipientOnChain(all, "ETH"))).toBe(false);
+});
+
+it("compares a legacy Bitcoin address exactly, a bech32 one in any case", () => {
+  const LEGACY = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
+  const legacy = friend("legacy", { BTC: LEGACY }, "unconfirmed");
+  const segwit = friend("segwit", { BTC }, "unconfirmed");
+  expect(unconfirmedFriendForAddress([legacy], "BTC", LEGACY)?.userId).toBe("legacy");
+  expect(unconfirmedFriendForAddress([legacy], "BTC", LEGACY.toLowerCase())).toBeUndefined();
+  expect(unconfirmedFriendForAddress([segwit], "BTC", BTC.toUpperCase())?.userId).toBe("segwit");
 });

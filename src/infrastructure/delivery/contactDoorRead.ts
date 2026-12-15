@@ -1,5 +1,5 @@
 /**
- * A read through a peer's contact door (`door.presence`, `door.profile`), and what its
+ * A read through a peer's contact door (`door.presence`, `door.profile`, `door.keys`), and what its
  * DOOR_CLOSED answer makes of the door: the same fact as a deposit's, recorded by
  * the keeper's one rule (`DoorKeeper.markClosed`).
  */
@@ -8,7 +8,7 @@ import { RpcError } from "@/infrastructure/sync/types";
 import type { HeldDoor } from "./doorKeeper";
 
 /**
- * What a read on a peer's contact door (`door.presence`, `door.profile`) needs of the keeper:
+ * What a read on a peer's contact door (`door.presence`, `door.profile`, `door.keys`) needs of the keeper:
  * the door to ask, and the close of one that answered DOOR_CLOSED in its own transaction.
  */
 export interface ContactDoorReads {

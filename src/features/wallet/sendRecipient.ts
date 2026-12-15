@@ -11,6 +11,12 @@
  * (`chainAddr || f.walletAddress`) wherever the chain's own address was missing:
  * an EVM send addressed to a Solana address. Two facts in one field; now one.
  *
+ * A held address is offered only while the friend is confirmed (`standing`, from
+ * `recipientStanding.ts`: an open door from them, in the relation the answer was given in).
+ * An unconfirmed friend's address is kept (the friend may return; labels and the lookalike
+ * check read it) and listed apart, never picked: an account that is gone never announces, so
+ * its last answer would otherwise be sent to for ever.
+ *
  * Pure — no React, no I/O — so the rules are tested as written
  * (tests/specs/send-recipient.test.ts).
  */
@@ -37,10 +43,48 @@ export type SendRecipient = Omit<FriendWallet, "addresses"> & {
   chainType: DbChain;
 };
 
-/** The friends who can receive on `chain`. None when the chain is unknown. */
+/** Whether a friend may receive a send now: only a confirmed standing. */
+function confirmed(f: FriendWallet): boolean {
+  // MUTATION: `true` — a gone friend's last answer is offered for ever.
+  return f.standing === "confirmed";
+}
+
+/** The friends who can receive on `chain`, confirmed only. None when the chain is unknown. */
 export function friendsOnChain(friends: FriendWallet[], chain: DbChain | null): FriendWallet[] {
   if (!chain) return [];
-  return friends.filter(f => !!f.addresses[chain]);
+  return friends.filter(f => !!f.addresses[chain] && confirmed(f));
+}
+
+/**
+ * The friends who shared an address on `chain` but cannot be confirmed now: listed apart,
+ * dimmed, never picked. None when the chain is unknown.
+ */
+export function unconfirmedOnChain(friends: FriendWallet[], chain: DbChain | null): FriendWallet[] {
+  if (!chain) return [];
+  return friends.filter(f => !!f.addresses[chain] && !confirmed(f));
+}
+
+/** EVM (hex) and Bitcoin bech32 addresses compare in any case; base58 (Solana, legacy Bitcoin) exactly. */
+function caseless(chain: DbChain, address: string): boolean {
+  if (chain === "ETH") return true;
+  return chain === "BTC" && /^(bc1|tb1)/i.test(address);
+}
+
+/** The line under an unconfirmed friend in a picker. */
+export const UNCONFIRMED_FRIEND_LINE = "Not reachable right now. Their address can't be confirmed.";
+
+/**
+ * The unconfirmed friend whose held address on `chain` is `address`, if any: a pasted address
+ * that is a friend's who cannot be confirmed is named, so the paste is not taken for a stranger's.
+ */
+export function unconfirmedFriendForAddress(
+  friends: FriendWallet[],
+  chain: DbChain,
+  address: string,
+): FriendWallet | undefined {
+  const same = (held: string) =>
+    caseless(chain, held) ? held.toLowerCase() === address.toLowerCase() : held === address;
+  return unconfirmedOnChain(friends, chain).find(f => same(f.addresses[chain] ?? ""));
 }
 
 /**
@@ -56,21 +100,38 @@ export function noFriendOnChainMessage(
 ): string | null {
   // MUTATION: said with no friends at all — "no friends" reads as "none shares".
   if (friends.length === 0 || friendsOnChain(friends, chain).length > 0) return null;
+  // MUTATION: the "none shares" line — friends who share, unreachable now, read as none sharing.
+  if (unconfirmedOnChain(friends, chain).length > 0) {
+    return `None of your friends with a ${assetLabel} wallet can be reached right now. You can still send to a wallet address.`;
+  }
   return `None of your friends shares a ${assetLabel} wallet with you. You can still send to a wallet address.`;
 }
 
 /**
  * The friend as the recipient of a send on `chain`. A friend with no address on
- * that chain is never offered (friendsOnChain), so asking for one is a bug — it
- * throws rather than send to an address of another chain.
+ * that chain, or one not confirmed, is never offered (friendsOnChain), so asking
+ * for one is a bug — it throws rather than send to an address of another chain or
+ * of an account that may be gone.
  */
 export function recipientOnChain(friend: FriendWallet, chain: DbChain): SendRecipient {
   const address = friend.addresses[chain];
   if (!address) {
     throw new Error(`friend ${friend.userId} has no ${chain} address to send to`);
   }
+  // MUTATION: not checked — an unconfirmed friend picked by a stale list is sent to.
+  if (!confirmed(friend)) {
+    throw new Error(`friend ${friend.userId} is not confirmed as a recipient`);
+  }
   const { addresses: _addresses, ...who } = friend;
   return { ...who, walletAddress: address, chainType: chain };
+}
+
+/** The user id a pasted recipient carries: no friend, nothing to confirm. */
+export const PASTED_RECIPIENT_ID = "address";
+
+/** Whether `recipient` is a pasted address rather than a friend. */
+export function isPastedRecipient(recipient: Pick<SendRecipient, "userId">): boolean {
+  return recipient.userId === PASTED_RECIPIENT_ID;
 }
 
 /**
@@ -79,7 +140,7 @@ export function recipientOnChain(friend: FriendWallet, chain: DbChain): SendReci
  */
 export function pastedRecipient(address: string, chain: DbChain, label: string): SendRecipient {
   return {
-    userId: "address",
+    userId: PASTED_RECIPIENT_ID,
     username: address,
     handle: "",
     displayName: label,

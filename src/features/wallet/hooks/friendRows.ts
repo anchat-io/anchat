@@ -11,6 +11,11 @@
 import type { LocalDb } from "@/infrastructure/db";
 import { canUseWalletChain, type WalletChain } from "@/features/subscription/gates";
 import type { Tier } from "@/features/subscription/types";
+import {
+  recipientStandings,
+  type HeldRecipient,
+  type RecipientStanding,
+} from "@/core/use-cases/wallets/recipientStanding";
 
 export interface FriendRow {
   user_id: string;
@@ -74,6 +79,12 @@ export interface FriendWalletRow extends FriendRow {
   /** Addresses keyed by chain_type (SOL, ETH, BTC), as the friend's answer gave them. */
   addresses: Record<string, string>;
   walletShare: WalletShare;
+  /**
+   * Whether the held answer may receive a send now (`recipientStanding.ts`): an open door from
+   * the friend, in the relation the answer was given in. `unconfirmed` keeps the addresses
+   * (a returning friend, a label, the lookalike check) but is never offered as a recipient.
+   */
+  standing: RecipientStanding;
 }
 
 /**
@@ -86,18 +97,21 @@ export interface FriendWalletRow extends FriendRow {
  * opening) must see it, and the read connection lags the write stream (a friend whose address the device held was missing until a reload).
  */
 export async function loadFriendWallets(
-  db: Pick<LocalDb, "getAll" | "getAllFresh">,
+  db: Pick<LocalDb, "get" | "getAll" | "getFresh" | "getAllFresh">,
   userId: string,
-  opts: { fresh?: boolean } = {},
+  opts: { fresh?: boolean; nowMin: number },
 ): Promise<FriendWalletRow[]> {
   // MUTATION: `db` whatever `fresh` says — the read after a commit misses its row.
-  const reader: Pick<LocalDb, "getAll"> = opts.fresh ? { getAll: db.getAllFresh.bind(db) } : db;
-  return readFriendWallets(reader, userId);
+  const reader: Pick<LocalDb, "get" | "getAll"> = opts.fresh
+    ? { get: db.getFresh.bind(db), getAll: db.getAllFresh.bind(db) }
+    : db;
+  return readFriendWallets(reader, userId, opts.nowMin);
 }
 
 async function readFriendWallets(
-  db: Pick<LocalDb, "getAll">,
+  db: Pick<LocalDb, "get" | "getAll">,
   userId: string,
+  nowMin: number,
 ): Promise<FriendWalletRow[]> {
   const friends = await loadFriendRows(db, userId);
   if (friends.length === 0) return [];
@@ -123,6 +137,9 @@ async function readFriendWallets(
     held[r.chain_type] = r.wallet_address;
     addressesOf.set(r.user_id, held);
   }
+  // Only a friend that holds an address can be a recipient: the others are not read.
+  const holders = ids.filter(id => addressesOf.has(id));
+  const standings = await recipientStandings(db, holders, nowMin);
   // MUTATION: built from the wallet rows (the old loop) — a friend with none is dropped.
   return friends.map(f => {
     const addresses = addressesOf.get(f.user_id) ?? {};
@@ -132,8 +149,28 @@ async function readFriendWallets(
         : answered.has(f.user_id)
           ? "none"
           : "unanswered";
-    return { ...f, addresses, walletShare };
+    const standing = standings.get(f.user_id) ?? "unconfirmed";
+    return { ...f, addresses, walletShare, standing };
   });
+}
+
+/**
+ * One friend's held answer as a send would use it now: its standing and addresses, read through
+ * `via` (the write connection at confirm time, so an announce just stored is seen).
+ */
+export async function readHeldRecipient(
+  via: Pick<LocalDb, "get" | "getAll">,
+  peerUserId: string,
+  nowMin: number,
+): Promise<HeldRecipient> {
+  const rows = await via.getAll<{ chain_type: string; wallet_address: string }>(
+    `SELECT chain_type, wallet_address FROM wallets WHERE user_id = ? AND deleted_at IS NULL`,
+    [peerUserId],
+  );
+  const addresses: Record<string, string> = {};
+  for (const r of rows) addresses[r.chain_type] = r.wallet_address;
+  const standing = (await recipientStandings(via, [peerUserId], nowMin)).get(peerUserId);
+  return { standing: standing ?? "unconfirmed", addresses };
 }
 
 /**

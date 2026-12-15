@@ -8,6 +8,7 @@
  * records exist for the account; until it does, reaching it throws
  * `RelationsNotWiredError` by name — never a silent no-op.
  */
+import type { DoorLiveness } from "./contactLiveness";
 import type { DoorKeeper, ReachOutcome } from "./doorKeeper";
 import type { PresenceByDoor } from "./presenceByDoor";
 import type { DoorProfiles } from "./doorProfile";
@@ -34,6 +35,11 @@ export interface RelationsRuntime {
    * (`no-open-door`) when no door can be read through.
    */
   rosterViaDoor: (peerUserId: string) => Promise<RefreshPeerTrustResult>;
+  /**
+   * Whether a contact is still there: one non-claiming read through its contact doors (closed
+   * ones recorded, the next asked; a vanish judged). What a send's recipient is confirmed by.
+   */
+  contactLiveness: (peerUserId: string) => Promise<DoorLiveness>;
   /** request / accept / close, and the appliers. */
   relation: IncomingRequestDeps;
   block: BlockPersonDeps;

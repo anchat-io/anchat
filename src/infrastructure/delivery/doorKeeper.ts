@@ -1160,6 +1160,11 @@ const STATES: readonly ContactState[] = [
   "closed",
 ];
 
+/** A contact record's opened body as a `ContactBody`; throws `ContactRecordMalformedError`. */
+export function contactOfRecordBody(key: string, raw: unknown): ContactBody {
+  return parseContact(key, raw);
+}
+
 function parseContact(key: string, raw: unknown): ContactBody {
   const c = raw as Partial<ContactBody> | null;
   const bad = (d: string) => new ContactRecordMalformedError("contact", key, d);
@@ -1617,6 +1622,18 @@ function doorless(contact: ContactBody, nowMin: number): boolean {
   if (openDoors(contact.doors_from_peer, nowMin).length > 0) return false;
   const intro = contact.peer_intro;
   return !intro || intro.closed_at !== undefined || intro.expires_min <= nowMin;
+}
+
+/**
+ * Whether `contact` holds a door from the peer that is open at `nowMin`: a device of the peer
+ * handed it within its life and it was not recorded closed. What a held answer of the peer's is
+ * judged live by (`recipientStanding.ts`).
+ */
+export function holdsOpenDoor(
+  contact: Pick<ContactBody, "doors_from_peer">,
+  nowMin: number,
+): boolean {
+  return openDoors(contact.doors_from_peer, nowMin).length > 0;
 }
 
 /**
@@ -2293,7 +2310,7 @@ export class DoorKeeper implements DoorSource {
 
   /** Whether the peer's record holds a door from them that is open now. */
   holdsOpenDoorFrom(contact: ContactBody): boolean {
-    return openDoors(contact.doors_from_peer, this.nowMin()).length > 0;
+    return holdsOpenDoor(contact, this.nowMin());
   }
 
   private async mint(count: number): Promise<PoolDoor[]> {

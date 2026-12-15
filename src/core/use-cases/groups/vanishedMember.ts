@@ -33,6 +33,7 @@
  * is what verifies it. The server's word alone never stops the hand-over.
  */
 
+import type { DoorLiveness } from "@/infrastructure/delivery/contactLiveness";
 import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
 import { constantTimeEqual } from "@/data/crypto/utils/encoding";
@@ -291,7 +292,7 @@ export interface VanishedMembersPassDeps {
    * a door's `ACCOUNT_VANISHED { proof }` is judged by the vanish flow (`PeerVanished`). Answers
    * what came of it.
    */
-  askDoor: (userId: string) => Promise<"no-door" | "answered" | "vanished" | "unverifiable">;
+  askDoor: (userId: string) => Promise<DoorLiveness>;
 }
 
 /**

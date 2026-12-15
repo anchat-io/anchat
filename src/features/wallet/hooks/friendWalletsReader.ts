@@ -8,8 +8,8 @@
  *
  *   - `wallets_changed`: at once, through the write connection (the read
  *     connection lags a just-committed write);
- *   - `contacts_changed`, `conversations_changed`, `users_changed`: coalesced, one
- *     read per burst (a snapshot or a records pull emits one per row), fresh too.
+ *   - `contacts_changed`, `conversations_changed`, `users_changed`, `doors_changed`:
+ *     coalesced, one read per burst (a snapshot or a records pull emits one per row), fresh too.
  *
  * Reads overlap (a mount read, an event's, the sheet opening), and a read on the
  * lagging connection can finish after a fresher one: the latest read started wins,
@@ -25,6 +25,7 @@ import type { ChangeHandler } from "@/infrastructure/db/changeEmitter";
 import type { ChangePayload } from "@/infrastructure/db/types";
 import { CONTACTS_CHANGED } from "@/infrastructure/records/recordProjections";
 import { WALLETS_CHANGED } from "@/core/use-cases/wallets/contactWallets";
+import { DOORS_CHANGED } from "@/infrastructure/delivery/doorKeeper";
 import type { FriendWalletRow } from "./friendRows";
 
 interface Subscriber {
@@ -48,8 +49,17 @@ const GLOBAL_TIMERS: ReadTimers = {
  */
 export const FRIEND_ROWS_SETTLE_MS = 250;
 
-/** The topics that change who is a friend, or how a friend is shown. */
-export const FRIEND_ROW_TOPICS = [CONTACTS_CHANGED, "conversations_changed", "users_changed"];
+/**
+ * The topics that change who is a friend, how a friend is shown, or whether a friend may
+ * receive a send (a door handed over or recorded closed: `recipientStanding.ts`).
+ */
+// MUTATION: DOORS_CHANGED not listed — a friend who returns stays unreachable until a reload.
+export const FRIEND_ROW_TOPICS = [
+  CONTACTS_CHANGED,
+  "conversations_changed",
+  "users_changed",
+  DOORS_CHANGED,
+];
 
 export interface FriendWalletsWatchDeps {
   emitter: Subscriber;

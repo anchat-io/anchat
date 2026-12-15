@@ -30,6 +30,7 @@ import {
   localWalletTier,
 } from "@/core/use-cases/wallets/contactWallets";
 import { loadFriendWallets, type FriendWalletRow } from "@/features/wallet/hooks/friendRows";
+import { doorClockMin } from "@/core/use-cases/wallets/recipientStanding";
 import {
   askWhenRelationsWired,
   watchFriendWallets,
@@ -101,7 +102,9 @@ async function ask(A: Party, B: Party): Promise<void> {
 
 /** The picker's list, as `useFriendWallets` builds it (its display fields aside). */
 async function picker(B: Party): Promise<FriendWallet[]> {
-  return (await loadFriendWallets(B.db as never, B.userId)).map(r => ({
+  return (
+    await loadFriendWallets(B.db as never, B.userId, { nowMin: doorClockMin(B.clock.now) })
+  ).map(r => ({
     userId: r.user_id,
     username: r.username,
     handle: "",
@@ -112,6 +115,7 @@ async function picker(B: Party): Promise<FriendWallet[]> {
     conversationId: r.conversation_id,
     addresses: r.addresses,
     walletShare: r.walletShare,
+    standing: r.standing,
   }));
 }
 
@@ -636,6 +640,8 @@ describe("the picker reads again when a friend or an address lands", () => {
     getAll: (sql: string, args?: readonly unknown[]) =>
       /FROM wallets\b/.test(sql) ? Promise.resolve([]) : p.db.getAll(sql, args as never),
     getAllFresh: (sql: string, args?: readonly unknown[]) => p.db.getAllFresh(sql, args as never),
+    get: (sql: string, args?: readonly unknown[]) => p.db.get(sql, args as never),
+    getFresh: (sql: string, args?: readonly unknown[]) => p.db.getFresh(sql, args as never),
   });
   function manualTimers() {
     const pending = new Map<number, () => void>();
@@ -667,7 +673,10 @@ describe("the picker reads again when a friend or an address lands", () => {
       emitter,
       load: fresh => {
         loads++;
-        return loadFriendWallets(lagging(B) as never, B.userId, { fresh });
+        return loadFriendWallets(lagging(B) as never, B.userId, {
+          fresh,
+          nowMin: doorClockMin(B.clock.now),
+        });
       },
       publish: rows => lists.push(rows),
       fail: err => {

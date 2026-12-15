@@ -48,7 +48,12 @@ import {
 } from "../sendQuote";
 import { explorerFor } from "../utils/explorer";
 import { formatCurrency } from "../utils/currency";
-import { type FriendWallet } from "../hooks/useFriendWallets";
+import { friendLabel, type FriendWallet } from "../hooks/useFriendWallets";
+import {
+  pastedUnconfirmedMessage,
+  recipientVerdictMessage,
+  useConfirmRecipient,
+} from "../hooks/useConfirmRecipient";
 import { useRecipientVerdict } from "../hooks/useRecipientVerdict";
 import { addressKindOfSendChain, type RecipientVerdict } from "../knownRecipients";
 import { RecipientVerdictNotice, verdictShowsWholeAddress } from "./RecipientVerdictNotice";
@@ -56,7 +61,9 @@ import { recordOwnSend } from "../knownRecipientStore";
 import {
   dbChainOf,
   friendsOnChain,
+  unconfirmedOnChain,
   pastedRecipient,
+  unconfirmedFriendForAddress,
   recipientOnChain,
   noFriendOnChainMessage,
   type SendRecipient,
@@ -221,6 +228,7 @@ export function SendSheet({
   styles,
 }: SendSheetProps) {
   const { showAlert } = useAlert();
+  const confirmRecipient = useConfirmRecipient();
   // The old shell measured a maxCardHeight here to stop a long friend/token list
   // growing a vertically-centered card past both screen edges, which pushed the
   // header under the status bar and clipped rows with no way to scroll.
@@ -309,9 +317,21 @@ export function SendSheet({
     (addr: string) => {
       const chain = dbChainOf(effectiveChainType);
       if (!chain) return;
-      onSelectFriend(pastedRecipient(addr, chain, truncateAddress(addr)));
+      const pick = () => onSelectFriend(pastedRecipient(addr, chain, truncateAddress(addr)));
+      // A friend's held address, pasted, while that friend cannot be confirmed: named, so it is
+      // not taken for a stranger's, and sent to only if the person says so.
+      // MUTATION: not looked up — a gone friend's address pasted goes without a word.
+      const unconfirmed = unconfirmedFriendForAddress(friends, chain, addr);
+      if (!unconfirmed) {
+        pick();
+        return;
+      }
+      showAlert("Unconfirmed address", pastedUnconfirmedMessage(unconfirmed), [
+        { text: "Cancel", style: "cancel" },
+        { text: "Continue", onPress: pick },
+      ]);
     },
-    [onSelectFriend, effectiveChainType],
+    [onSelectFriend, effectiveChainType, friends, showAlert],
   );
 
   // The amount as it is sent — the field may hold an unfinished form ("5.").
@@ -470,6 +490,17 @@ export function SendSheet({
     }
 
     setSending(true);
+    // A friend recipient is confirmed once more before anything is signed: still reachable,
+    // the address still the one picked (`confirmSendRecipient`). A pasted address passes.
+    // MUTATION: skipped — a friend gone since the pick, or whose address changed, is sent to.
+    const verdict = await confirmRecipient(friend);
+    if (verdict !== "confirmed") {
+      setSending(false);
+      showAlert("Not sent", recipientVerdictMessage(verdict, friendLabel(friend)), [
+        { text: "OK" },
+      ]);
+      return;
+    }
     // Step-up authentication, right before signing: an
     // unlocked phone is not proof the owner is holding it.
     const allowed = await requireStepUp({
@@ -641,6 +672,7 @@ export function SendSheet({
     onSendMessage,
     onClose,
     showAlert,
+    confirmRecipient,
     ownAddress,
   ]);
 
@@ -1289,6 +1321,10 @@ function SendTargetPicker({
   // Only friends with an address on the selected chain.
   const dbChain = dbChainOf(chainType);
   const matchingFriends = React.useMemo(() => friendsOnChain(friends, dbChain), [friends, dbChain]);
+  const unreachableFriends = React.useMemo(
+    () => unconfirmedOnChain(friends, dbChain),
+    [friends, dbChain],
+  );
 
   const assetLabel = tokenSymbol || chainDisplayName(chainType);
   const friendSubtitle = assetLabel
@@ -1304,6 +1340,7 @@ function SendTargetPicker({
           onSelect={onSelectFriend}
           title="Pick a Friend"
           addressChain={dbChain ?? undefined}
+          unreachable={unreachableFriends}
           emptyMessage={noFriendOnChainMessage(friends, dbChain, assetLabel) ?? undefined}
           styles={styles}
         />

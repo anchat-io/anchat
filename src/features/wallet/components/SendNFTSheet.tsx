@@ -26,8 +26,12 @@ import { FriendPickerSheet } from "./FriendPickerSheet";
 import {
   dbChainOf,
   friendsOnChain,
+  unconfirmedOnChain,
   noFriendOnChainMessage,
+  unconfirmedFriendForAddress,
   recipientOnChain,
+  type DbChain,
+  type SendRecipient,
 } from "../sendRecipient";
 import { authStore } from "@/state/stores/authStore";
 import { trackTransaction, type PendingTxChain } from "../state/pendingTxStore";
@@ -36,6 +40,11 @@ import { knownRecipientChain } from "../knownRecipients";
 import { explorerFor } from "../utils/explorer";
 import { friendLabel, type FriendWallet } from "../hooks/useFriendWallets";
 import { useRecipientVerdict } from "../hooks/useRecipientVerdict";
+import {
+  pastedUnconfirmedMessage,
+  recipientVerdictMessage,
+  useConfirmRecipient,
+} from "../hooks/useConfirmRecipient";
 import { RecipientVerdictNotice, verdictShowsWholeAddress } from "./RecipientVerdictNotice";
 
 const SOLANA_ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -89,6 +98,7 @@ export function SendNFTSheet({
   styles,
 }: Props) {
   const { showAlert } = useAlert();
+  const confirmRecipient = useConfirmRecipient();
   // Lifts the body + pinned footer clear of the keyboard on the address step.
   const keyboardLift = useModalKeyboardLift();
   const { transferNFT } = useNFT();
@@ -157,16 +167,49 @@ export function SendNFTSheet({
     if (!nft) return;
     const trimmed = addressInput.trim();
     if (!isValidAddressForChain(trimmed, nft.chain)) return;
-    setTargetAddress(trimmed);
-    setTargetLabel(truncateAddress(trimmed));
-    setTargetFriend(null);
-    setStep("confirm");
-  }, [addressInput, nft]);
+    const pick = () => {
+      setTargetAddress(trimmed);
+      setTargetLabel(truncateAddress(trimmed));
+      setTargetFriend(null);
+      setStep("confirm");
+    };
+    // A friend's held address, pasted, while that friend cannot be confirmed: named first.
+    const dbChain = dbChainOf(nft.chain);
+    const unconfirmed = dbChain
+      ? unconfirmedFriendForAddress(friends, dbChain, trimmed)
+      : undefined;
+    if (!unconfirmed) {
+      pick();
+      return;
+    }
+    showAlert("Unconfirmed address", pastedUnconfirmedMessage(unconfirmed), [
+      { text: "Cancel", style: "cancel" },
+      { text: "Continue", onPress: pick },
+    ]);
+  }, [addressInput, nft, friends, showAlert]);
 
   const handleConfirm = useCallback(async () => {
     if (!nft || !targetAddress || recipientGate.held) return;
 
     setSending(true);
+    // A friend recipient is confirmed once more before anything is signed (`confirmSendRecipient`).
+    // MUTATION: skipped — a friend gone since the pick, or whose address changed, is sent to.
+    const nftChain = dbChainOf(nft.chain);
+    if (targetFriend) {
+      // A friend recipient with no chain to confirm on is not sent to.
+      // MUTATION: `targetFriend && nftChain` — an unknown chain skips the confirm.
+      const recipient = nftChain ? friendRecipientOrNull(targetFriend, nftChain) : null;
+      const verdict = recipient
+        ? await confirmRecipient({ ...recipient, walletAddress: targetAddress })
+        : "unconfirmed";
+      if (verdict !== "confirmed") {
+        setSending(false);
+        showAlert("Not sent", recipientVerdictMessage(verdict, friendLabel(targetFriend)), [
+          { text: "OK" },
+        ]);
+        return;
+      }
+    }
     // Step-up authentication, right before signing: an
     // unlocked phone is not proof the owner is holding it.
     const allowed = await requireStepUp({ reason: "Send NFT", onLeaveForSetup: handleClose });
@@ -332,6 +375,8 @@ export function SendNFTSheet({
     handleSentClose,
     activeAccount,
     recipientGate.held,
+    targetFriend,
+    confirmRecipient,
   ]);
 
   // One step backwards through the pick-target → confirm flow. Shared by the
@@ -355,6 +400,7 @@ export function SendNFTSheet({
   const dbChain = dbChainOf(nft.chain);
   // Only friends with a wallet for this chain
   const matchingFriends = friendsOnChain(friends, dbChain);
+  const unreachableFriends = unconfirmedOnChain(friends, dbChain);
 
   return (
     <AppModal visible={visible} onClose={canGoBack ? goBackOneStep : handleClose}>
@@ -430,6 +476,7 @@ export function SendNFTSheet({
               onSelect={handleSelectFriend}
               title="Pick a Friend"
               addressChain={dbChain ?? undefined}
+              unreachable={unreachableFriends}
               emptyMessage={
                 noFriendOnChainMessage(
                   friends,
@@ -620,4 +667,13 @@ export function SendNFTSheet({
       </View>
     </AppModal>
   );
+}
+
+/** The friend as a recipient on `chain`, or null when it cannot be one (never a throw mid-send). */
+function friendRecipientOrNull(friend: FriendWallet, chain: DbChain): SendRecipient | null {
+  try {
+    return recipientOnChain(friend, chain);
+  } catch {
+    return null;
+  }
 }

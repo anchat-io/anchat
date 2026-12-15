@@ -21,6 +21,7 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import type { LocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { logger } from "@/infrastructure/logger";
 import { askContactsForWallets } from "@/core/use-cases/wallets/contactWallets";
+import { doorClockMin, type RecipientStanding } from "@/core/use-cases/wallets/recipientStanding";
 import { resolveUserAvatarInfo } from "@/shared/avatarContext";
 import { loadFriendWallets, type FriendWalletRow, type WalletShare } from "./friendRows";
 import {
@@ -66,6 +67,11 @@ export interface FriendWallet {
    * reads theirs.
    */
   walletShare?: WalletShare;
+  /**
+   * Whether this friend may receive a send now (`recipientStanding.ts`). Absent on the share
+   * list, which never sends. Only `confirmed` is offered (`friendsOnChain`).
+   */
+  standing?: RecipientStanding;
 }
 
 interface UseFriendWalletsReturn {
@@ -98,10 +104,22 @@ export function useFriendWallets(userId: string | null): UseFriendWalletsReturn 
   // The list, read on mount and again on every fact that changes it (`watchFriendWallets`).
   useEffect(() => {
     if (!userId || !infra) return;
+    let lastCounts = "";
     const w = watchFriendWallets({
       emitter: infra.emitter,
-      load: fresh => loadFriendWallets(infra.db, userId, { fresh }),
+      load: fresh => loadFriendWallets(infra.db, userId, { fresh, nowMin: doorClockMin() }),
       publish: rows => {
+        const confirmed = rows.filter(r => r.standing === "confirmed").length;
+        const counts = `${rows.length}/${confirmed}`;
+        // Said when it changes, not on every read.
+        if (counts !== lastCounts) {
+          lastCounts = counts;
+          logger.info("friend_wallets.read", {
+            friends: rows.length,
+            confirmed,
+            unconfirmed: rows.length - confirmed,
+          });
+        }
         setError(null);
         setFriends(rows.map(toFriendWallet));
       },
@@ -173,5 +191,6 @@ function toFriendWallet(fi: FriendWalletRow): FriendWallet {
     conversationId: fi.conversation_id,
     addresses: fi.addresses,
     walletShare: fi.walletShare,
+    standing: fi.standing,
   };
 }

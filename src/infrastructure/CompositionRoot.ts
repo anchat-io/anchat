@@ -214,6 +214,7 @@ import { loadSelfIdentity } from "@/core/use-cases/peerTrust/selfIdentity";
 import { verifyPeer } from "@/core/use-cases/peerTrust/verifyPeer";
 import { isPersonBlocked } from "@/core/use-cases/blocks/blockPerson";
 import { announceWallets, localWalletFacts } from "@/core/use-cases/wallets/contactWallets";
+import { makeContactLiveness } from "@/infrastructure/delivery/contactLiveness";
 import {
   OWN_CREDENTIAL_RENEWED,
   OWN_PRIMARY_MOVED,
@@ -6302,6 +6303,12 @@ export async function createLocalFirstInfra(
         // runtime is attached (`startGroupLog`, once this device's own roster chain is read).
         groupLog: groupLogInbox,
       });
+      // Whether a contact is still there: one read through its contact doors (`contactLiveness.ts`).
+      const askContactLiveness = makeContactLiveness({
+        doors: keeper,
+        callWithToken: (token, op, payload) => delivery.pool.callWithToken(token, op, payload),
+        vanished: input => peerVanished.vanished(input),
+      });
       // THE GROUP LOG, built here because every part of it acts for
       // the account: the pair doors over this keeper, the deposits, the rekey duties, the
       // token issuance. Nothing here touches the network; `startGroupLog` (run when the
@@ -6484,23 +6491,8 @@ export async function createLocalFirstInfra(
                   const roster = await heldRosterOf(heldRosters, userId, tx);
                   return roster !== null && liveDevices(roster, Date.now()).length > 0;
                 },
-                // One `door.keys` read through a contact door the account handed this one: a
-                // vanished account's door answers `ACCOUNT_VANISHED { proof }`, judged as every
-                // door's is (`PeerVanished`).
-                askDoor: async userId => {
-                  const [door] = await keeper.contactDoorsFor(userId);
-                  if (!door) return "no-door";
-                  try {
-                    await delivery.pool.callWithToken(door.token, "door.keys", {
-                      pool: "msg",
-                      claim_prekeys: false,
-                    });
-                    return "answered";
-                  } catch (err) {
-                    if (!(err instanceof RpcError) || err.code !== "ACCOUNT_VANISHED") throw err;
-                    return peerVanished.vanished({ userId, proof: err.details?.proof });
-                  }
-                },
+                // One `door.keys` read through the account's contact doors (`askContactLiveness`).
+                askDoor: askContactLiveness,
               }),
           },
           roster: ownRosterChain,
@@ -6684,6 +6676,7 @@ export async function createLocalFirstInfra(
           presence: new PresenceByDoor({ doors: keeper, caller: doorCalls, db }),
           profiles: new DoorProfiles({ doors: keeper, caller: doorCalls, certs: tierCerts }),
           relationOf,
+          contactLiveness: askContactLiveness,
           rosterViaDoor: makeDoorRosterRefresh({
             ...doorKeys,
             doors: transportDoorSource(keeper),

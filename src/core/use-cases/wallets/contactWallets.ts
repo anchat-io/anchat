@@ -21,7 +21,10 @@
  * Asked once, then told: a contact that answered this device is
  * not asked again; its owner's device announces what changes (`announceWallets`,
  * on its tier, its settings and its addresses), and an unanswered one is asked
- * at most once in `WALLET_ASK_WINDOW_MS`.
+ * at most once in `WALLET_ASK_WINDOW_MS`. That holds only while the contact is
+ * there to announce: an account that is gone never does, so a held answer is
+ * offered to a send only while a door from the contact is open
+ * (`recipientStanding.ts`).
  *
  * The Wallet Cloak exception of a contact is the account's own record now: the server refuses the DM exception it used to store, so the grant
  * goes to `contact.exempt` (and the local exception row the settings screens
