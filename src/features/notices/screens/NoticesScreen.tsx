@@ -16,7 +16,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { Stack } from "expo-router";
-import * as Application from "expo-application";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
 import { useAuthUser } from "@/shared/hooks";
@@ -24,7 +23,6 @@ import { useTheme } from "@/ui/theme";
 import { InnerGlassHeader, IconSymbol } from "@/ui";
 import { logger } from "@/infrastructure/logger";
 import { showAlert } from "@/shared/alert";
-import { ENV } from "@/config/env";
 import { useLinkHandler } from "@/features/browser/hooks/useLinkHandler";
 import { useNotices } from "@/presentation/hooks/useNotices";
 import { NoticesClosedFullError } from "@/core/use-cases/notices/markNoticesSeen";
@@ -35,21 +33,12 @@ import {
   type Notice,
 } from "../notices";
 import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
-import { updateOfferOf, type BuildFacts, type UpdateOffer } from "../updateOffer";
+import { updateOfferOf, type UpdateOffer } from "../updateOffer";
+import { thisBuild } from "../thisBuild";
 import { createStyles } from "./NoticesScreen.styles";
 
 // Clears the absolute InnerGlassHeader (top:0) so the first card doesn't render under it.
 const HEADER_CLEARANCE = 72;
-
-/** This build, as an update notice judges it. Read at the moment, never from the notice. */
-function thisBuild(): BuildFacts {
-  return {
-    CHANNEL: ENV.CHANNEL,
-    IS_DEVELOPMENT_VARIANT: ENV.IS_DEVELOPMENT_VARIANT,
-    STORE_PAGE: ENV.STORE_PAGE,
-    installedBuild: Application.nativeBuildVersion,
-  };
-}
 
 /** The build's store page, opened as the "Update AnChat" screen opens it (AppRefusalBanner). */
 function openStorePage(url: string): void {

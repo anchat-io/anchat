@@ -32,6 +32,8 @@ import {
   type Notice,
 } from "@/features/notices/notices";
 import { systemNoticesOf } from "@/features/notices/systemNotices";
+import { noticesForThisBuildOf } from "@/features/notices/updateOffer";
+import { thisBuild } from "@/features/notices/thisBuild";
 import { ACCOUNT_RECORDS_LISTED } from "@/infrastructure/records/AccountRecordSync";
 import type { SystemNoticeRow } from "@/data/repositories/SystemNoticeRepository";
 import { logger } from "@/infrastructure/logger";
@@ -137,12 +139,17 @@ export function useNotices(userId: string): UseNoticesReturn {
     // read, and the account's records listed, nothing is listed, so a deleted
     // notice never flashes back.
     if (!deletedKeys) return [];
+    // A notice announcing a build this build already has is left out here too,
+    // once, for the same three readers.
     const nowMs = Date.now();
     return notDeletedNoticesOf(
-      [
-        ...noticesOf({ subscription, state, daysUntilExpiry, tier, nowMs }),
-        ...systemNoticesOf(systemRows ?? [], nowMs),
-      ],
+      noticesForThisBuildOf(
+        [
+          ...noticesOf({ subscription, state, daysUntilExpiry, tier, nowMs }),
+          ...systemNoticesOf(systemRows ?? [], nowMs),
+        ],
+        thisBuild(),
+      ),
       deletedKeys,
     );
   }, [subscription, state, daysUntilExpiry, tier, systemRows, deletedKeys]);

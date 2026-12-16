@@ -10,6 +10,8 @@
  * - the card offers the build's OWN way to update: the store page on the App
  *   Store and Play builds, a line and the latest release on the APK, nothing on
  *   the development app or on a build at or past the announced one;
+ * - such a build lists no card at all: the list, the unread count and the
+ *   banner all read the one list that leaves it out;
  * - the Chats banner has no button and opens the Notices list.
  */
 import { readFileSync } from "node:fs";
@@ -19,7 +21,9 @@ import { systemNoticeActionOf, systemNoticesOf } from "@/features/notices/system
 import { noticeBannerTap } from "@/features/notices/notices";
 import {
   LATEST_RELEASE_URL,
+  hasAnnouncedBuild,
   installedBuildNumberOf,
+  noticesForThisBuildOf,
   updateOfferOf,
   type BuildFacts,
 } from "@/features/notices/updateOffer";
@@ -127,6 +131,36 @@ describe("a notice that announces a new build (update:<build>)", () => {
     expect(installedBuildNumberOf("115")).toBe(115);
   });
 
+  it("a build that already has the announced one lists no card at all; other notices stay", () => {
+    const update = systemNoticesOf([row({ notice_id: "u", action: "update:118" })], NOW);
+    const other = systemNoticesOf([row({ notice_id: "o", action: "plans:PREMIUM" })], NOW);
+    const plain = systemNoticesOf([row({ notice_id: "p" })], NOW);
+    const all = [...update, ...other, ...plain];
+    const keys = (facts: BuildFacts) => noticesForThisBuildOf(all, facts).map(n => n.key);
+
+    expect(keys(build({ installedBuild: "117" }))).toEqual(["system:u", "system:o", "system:p"]);
+    expect(keys(build({ installedBuild: "118" }))).toEqual(["system:o", "system:p"]);
+    expect(keys(build({ installedBuild: "119" }))).toEqual(["system:o", "system:p"]);
+    // The development app is updated by no release.
+    expect(keys(build({ installedBuild: "1", IS_DEVELOPMENT_VARIANT: true }))).toEqual([
+      "system:o",
+      "system:p",
+    ]);
+    // A build that cannot read its own number keeps the card: a missed update is worse.
+    expect(keys(build({ installedBuild: null }))).toEqual(["system:u", "system:o", "system:p"]);
+    expect(keys(build({ installedBuild: "1.1.1" }))).toEqual(["system:u", "system:o", "system:p"]);
+    // The card and the button agree: a listed update card always has its button.
+    expect(hasAnnouncedBuild(118, build({ installedBuild: "117" }))).toBe(false);
+    expect(updateOfferOf(118, build({ installedBuild: "117" }))).not.toBeNull();
+  });
+
+  it("the list's one source leaves it out, so the unread count and the banner agree", () => {
+    const hook = readFileSync(join(ROOT, "src/presentation/hooks/useNotices.ts"), "utf8");
+    // MUTATION: filtered on the screen only — the badge would count a card nobody sees.
+    expect(hook).toMatch(/notDeletedNoticesOf\(\s*noticesForThisBuildOf\(/);
+    expect(hook).toContain("thisBuild(),");
+  });
+
   it("the Chats banner has no button: a tap opens the Notices list", () => {
     const [n] = systemNoticesOf([row({ action: "update:115" })], NOW);
     // MUTATION: the banner sends the user to the store — the card's button outside its card.
@@ -149,8 +183,10 @@ describe("a notice that announces a new build (update:<build>)", () => {
     );
     expect(screen).toContain("<Text style={styles.ctaText}>Latest release</Text>");
     // The installed build as AppRefusalBanner reads it; the channel from the build's configuration.
-    expect(screen).toContain("installedBuild: Application.nativeBuildVersion");
-    expect(screen).toContain("STORE_PAGE: ENV.STORE_PAGE");
+    const facts = readFileSync(join(ROOT, "src/features/notices/thisBuild.ts"), "utf8");
+    expect(facts).toContain("installedBuild: Application.nativeBuildVersion");
+    expect(facts).toContain("STORE_PAGE: ENV.STORE_PAGE");
+    expect(facts).toContain("IS_DEVELOPMENT_VARIANT: ENV.IS_DEVELOPMENT_VARIANT");
     expect(screen).toContain("updateOfferOf(action.build, thisBuild())");
     // MUTATION: the release page opened straight — a web page with no "Leave AnChat?".
     expect(screen).toContain('if (offer.kind === "store") openStorePage(offer.url);');
