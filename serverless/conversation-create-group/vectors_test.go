@@ -51,8 +51,8 @@ func TestCreateGroup_vectors(t *testing.T) {
 		{"a public group with its slug", body("conv-2", 1, "a-group"), vip},
 		{"a slug another live group holds", body("conv-3", 1, "taken-slug"), vip},
 		{"an id another row holds", body("dm-1", 1, "a-group-2"), public()},
-		// Its avatar measured, claimed and charged to its creator, the quota
-		// held in the commit.
+		// Its avatar measured, claimed and charged to its creator, the group
+		// photos' bound held in the commit.
 		{"a public group with its avatar", withAvatar(body("conv-4", 1, "a-group-4")), vip},
 	}
 	var got []vector

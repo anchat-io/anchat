@@ -576,12 +576,13 @@ func main() {
 	owe = append(owe, w.OweRelease(oh.AvatarOwnerOfUser(req.UserID))...)
 	owe = append(owe, w.OweJoinRequestEventAcross(openRequests, "join-request.closed", req.UserID)...)
 	owe = append(owe, purgedEvents...)
-	// The clearing of the attachments marked above, run from
-	// fanout-sweep. No claims are named: the account's DM and private-group
-	// claims are released by its delivery-plane purge, and reclaimed by
-	// prune-attachments.
+	// The release of the attachments marked above, run from fanout-sweep,
+	// which queues their files for erasure. No claims are named: the
+	// account's DM and private-group claims are released and queued by its
+	// delivery-plane purge, in this commit; the kick starts the eraser on them.
 	owe = append(owe, w.OweTo("", oh.Copy{Kind: oh.CopyJob, EventType: oh.JobClearAttachments, Part: memberOf},
 		[]string{oh.JobTopic})...)
+	owe = append(owe, w.OweTo("", oh.NewEraseKickCopy(), []string{oh.EraseKickTopic})...)
 	w.Commit(oh.Write{
 		Home:   profileTopic,
 		Change: change,

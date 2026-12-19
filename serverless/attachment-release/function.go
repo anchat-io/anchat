@@ -7,8 +7,9 @@
 // so a device names it by its stored
 // file id, which every device holding the message has. Each claim of the
 // caller's among them is
-// marked released (`released_min`), and prune-attachments' claims pass deletes
-// its file at once, as a privacy delete (an immediate eviction). That is a
+// marked released (`released_min`) and its file queued for erasure in the same
+// commit, and storage-erase, started by the kick this request publishes, deletes
+// it within seconds as a privacy delete (an immediate eviction). The delete is a
 // storage call that can take seconds, so it is never made here: the request
 // answers when the release is recorded.
 //
@@ -78,10 +79,22 @@ func main() {
 		oh.AckError("SERVER_ERROR", "the file ids could not be encoded", false)
 		return
 	}
-	res, err := oh.DBTransaction([]oh.DBOp{oh.Exec(releaseSQL, oh.NowMinute(), caller, string(ids), string(fileIDs))})
+	res, err := oh.DBTransaction([]oh.DBOp{
+		oh.Exec(releaseSQL, oh.NowMinute(), caller, string(ids), string(fileIDs)),
+		// The files of the claims named, released now or before (an expiry still
+		// waiting): a delete for everyone makes each a privacy delete.
+		oh.QueueErasuresOp(true, `SELECT file_id FROM file_claims WHERE user_id = ? AND released_min IS NOT NULL
+		   AND (attachment_id IN (SELECT value FROM json_each(?)) OR file_id IN (SELECT value FROM json_each(?)))`,
+			caller, string(ids), string(fileIDs)),
+	})
 	if err != nil {
 		oh.AckDBError("attachment-release: step:update", err)
 		return
+	}
+	// Only a release that let a claim go has a file to erase: a request that
+	// matched nothing starts nothing.
+	if res.At(0).RowsAffected > 0 {
+		oh.KickErase()
 	}
 	oh.AckOk(map[string]interface{}{"released": res.At(0).RowsAffected})
 }

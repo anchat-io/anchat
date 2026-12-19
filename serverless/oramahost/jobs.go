@@ -24,10 +24,13 @@ import (
 // CopyJob is a job a change owes (Copy.Kind).
 const CopyJob = "job"
 
-// JobClearAttachments unpins the attachments a storage.clear-attachments
-// request marked (message_attachments.clearing_key, migration 0126) and records
-// them released (`unpinned_at`), keeping their rows; then the file
-// claims that request released, named in its data (unpinClearedClaims).
+// JobClearAttachments releases the attachments a change marked
+// (message_attachments.clearing_key, migration 0126) — a vanish's, or a
+// clearing marked before "Free up space" released its rows in its own commit —
+// recording them released (`unpinned_at`), keeping their rows, announcing each,
+// and queueing their files for erasure; then queues the file claims the change
+// released, named in its data (queueClearedClaims). It makes no storage call:
+// storage-erase erases the queue (erasures.go).
 const JobClearAttachments = "storage.clear-attachments"
 
 // JobTopic is the topic column an owed job is recorded under: it has none.
@@ -43,12 +46,17 @@ const JobUnpinSuperseded = "storage.unpin-superseded"
 func runJob(changeKey, name, data string, deadlineMs int64) error {
 	switch name {
 	case JobClearAttachments:
-		// The marked rows first, then the claims the request released
-		// (fileclaims_release.go): a stop on the rows leaves both owed.
-		if err := clearMarkedAttachments(changeKey, deadlineMs); err != nil {
+		// No storage call: the marked rows are released and announced and their
+		// files queued for erasure (erasures.go), then the claims the change
+		// released are queued; storage-erase deletes them all.
+		if err := releaseMarkedAttachments(changeKey); err != nil {
 			return err
 		}
-		return unpinClearedClaims(data, deadlineMs)
+		if err := queueClearedClaims(data); err != nil {
+			return err
+		}
+		KickErase()
+		return nil
 	case JobUnpinSuperseded:
 		var d struct {
 			Owner string `json:"owner"`
@@ -126,6 +134,9 @@ func releaseReplacedAvatars(owner string, deadlineMs int64) error {
 			return errMoreOwed
 		}
 		if err := unpinSuperseded(f.CID, f.Owner); err != nil {
+			if errors.Is(err, ErrStorageCallsSpent) {
+				return errMoreOwed
+			}
 			return err
 		}
 	}
@@ -294,173 +305,22 @@ func FileInUseElsewhere(fileID, attachmentID string) (inUse bool, ok bool) {
 	return rows[0].N == 1, true
 }
 
-// freeableSQL: the row is there, still marked by this clearing, and may be
-// recorded released — its file deleted, or it never had one. Two args: the
-// attachment id and the clearing's key. Once the row is recorded released its
-// mark is cleared in the same commit, so the condition holds exactly once.
+// freeableSQL: the row is there and still marked by this clearing. Two args:
+// the attachment id and the clearing's key. The row is recorded released and
+// its mark cleared in the same commit, so the condition holds exactly once.
 const freeableSQL = `EXISTS (SELECT 1 FROM message_attachments
-	WHERE attachment_id = ? AND clearing_key = ? AND (unpinned_at IS NOT NULL OR file_id IS NULL))`
+	WHERE attachment_id = ? AND clearing_key = ?)`
 
-// releaseFile deletes, for a clearing, the stored file `fileID` of the
-// attachment `attachmentID`: never one that is no file id (never AnChat's,
-// never pasted into the storage URL), nor one still in use elsewhere
-// (`shared`) — those are released with no call. Otherwise errMoreOwed, before
-// any call is made, when the deadline leaves no room for one.
-func releaseFile(attachmentID, fileID string, shared bool, deadlineMs int64) error {
-	switch {
-	case !ValidFileID(fileID):
-		LogError("storage clear: not a stored file id, nothing deleted: attachment=" + attachmentID)
-		return nil
-	case shared:
-		LogInfo("storage clear: file still referenced elsewhere, kept: attachment=" + attachmentID)
-		return nil
-	case !storageCallFits(deadlineMs):
-		return errMoreOwed
-	}
-	if err := DeleteStoredFile(fileID, true); err != nil {
-		LogError("storage clear: delete_failed file=" + fileID + " err=" + err.Error())
-		return err
-	}
-	return nil
-}
-
-// clearPageRows is how many marked rows one read returns: a page, not a bound
-// on the run. The run is bounded by its deadline (storageCallFits), and reads
-// the next page while it has room.
-const clearPageRows = 20
-
-// clearReleaseChunk bounds one release commit: each freed row costs five
-// statements (seq seed + bump, its event, its seq read, its release).
+// clearReleaseChunk bounds one release commit: each row costs six statements
+// (its files queued, seq seed + bump, its event, its seq read, its release).
 const clearReleaseChunk = 10
 
-// markedRow is a row of a clearing still pinned, with what its unpins need.
-type markedRow struct {
-	AttachmentID    string  `json:"attachment_id"`
-	FileID          string  `json:"file_id"`
-	Shared          int     `json:"shared"`
-	ThumbnailFileID *string `json:"thumbnail_file_id"`
-	ThumbShared     int     `json:"thumb_shared"`
-	// ThumbnailUnpinnedAt: the thumbnail's unpin was already confirmed and
-	// recorded (migration 0150) — by an earlier run, which is not redone.
-	ThumbnailUnpinnedAt *int64 `json:"thumbnail_unpinned_at"`
-}
-
-// clearMarkedAttachments frees the attachments `changeKey` marked: each still
-// pinned has its thumbnail and its file unpinned on the storage network, EACH
-// RECORDED THE MOMENT ITS UNPIN IS CONFIRMED — the thumbnail's as
-// `thumbnail_unpinned_at`, the file's as `unpinned_at` (so a row's `unpinned_at`
-// still means both are released) — so nothing done is ever done twice, whether
-// the run stops at its deadline, fails, or is killed. An unpin that failed
-// leaves its row pinned and the job owed; one that found no room before the
-// deadline stops the run with errMoreOwed, never as a failure.
-//
-// Then, whatever stopped it, each row unpinned (or never pinned) is KEPT and
-// recorded released (`unpinned_at`), exactly as a retention release records it, its mark cleared and its `attachment.freed` announced on its
-// conversation in that same commit: every device marks its row released (a
-// device holding the file keeps showing it, and the cache cleanup keeps it),
-// and one offline past the events' 7 days learns of it from the catch-up pages'
-// `unpinned_attachments`. The release runs for the rows done so far, so a clear
-// of thousands is seen to progress run by run (the quota drops, rows are
-// announced). A run that stops part-way leaves exactly what remains for the
-// next.
-func clearMarkedAttachments(changeKey string, deadlineMs int64) error {
-	// stop: why the unpinning ended before the marked rows did — errMoreOwed
-	// (no room before the deadline) or the first failure.
-	var stop error
-	// Each page with whether anything outside this clearing still holds a
-	// file: another row's attachment (a client names the cid of the row it
-	// registers), an avatar its owner shows (avatarInUseSQL), or anyone's file
-	// claim not released. A file someone
-	// else holds is never unpinned by this one's clearing — the row goes, the
-	// file stays theirs. A page at a time,
-	// the files that failed last first, so a file the storage network keeps
-	// refusing holds back no row behind it; every row of a page that completes
-	// is recorded released and leaves the next read.
-	clearing := `o.clearing_key IS NOT NULL AND o.clearing_key = ma.clearing_key`
-	for stop == nil {
-		var page []markedRow
-		if err := DBQueryV2(
-			`SELECT ma.attachment_id, ma.file_id, ma.thumbnail_file_id, ma.thumbnail_unpinned_at,
-			        `+fileInUseSQL(`ma.file_id`, clearing, `0`)+` AS shared,
-			        `+fileInUseSQL(`ma.thumbnail_file_id`, clearing, `0`)+` AS thumb_shared
-			 FROM message_attachments ma
-			 WHERE ma.clearing_key = ? AND ma.file_id IS NOT NULL AND ma.unpinned_at IS NULL
-			 ORDER BY ma.unpin_failures, ma.attachment_id
-			 LIMIT ?`,
-			[]interface{}{changeKey, clearPageRows}, &page,
-		); err != nil {
-			stop = fmt.Errorf("could not read the attachments to unpin: %w", err)
-			break
-		}
-		for _, r := range page {
-			if stop = freeMarkedRow(r, deadlineMs); stop != nil {
-				// The first that stops the rest: a storage network that
-				// refuses or hangs refuses the next too, and trying every row
-				// spends the run's time on one change.
-				break
-			}
-		}
-		if len(page) < clearPageRows {
-			break
-		}
-	}
-	releaseErr := releaseMarkedAttachments(changeKey)
-	if releaseErr != nil && (stop == nil || errors.Is(stop, errMoreOwed)) {
-		return releaseErr
-	}
-	return stop
-}
-
-// freeMarkedRow unpins one marked row's thumbnail, then its file — immediate=
-// true: this IS the privacy delete (the user asked for their sent media to be
-// gone); without it the blob stays fetchable by every recipient until the next
-// ~6h GC sweep — recording each as it is confirmed, and the
-// row released when both are (the thumbnail is a blob of its
-// own). errMoreOwed when the deadline has no room for the next call; an unpin
-// that failed is counted on its row and returned.
-func freeMarkedRow(r markedRow, deadlineMs int64) error {
-	if r.ThumbnailFileID != nil && r.ThumbnailUnpinnedAt == nil {
-		if err := releaseFile(r.AttachmentID, *r.ThumbnailFileID, r.ThumbShared == 1, deadlineMs); err != nil {
-			return countUnpinFailure(r.AttachmentID, err)
-		}
-		if _, err := DBExecuteV2(
-			`UPDATE message_attachments SET thumbnail_unpinned_at = (unixepoch('now') * 1000)
-			 WHERE attachment_id = ? AND thumbnail_unpinned_at IS NULL`,
-			[]interface{}{r.AttachmentID},
-		); err != nil {
-			return fmt.Errorf("recording a thumbnail unpin failed: %w", err)
-		}
-	}
-	if err := releaseFile(r.AttachmentID, r.FileID, r.Shared == 1, deadlineMs); err != nil {
-		return countUnpinFailure(r.AttachmentID, err)
-	}
-	if _, err := DBExecuteV2(
-		`UPDATE message_attachments SET unpinned_at = (unixepoch('now') * 1000)
-		 WHERE attachment_id = ? AND unpinned_at IS NULL`,
-		[]interface{}{r.AttachmentID},
-	); err != nil {
-		return fmt.Errorf("recording an unpin failed: %w", err)
-	}
-	return nil
-}
-
-// countUnpinFailure counts a failed unpin on its row — tried last next time —
-// and returns `err`. A stop at the deadline (errMoreOwed) is no failure and
-// counts for nothing.
-func countUnpinFailure(attachmentID string, err error) error {
-	if errors.Is(err, errMoreOwed) {
-		return err
-	}
-	if _, ferr := DBExecuteV2(`UPDATE message_attachments SET unpin_failures = unpin_failures + 1 WHERE attachment_id = ?`,
-		[]interface{}{attachmentID}); ferr != nil {
-		LogError("storage clear: could not count the failure: attachment=" + attachmentID + " err=" + ferr.Error())
-	}
-	return err
-}
-
 // releaseMarkedAttachments keeps and records released each row `changeKey`
-// marked whose file is unpinned (or never was), clearing its mark and
-// announcing `attachment.freed` — see clearMarkedAttachments.
+// marked, clearing its mark, announcing `attachment.freed` for a row that had a
+// file, and queueing its file and thumbnail for erasure, in the commit that
+// releases it: every device marks its row released (a device holding the file
+// keeps showing it, and the cache cleanup keeps it), and one offline past the
+// events' 7 days learns of it from the catch-up pages' `unpinned_attachments`.
 func releaseMarkedAttachments(changeKey string) error {
 	var releasable []struct {
 		AttachmentID   string  `json:"attachment_id"`
@@ -471,7 +331,7 @@ func releaseMarkedAttachments(changeKey string) error {
 	if err := DBQueryV2(
 		`SELECT ma.attachment_id, ma.file_id, ma.message_id, m.conversation_id
 		 FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id
-		 WHERE ma.clearing_key = ? AND (ma.unpinned_at IS NOT NULL OR ma.file_id IS NULL)`,
+		 WHERE ma.clearing_key = ?`,
 		[]interface{}{changeKey}, &releasable,
 	); err != nil {
 		return fmt.Errorf("could not read the attachments to release: %w", err)
@@ -512,15 +372,20 @@ func releaseMarkedAttachments(changeKey string) error {
 				ops = append(ops, SeqFetchOp(topic))
 				wakes = append(wakes, wk)
 			}
-			// The row stays. A row that never had a file is recorded
-			// released too, so it stops counting as stored space; the first
-			// time recorded is kept. The mark is cleared in the same
-			// statement: a later run, or a later clearing, never reads it
-			// as owed again.
+			// Its file and thumbnail queued while the row still carries the
+			// mark, in the commit that releases it.
+			ops = append(ops, QueueClearedOp(
+				`SELECT file_id FROM message_attachments WHERE attachment_id = ? AND clearing_key = ?
+				 UNION SELECT thumbnail_file_id AS file_id FROM message_attachments WHERE attachment_id = ? AND clearing_key = ?`,
+				r.AttachmentID, changeKey, r.AttachmentID, changeKey))
+			// The row stays, recorded released (the first time recorded is
+			// kept), so it stops counting as stored space. The mark is cleared
+			// in the same statement: a later run, or a later clearing, never
+			// reads it as owed again.
 			ops = append(ops, Exec(
 				`UPDATE message_attachments
 				 SET unpinned_at = COALESCE(unpinned_at, (unixepoch('now') * 1000)), clearing_key = NULL
-				 WHERE attachment_id = ? AND clearing_key = ? AND (unpinned_at IS NOT NULL OR file_id IS NULL)`,
+				 WHERE attachment_id = ? AND clearing_key = ?`,
 				r.AttachmentID, changeKey,
 			))
 		}

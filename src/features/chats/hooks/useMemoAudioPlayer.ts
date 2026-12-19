@@ -443,6 +443,10 @@ export function useMemoAudioPlayer(
       return;
     }
 
+    // Released: the network no longer holds it, so a tap downloads nothing; the
+    // row's release (its event, or the 404 kept on a DM's row) draws it unavailable.
+    if (failureKind.current === "released") return;
+
     setIsLoading(true);
     setError(null);
     failureKind.current = null;
@@ -543,6 +547,16 @@ export function useMemoAudioPlayer(
       // not the log's to keep.
       if (err instanceof AttachmentGoneError) {
         logger.info("memo.audio_gone");
+        setIsLoading(false);
+        return;
+      }
+
+      // The network no longer holds it: its release, said once at info by the
+      // download and kept on a DM's row, which then draws the memo as
+      // unavailable. Nothing to play, nothing to retry, no error.
+      if (classifyMediaLoadFailure(err).kind === "released") {
+        logger.info("memo.audio_released");
+        failureKind.current = "released";
         setIsLoading(false);
         return;
       }

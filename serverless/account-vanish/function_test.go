@@ -170,6 +170,12 @@ func TestVanish_purgesTheDeliveryPlaneInItsCommit(t *testing.T) {
 	}
 	// MUTATION: the DirectoryAccountPurgeOps append dropped - a
 	// lookup of a vanished account's name still opens its record and its door.
+	// MUTATION: the eraser's kick not owed — the DM files the purge queued
+	// wait for the eraser's next minute.
+	kick := oh.CommitWith(t, "INTO vanished_accounts", "INSERT INTO file_erasures", "INSERT INTO fanout_owed")
+	if got := oh.ArgsOf(kick, "INSERT INTO fanout_owed"); !strings.Contains(got, oh.EraseKickTopic) {
+		t.Fatalf("the eraser's kick is owed in the commit; got %s", got)
+	}
 	dir := oh.CommitWith(t, "INTO vanished_accounts", "DELETE FROM directory_records WHERE user_id = ?")
 	if got := oh.ArgsOf(dir, "DELETE FROM directory_records WHERE user_id = ?"); got != "[[user-1]]" {
 		t.Fatalf("the account's intro records go, and only its own; got %s", got)

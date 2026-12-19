@@ -26,14 +26,25 @@ export interface CleanupResult {
    * Entries the cleanup would have deleted and did not, because the storage
    * network no longer holds a copy and the file on this device is the only one. Its own field: "nothing old enough" and "kept on purpose" are two
    * facts, and a screen that reports bytes freed must be able to say which.
+   * `files` names them for a "Delete anyway"; they are never logged.
    */
-  keptSoleCopies: { items: number; bytes: number };
+  keptSoleCopies: { items: number; bytes: number; files: KeptFile[] };
 }
 
 type Breakdown = CleanupResult["breakdown"];
 
-/** Sole copies a run kept, by cache key → bytes: an entry kept twice is one entry. */
-type KeptSoleCopies = Map<string, number>;
+/** Sole copies a run kept, by cache key → the kept file: an entry kept twice is one entry. */
+type KeptSoleCopies = Map<string, KeptFile>;
+
+/**
+ * One kept file: its cache key and the file the clear judged under it, so a
+ * later "Delete anyway" deletes that file and no other. Never logged.
+ */
+export interface KeptFile {
+  key: string;
+  uri: string;
+  bytes: number;
+}
 
 const emptyBreakdown = (): Breakdown => ({ image: 0, video: 0, audio: 0, document: 0 });
 
@@ -44,8 +55,13 @@ function resultOf(
   kept: KeptSoleCopies,
 ): CleanupResult {
   let bytes = 0;
-  for (const size of kept.values()) bytes += size;
-  return { freedBytes, deletedItems, breakdown, keptSoleCopies: { items: kept.size, bytes } };
+  for (const file of kept.values()) bytes += file.bytes;
+  return {
+    freedBytes,
+    deletedItems,
+    breakdown,
+    keptSoleCopies: { items: kept.size, bytes, files: [...kept.values()] },
+  };
 }
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -70,7 +86,7 @@ async function deleteUnlessSoleCopy(
       const entry = entries.get(key);
       if (!entry) continue;
       if (soleCopies.has(key)) {
-        kept.set(key, entry.fileSize);
+        kept.set(key, { key, uri: entry.uri, bytes: entry.fileSize });
         continue;
       }
       await persistentCache.delete(key);
@@ -136,7 +152,7 @@ async function sizePass(maxBytes: number, kept: KeptSoleCopies): Promise<Cleanup
   for (const [key, entry] of sorted) {
     if (currentSize <= targetSize) break;
     if (soleCopies.has(key)) {
-      kept.set(key, entry.fileSize);
+      kept.set(key, { key, uri: entry.uri, bytes: entry.fileSize });
       continue;
     }
     await persistentCache.delete(key);
@@ -209,6 +225,34 @@ export async function clearAll(): Promise<CleanupResult> {
 
   logKeptSoleCopies("clear-all", result);
   return result;
+}
+
+/**
+ * Delete the sole copies a clear kept (its keptSoleCopies.files), on the
+ * person's own word after being told they can't be had again: the one path
+ * that deletes a file the network no longer holds. Each only while its key
+ * still names the file the clear judged (a key stored again since names
+ * another); only from this device; nothing is sent anywhere and no message
+ * changes.
+ */
+export async function deleteKeptSoleCopies(files: readonly KeptFile[]): Promise<CleanupResult> {
+  const entries = await persistentCache.getAll();
+  const breakdown = emptyBreakdown();
+  let freedBytes = 0;
+  let deletedItems = 0;
+  for (const file of files) {
+    const entry = entries.get(file.key);
+    if (!entry || entry.uri !== file.uri) continue;
+    await persistentCache.delete(file.key, file.uri);
+    freedBytes += entry.fileSize;
+    deletedItems++;
+    breakdown[entry.type]++;
+  }
+  logger.info("[CacheCleanup] deleted kept files on request", {
+    items: deletedItems,
+    bytes: freedBytes,
+  });
+  return resultOf(freedBytes, deletedItems, breakdown, new Map());
 }
 
 /**

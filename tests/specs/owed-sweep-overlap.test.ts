@@ -80,9 +80,14 @@ const exec = (name: string, ...args: unknown[]) => {
   const slots = (sql.match(/\?/g) ?? []).length;
   return Number(db.prepare(sql).run(...(args.slice(0, slots) as never[])).changes);
 };
+// The sweep's two reads (dueChanges): the changes owing a wake or a trigger,
+// then those owing only jobs, each with its own limit.
+const sweepSelect = (limit: number): Row[] => [
+  ...(db.prepare(VECTORS["sweep select"][0].sql).all(30000, 0, limit) as Row[]),
+  ...(db.prepare(VECTORS["sweep select"][0].sql).all(30000, 1, limit) as Row[]),
+];
 const readDue = (): { attempts: number } | null => {
-  const sql = VECTORS["sweep select"][0].sql;
-  const found = (db.prepare(sql).all(30000, 25) as Row[]).find(r => r.change_key === KEY);
+  const found = sweepSelect(25).find(r => r.change_key === KEY);
   return found ? { attempts: Number(found.attempts) } : null;
 };
 
@@ -257,14 +262,14 @@ describe("two sweeps that overlap on one change", () => {
 // One attempt count a change.
 //
 // A change commits in parts under one change_key (the groups of a vanish). The
-// sweep counts, backs off and gives up per change; a part added later used to
-// start at attempts 0, reach the 48-attempt give-up later than the rest, and
+// sweep counts and backs off per change; a part added later used to
+// start at attempts 0, reach the 48-attempt long wait later than the rest, and
 // escape backOff, which counts only the rows at the count it read. Every
 // writer of an owed row now takes the change's count and wait in its own
 // commit (tests/specs/client-write-sql.test.ts runs the four writers); here is
 // what the sweep does with a change whose parts were added at different times.
 
-describe("a change added to after it was tried has one count and one give-up time", () => {
+describe("a change added to after it was tried has one count and one wait", () => {
   interface NamedOps {
     name: string;
     ops: Op[];
@@ -273,8 +278,9 @@ describe("a change added to after it was tried has one count and one give-up tim
     JSON.parse(
       readFileSync(join(ROOT, "tests", "vectors", "storage-clear-ops.json"), "utf8"),
     ) as NamedOps[]
-  ).find(v => v.name === "mark")!.ops;
-  // The key of storage.clear-attachments' change, and its job: a part of its own.
+  ).find(v => v.name === "request")!.ops;
+  // The key of storage.clear-attachments' change, and the eraser's kick it owes:
+  // a part of its own.
   const CHANGE = String(MARK.find(o => o.sql.includes("INSERT INTO fanout_owed"))!.args![0]);
 
   const commit = (ops: Op[]) => {
@@ -290,9 +296,7 @@ describe("a change added to after it was tried has one count and one give-up tim
   const partsOf = () =>
     all(`SELECT part, kind, attempts FROM fanout_owed WHERE change_key = ? ORDER BY part`, CHANGE);
   const sweepReads = () =>
-    (db.prepare(VECTORS["sweep select"][0].sql).all(30000, 25) as Row[]).find(
-      r => r.change_key === CHANGE,
-    );
+    sweepSelect(25).find(r => r.change_key === CHANGE);
 
   beforeEach(() => {
     db.exec(`DELETE FROM fanout_owed`);
@@ -303,19 +307,23 @@ describe("a change added to after it was tried has one count and one give-up tim
     ).run(CHANGE, nowMs() - 3 * DAY);
   });
 
-  test("a part added now starts at the change's count, so the next failed attempt gives up the whole change at once", () => {
+  test("a part added now starts at the change's count, so the next failed attempt counts the whole change at once and drops nothing", () => {
     commit(MARK);
     // MUTATION: the part starts at 0 — it is not counted with the rest.
     expect(partsOf().map(r => [r.part, r.kind, Number(r.attempts)])).toEqual([
-      ["", "job", 47],
+      ["", "publish", 47],
       ["first", "job", 47],
     ]);
 
-    // A sweep run reads the change, counts its 48th attempt, and gives up its jobs.
+    // A sweep run reads the change and counts its 48th attempt: both parts,
+    // and neither is dropped. MUTATION: a give-up — the clearing's file stays
+    // stored for good.
     const seen = Number(sweepReads()!.attempts);
     expect(db.prepare(VECTORS["sweep back off"][0].sql).run(CHANGE, seen).changes).toBe(2);
-    expect(db.prepare(VECTORS["sweep give up"][0].sql).run(CHANGE, 48).changes).toBe(2);
-    expect(partsOf()).toEqual([]);
+    expect(partsOf().map(r => [r.part, Number(r.attempts)])).toEqual([
+      ["", 48],
+      ["first", 48],
+    ]);
   });
 
   test("a part added now is counted by the run that counts the change, whichever count it read", () => {

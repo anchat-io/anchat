@@ -236,6 +236,27 @@ describe("a new avatar", () => {
     expect(json(jobs[0].data)).toEqual({ owner: "conversation:conv-1" });
   });
 
+  test("held to the group photos' bound: within it lands, one byte past it fails at the bound, on a key, writing nothing", () => {
+    const ops = VECTORS["new avatar"];
+    const at = indexOf(ops, "AND charged_to = ?");
+    const args = ops[at].args as number[];
+    const budget = Number(args[args.length - 1]);
+    const charged = Number(
+      (ops.find(o => o.sql.includes("size_bytes, charged_to"))?.args as unknown[])[2],
+    );
+    const other = db.prepare(
+      `INSERT INTO avatar_files (cid, owner, size_bytes, charged_to) VALUES ('QmOther', 'conversation:theirs', ?, 'user-1')`,
+    );
+    other.run(budget - charged + 1);
+    const before = row();
+    // MUTATION: the bound's statement dropped.
+    expect(run(ops)).toEqual({ failedAt: at, constraint: true });
+    expect(row()).toEqual(before);
+    expect(all(`SELECT cid FROM avatar_files WHERE cid != 'QmOther'`)).toEqual([]);
+    db.exec(`UPDATE avatar_files SET size_bytes = ${budget - charged} WHERE cid = 'QmOther'`);
+    committed(ops);
+  });
+
   test("refused, owes no unpin: the blob the row still names stays pinned", () => {
     db.exec(`UPDATE conversations SET is_public = 1, join_allowed_tiers = ''`);
     const before = row();

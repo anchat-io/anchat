@@ -29,6 +29,7 @@ import { type AttachmentMetadata, downloadAttachmentInto } from "@/services/Atta
 import { cacheAttachment, getCachedAttachmentUri } from "@/shared/attachmentCache";
 import { resolveAttachmentKeys } from "@/shared/attachmentKeys";
 import { MediaKeyMissingError } from "@/shared/mediaLoadFailure";
+import { AttachmentReleasedError } from "@/shared/storageAvailability";
 
 /** A download is needed and the storage client does not exist yet. */
 export class StorageNotReadyError extends Error {
@@ -38,13 +39,9 @@ export class StorageNotReadyError extends Error {
   }
 }
 
-/** The network released the file and this phone holds no copy of it. */
-export class AttachmentReleasedError extends Error {
-  constructor() {
-    super("the file is no longer stored on the network and this phone holds no copy");
-    this.name = "AttachmentReleasedError";
-  }
-}
+// The network released the file and this phone holds no copy of it: kept beside
+// the storage's other answers, where the media failure kinds read it.
+export { AttachmentReleasedError };
 
 /** No copy here, and the row names no stored file or no key to open one. */
 export class AttachmentNotFetchableError extends Error {

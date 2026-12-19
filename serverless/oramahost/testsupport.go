@@ -123,15 +123,6 @@ func SQLOf(ops []TxOp, fragment string) string {
 	return ""
 }
 
-// StorageTokenExchanged marks the storage JWT as already exchanged for the rest
-// of the test, so the scripted http_fetch answers are the unpins' alone (the
-// exchange is a call of its own, once a run).
-func StorageTokenExchanged(t *testing.T) {
-	t.Helper()
-	cachedStorageJwt = "jwt"
-	t.Cleanup(func() { cachedStorageJwt = "" })
-}
-
 // Executed reports whether any single statement contained fragment.
 func Executed(fragment string) bool {
 	for _, e := range Host.Executes {

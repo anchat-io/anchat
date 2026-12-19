@@ -46,8 +46,14 @@ const FileReleasesPerCall = 32
 // FileClaimedBytesSQL is the bytes `?` (an account) holds in DM files it has
 // not released: counted in its storage quota beside a group's files
 // (attachment-reserve) and in what it is shown it uses (storage-usage).
-const FileClaimedBytesSQL = `(SELECT COALESCE(SUM(fc.size_bytes), 0) FROM file_claims fc
-	  WHERE fc.user_id = ? AND fc.released_min IS NULL)`
+const FileClaimedBytesSQL = `(SELECT COALESCE(SUM(size_bytes), 0) FROM file_claims
+	  WHERE ` + HeldClaimWhereSQL + `)`
+
+// HeldClaimWhereSQL is the claims `?` (an account) holds: not released. What
+// its storage counts (FileClaimedBytesSQL) and what a "Free up space" releases
+// (ReleaseOwnClaimsSQL, cut only by the request's time) are these, from this
+// one text. A WHERE condition on `file_claims` (no alias); one placeholder.
+const HeldClaimWhereSQL = `user_id = ? AND released_min IS NULL`
 
 // SumFileClaimedBytes reads FileClaimedBytesSQL for `userID`. ok=false when the
 // read failed: a quota is never judged on a missing measurement.

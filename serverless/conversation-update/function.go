@@ -451,10 +451,10 @@ func main() {
 	// attachment, fails the commit — naming it here would keep that file
 	// pinned after its owner deleted or replaced it. The group's avatar and
 	// its public avatar may be one file: claimed once.
-	// A new one is charged to this admin, and its quota held in the commit
-	// (quotaAt: the statements that fail when it would be exceeded).
+	// A new one is charged to this admin, and the group photos' bound held in
+	// the commit (boundAt: the statements that fail when it would be exceeded).
 	claimed := map[string]bool{}
-	quotaAt := map[int]bool{}
+	boundAt := map[int]bool{}
 	for _, col := range []string{"avatar_url", "public_avatar_cid"} {
 		v, _ := req.Changes[col].(string)
 		cid := oh.AvatarCID(v)
@@ -467,11 +467,8 @@ func main() {
 			change = append(change, oh.ClaimAvatarOps(cid, oh.AvatarOwnerOfConversation(req.ConversationID), w.Applied())...)
 			continue
 		}
-		ops, at := oh.ClaimGroupAvatarOps(cid, req.ConversationID, caller, size,
-			oh.StorageQuotaBytes(actorTier), oh.NowMillis(), w.Applied())
-		if at >= 0 {
-			quotaAt[len(change)+at] = true
-		}
+		ops, at := oh.ClaimGroupAvatarOps(cid, req.ConversationID, caller, size, w.Applied())
+		boundAt[len(change)+at] = true
 		change = append(change, ops...)
 	}
 	judged := oh.Cond{
@@ -492,8 +489,8 @@ func main() {
 		// first statement (nameClaimAt) breaks held_names' when the slug is
 		// reserved and not granted. Every other statement after the row's is an
 		// avatar file's (ClaimAvatarOps) but the last, the
-		// decision's upsert, which breaks no key: a new file's quota statement
-		// (quotaAt) is the charged storage past the tier's quota, the rest the
+		// decision's upsert, which breaks no key: a new file's bound statement
+		// (boundAt) is the group photos charged past their bound, the rest the
 		// file being another owner's.
 		Taken: func(at int) bool {
 			if at == 0 {
@@ -504,9 +501,9 @@ func main() {
 				refusedWithGroup(home, req.ConversationID, caller, "AUTH_FORBIDDEN", "this slug is reserved", oh.ReasonNameReserved)
 				return true
 			}
-			if quotaAt[at] {
-				refusedWithGroup(home, req.ConversationID, caller, "TIER_GATE",
-					"storage quota exceeded for your tier", oh.UploadQuotaFull)
+			if boundAt[at] {
+				refusedWithGroup(home, req.ConversationID, caller, "CONFLICT",
+					oh.GroupPhotoLimitMessage, oh.ReasonGroupPhotoLimit)
 				return true
 			}
 			refusedWithGroup(home, req.ConversationID, caller, "CONFLICT", "avatar_not_owned", "avatar_not_owned")

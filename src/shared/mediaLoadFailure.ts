@@ -6,7 +6,7 @@
  * cleared on each JWT refresh and each reconnect — so a file the core refuses for
  * good (sent by a build before the one file format, `LegacyEnvelope`) was
  * downloaded again every fifteen minutes, forever, and looked exactly like a key
- * still on its way or a connection that dropped. Six facts, six kinds:
+ * still on its way or a connection that dropped. Each fact its kind:
  *
  *   older_version  the core refused the file as the retired envelope, or as format
  *                  version 1 (`FileVersionRetired`), or the row names no
@@ -33,6 +33,10 @@
  *                  caps were asked for. Re-armed when they arrive on the
  *                  row (`attachmentCapsArrived`) and by a reconnect; a JWT mint
  *                  brings no cap (a download carries no credential at all).
+ *   released       the storage network no longer holds the file: the row says so,
+ *                  or the download answered the final 404 of a file released
+ *                  (`isStorageReleased`). Its release, not a failure: nothing
+ *                  tries it again, and nothing is logged as an error.
  *   locked         the device is locked: the account's media key, or the history
  *                  value that holds the file's key, opens only while it is unlocked. Nothing is wrong with the file: drawn as waiting,
  *                  never "failed", and re-armed by the unlock (`history_unlocked`) alone.
@@ -46,7 +50,7 @@ import { FetchCapsWantedError } from "@/data/crypto/v2/fetchCaps";
 import { HistoryLockedError } from "@/data/crypto/v2/historyVault";
 import { PlainMediaError } from "@/shared/plainMedia";
 import { NotAStoredFileError } from "@/shared/storedFile";
-import { isStorageNotYetAvailable } from "@/shared/storageAvailability";
+import { isStorageNotYetAvailable, isStorageReleased } from "@/shared/storageAvailability";
 
 export type MediaLoadFailureKind =
   | "older_version"
@@ -56,6 +60,7 @@ export type MediaLoadFailureKind =
   | "not_yet_available"
   | "missing_key"
   | "caps_wanted"
+  | "released"
   | "locked"
   | "failed";
 
@@ -116,6 +121,8 @@ export function classifyMediaLoadFailure(err: unknown): MediaLoadFailure {
   if (err instanceof MediaKeyMissingError) return { kind: "missing_key", detail };
   if (err instanceof FetchCapsWantedError) return { kind: "caps_wanted", detail };
   if (isStorageNotYetAvailable(err)) return { kind: "not_yet_available", detail };
+  // After the wait: a 404 that is not a file still on its way is its release.
+  if (isStorageReleased(err)) return { kind: "released", detail };
   // A timeout, a network error, a gateway status: the download failed on its way.
   return { kind: "no_connection", detail };
 }
@@ -156,6 +163,7 @@ export function rearms(kind: MediaLoadFailureKind, trigger: MediaRearmTrigger): 
       return trigger === "history_unlocked";
     case "older_version":
     case "damaged":
+    case "released":
     case "failed":
       return false;
   }

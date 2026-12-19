@@ -234,11 +234,11 @@ describe("a pin script's target", () => {
     ).toBe("devnet/example-ns");
   });
 
-  it("binds a /functions seed to the target by its folder's STORAGE_GATEWAY_URL", () => {
+  it("binds a /functions seed to the target by its folder's NAMESPACE_GATEWAY_URL", () => {
     const testnet = "https://testnet.orama.test";
     expect(
       guard.pinSeedEnvProblem(
-        { STORAGE_GATEWAY_URL: "https://ns-example-ns.testnet.orama.test/" },
+        { NAMESPACE_GATEWAY_URL: "https://ns-example-ns.testnet.orama.test/" },
         testnet,
         "example-ns",
       ),
@@ -247,18 +247,18 @@ describe("a pin script's target", () => {
     // with --network example-testnet pins devnet's key under testnet/example-ns.
     expect(
       guard.pinSeedEnvProblem(
-        { STORAGE_GATEWAY_URL: "https://ns-example-ns.devnet.orama.test" },
+        { NAMESPACE_GATEWAY_URL: "https://ns-example-ns.devnet.orama.test" },
         testnet,
         "example-ns",
       ),
-    ).toMatch(/STORAGE_GATEWAY_URL is not the gateway of example-ns on this network/);
+    ).toMatch(/NAMESPACE_GATEWAY_URL is not the gateway of example-ns on this network/);
     expect(guard.pinSeedEnvProblem({}, testnet, "example-ns")).toMatch(
-      /STORAGE_GATEWAY_URL is not in the environment/,
+      /NAMESPACE_GATEWAY_URL is not in the environment/,
     );
     // The refusal never quotes the value it read.
     expect(
       guard.pinSeedEnvProblem(
-        { STORAGE_GATEWAY_URL: "https://secret.example" },
+        { NAMESPACE_GATEWAY_URL: "https://secret.example" },
         testnet,
         "example-ns",
       ),

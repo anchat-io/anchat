@@ -4,7 +4,7 @@
 -- End state of the server (RQLite namespace) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 13 migration(s) applied, through 0365_group_call_host_and_removed.sql.
+-- 14 migration(s) applied, through 0368_file_erasures.sql.
 
 CREATE TABLE abuse_reports (
     report_id               TEXT PRIMARY KEY,
@@ -386,6 +386,17 @@ CREATE TABLE file_claims (
     claimed_min   INTEGER NOT NULL,
     expires_min   INTEGER NOT NULL,   -- the uploader's tier retention from the claim
     released_min  INTEGER             -- NULL until the uploader releases it
+);
+
+CREATE TABLE file_erasures (
+  file_id         TEXT PRIMARY KEY,
+  privacy         INTEGER NOT NULL DEFAULT 1 CHECK (privacy IN (0, 1)),
+  cleared         INTEGER NOT NULL DEFAULT 0 CHECK (cleared IN (0, 1)),
+  queued_min      INTEGER NOT NULL,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL DEFAULT 0,
+  lease_token     TEXT,
+  lease_until     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE gift_codes (
@@ -1372,6 +1383,8 @@ CREATE INDEX idx_fanout_owed_next ON fanout_owed(next_attempt_at);
 CREATE INDEX idx_file_claims_expiry ON file_claims (expires_min);
 
 CREATE INDEX idx_file_claims_user   ON file_claims (user_id);
+
+CREATE INDEX idx_file_erasures_due ON file_erasures (privacy DESC, attempts, queued_min);
 
 CREATE INDEX idx_gift_redemptions_user ON gift_redemptions(user_id);
 

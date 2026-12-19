@@ -7,20 +7,23 @@
  * from the on-device cache the rest of StorageScreen manages.
  */
 
-import React, { useCallback } from "react";
-import { View, Text, Pressable, StyleSheet } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { View, Text, Pressable, StyleSheet, AccessibilityInfo } from "react-native";
 import { useTheme } from "@/ui/theme";
 import { CardWrapper } from "@/ui";
 import { IconSymbol } from "@/ui/IconSymbol/IconSymbol";
+import { Spinner } from "@/ui/motion";
 import { useAlert } from "@/contexts/AlertContext";
 import { useAuthUser } from "@/shared/hooks";
 import {
   useSubscription,
   useStorageQuota,
   useStorageClearQueued,
-  freeingUpSpace,
+  storageCardState,
+  storageStatusText,
   STORAGE_QUOTA_BYTES,
 } from "@/features/subscription";
+import { useConnectionState } from "@/infrastructure/sync/connection/useConnectionState";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { clearAllAttachments } from "@/core/use-cases/attachments";
 
@@ -37,16 +40,45 @@ export function NetworkStorageCard() {
   const { userId: rawUserId } = useAuthUser();
   const userId = rawUserId ?? undefined;
   const { tier } = useSubscription(userId);
-  const { usedBytes, releasingBytes } = useStorageQuota(userId);
-  const clearQueued = useStorageClearQueued(userId);
+  const { usedBytes, releasingBytes, releasingSinceMs } = useStorageQuota(userId);
+  const clear = useStorageClearQueued(userId);
+  const { state: connection } = useConnectionState();
 
-  // "Freeing up space" is what is TRUE, not a timer: a clear is still in this
-  // phone's outbox, or the server reports marked bytes it has not released yet
-  // (storage.usage `releasing_bytes`). The release runs on the server in the
-  // background, a few files a minute while the storage network is slow, and
-  // each file released moves the numbers here (`storage_changed`). The button
-  // returns when both are settled — not after a guess of how long it takes.
-  const { freeing, bytesLeft } = freeingUpSpace({ clearQueued, releasingBytes });
+  // "Space freed. Your files are off the network." for a moment once a
+  // removal the card was showing ends — the server's own answer, never a timer
+  // guessing how long the removal takes.
+  const [justFinished, setJustFinished] = useState(false);
+  const wasRemovingRef = useRef(false);
+  useEffect(() => {
+    if (releasingBytes !== null && releasingBytes > 0) {
+      wasRemovingRef.current = true;
+      setJustFinished(false);
+    } else if (wasRemovingRef.current && releasingBytes === 0) {
+      wasRemovingRef.current = false;
+      setJustFinished(true);
+    }
+  }, [releasingBytes]);
+  // Its own timer, so a new answer within the moment does not leave it shown.
+  useEffect(() => {
+    if (!justFinished) return;
+    const t = setTimeout(() => setJustFinished(false), 5_000);
+    return () => clearTimeout(t);
+  }, [justFinished]);
+
+  // What the card says is what is TRUE (storageCardState): a clear on its way
+  // from this phone, refused, or the server still removing files it freed.
+  // The space comes back in the server's own commit; removing the files from
+  // the network goes on after it and blocks nothing.
+  const { line, slot } = storageCardState({
+    usedBytes,
+    clearQueued: clear.queued,
+    online: connection === "connected",
+    clearFailed: clear.failed,
+    releasingBytes,
+    releasingSinceMs,
+    nowMs: Date.now(),
+    justFinished,
+  });
 
   const isFree = tier === "FREE";
   const limitBytes = STORAGE_QUOTA_BYTES[tier];
@@ -65,8 +97,19 @@ export function NetworkStorageCard() {
     );
   }, [showAlert]);
 
+  // Each new state is said once to a screen reader, on both platforms; the
+  // bytes left changing within a state are not re-announced.
+  const lineKind = line?.kind;
+  const lineRef = useRef(line);
+  lineRef.current = line;
+  useEffect(() => {
+    const current = lineRef.current;
+    if (current)
+      AccessibilityInfo.announceForAccessibility(storageStatusText(current, formatBytes));
+  }, [lineKind]);
+
   const handleFreeSpace = useCallback(() => {
-    if (!userId || usedBytes <= 0 || freeing) return;
+    if (!userId || usedBytes <= 0 || clear.queued) return;
     showAlert(
       "Free up network storage?",
       "This permanently deletes the attachments you've sent from the network. The people you sent them to can no longer open them unless their device already saved a copy; the copies on this device stay. It frees your network storage and can't be undone.",
@@ -92,7 +135,7 @@ export function NetworkStorageCard() {
         },
       ],
     );
-  }, [userId, usedBytes, freeing, showAlert]);
+  }, [userId, usedBytes, clear.queued, showAlert]);
 
   return (
     <CardWrapper style={styles.card}>
@@ -130,19 +173,78 @@ export function NetworkStorageCard() {
           ? "Attachments you've uploaded, counted against your plan. Upgrade to send larger and more."
           : "Attachments you've uploaded, counted against your plan."}
       </Text>
-      {freeing ? (
-        <View style={styles.freeing}>
-          <IconSymbol name="trash" size={14} color={theme.colors.textSecondary} />
-          <Text style={[styles.freeingText, { color: theme.colors.textSecondary }]}>
-            {bytesLeft !== null
-              ? `Freeing up space in the background… ${formatBytes(bytesLeft)} left`
-              : "Freeing up space in the background…"}
-          </Text>
-        </View>
-      ) : (
-        usedBytes > 0 && (
+      {/* One place, always there and of one height, for the button and what a
+          "Free up space" is doing: the card keeps its shape from the tap to
+          the end, and when there is nothing to free. What is going on is said
+          before the button is offered again. */}
+      <View style={styles.slot}>
+        {line && slot === "retry" ? (
+          // The failed line says "Try again": it is the retry.
+          <Pressable
+            key="retry"
+            onPress={handleFreeSpace}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel={storageStatusText(line, formatBytes)}
+            style={({ pressed }) => [styles.status, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <View style={styles.statusIcon} importantForAccessibility="no-hide-descendants">
+              {line.kind === "done" ? (
+                <IconSymbol name="checkmark.circle.fill" size={16} color={theme.colors.success} />
+              ) : line.kind === "failed" || line.kind === "offline" ? (
+                <IconSymbol
+                  name="exclamationmark.triangle.fill"
+                  size={16}
+                  color={theme.colors.warning}
+                />
+              ) : (
+                <Spinner size={16} tone="muted" />
+              )}
+            </View>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+              style={[styles.statusText, { color: theme.colors.textSecondary }]}
+            >
+              {storageStatusText(line, formatBytes)}
+            </Text>
+          </Pressable>
+        ) : line && slot === "line" ? (
+          <View
+            key="line"
+            accessible
+            accessibilityRole="text"
+            accessibilityLabel={storageStatusText(line, formatBytes)}
+            style={styles.status}
+          >
+            <View style={styles.statusIcon} importantForAccessibility="no-hide-descendants">
+              {line.kind === "done" ? (
+                <IconSymbol name="checkmark.circle.fill" size={16} color={theme.colors.success} />
+              ) : line.kind === "failed" || line.kind === "offline" ? (
+                <IconSymbol
+                  name="exclamationmark.triangle.fill"
+                  size={16}
+                  color={theme.colors.warning}
+                />
+              ) : (
+                <Spinner size={16} tone="muted" />
+              )}
+            </View>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+              style={[styles.statusText, { color: theme.colors.textSecondary }]}
+            >
+              {storageStatusText(line, formatBytes)}
+            </Text>
+          </View>
+        ) : slot === "button" ? (
           <Pressable
             onPress={handleFreeSpace}
+            hitSlop={4}
+            accessibilityRole="button"
             style={({ pressed }) => [
               styles.freeButton,
               { borderColor: "#EF4444" + "55", opacity: pressed ? 0.6 : 1 },
@@ -151,8 +253,8 @@ export function NetworkStorageCard() {
             <IconSymbol name="trash" size={14} color="#EF4444" />
             <Text style={[styles.freeButtonText, { color: "#EF4444" }]}>Free up space</Text>
           </Pressable>
-        )
-      )}
+        ) : null}
+      </View>
     </CardWrapper>
   );
 }
@@ -185,24 +287,19 @@ const styles = StyleSheet.create({
   },
   fill: { height: "100%", borderRadius: 3 },
   subtext: { fontSize: 12, marginTop: 8 },
+  // The button's place, always there: the status line takes the same height.
+  slot: { marginTop: 10, height: 36 },
+  status: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
   freeButton: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    marginTop: 12,
-    paddingVertical: 9,
     borderRadius: 10,
     borderWidth: 1,
   },
   freeButtonText: { fontSize: 13, fontWeight: "600" },
-  freeing: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    marginTop: 12,
-    paddingVertical: 9,
-  },
-  freeingText: { fontSize: 13, fontWeight: "500" },
+  statusIcon: { width: 20, alignItems: "center", justifyContent: "center" },
+  statusText: { flex: 1, fontSize: 13, fontWeight: "500" },
 });

@@ -31,7 +31,12 @@ const secretsLib: {
   judgeSecrets(
     names: string[],
     secrets: Map<string, string>,
-    opts: { reader: { one: string; none: string }; source: string; optional: string[] },
+    opts: {
+      reader: { one: string; none: string };
+      source: string;
+      optional: string[];
+      markers?: string[];
+    },
   ): string[];
   configuredNames(names: string[], secrets: Map<string, string>): string[];
   unconfiguredNames(optional: string[], secrets: Map<string, string>): string[];
@@ -52,10 +57,14 @@ const counting = () => {
 };
 
 describe("the catalog", () => {
-  it("places every secret a function reads exactly once", () => {
+  it("places every secret a function reads exactly once, beside the namespace's own name", () => {
     // MUTATION: a new GetSecret with no place here — the generated file lacks it and
     // secrets-sync refuses a namespace the doc said was ready.
-    expect([...lib.fileNames()].sort()).toEqual(NAMES);
+    const markers = Object.keys(catalog.FROM_NAMESPACE);
+    expect(markers).toEqual(["NAMESPACE_GATEWAY_URL"]);
+    expect(lib.fileNames().filter(n => !markers.includes(n)).sort()).toEqual(NAMES);
+    // MUTATION: the marker read by a function — it would be set on the namespace again.
+    for (const m of markers) expect(NAMES).not.toContain(m);
     expect(new Set(lib.fileNames()).size).toBe(lib.fileNames().length);
   });
 
@@ -129,29 +138,25 @@ describe("the file", () => {
     expect(file.get("MAILBOX_REFUND_KEY")).toMatch(catalog.GENERATED_FORM);
   });
 
-  it("leaves the namespace's two to fill, writes [] for the NFT list, and every optional one empty", () => {
-    expect(file.get("STORAGE_GATEWAY_URL")).toBe("");
-    expect(file.get("STORAGE_NS_API_KEY")).toBe("");
+  it("leaves the namespace's gateway to fill, writes [] for the NFT list, and every optional one empty", () => {
+    expect(file.get("NAMESPACE_GATEWAY_URL")).toBe("");
     expect(file.get("NFT_TIER_COLLECTIONS")).toBe("[]");
     for (const name of OPTIONAL) expect([name, file.get(name)]).toEqual([name, ""]);
   });
 
-  it("secrets-sync refuses it until the namespace's two are filled, then accepts it with the optional ones off", () => {
+  it("secrets-sync accepts it with the optional ones off, and never sets the namespace's gateway", () => {
     const judge = (m: Map<string, string>) =>
       secretsLib.judgeSecrets(NAMES, m, {
         reader: secretsLib.FUNCTIONS,
         source: "f",
         optional: OPTIONAL,
+        markers: Object.keys(catalog.FROM_NAMESPACE),
       });
-    // MUTATION: an empty REQUIRED one read as "not configured" — the storage key never set.
-    expect(judge(file)).toEqual([
-      "STORAGE_GATEWAY_URL: empty in f, and it is required",
-      "STORAGE_NS_API_KEY: empty in f, and it is required",
-    ]);
     const filled = new Map(file);
-    filled.set("STORAGE_GATEWAY_URL", "https://ns-example.invalid");
-    filled.set("STORAGE_NS_API_KEY", "orama_rk_TESTFAKE_TEST");
+    filled.set("NAMESPACE_GATEWAY_URL", "https://ns-example.invalid");
+    expect(judge(file)).toEqual([]);
     expect(judge(filled)).toEqual([]);
+    expect(secretsLib.configuredNames(NAMES, filled)).not.toContain("NAMESPACE_GATEWAY_URL");
     expect(secretsLib.unconfiguredNames(OPTIONAL, filled)).toEqual(OPTIONAL);
     expect(secretsLib.configuredNames(NAMES, filled).sort()).toEqual(
       NAMES.filter(n => !OPTIONAL.includes(n)),

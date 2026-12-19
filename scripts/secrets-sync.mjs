@@ -14,9 +14,9 @@
  *
  * Refuses (exit 2) unless the CLI points at that network, is signed in to that
  * namespace, with no ORAMA_* override (orama-target.mjs); unless the source
- * names exactly the secrets the functions read, each required one with a value;
- * and unless the gateway URL in it is that namespace's own and the key a runtime
- * key. An OPTIONAL secret left empty (secrets-catalog.cjs) is not configured:
+ * names exactly the secrets the functions read, each required one with a value,
+ * besides its NAMESPACE_GATEWAY_URL; and unless that gateway is the namespace's
+ * own. NAMESPACE_GATEWAY_URL is the source's own: it is never set. An OPTIONAL secret left empty (secrets-catalog.cjs) is not configured:
  * it is not set, its feature is off, and the run says which. One the namespace
  * still holds is refused by name rather than left stale or deleted here: the
  * operator deletes it (`orama function secrets delete <name>`) or gives it a
@@ -53,7 +53,12 @@ const optional = Object.keys(catalog.OPTIONAL);
 const secrets = readSource(source, "functions", ROOT, "secrets-sync");
 
 const problems = [
-  ...lib.judgeSecrets(names, secrets, { reader: lib.FUNCTIONS, source: label, optional }),
+  ...lib.judgeSecrets(names, secrets, {
+    reader: lib.FUNCTIONS,
+    source: label,
+    optional,
+    markers: Object.keys(catalog.FROM_NAMESPACE),
+  }),
   ...lib.namespaceProblems(secrets, target.namespace, target.namespaceGateway),
   ...catalog.missingCompanions(secrets),
 ];

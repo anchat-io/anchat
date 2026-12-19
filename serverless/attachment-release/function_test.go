@@ -67,3 +67,39 @@ func TestRelease_namesAThumbnailByItsFileID(t *testing.T) {
 func TestRelease_vector(t *testing.T) {
 	oh.CheckOpsVector(t, "attachment-release-ops.json", []oh.OpsVectorEntry{{Name: "release", Kind: "exec", SQL: releaseSQL}})
 }
+
+// The release queues its files for erasure in its own commit and starts the
+// eraser: a delete for everyone is gone from the network in seconds, not at the
+// next hourly pass.
+func TestRelease_queuesItsFilesInTheSameCommitAndStartsTheEraser(t *testing.T) {
+	oh.CallerOfDevice()
+	oh.Host.TxResults = []string{`{"committed":true,"results":[{"rows_affected":1},{"rows_affected":1}]}`}
+	oh.RunMain(t, main, `{"attachment_ids":["x1"]}`)
+	// MUTATION: the queue in a commit of its own, or none — a released claim
+	// whose file nobody erases.
+	ops := oh.CommitWith(t, "UPDATE file_claims SET released_min", "INSERT INTO file_erasures")
+	if q := oh.SQLOf(ops, "INSERT INTO file_erasures"); !strings.Contains(q, "user_id = ? AND released_min IS NOT NULL") {
+		t.Fatalf("the caller's released claims; got %s", q)
+	}
+	// MUTATION: no kick — the file waits for the eraser's next minute.
+	kicked := false
+	for _, p := range oh.Host.Publishes {
+		kicked = kicked || p.Topic == oh.EraseKickTopic
+	}
+	if !kicked {
+		t.Fatalf("the eraser started; publishes %v", oh.Host.Publishes)
+	}
+}
+
+func TestRelease_nothingReleasedStartsNothing(t *testing.T) {
+	oh.CallerOfDevice()
+	oh.Host.TxResults = []string{`{"committed":true,"results":[{"rows_affected":0},{"rows_affected":0}]}`}
+	oh.RunMain(t, main, `{"attachment_ids":["not-mine"]}`)
+	// MUTATION: a kick on every call — anyone's requests naming nothing start
+	// erase lanes without end.
+	for _, p := range oh.Host.Publishes {
+		if p.Topic == oh.EraseKickTopic {
+			t.Fatalf("no kick for a release of nothing; publishes %v", oh.Host.Publishes)
+		}
+	}
+}

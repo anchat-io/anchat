@@ -281,7 +281,10 @@ type HostMock struct {
 	// that many have been made — a refusal in a later round.
 	RejectAdmitsAfter int
 	Logs              []string
-	CacheSets         map[string]string
+	// ErrorLogs holds what was logged at error, also in Logs: a test of what
+	// must be said loudly checks the level, not only the words.
+	ErrorLogs []string
+	CacheSets map[string]string
 
 	// Counter handed out by cache_incr, so an idempotency claim can be scripted.
 	CacheCounter uint64
@@ -340,6 +343,10 @@ func ResetHost() {
 	Host = newHostMock()
 	StorageStats, StorageStatCalls = nil, nil
 	FileStats, FileStatCalls = nil, nil
+	FileDeletes, FileDeleteCalls, FileDeleteSequence, FileDeleteTakesMs = nil, nil, nil, 0
+	FileDeleteImmediate, ObjectDeleteImmediate = nil, nil
+	FileDeleteManyCalls, FileDeleteManyImmediate, FileDeleteManyAnswers = nil, nil, nil
+	ObjectDeletes, ObjectDeleteCalls = nil, nil
 	publishesMade = 0
 	hostBuffers = nil
 	googleAccessToken = ""
@@ -947,8 +954,12 @@ func rawEphemeralStateList(tp *byte, tl uint32) uint64 {
 // Logging
 // =============================================================================
 
-func rawLogInfo(ptr *byte, size uint32)  { Host.Logs = append(Host.Logs, readArg(ptr, size)) }
-func rawLogError(ptr *byte, size uint32) { Host.Logs = append(Host.Logs, readArg(ptr, size)) }
+func rawLogInfo(ptr *byte, size uint32) { Host.Logs = append(Host.Logs, readArg(ptr, size)) }
+func rawLogError(ptr *byte, size uint32) {
+	msg := readArg(ptr, size)
+	Host.Logs = append(Host.Logs, msg)
+	Host.ErrorLogs = append(Host.ErrorLogs, msg)
+}
 
 // txReadRows is the scripted answer to a read inside a TxAuto commit, if any.
 func txReadRows(sql string) ([]map[string]interface{}, bool) {
@@ -1101,8 +1112,8 @@ func StoredAs(cid string, size int64) {
 	StorageStats[cid] = fmt.Sprintf(`{"cid":%q,"size_bytes":%d}`, cid, size)
 }
 
-// StatRefusedAs scripts storage_stat refusing `cid` with `code` (NOT_FOUND,
-// FORBIDDEN, SERVICE_UNAVAILABLE...).
+// StatRefusedAs scripts storage_stat refusing `cid` with `code`
+// (CONTENT_NOT_YET_VISIBLE, NOT_FOUND, FORBIDDEN, SERVICE_UNAVAILABLE...).
 func StatRefusedAs(cid, code string) {
 	if StorageStats == nil {
 		StorageStats = map[string]string{}
@@ -1140,6 +1151,171 @@ func FileStoredAs(id, state string, size int64) {
 		FileStats = map[string]string{}
 	}
 	FileStats[id] = fmt.Sprintf(`{"file_id":%q,"state":%q,"size":%d}`, id, state, size)
+}
+
+// FileDeletes scripts what storage_file_delete answers per file id: the host's JSON envelope as
+// it is ({"ok","file_id","status"} or {"error","code"}, Orama 0.4.13). An id with no entry answers
+// as deleted ("ok"); FileDeleteRefusedAs and FileDeleteAnswers script the rest. FileDeleteCalls
+// records every id asked, in order (a test resets them with the host).
+var (
+	FileDeletes     map[string]string
+	FileDeleteCalls []string
+	// FileDeleteSequence, when not empty, answers the calls in order before FileDeletes is read
+	// (a test that scripts a run's answers, not each file's).
+	FileDeleteSequence []string
+	// FileDeleteTakesMs of the scripted clock (Host.ClockMs, when set) each call takes, as
+	// HTTPTakesMs does for a request: a run's time budget counts the host's storage calls too.
+	FileDeleteTakesMs int64
+	// FileDeleteImmediate records, call by call with FileDeleteCalls, whether the call was
+	// storage_file_delete_immediate (the blocks evicted at once) or storage_file_delete.
+	FileDeleteImmediate []bool
+)
+
+// rawStorageFileDeleteImmediate answers as storage_file_delete_immediate: as rawStorageFileDelete,
+// recorded as immediate.
+func rawStorageFileDeleteImmediate(ip *byte, il uint32) uint64 {
+	FileDeleteImmediate = append(FileDeleteImmediate, true)
+	return storageFileDeleteAnswer(ip, il)
+}
+
+// rawStorageFileDelete answers as the host function is asked to (storedfile.go).
+func rawStorageFileDelete(ip *byte, il uint32) uint64 {
+	FileDeleteImmediate = append(FileDeleteImmediate, false)
+	return storageFileDeleteAnswer(ip, il)
+}
+
+func storageFileDeleteAnswer(ip *byte, il uint32) uint64 {
+	id := readArg(ip, il)
+	FileDeleteCalls = append(FileDeleteCalls, id)
+	if Host.ClockMs != 0 {
+		Host.ClockMs += FileDeleteTakesMs
+	}
+	if len(FileDeleteSequence) > 0 {
+		r := FileDeleteSequence[0]
+		FileDeleteSequence = FileDeleteSequence[1:]
+		if r == "" {
+			return 0
+		}
+		return packHost(strings.ReplaceAll(r, "{id}", id))
+	}
+	if r, ok := FileDeletes[id]; ok {
+		if r == "" {
+			return 0
+		}
+		return packHost(r)
+	}
+	if FileDeleteImmediate[len(FileDeleteImmediate)-1] {
+		return packHost(fmt.Sprintf(`{"ok":true,"file_id":%q,"status":"ok","evicted":"pending"}`, id))
+	}
+	return packHost(fmt.Sprintf(`{"ok":true,"file_id":%q,"status":"ok"}`, id))
+}
+
+// FileDeleteManyCalls records the ids of each storage_file_delete_many call, and
+// FileDeleteManyImmediate its flag. FileDeleteManyAnswers, when not empty, answers
+// the calls in order, as they are ("" is no answer); else each file is answered
+// from FileDeletes, or as deleted (with `evicted: pending` when immediate).
+var (
+	FileDeleteManyCalls     [][]string
+	FileDeleteManyImmediate []bool
+	FileDeleteManyAnswers   []string
+)
+
+// rawStorageFileDeleteMany answers as storage_file_delete_many.
+func rawStorageFileDeleteMany(ip *byte, il uint32, immediate uint32) uint64 {
+	var ids []string
+	_ = json.Unmarshal([]byte(readArg(ip, il)), &ids)
+	FileDeleteManyCalls = append(FileDeleteManyCalls, ids)
+	FileDeleteManyImmediate = append(FileDeleteManyImmediate, immediate == 1)
+	if Host.ClockMs != 0 {
+		Host.ClockMs += FileDeleteTakesMs
+	}
+	if len(FileDeleteManyAnswers) > 0 {
+		r := FileDeleteManyAnswers[0]
+		FileDeleteManyAnswers = FileDeleteManyAnswers[1:]
+		if r == "" {
+			return 0
+		}
+		return packHost(r)
+	}
+	results := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if r, ok := FileDeletes[id]; ok {
+			// A single call's answer, as one item of the list: named by its file.
+			item := map[string]interface{}{}
+			_ = json.Unmarshal([]byte(r), &item)
+			item["file_id"] = id
+			b, _ := json.Marshal(item)
+			results = append(results, string(b))
+			continue
+		}
+		if immediate == 1 {
+			results = append(results, fmt.Sprintf(`{"file_id":%q,"ok":true,"status":"ok","evicted":"pending"}`, id))
+		} else {
+			results = append(results, fmt.Sprintf(`{"file_id":%q,"ok":true,"status":"ok"}`, id))
+		}
+	}
+	return packHost(`{"ok":true,"results":[` + strings.Join(results, ",") + `]}`)
+}
+
+// FileDeleteAnswers scripts storage_file_delete answering `id` with `raw` as it is ("" is the
+// host's failure: no answer).
+func FileDeleteAnswers(id, raw string) {
+	if FileDeletes == nil {
+		FileDeletes = map[string]string{}
+	}
+	FileDeletes[id] = raw
+}
+
+// FileDeleteRefusedAs scripts storage_file_delete refusing `id` with `code`
+// (NOT_FOUND, FORBIDDEN, SERVICE_UNAVAILABLE...).
+func FileDeleteRefusedAs(id, code string) {
+	FileDeleteAnswers(id, fmt.Sprintf(`{"error":"refused","code":%q}`, code))
+}
+
+// ObjectDeletes scripts what storage_delete answers per content id ({"ok":true} or
+// {"error","code"}); a cid with no entry answers released. ObjectDeleteCalls records every cid.
+var (
+	ObjectDeletes     map[string]string
+	ObjectDeleteCalls []string
+	// ObjectDeleteImmediate records, call by call with ObjectDeleteCalls, whether the call was
+	// storage_delete_immediate.
+	ObjectDeleteImmediate []bool
+)
+
+// rawStorageDelete answers as the host function is asked to (rpc.go UnpinCID).
+func rawStorageDelete(cp *byte, cl uint32) uint64 {
+	ObjectDeleteImmediate = append(ObjectDeleteImmediate, false)
+	return storageDeleteAnswer(cp, cl)
+}
+
+// rawStorageDeleteImmediate answers as storage_delete_immediate: as rawStorageDelete, recorded as
+// immediate.
+func rawStorageDeleteImmediate(cp *byte, cl uint32) uint64 {
+	ObjectDeleteImmediate = append(ObjectDeleteImmediate, true)
+	return storageDeleteAnswer(cp, cl)
+}
+
+func storageDeleteAnswer(cp *byte, cl uint32) uint64 {
+	cid := readArg(cp, cl)
+	ObjectDeleteCalls = append(ObjectDeleteCalls, cid)
+	if Host.ClockMs != 0 {
+		Host.ClockMs += FileDeleteTakesMs
+	}
+	if r, ok := ObjectDeletes[cid]; ok {
+		if r == "" {
+			return 0
+		}
+		return packHost(r)
+	}
+	return packHost(`{"ok":true}`)
+}
+
+// ObjectDeleteAnswers scripts storage_delete answering `cid` with `raw` ("" is no answer).
+func ObjectDeleteAnswers(cid, raw string) {
+	if ObjectDeletes == nil {
+		ObjectDeletes = map[string]string{}
+	}
+	ObjectDeletes[cid] = raw
 }
 
 // FileStatRefusedAs scripts storage_file_stat refusing `id` with `code`

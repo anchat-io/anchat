@@ -63,7 +63,7 @@ export function requireTarget(argv, tag, cwd) {
  * to the one the CLI points at (`orama network current --json`, its local
  * configuration; no credential is asked for, the seed scripts run under the
  * functions' secrets, not the admin key), and the seed's environment held to it:
- * its STORAGE_GATEWAY_URL must be the target's namespace gateway
+ * its NAMESPACE_GATEWAY_URL must be the target's namespace gateway
  * (`pinSeedEnvProblem`). For the `/functions` seeds only; report-keys, whose
  * seed is in `/orama` beside the admin key, uses `requireTarget`. Returns { network, namespace,
  * networkGateway, namespaceId }; exits 2 naming why not. `namespaceId`
@@ -95,7 +95,7 @@ export function requirePinTarget(argv, tag, cwd) {
     refuse(err.message);
   }
   // The seed came from whatever `infisical run --env …` supplied: bind it to
-  // this target through the folder's STORAGE_GATEWAY_URL.
+  // this target through the folder's NAMESPACE_GATEWAY_URL.
   const problem = lib.pinSeedEnvProblem(process.env, target.networkGateway, target.namespace);
   if (problem) refuse(problem);
   return target;

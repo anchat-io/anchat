@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 )
 
 // AN ATTACHMENT IS A STORED FILE (migration 0309).
@@ -29,11 +28,8 @@ import (
 //   - CAPABILITIES: `storage_fetch_cap_mint_file` mints, for a member the server can judge (a
 //     public group's), capabilities that read the file for as long as it is kept (`lifetime:
 //     "file"`): no expiry, revoked with the file.
-//   - DELETED: DELETE /v1/storage/files/{id} on the namespace gateway (DeleteStoredFile), the
-//     storage key's session, never on the send path: the release of a claim, a clearing, a vanish.
-//
-// The two host functions are asked of Orama with this change: until the gateways run them, a
-// function built against them is not deployed.
+//   - DELETED: `storage_file_delete` (DeleteStoredFile), the namespace's own authority, never on the
+//     send path: the release of a claim, a clearing, a vanish.
 
 // ValidFileID: `s` is shaped as a stored file's id — what Orama issues, 16 random bytes in
 // lower-case hex — and nothing else. A file id a client names is pasted into the delete's URL and
@@ -184,81 +180,211 @@ func fileCapsOf(fileID string, count int, raw string) ([]FileFetchCap, bool) {
 	return caps, true
 }
 
-// DeleteStoredFile deletes the stored file `fileID` through the namespace gateway's
-// DELETE /v1/storage/files/{id} (immediate=true evicts its blocks: a privacy delete; otherwise the
-// gateway drops it and its blocks go with the cluster's collection). Under the storage key's
-// session (STORAGE_NS_API_KEY, the key the functions release storage with), never on a send.
-//
-// nil only when the file is gone: 200 (deleted), 202 (a large file being deleted by the gateway's
-// sweep, already unreadable), or the answer that NAMES the file as gone (StoredFileGoneAnswer).
-// Anything else is an error, and the claim that named it stays for the next run — a bare 404
-// above all (ErrStoredFileNotFoundUnnamed): whether a gateway can answer 404 for a file it holds
-// is not settled (node-local reads), and a claim row deleted on such an answer
-// leaves a stored file that nothing will ever delete.
-func DeleteStoredFile(fileID string, immediate bool) error {
-	if !ValidFileID(fileID) {
-		// Pasted into the URL below: anything but a file id could reshape the request.
-		return fmt.Errorf("delete: not a stored file id: %q", fileID)
-	}
-	base := GetSecret("STORAGE_GATEWAY_URL")
-	key := GetSecret("STORAGE_NS_API_KEY")
-	if base == "" || key == "" {
-		return fmt.Errorf("delete: missing STORAGE_GATEWAY_URL / STORAGE_NS_API_KEY secret")
-	}
-	jwt, err := storageJwt()
-	if err != nil {
-		return fmt.Errorf("delete %s: %w", fileID, err)
-	}
-	url := base + "/v1/storage/files/" + fileID
-	if immediate {
-		url += "?immediate=true"
-	}
-	resp := HTTPFetch("DELETE", url, map[string]string{"X-API-Key": key, "Authorization": "Bearer " + jwt}, "")
-	body := resp.Body
-	if len(body) > 200 {
-		body = body[:200]
-	}
-	switch {
-	case resp.Status == 200 || resp.Status == 202 || StoredFileGoneAnswer(resp.Status, resp.Body):
-		LogInfo(fmt.Sprintf("stored file deleted file=%s immediate=%t status=%d body=%q",
-			fileID, immediate, resp.Status, strings.TrimSpace(body)))
-		return nil
-	case resp.Status == 404:
-		// MUTATION: any 404 read as gone — the claim row goes on an answer that says nothing of
-		// the file, and the file stays stored for good.
-		LogError(fmt.Sprintf("stored_file_404_unnamed file=%s body=%q (claim kept, retried)",
-			fileID, strings.TrimSpace(body)))
-		return fmt.Errorf("delete %s: %w: %s", fileID, ErrStoredFileNotFoundUnnamed, body)
-	default:
-		return fmt.Errorf("delete %s: status %d: %s", fileID, resp.Status, body)
-	}
+// ErrStorageCallsSpent: the invocation made all the storage calls the host allows one invocation
+// (Orama: 128 calls on stored files, shared by storage_file_delete, storage_file_stat and the
+// capability mint; 128 storage_delete calls of their own). The host answers RATE_LIMITED, and the
+// call was not made. It is a stop, like a run out of time: the caller leaves the rest for the next
+// run and counts no failure — never a row backed off, nor a job's attempt counted, for a delete
+// that was never tried.
+var ErrStorageCallsSpent = errors.New("the invocation's storage calls are spent")
+
+// storageCallsSpentCode is the host's code for a call past the invocation's cap.
+const storageCallsSpentCode = "RATE_LIMITED"
+
+// MaxFilesPerDelete is the most file ids one storage_file_delete_many call takes.
+const MaxFilesPerDelete = 50
+
+// EraseOutcome is what the storage network answered for one file of a bulk delete.
+type EraseOutcome int
+
+const (
+	// EraseFailed: not deleted (refused, or an answer that does not say it is):
+	// the file waits its back-off and is asked again.
+	EraseFailed EraseOutcome = iota
+	// Erased: its rows are gone, and for a privacy delete its blocks' removal from
+	// the nodes was started; or the namespace holds no such file (NOT_FOUND).
+	Erased
+	// ErasedUnevicted: a privacy delete whose rows are gone but whose blocks the
+	// gateway did not start to remove (`evicted: skipped`): unreadable, its
+	// ciphertext left to the network's own collection. Nothing can ask again —
+	// the file is no longer the namespace's to name.
+	ErasedUnevicted
+	// ErasedShared: a privacy delete whose blocks another namespace also holds
+	// (`evicted: shared`), so they were not removed.
+	ErasedShared
+	// EraseAgain: a privacy delete still being deleted (`status: deleting`),
+	// usually an earlier call still at work: asked again soon, so it ends only on
+	// an answer that says it is gone.
+	EraseAgain
+)
+
+// FileErased is one file's outcome in a bulk delete.
+type FileErased struct {
+	FileID  string
+	Outcome EraseOutcome
 }
 
-// ErrStoredFileNotFoundUnnamed: the delete was answered 404 without the words that name the
-// file as gone (a route the node lacks, a proxy, an envelope of another shape). Not done.
-var ErrStoredFileNotFoundUnnamed = errors.New("404 that does not name the file as gone")
-
-// StoredFileGoneMessage is the gateway's message for a file its registry holds no row of in the
-// namespace (Orama 0.4.7, files_handler.go writeFileError(ErrFileNotFound): 404 NOT_FOUND "no such
-// file"), which it also gives for a file being deleted or past its retention. The code alone does
-// not tell it from "no such stored-file route" (also 404 NOT_FOUND): Orama has no code of its own
-// for it, so the message is read (a code is asked of Orama).
-const StoredFileGoneMessage = "no such file"
-
-// StoredFileGoneAnswer: the gateway's answer names the stored file as gone, and nothing else does
-// — 404 with the envelope {"error":{"code":"NOT_FOUND","message":"no such file"}}.
-func StoredFileGoneAnswer(status int, body string) bool {
-	if status != 404 {
-		return false
+// DeleteStoredFiles deletes up to MaxFilesPerDelete stored files in one host call
+// (`storage_file_delete_many`), each judged on its own, and answers one outcome a
+// file in the order of `ids`. `immediate` asks the gateway to remove each file's
+// blocks from the nodes as well (a privacy delete). An error is the whole call:
+// no answer, not JSON, the host's refusal of the call (ErrStorageCallsSpent when
+// the invocation's storage calls are spent), or an answer whose files are not
+// `ids`, in order — then no file is taken as deleted.
+func DeleteStoredFiles(ids []string, immediate bool) ([]FileErased, error) {
+	if len(ids) == 0 || len(ids) > MaxFilesPerDelete {
+		return nil, fmt.Errorf("delete: %d file ids, not 1 to %d", len(ids), MaxFilesPerDelete)
 	}
-	var env struct {
-		Error *struct {
+	for _, id := range ids {
+		if !ValidFileID(id) {
+			// Handed to the host as a file's name: anything but a file id is refused here.
+			return nil, fmt.Errorf("delete: not a stored file id: %q", id)
+		}
+	}
+	arg, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	raw := readGuestBuffer(rawStorageFileDeleteMany(strPtr(string(arg)), uint32(len(arg)), uint32(bit(immediate))))
+	if raw == "" {
+		return nil, errors.New("delete: the host answered nothing")
+	}
+	var out struct {
+		OK      bool   `json:"ok"`
+		Code    string `json:"code"`
+		Error   string `json:"error"`
+		Results []struct {
+			FileID  string `json:"file_id"`
+			OK      bool   `json:"ok"`
+			Status  string `json:"status"`
+			Evicted string `json:"evicted"`
 			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
+		} `json:"results"`
 	}
-	if json.Unmarshal([]byte(body), &env) != nil || env.Error == nil {
-		return false
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, errors.New("delete: an answer that is not JSON")
 	}
-	return env.Error.Code == "NOT_FOUND" && env.Error.Message == StoredFileGoneMessage
+	switch {
+	case out.Code == storageCallsSpentCode:
+		return nil, fmt.Errorf("delete: %w", ErrStorageCallsSpent)
+	case out.Code != "":
+		return nil, fmt.Errorf("delete: %s: %s", out.Code, out.Error)
+	case !out.OK || len(out.Results) != len(ids):
+		// MUTATION: a short answer read by position — rows ended for files it never named.
+		return nil, fmt.Errorf("delete: %d results for %d files", len(out.Results), len(ids))
+	}
+	erased := make([]FileErased, len(ids))
+	for i, r := range out.Results {
+		if r.FileID != ids[i] {
+			// MUTATION: an answer about other files, or in another order, read as ours.
+			return nil, errors.New("delete: an answer about other files")
+		}
+		o := EraseFailed
+		switch {
+		case r.Code == "NOT_FOUND":
+			o = Erased
+		case r.Code != "" || !r.OK:
+			o = EraseFailed
+		case !immediate && (r.Status == "ok" || r.Status == "deleting"):
+			// Unreadable at once; a file of many parts is finished by the gateway's sweep.
+			o = Erased
+		case r.Status == "deleting":
+			if r.Evicted == "skipped" {
+				// Another caller holds the delete and this one asked no eviction of its
+				// own: the next answer will be NOT_FOUND, so it is said now.
+				LogError("storage erase: a privacy delete answered deleting, eviction skipped")
+			}
+			o = EraseAgain
+		case r.Status != "ok":
+			o = EraseFailed
+		case r.Evicted == "pending":
+			o = Erased
+		case r.Evicted == "skipped":
+			o = ErasedUnevicted
+		case r.Evicted == "shared":
+			o = ErasedShared
+		default:
+			// MUTATION: a privacy delete answered without a word on eviction read as
+			// done — an answer that does not say what was asked.
+			o = EraseFailed
+		}
+		erased[i] = FileErased{FileID: ids[i], Outcome: o}
+	}
+	return erased, nil
+}
+
+// DeleteStoredFile deletes the stored file `fileID` through the host's `storage_file_delete`: the
+// function's own namespace is the authority, so no key, session or attestation is involved, and a
+// release keeps working when a key lapses or a device-only rule is enforced.
+//
+// nil only when the file is gone: "ok" (its rows are gone), "deleting" (already unreadable; the
+// gateway finishes it: a file the call's time ran out on, or one another delete holds), or NOT_FOUND. The file registry is cluster-wide, so a
+// NOT_FOUND does not depend on the node asked: the namespace holds no such file (deleted before,
+// or never its own), and there is nothing left to delete. Anything else is an error, and the claim
+// that named it stays for the next run.
+//
+// `immediate` also asks the gateway to evict the file's blocks from the nodes
+// (`storage_file_delete_immediate`; the answer's `evicted` says how that is going): a privacy
+// delete, which leaves nothing of the file for the cluster's later collection. Without it (`storage_file_delete`) the file is unreadable at once and
+// its blocks go with that collection.
+func DeleteStoredFile(fileID string, immediate bool) error {
+	if !ValidFileID(fileID) {
+		// Handed to the host as the file's name: anything but a file id is refused here.
+		return fmt.Errorf("delete: not a stored file id: %q", fileID)
+	}
+	// Two calls, never a function value: a host import is not a value TinyGo
+	// can take.
+	var packed uint64
+	if immediate {
+		packed = rawStorageFileDeleteImmediate(strPtr(fileID), uint32(len(fileID)))
+	} else {
+		packed = rawStorageFileDelete(strPtr(fileID), uint32(len(fileID)))
+	}
+	raw := readGuestBuffer(packed)
+	if raw == "" {
+		return fmt.Errorf("delete %s: the host answered nothing", fileID)
+	}
+	var out struct {
+		OK      bool   `json:"ok"`
+		FileID  string `json:"file_id"`
+		Status  string `json:"status"`
+		Code    string `json:"code"`
+		Error   string `json:"error"`
+		Evicted string `json:"evicted"`
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return fmt.Errorf("delete %s: an answer that is not JSON", fileID)
+	}
+	if immediate && out.Code == "" && out.OK && out.FileID == fileID && out.Status == "ok" {
+		switch out.Evicted {
+		case "pending":
+		case "skipped", "shared":
+			// Its rows are gone, so nothing can ask again: said, loudly.
+			LogError(fmt.Sprintf("stored file deleted, blocks not removed evicted=%s", out.Evicted))
+		default:
+			// MUTATION: a privacy delete answered without a word on eviction read as done.
+			return fmt.Errorf("delete %s: an answer that does not say the blocks are being removed", fileID)
+		}
+	}
+	if immediate && out.Code == "" && out.OK && out.FileID == fileID && out.Status == "deleting" && out.Evicted == "skipped" {
+		// Another delete holds the file and the wish to evict could not be kept on it: the
+		// file still goes, its blocks may not. Said, loudly.
+		LogError("stored file deleting, blocks may not be removed evicted=skipped")
+	}
+	switch {
+	case out.Code == "NOT_FOUND":
+		LogInfo(fmt.Sprintf("stored file already gone file=%s immediate=%t", fileID, immediate))
+		return nil
+	case out.Code == storageCallsSpentCode:
+		return fmt.Errorf("delete %s: %w", fileID, ErrStorageCallsSpent)
+	case out.Code != "":
+		return fmt.Errorf("delete %s: %s: %s", fileID, out.Code, out.Error)
+	case out.OK && out.FileID == fileID && (out.Status == "ok" || out.Status == "deleting"):
+		LogInfo(fmt.Sprintf("stored file deleted file=%s status=%s immediate=%t", fileID, out.Status, immediate))
+		return nil
+	default:
+		// MUTATION: any answer without a code read as deleted — a claim ends on an answer
+		// that is not about the file.
+		return fmt.Errorf("delete %s: an answer that does not say the file is deleted", fileID)
+	}
 }

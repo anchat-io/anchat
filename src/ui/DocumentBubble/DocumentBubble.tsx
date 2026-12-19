@@ -36,6 +36,7 @@ import { Spinner } from "@/ui/motion";
 import { showAlert } from "@/shared/alert";
 import { useStorageReadyGate } from "@/shared/hooks/useStorageReadyGate";
 import { PrivacyShield } from "@/features/touchReveal";
+import { RELEASED_LINE, releasedTitle } from "@/features/profile/hooks/useProfileAttachment";
 import { ReceivedBubbleSurface } from "@/ui/MessageBubble/ReceivedBubbleSurface";
 import { styles, DOCUMENT_CARD_SENT_BG } from "./DocumentBubble.styles";
 
@@ -223,6 +224,13 @@ export function DocumentBubble({
       // opens it.
       if (failure.kind === "locked") {
         logger.info("attachment.document_open_locked", {});
+        return;
+      }
+      // The network no longer holds it: its release, said once at info by the
+      // download and kept on a DM's row. Told as the profile tells it, no error.
+      if (failure.kind === "released") {
+        logger.info("attachment.document_open_released", {});
+        showAlert(releasedTitle("FILE"), RELEASED_LINE);
         return;
       }
       console.error("[DocumentBubble] Error:", err);

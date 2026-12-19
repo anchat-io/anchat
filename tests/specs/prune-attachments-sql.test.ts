@@ -3,11 +3,11 @@
  * db/schema.server.sql. The Go test holds that the function sends exactly these
  * statements (tests/vectors/prune-attachments-ops.json).
  *
- * Since migration 0212 it reclaims file claims and nothing else: its
+ * Since migration 0212 it handles file claims and nothing else: its
  * tier-retention and lost-owner passes over `message_attachments` exempted every
  * archive conversation, and an archive is the only conversation the server holds.
- * A claim is due when its uploader released it or its retention ran out; the
- * pages are keyed on the content id.
+ * It releases the claims whose retention ran out and queues their files for
+ * erasure; any released claim whose erase was lost is queued again.
  */
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
@@ -17,7 +17,7 @@ import { serverSchemaSql } from "../helpers/serverSchema";
 const ROOT = join(__dirname, "..", "..");
 const OPS = JSON.parse(
   readFileSync(join(ROOT, "tests", "vectors", "prune-attachments-ops.json"), "utf8"),
-) as Array<{ name: string; sql: string }>;
+) as Array<{ name: string; sql: string; ops?: Array<{ sql: string; args: unknown[] }> }>;
 const sqlOf = (name: string) => OPS.find(o => o.name === name)!.sql;
 
 let db: DatabaseSync;
@@ -41,28 +41,50 @@ function claim(
 
 const cids = (rows: unknown[]) => (rows as Array<{ file_id: string }>).map(r => r.file_id);
 
-it("a claim is due when released, or past its expiry — and not before", () => {
+it("a claim is expired when its retention ran out — never one released, nor one still live", () => {
   claim("cid-expired", "a1", 10);
-  claim("cid-released", "a2", 1000, 5);
+  claim("cid-released", "a2", 10, 5);
   claim("cid-live", "a3", 1000);
-  // MUTATION: the release condition dropped — a sender's delete for everyone
-  // waits out its retention; or the expiry dropped — nothing ever ends.
-  expect(cids(db.prepare(sqlOf("due_claims")).all(100, "", 25))).toEqual([
-    "cid-expired",
-    "cid-released",
+  // MUTATION: the release condition dropped — a released claim queued as a
+  // routine delete ahead of its privacy one.
+  expect(cids(db.prepare(sqlOf("expired_claims")).all(100))).toEqual(["cid-expired"]);
+});
+
+it("the expired claims are released at the run's minute, and only they", () => {
+  claim("cid-expired", "a1", 10);
+  claim("cid-released", "a2", 10, 5);
+  claim("cid-live", "a3", 1000);
+  db.prepare(sqlOf("release_expired")).run(100, 100);
+  expect(
+    db.prepare(`SELECT file_id, released_min FROM file_claims ORDER BY file_id`).all(),
+  ).toEqual([
+    { file_id: "cid-expired", released_min: 100 },
+    // MUTATION: `released_min IS NULL` dropped — a release's first minute moved.
+    { file_id: "cid-live", released_min: null },
+    { file_id: "cid-released", released_min: 5 },
   ]);
 });
 
-it("the claims are paged by content id", () => {
-  for (const c of ["c", "a", "b"]) claim(c, `att-${c}`, 1);
-  expect(cids(db.prepare(sqlOf("due_claims")).all(100, "", 2))).toEqual(["a", "b"]);
-  // MUTATION: the keyset dropped — the first page again, for good.
-  expect(cids(db.prepare(sqlOf("due_claims")).all(100, "b", 2))).toEqual(["c"]);
+it("every released claim is one whose file is still to be erased", () => {
+  claim("x", "att-x", 1000, 5);
+  claim("y", "att-y", 1000);
+  expect(cids(db.prepare(sqlOf("released_claims")).all())).toEqual(["x"]);
 });
 
-it("a reclaimed claim ends, and only that one", () => {
-  claim("x", "att-x", 1);
-  claim("y", "att-y", 1);
-  db.prepare(sqlOf("delete_claim")).run("x", "att-x");
-  expect(cids(db.prepare(`SELECT file_id FROM file_claims`).all())).toEqual(["y"]);
+it("the run's one commit: an expired file stays a routine delete, a lost release is queued as a privacy one", () => {
+  claim("cid-expired", "a1", 10);
+  claim("cid-lost", "a2", 1000, 5); // released, its erase lost
+  claim("cid-live", "a3", 1000);
+  db.exec(`INSERT INTO file_erasures (file_id, privacy, queued_min) VALUES ('cid-queued', 0, 1)`);
+  claim("cid-queued", "a4", 1000, 5); // released by an expiry earlier, still waiting
+  db.exec("BEGIN");
+  for (const op of OPS.find(o => o.name === "pass at minute 100")!.ops!)
+    db.prepare(op.sql).run(...(op.args as never[]));
+  db.exec("COMMIT");
+  // MUTATION: the re-queue an upsert — every expiry evicted cluster-wide at once.
+  expect(db.prepare(`SELECT file_id, privacy FROM file_erasures ORDER BY file_id`).all()).toEqual([
+    { file_id: "cid-expired", privacy: 0 },
+    { file_id: "cid-lost", privacy: 1 },
+    { file_id: "cid-queued", privacy: 0 },
+  ]);
 });

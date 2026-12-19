@@ -9,8 +9,9 @@
  * released row to a kept cache entry.
  */
 const mockEntries = new Map<string, Record<string, unknown>>();
-const mockDelete = jest.fn(async (key: string) => {
-  mockEntries.delete(key);
+const mockDelete = jest.fn(async (key: string, expectedUri?: string) => {
+  const entry = mockEntries.get(key);
+  if (entry && (expectedUri === undefined || entry.uri === expectedUri)) mockEntries.delete(key);
 });
 jest.mock("@/shared/persistentCache", () => ({
   __esModule: true,
@@ -22,7 +23,8 @@ jest.mock("@/shared/persistentCache", () => ({
       new Map([...mockEntries].filter(([, e]) => e.type === type)),
     getEntriesByConversation: async (id: string) =>
       new Map([...mockEntries].filter(([, e]) => e.conversationId === id)),
-    delete: (key: string) => mockDelete(key),
+    delete: (key: string, expectedUri?: string) =>
+      expectedUri === undefined ? mockDelete(key) : mockDelete(key, expectedUri),
   },
 }));
 jest.mock("@react-native-async-storage/async-storage", () => ({
@@ -43,7 +45,9 @@ import {
   clearAll,
   clearConversation,
   clearMediaType,
+  deleteKeptSoleCopies,
 } from "@/features/settings/services/CacheCleanup";
+import { clearOutcome, deletedOutcome } from "@/features/settings/services/clearOutcome";
 import { DEFAULT_SETTINGS } from "@/features/settings/hooks/useStorageSettings";
 import { logger } from "@/infrastructure/logger";
 import { registerSoleCopyReader } from "@/shared/soleCopyGuard";
@@ -104,7 +108,11 @@ describe("retention sweep", () => {
     expect([...mockEntries.keys()]).toEqual(["ipfs://QmReleased"]);
     expect(result.deletedItems).toBe(1);
     expect(result.freedBytes).toBe(20);
-    expect(result.keptSoleCopies).toEqual({ items: 1, bytes: 10 });
+    expect(result.keptSoleCopies).toEqual({
+      items: 1,
+      bytes: 10,
+      files: [{ key: "ipfs://QmReleased", uri: "file:///x", bytes: 10 }],
+    });
   });
 
   it("keeps an original an older build indexed under the bare CID", async () => {
@@ -234,7 +242,11 @@ describe("auto cleanup", () => {
     released = [row({})];
     const settings = { ...keep7, maxStorageMB: 10 };
     const result = await autoCleanup(settings as never);
-    expect(result.keptSoleCopies).toEqual({ items: 1, bytes: 6 * MB });
+    expect(result.keptSoleCopies).toEqual({
+      items: 1,
+      bytes: 6 * MB,
+      files: [{ key: "ipfs://QmReleased", uri: "file:///x", bytes: 6 * MB }],
+    });
     expect(mockEntries.has("ipfs://QmReleased")).toBe(true);
   });
 });
@@ -245,5 +257,92 @@ describe("soleCopyKeysOf", () => {
     expect([...keys].sort()).toEqual(
       ["QmReleased", "QmThumb", "audio:m-1", "ipfs://QmReleased", "ipfs://QmThumb"].sort(),
     );
+  });
+});
+
+describe("a manual clear's answer, and Delete anyway", () => {
+  const fmt = (n: number) => `${n} B`;
+
+  it("kept files are said and offered for deletion; only those go, on the person's word", async () => {
+    mockEntries.set("ipfs://QmReleased", entry({ cid: "ipfs://QmReleased", type: "image" }));
+    mockEntries.set("ipfs://QmReleased2", entry({ cid: "ipfs://QmReleased2", type: "image" }));
+    mockEntries.set(
+      "ipfs://QmOther",
+      entry({ cid: "ipfs://QmOther", type: "video", fileSize: 30 }),
+    );
+    released = [row({}), row({ message_id: "m-2", encrypted_file_url: "ipfs://QmReleased2" })];
+
+    const result = await clearMediaType("image");
+    // The clear deletes neither: they are the only copies.
+    expect(mockEntries.has("ipfs://QmReleased")).toBe(true);
+    expect(mockEntries.has("ipfs://QmReleased2")).toBe(true);
+    // MUTATION: offered as "Cleared" with 0 B freed — the old answer.
+    expect(clearOutcome(result, "Cleared", fmt)).toEqual({
+      title: "Nothing else to clear",
+      body: "2 files (20 B) were kept: they are no longer on the network, so this phone has the only copy. Deleting them can't be undone.",
+      offerDelete: true,
+    });
+
+    const deleted = await deleteKeptSoleCopies(result.keptSoleCopies.files);
+    // MUTATION: Delete anyway reaching another file.
+    expect([...mockEntries.keys()]).toEqual(["ipfs://QmOther"]);
+    expect(deletedOutcome(deleted, fmt)).toEqual({ title: "Deleted", body: "Freed 20 B." });
+    // Every delete named the file the clear judged.
+    expect(mockDelete.mock.calls).toEqual([
+      ["ipfs://QmReleased", "file:///x"],
+      ["ipfs://QmReleased2", "file:///x"],
+    ]);
+  });
+
+  it("a key stored again since the clear names another file: Delete anyway leaves it", async () => {
+    mockEntries.set("ipfs://QmReleased", entry({ cid: "ipfs://QmReleased" }));
+    released = [row({})];
+    const result = await clearMediaType("image");
+    mockEntries.set("ipfs://QmReleased", entry({ cid: "ipfs://QmReleased", uri: "file:///new" }));
+
+    const deleted = await deleteKeptSoleCopies(result.keptSoleCopies.files);
+    // MUTATION: deleted by key alone — a file nobody judged goes.
+    expect(mockEntries.has("ipfs://QmReleased")).toBe(true);
+    expect(mockDelete).not.toHaveBeenCalled();
+    // MUTATION: "Deleted / Freed 0 B." — said as freed when nothing went.
+    expect(deletedOutcome(deleted, fmt)).toEqual({
+      title: "Nothing to clear",
+      body: "There is no cached media here.",
+    });
+  });
+
+  it("a clear that freed some and kept one says both", () => {
+    const result = {
+      freedBytes: 300,
+      deletedItems: 2,
+      breakdown: { image: 2, video: 0, audio: 0, document: 0 },
+      keptSoleCopies: { items: 1, bytes: 10, files: [{ key: "k", uri: "file:///k", bytes: 10 }] },
+    };
+    expect(clearOutcome(result, "Cache Cleared", fmt)).toEqual({
+      title: "Cleared",
+      body: "Freed 300 B. 1 file (10 B) was kept: it is no longer on the network, so this phone has the only copy. Deleting it can't be undone.",
+      offerDelete: true,
+    });
+  });
+
+  it("nothing at all is said as nothing, and a plain clear as before", () => {
+    const empty = {
+      freedBytes: 0,
+      deletedItems: 0,
+      breakdown: { image: 0, video: 0, audio: 0, document: 0 },
+      keptSoleCopies: { items: 0, bytes: 0, files: [] },
+    };
+    expect(clearOutcome(empty, "Cleared", fmt)).toEqual({
+      title: "Nothing to clear",
+      body: "There is no cached media here.",
+      offerDelete: false,
+    });
+    expect(
+      clearOutcome({ ...empty, freedBytes: 50, deletedItems: 1 }, "Cache Cleared", fmt),
+    ).toEqual({
+      title: "Cache Cleared",
+      body: "Freed 50 B",
+      offerDelete: false,
+    });
   });
 });

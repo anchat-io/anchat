@@ -1,0 +1,269 @@
+[
+  {
+    "name": "lease",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE file_erasures\n\t SET lease_token = ?, lease_until = (unixepoch('now') * 1000) + ?,\n\t     attempts = attempts + 1,\n\t     next_attempt_at = (unixepoch('now') * 1000) + MIN(15000 * (1 \u003c\u003c MIN(attempts, 8)), 3600000)\n\t WHERE file_id IN (SELECT file_id FROM file_erasures\n\t                   WHERE next_attempt_at \u003c= (unixepoch('now') * 1000) AND lease_until \u003c= (unixepoch('now') * 1000)\n\t                     AND privacy = (SELECT MAX(privacy) FROM file_erasures WHERE next_attempt_at \u003c= (unixepoch('now') * 1000) AND lease_until \u003c= (unixepoch('now') * 1000))\n\t                   ORDER BY attempts, queued_min, file_id LIMIT 16)\n\t   AND (SELECT COUNT(DISTINCT lease_token) FROM file_erasures WHERE lease_until \u003e (unixepoch('now') * 1000)) \u003c 2",
+        "args": [
+          "tok-1",
+          32000
+        ]
+      }
+    ]
+  },
+  {
+    "name": "kept",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_claims WHERE released_min IS NOT NULL AND file_id IN\n\t\t        (SELECT e.file_id FROM file_erasures e WHERE e.lease_token = ? AND (EXISTS (SELECT 1 FROM message_attachments o\n\t           WHERE (o.file_id = e.file_id OR o.thumbnail_file_id = e.file_id) AND o.unpinned_at IS NULL)\n\t    OR EXISTS (SELECT 1 FROM file_claims fc WHERE fc.file_id = e.file_id AND fc.released_min IS NULL)))",
+        "args": [
+          "tok-1"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_erasures WHERE lease_token = ? AND (EXISTS (SELECT 1 FROM message_attachments o\n\t           WHERE (o.file_id = file_erasures.file_id OR o.thumbnail_file_id = file_erasures.file_id) AND o.unpinned_at IS NULL)\n\t    OR EXISTS (SELECT 1 FROM file_claims fc WHERE fc.file_id = file_erasures.file_id AND fc.released_min IS NULL))",
+        "args": [
+          "tok-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "batch",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT file_id, privacy, attempts FROM file_erasures WHERE lease_token = ? ORDER BY file_id",
+        "args": [
+          "tok-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "record",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_claims WHERE released_min IS NOT NULL\n\t\t        AND file_id IN (SELECT e.file_id FROM file_erasures e\n\t\t                        WHERE e.lease_token = ? AND e.file_id IN (SELECT value FROM json_each(?)))",
+        "args": [
+          "tok-1",
+          "[\"f1\",\"f2\"]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_erasures WHERE lease_token = ? AND privacy = 1 AND ? = 1\n\t\t        AND file_id IN (SELECT value FROM json_each(?))",
+        "args": [
+          "tok-1",
+          0,
+          "[\"f1\",\"f2\"]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_erasures WHERE lease_token = ? AND file_id IN (SELECT value FROM json_each(?))",
+        "args": [
+          "tok-1",
+          "[\"f1\",\"f2\"]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE file_erasures SET lease_token = NULL, lease_until = 0,\n\t\t        attempts = MAX(attempts - 1, 0),\n\t\t        next_attempt_at = (unixepoch('now') * 1000) + 5000\n\t\t      WHERE lease_token = ? AND file_id IN (SELECT value FROM json_each(?))",
+        "args": [
+          "tok-1",
+          "[\"f3\"]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE file_erasures SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?",
+        "args": [
+          "tok-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "record routine",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_claims WHERE released_min IS NOT NULL\n\t\t        AND file_id IN (SELECT e.file_id FROM file_erasures e\n\t\t                        WHERE e.lease_token = ? AND e.file_id IN (SELECT value FROM json_each(?)))",
+        "args": [
+          "tok-1",
+          "[\"f1\",\"f2\"]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_erasures WHERE lease_token = ? AND privacy = 1 AND ? = 1\n\t\t        AND file_id IN (SELECT value FROM json_each(?))",
+        "args": [
+          "tok-1",
+          1,
+          "[\"f1\",\"f2\"]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_erasures WHERE lease_token = ? AND file_id IN (SELECT value FROM json_each(?))",
+        "args": [
+          "tok-1",
+          "[\"f1\",\"f2\"]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE file_erasures SET lease_token = NULL, lease_until = 0,\n\t\t        attempts = MAX(attempts - 1, 0),\n\t\t        next_attempt_at = (unixepoch('now') * 1000) + 5000\n\t\t      WHERE lease_token = ? AND file_id IN (SELECT value FROM json_each(?))",
+        "args": [
+          "tok-1",
+          "[]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE file_erasures SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?",
+        "args": [
+          "tok-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "record none erased",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_claims WHERE released_min IS NOT NULL\n\t\t        AND file_id IN (SELECT e.file_id FROM file_erasures e\n\t\t                        WHERE e.lease_token = ? AND e.file_id IN (SELECT value FROM json_each(?)))",
+        "args": [
+          "tok-1",
+          "[]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_erasures WHERE lease_token = ? AND privacy = 1 AND ? = 1\n\t\t        AND file_id IN (SELECT value FROM json_each(?))",
+        "args": [
+          "tok-1",
+          0,
+          "[]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "DELETE FROM file_erasures WHERE lease_token = ? AND file_id IN (SELECT value FROM json_each(?))",
+        "args": [
+          "tok-1",
+          "[]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE file_erasures SET lease_token = NULL, lease_until = 0,\n\t\t        attempts = MAX(attempts - 1, 0),\n\t\t        next_attempt_at = (unixepoch('now') * 1000) + 5000\n\t\t      WHERE lease_token = ? AND file_id IN (SELECT value FROM json_each(?))",
+        "args": [
+          "tok-1",
+          "[]"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE file_erasures SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?",
+        "args": [
+          "tok-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "queue routine",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO file_erasures (file_id, privacy, cleared, queued_min)\n\t\t SELECT DISTINCT q.file_id, ?, ?, CAST(unixepoch('now') / 60 AS INTEGER)\n\t\t FROM (SELECT ? AS file_id) q WHERE q.file_id IS NOT NULL\n\t\t ON CONFLICT(file_id) DO UPDATE SET privacy = MAX(privacy, excluded.privacy),\n\t\t                                    cleared = MAX(cleared, excluded.cleared)",
+        "args": [
+          0,
+          0,
+          "f1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "queue privacy",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO file_erasures (file_id, privacy, cleared, queued_min)\n\t\t SELECT DISTINCT q.file_id, ?, ?, CAST(unixepoch('now') / 60 AS INTEGER)\n\t\t FROM (SELECT ? AS file_id) q WHERE q.file_id IS NOT NULL\n\t\t ON CONFLICT(file_id) DO UPDATE SET privacy = MAX(privacy, excluded.privacy),\n\t\t                                    cleared = MAX(cleared, excluded.cleared)",
+        "args": [
+          1,
+          0,
+          "f1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "failed",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE file_erasures SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?",
+        "args": [
+          "tok-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "given back",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "UPDATE file_erasures SET lease_token = NULL, lease_until = 0, attempts = attempts - 1,\n\t next_attempt_at = 0 WHERE lease_token = ?",
+        "args": [
+          "tok-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "load",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT (SELECT COUNT(DISTINCT lease_token) FROM file_erasures WHERE lease_until \u003e (unixepoch('now') * 1000)) AS live,\n\t   (SELECT COUNT(*) FROM file_erasures WHERE next_attempt_at \u003c= (unixepoch('now') * 1000) AND lease_until \u003c= (unixepoch('now') * 1000)) AS due",
+        "args": null
+      }
+    ]
+  },
+  {
+    "name": "releasing queued",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "WITH q AS (\n\t  SELECT ma.file_size AS b, e.queued_min AS qm FROM file_erasures e\n\t    JOIN message_attachments ma ON ma.file_id = e.file_id\n\t    JOIN messages m ON m.message_id = ma.message_id\n\t   WHERE m.sender_id = ? AND ma.unpinned_at IS NOT NULL AND e.cleared = 1\n\t  UNION ALL\n\t  SELECT COALESCE(ma.thumbnail_size, 0), e.queued_min FROM file_erasures e\n\t    JOIN message_attachments ma ON ma.thumbnail_file_id = e.file_id\n\t    JOIN messages m ON m.message_id = ma.message_id\n\t   WHERE m.sender_id = ? AND ma.unpinned_at IS NOT NULL AND e.cleared = 1\n\t  UNION ALL\n\t  SELECT fc.size_bytes, e.queued_min FROM file_erasures e\n\t    JOIN file_claims fc ON fc.file_id = e.file_id\n\t   WHERE fc.user_id = ? AND fc.released_min IS NOT NULL AND e.cleared = 1)\n\tSELECT COALESCE(SUM(b), 0) AS s, MIN(qm) AS since FROM q",
+        "args": [
+          "user-1",
+          "user-1",
+          "user-1"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "releasing marked",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0) AS s\n\t FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id\n\t WHERE m.sender_id = ? AND ma.unpinned_at IS NULL AND ma.clearing_key IS NOT NULL\n\t   AND EXISTS (SELECT 1 FROM fanout_owed o WHERE o.change_key = ma.clearing_key AND o.kind = 'job')",
+        "args": [
+          "user-1"
+        ]
+      }
+    ]
+  }
+]

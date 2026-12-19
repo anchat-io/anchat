@@ -95,68 +95,8 @@ func TestFileInUseElsewhere_anUnreadableAnswerIsCouldNotTell(t *testing.T) {
 	}
 }
 
-func TestClearMarkedAttachments_theFirstUnpinThatFailsStopsTheRestAndRecordsNothing(t *testing.T) {
-	ResetHost()
-	Host.QueryResults = []string{
-		`{"rows":[{"attachment_id":"a1","file_id":"` + fileA + `","shared":0},
-		          {"attachment_id":"a2","file_id":"` + fileB + `","shared":0}]}`,
-		`{"rows":[]}`, // nothing freeable yet
-	}
-	// No storage secrets here: the first unpin fails.
 
-	err := clearMarkedAttachments("k", roomyDeadline())
 
-	// MUTATION: the loop carrying on past a failure — every row tried against
-	// a storage network that hangs, the run's time spent on one change; or the
-	// failed row recorded unpinned, and deleted with its file still pinned.
-	if err == nil || Executed("SET unpinned_at") {
-		t.Fatalf("failed, nothing recorded unpinned; err=%v executes=%v", err, Host.Executes)
-	}
-	if n := strings.Count(strings.Join(Host.Logs, "\n"), "delete_failed"); n != 1 {
-		t.Fatalf("one unpin tried; got %d", n)
-	}
-	// MUTATION: the failure not counted — the same file first in line on
-	// every run, holding back every row behind it.
-	if !Executed("SET unpin_failures = unpin_failures + 1") {
-		t.Fatalf("the failure counted on its row; executes %v", Host.Executes)
-	}
-	// MUTATION: no page — a clear of thousands reads every marked row, with
-	// the shared-file check of each, in one query.
-	if q := Host.Queries[0]; !strings.Contains(q.Query, "ORDER BY ma.unpin_failures, ma.attachment_id") ||
-		!strings.Contains(q.Args, fmt.Sprint(clearPageRows)) {
-		t.Fatalf("a page at a time, the files that failed last; got %s %s", q.Query, q.Args)
-	}
-}
-
-func TestClearMarkedAttachments_aClearOfMoreThanAPageReadsTheNextWhileItHasTime(t *testing.T) {
-	ResetHost()
-	rows := make([]string, 0, clearPageRows)
-	for i := 0; i < clearPageRows; i++ {
-		rows = append(rows, `{"attachment_id":"a`+fmt.Sprint(i)+`","file_id":"not-a-file-id","shared":0}`)
-	}
-	// A full page, every row recorded without a storage call; then nothing left.
-	Host.QueryResults = []string{`{"rows":[` + strings.Join(rows, ",") + `]}`, `{"rows":[]}`, `{"rows":[]}`}
-
-	err := clearMarkedAttachments("k", roomyDeadline())
-
-	// MUTATION: one page a run — a clear of thousands needs a sweep run (a
-	// minute) per twenty rows though the run has time for them all.
-	if err != nil {
-		t.Fatalf("every marked row done, nothing owed; got %v", err)
-	}
-	if n := strings.Count(strings.Join(Host.Logs, "\n"), "not a stored file id"); n != clearPageRows {
-		t.Fatalf("the page handled; got %d", n)
-	}
-	pages := 0
-	for _, q := range Host.Queries {
-		if strings.Contains(q.Query, "AS thumb_shared") {
-			pages++
-		}
-	}
-	if pages != 2 {
-		t.Fatalf("a full page is followed by a read of the next; got %d page reads", pages)
-	}
-}
 
 // ---- The job runs only where there is time for it ------------------------
 
@@ -179,19 +119,21 @@ func roomyDeadline() int64 { return NowMillis() + 10*60*1000 }
 const storageT0 = int64(1800000000000)
 
 // slowStorage: a host whose storage network answers each call with the
-// statuses given, taking 26 s of the clock for each — devnet's worst — and
-// whose token is already exchanged (the exchange is a call of its own).
+// statuses given, taking 26 s of the clock for each — devnet's worst.
 func slowStorage(t *testing.T, statuses ...int) {
 	t.Helper()
 	ResetHost()
-	cachedStorageJwt = "jwt"
-	t.Cleanup(func() { cachedStorageJwt = "" })
-	Host.Secrets["STORAGE_GATEWAY_URL"] = "https://ns.example"
-	Host.Secrets["STORAGE_NS_API_KEY"] = "k"
 	Host.ClockMs = storageT0
 	Host.HTTPTakesMs = 26 * 1000
+	FileDeleteTakesMs = 26 * 1000
 	for _, st := range statuses {
+		// A content id's unpin is still a request; a stored file's delete is the host's call.
 		Host.HTTPResults = append(Host.HTTPResults, fmt.Sprintf(`{"status":%d,"body":"{}"}`, st))
+		if st == 200 {
+			FileDeleteSequence = append(FileDeleteSequence, `{"ok":true,"file_id":"{id}","status":"ok"}`)
+		} else {
+			FileDeleteSequence = append(FileDeleteSequence, `{"error":"down","code":"SERVICE_UNAVAILABLE"}`)
+		}
 	}
 }
 
@@ -233,148 +175,10 @@ func TestDrainOwed_aRequestRunsNoJobAndSaysTheyAreTheSweeps(t *testing.T) {
 	}
 }
 
-func TestClearMarkedAttachments_stopsBeforeACallThatWouldEndPastItsDeadline(t *testing.T) {
-	slowStorage(t, 200, 200, 200)
-	Host.QueryResults = []string{
-		markedRows(markedRow1("a1", fileA), markedRow1("a2", fileB), markedRow1("a3", fileC)),
-		`{"rows":[]}`,
-	}
-	// The sweep's 60 s, less its 5 s reserve.
-	deadline := storageT0 + SweepTimeoutSeconds*1000 - sweepReserveMs
 
-	err := clearMarkedAttachments("k", deadline)
 
-	// MUTATION: the limit a count, not time — a third call starts at 52 s and
-	// the sweep's 60 s kills the run before its release commit.
-	if !errors.Is(err, errMoreOwed) {
-		t.Fatalf("a stop at the deadline is more owed, never a failure; got %v", err)
-	}
-	if len(Host.HTTPCalls) != 2 {
-		t.Fatalf("two calls fit (0-26 s, 26-52 s), the third (52 s + 28 s > 55 s) does not; got %v", Host.HTTPCalls)
-	}
-	// Each file recorded the moment its unpin was confirmed; the third untouched.
-	if got := argsExecuted("SET unpinned_at"); got != `["a1"] ["a2"]` {
-		t.Fatalf("a1 and a2 recorded, a3 not; got %s", got)
-	}
-	// MUTATION: a budget stop counted as a failed unpin — the file backs off
-	// behind others for nothing.
-	if Executed("unpin_failures") {
-		t.Fatalf("a stop at the deadline fails nothing; executes %v", Host.Executes)
-	}
-	// The release still ran: the read of what is released.
-	released := false
-	for _, q := range Host.Queries {
-		released = released || strings.Contains(q.Query, "ma.unpinned_at IS NOT NULL OR ma.file_id IS NULL")
-	}
-	if !released {
-		t.Fatalf("the release of the rows done runs after a stop; queries %v", Host.Queries)
-	}
-}
 
-func TestClearMarkedAttachments_theReleaseCommitRunsForTheRowsDoneAfterABudgetStop(t *testing.T) {
-	slowStorage(t, 200)
-	Host.QueryResults = []string{
-		markedRows(markedRow1("a1", fileA), markedRow1("a2", fileB)),
-		// What the release reads: a1, recorded released by this run.
-		`{"rows":[{"attachment_id":"a1","file_id":"` + fileA + `","message_id":"m1","conversation_id":"c1"}]}`,
-	}
-	Host.TxResults = []string{TxAuto}
 
-	// Room for one call and not for a second.
-	err := clearMarkedAttachments("k", storageT0+40*1000)
-
-	if !errors.Is(err, errMoreOwed) {
-		t.Fatalf("more owed; got %v", err)
-	}
-	// MUTATION: the release after the loop skipped on a stop — the quota
-	// drops and the rows are announced only when a whole clear completes.
-	CommitWith(t, "'attachment.freed'", "SET unpinned_at = COALESCE", "clearing_key = NULL")
-}
-
-func TestClearMarkedAttachments_aRunWithNoBudgetCallsNothingButRecordsWhatNeedsNoCall(t *testing.T) {
-	slowStorage(t, 200)
-	Host.QueryResults = []string{
-		markedRows(
-			`{"attachment_id":"a1","file_id":"`+fileA+`","shared":1}`, // another holds it: released with no call
-			markedRow1("a2", fileB)),
-		`{"rows":[]}`,
-	}
-
-	err := clearMarkedAttachments("k", 0)
-
-	// MUTATION: a zero deadline read as no limit — a request's drain would
-	// call the storage network.
-	if !errors.Is(err, errMoreOwed) || len(Host.HTTPCalls) != 0 {
-		t.Fatalf("no call, more owed; err=%v calls=%v", err, Host.HTTPCalls)
-	}
-	if got := argsExecuted("SET unpinned_at"); got != `["a1"]` {
-		t.Fatalf("the shared file's row recorded, the other left; got %s", got)
-	}
-}
-
-func TestClearMarkedAttachments_aThumbnailReleasedIsRecordedAtOnceAndNeverUnpinnedAgain(t *testing.T) {
-	// First run: the thumbnail's unpin succeeds, the file's is refused.
-	slowStorage(t, 200, 500)
-	Host.QueryResults = []string{
-		markedRows(`{"attachment_id":"a1","file_id":"` + fileA + `","shared":0,"thumbnail_file_id":"` + fileT + `","thumb_shared":0}`),
-		`{"rows":[]}`,
-	}
-
-	err := clearMarkedAttachments("k", roomyDeadline())
-
-	if err == nil || errors.Is(err, errMoreOwed) {
-		t.Fatalf("the file's refusal is a failure; got %v", err)
-	}
-	if len(Host.HTTPCalls) != 2 || !strings.Contains(Host.HTTPCalls[0].URL, fileT) || !strings.Contains(Host.HTTPCalls[1].URL, fileA) {
-		t.Fatalf("the thumbnail first, then the file; got %v", Host.HTTPCalls)
-	}
-	// MUTATION: both recorded together at the end — a run that fails (or is
-	// killed) after the first unpin repeats it on every run.
-	if got := argsExecuted("SET thumbnail_unpinned_at"); got != `["a1"]` {
-		t.Fatalf("the thumbnail recorded the moment its unpin succeeded; got %s", got)
-	}
-	if Executed("SET unpinned_at") {
-		t.Fatalf("the row is not released while its file is pinned; executes %v", Host.Executes)
-	}
-	if !Executed("SET unpin_failures = unpin_failures + 1") {
-		t.Fatalf("the refused file counted; executes %v", Host.Executes)
-	}
-
-	// The next run reads the thumbnail as recorded: one call, the file's.
-	slowStorage(t, 200)
-	Host.QueryResults = []string{
-		markedRows(`{"attachment_id":"a1","file_id":"` + fileA + `","shared":0,"thumbnail_file_id":"` + fileT + `","thumb_shared":0,"thumbnail_unpinned_at":1800000000000}`),
-		`{"rows":[]}`,
-	}
-	if err := clearMarkedAttachments("k", roomyDeadline()); err != nil {
-		t.Fatal(err)
-	}
-	// MUTATION: the recorded thumbnail unpinned again — nothing done is ever
-	// done twice.
-	if len(Host.HTTPCalls) != 1 || !strings.Contains(Host.HTTPCalls[0].URL, fileA) || Executed("SET thumbnail_unpinned_at") {
-		t.Fatalf("only the file is unpinned; got %v", Host.HTTPCalls)
-	}
-	if got := argsExecuted("SET unpinned_at"); got != `["a1"]` {
-		t.Fatalf("the row released once both are; got %s", got)
-	}
-}
-
-func TestClearMarkedAttachments_aBudgetStopBetweenTheThumbnailAndTheFileKeepsTheThumbnailRecorded(t *testing.T) {
-	slowStorage(t, 200)
-	Host.QueryResults = []string{
-		markedRows(`{"attachment_id":"a1","file_id":"` + fileA + `","shared":0,"thumbnail_file_id":"` + fileT + `","thumb_shared":0}`),
-		`{"rows":[]}`,
-	}
-
-	err := clearMarkedAttachments("k", storageT0+40*1000) // room for one call
-
-	if !errors.Is(err, errMoreOwed) || len(Host.HTTPCalls) != 1 {
-		t.Fatalf("the thumbnail unpinned, then a stop; err=%v calls=%v", err, Host.HTTPCalls)
-	}
-	if argsExecuted("SET thumbnail_unpinned_at") != `["a1"]` || Executed("SET unpinned_at") {
-		t.Fatalf("the thumbnail recorded, the row not released; executes %v", Host.Executes)
-	}
-}
 
 func TestReleaseReplacedAvatars_stopsWhenTheDeadlineLeavesNoRoomForACall(t *testing.T) {
 	ResetHost()
@@ -386,53 +190,26 @@ func TestReleaseReplacedAvatars_stopsWhenTheDeadlineLeavesNoRoomForACall(t *test
 	if err := releaseReplacedAvatars("user:u1", storageT0+10*1000); !errors.Is(err, errMoreOwed) {
 		t.Fatalf("no room for a 28 s call in 10 s: more owed; got %v", err)
 	}
-	if len(Host.Queries) != 1 || len(Host.HTTPCalls) != 0 {
-		t.Fatalf("nothing asked, nothing called; queries=%v calls=%v", Host.Queries, Host.HTTPCalls)
+	if len(Host.Queries) != 1 || len(Host.HTTPCalls) != 0 || len(FileDeleteCalls) != 0 {
+		t.Fatalf("nothing asked, nothing called; queries=%v calls=%v %v", Host.Queries, Host.HTTPCalls, FileDeleteCalls)
 	}
 }
 
-func TestSweepOwed_runsAJobWithinItsOwnDeadlineAndGivesTheAttemptBackWhenItStops(t *testing.T) {
-	slowStorage(t, 200, 200, 200)
-	Host.RowsAffected = 1
-	Host.QueryResults = []string{
-		`{"rows":[{"change_key":"k1","stuck":0}]}`,
-		`{"rows":[{"part":"","topic":"job","kind":"job","event_type":"storage.clear-attachments","data":"null","ids":"null"}]}`,
-		markedRows(markedRow1("a1", fileA), markedRow1("a2", fileB), markedRow1("a3", fileC)),
-		`{"rows":[]}`,
-	}
-
-	drained, failed, err := SweepOwed(30000, 25)
-
-	// MUTATION: the sweep passing no deadline — its jobs never run and a
-	// clearing is never freed (a failure seen for real, the other way round).
-	if err != nil || drained != 1 || failed != 0 {
-		t.Fatalf("a share done and not a failure; drained=%d failed=%d err=%v", drained, failed, err)
-	}
-	// 60 s less the 5 s reserve from the sweep's own start: two 26 s calls.
-	if len(Host.HTTPCalls) != 2 {
-		t.Fatalf("two calls fit the sweep's budget; got %v", Host.HTTPCalls)
-	}
-	// A stop for budget gives the attempt back and keeps the job's row.
-	if !Executed("SET attempts = MAX(attempts - 1, 0)") || Executed("DELETE FROM fanout_owed WHERE change_key = ? AND part = ? AND kind = 'job'") {
-		t.Fatalf("attempt given back, job kept; executes %v", Host.Executes)
-	}
-}
 
 // A clearing keeps the rows it frees. The row of a released file is
 // recorded released (`unpinned_at`) — as a retention release records it — and
 // its mark cleared, in the one commit that announces `attachment.freed`; it is
 // never deleted, so a device offline past the events' 7 days still learns of it
 // from the catch-up pages and the sender's own original stays protected.
-func TestClearMarkedAttachments_bug903_releasedRowsAreKeptRecordedReleasedAndAnnouncedOnce(t *testing.T) {
+func TestReleaseMarkedAttachments_releasedRowsAreKeptRecordedReleasedQueuedAndAnnouncedOnce(t *testing.T) {
 	ResetHost()
 	Host.QueryResults = []string{
-		`{"rows":[]}`, // nothing left to unpin
 		`{"rows":[{"attachment_id":"a1","file_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","message_id":"m1","conversation_id":"c1"},
 		          {"attachment_id":"a0","file_id":null,"message_id":"m0","conversation_id":"c1"}]}`,
 	}
 	Host.TxResults = []string{TxAuto}
 
-	if err := clearMarkedAttachments("k", roomyDeadline()); err != nil {
+	if err := releaseMarkedAttachments("k"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -466,6 +243,23 @@ func TestClearMarkedAttachments_bug903_releasedRowsAreKeptRecordedReleasedAndAnn
 	// Both rows are released; only a1, whose file was on the network, is announced.
 	if releases != 2 || announced != 1 {
 		t.Fatalf("two released, one announced; got %d released, %d announced", releases, announced)
+	}
+	// Each row's files are queued in the commit that releases it, before the
+	// release clears the mark the queue reads.
+	queued := -1
+	for i, op := range ops {
+		if strings.Contains(op.SQL, "INSERT INTO file_erasures") && queued < 0 {
+			queued = i
+		}
+		if strings.Contains(op.SQL, "clearing_key = NULL") && queued < 0 {
+			// MUTATION: the release before the queue — the mark is gone and
+			// nothing is queued; the file stays on the network for good.
+			t.Fatalf("queued before the release clears the mark; ops %v", ops)
+		}
+	}
+	// MUTATION: no queue in the release's commit — a released file nobody erases.
+	if queued < 0 {
+		t.Fatalf("the files are queued in the release's commit; ops %v", ops)
 	}
 	if Executed("DELETE FROM message_attachments") {
 		t.Fatalf("nothing deleted; executes %v", Host.Executes)
@@ -504,8 +298,8 @@ func TestJobs_aDeletedGroupsAvatarIsReleasedByTheSameJob(t *testing.T) {
 
 	// MUTATION: a deleted group still read as showing its file (the read
 	// is SQL-vector-tested; here the job's reaction): the unpin skipped.
-	if len(Host.HTTPCalls) != 1 || !strings.Contains(Host.HTTPCalls[0].URL, cidA) {
-		t.Fatalf("the avatar file unpinned; calls %v", Host.HTTPCalls)
+	if len(ObjectDeleteCalls) != 1 || ObjectDeleteCalls[0] != cidA {
+		t.Fatalf("the avatar file unpinned; calls %v", ObjectDeleteCalls)
 	}
 	if !Executed("DELETE FROM avatar_files") || !Executed("DELETE FROM fanout_owed") {
 		t.Fatalf("the claim dropped and the job done; executes %v", Host.Executes)
@@ -524,4 +318,46 @@ func TestJobs_aDeletedGroupIsNotShowingOrHoldingItsAvatar(t *testing.T) {
 	if n := strings.Count(avatarInUseSQL(`x`), "c.deleted_at IS NULL"); n != 1 {
 		t.Fatalf("avatarInUseSQL ignores a deleted group; got %d", n)
 	}
+}
+
+// The clearing's job, run by the sweep, makes no storage call: it releases,
+// queues and starts the erase, and is done.
+func TestSweepOwed_aClearingJobMakesNoStorageCallAndStartsTheErase(t *testing.T) {
+	slowStorage(t)
+	Host.RowsAffected = 1
+	Host.QueryResults = []string{
+		noJobsDue,
+		`{"rows":[{"change_key":"k1","stuck":0}]}`,
+		`{"rows":[{"part":"","topic":"job","kind":"job","event_type":"storage.clear-attachments","data":"null","ids":"null"}]}`,
+		`{"rows":[{"attachment_id":"a1","file_id":"` + fileA + `","message_id":"m1","conversation_id":"c1"}]}`,
+	}
+	Host.TxResults = []string{TxAuto}
+
+	drained, failed, err := SweepOwed(30000, 25)
+
+	if err != nil || drained != 1 || failed != 0 {
+		t.Fatalf("the job done; drained=%d failed=%d err=%v", drained, failed, err)
+	}
+	// MUTATION: the job deleting the files itself again — one call after another,
+	// the user waiting on the slowest.
+	if len(FileDeleteCalls) != 0 {
+		t.Fatalf("no storage call in the job; got %v", FileDeleteCalls)
+	}
+	// MUTATION: no kick — the files wait for the eraser's next minute.
+	if !publishedTo(EraseKickTopic) {
+		t.Fatalf("the erase is started; publishes %v", Host.Publishes)
+	}
+	if !Executed("DELETE FROM fanout_owed WHERE change_key = ? AND part = ? AND kind = 'job'") {
+		t.Fatalf("the job is done; executes %v", Host.Executes)
+	}
+}
+
+// publishedTo: something was published to `topic`.
+func publishedTo(topic string) bool {
+	for _, p := range Host.Publishes {
+		if p.Topic == topic {
+			return true
+		}
+	}
+	return false
 }

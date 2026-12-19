@@ -1036,9 +1036,24 @@
     "ops": [
       {
         "kind": "query",
-        "sql": "SELECT change_key, MAX(attempts) AS attempts,\n\t\t        (MIN(armed_at) \u003c (unixepoch('now') * 1000) - 3600000) AS stuck\n\t\t FROM fanout_owed\n\t\t WHERE armed_at \u003c (unixepoch('now') * 1000) - ?\n\t\t GROUP BY change_key\n\t\t HAVING MAX(next_attempt_at) \u003c= (unixepoch('now') * 1000)\n\t\t ORDER BY MAX(CASE WHEN next_attempt_at = 0 THEN armed_at ELSE next_attempt_at END), MIN(armed_at)\n\t\t LIMIT ?",
+        "sql": "SELECT change_key, MAX(attempts) AS attempts,\n\t\t        (MIN(armed_at) \u003c (unixepoch('now') * 1000) - 3600000) AS stuck\n\t\t FROM fanout_owed\n\t\t WHERE armed_at \u003c (unixepoch('now') * 1000) - ?\n\t\t GROUP BY change_key\n\t\t HAVING MAX(next_attempt_at) \u003c= (unixepoch('now') * 1000)\n\t\t    AND MIN(kind = 'job') = ?\n\t\t ORDER BY MAX(CASE WHEN next_attempt_at = 0 THEN armed_at ELSE next_attempt_at END), MIN(armed_at)\n\t\t LIMIT ?",
         "args": [
           30000,
+          0,
+          25
+        ]
+      }
+    ]
+  },
+  {
+    "name": "sweep select jobs",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT change_key, MAX(attempts) AS attempts,\n\t\t        (MIN(armed_at) \u003c (unixepoch('now') * 1000) - 3600000) AS stuck\n\t\t FROM fanout_owed\n\t\t WHERE armed_at \u003c (unixepoch('now') * 1000) - ?\n\t\t GROUP BY change_key\n\t\t HAVING MAX(next_attempt_at) \u003c= (unixepoch('now') * 1000)\n\t\t    AND MIN(kind = 'job') = ?\n\t\t ORDER BY MAX(CASE WHEN next_attempt_at = 0 THEN armed_at ELSE next_attempt_at END), MIN(armed_at)\n\t\t LIMIT ?",
+        "args": [
+          30000,
+          1,
           25
         ]
       }
@@ -1049,23 +1064,10 @@
     "ops": [
       {
         "kind": "exec",
-        "sql": "UPDATE fanout_owed\n\t\t SET attempts = attempts + 1,\n\t\t     next_attempt_at = (unixepoch('now') * 1000) + MIN(3600000, 60000 * (1 \u003c\u003c MIN(attempts, 6)))\n\t\t WHERE change_key = ? AND attempts = ?",
+        "sql": "UPDATE fanout_owed\n\t\t SET attempts = attempts + 1,\n\t\t     next_attempt_at = (unixepoch('now') * 1000) + CASE WHEN attempts \u003e= 48 THEN 21600000\n\t\t                       ELSE MIN(3600000, 60000 * (1 \u003c\u003c MIN(attempts, 6))) END\n\t\t WHERE change_key = ? AND attempts = ?",
         "args": [
           "k1",
           0
-        ]
-      }
-    ]
-  },
-  {
-    "name": "sweep give up",
-    "ops": [
-      {
-        "kind": "exec",
-        "sql": "DELETE FROM fanout_owed WHERE change_key = ? AND kind = 'job' AND attempts \u003e= ?",
-        "args": [
-          "k1",
-          48
         ]
       }
     ]
@@ -1079,6 +1081,75 @@
         "args": [
           "k1",
           1
+        ]
+      }
+    ]
+  },
+  {
+    "name": "rearm read clearings",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT DISTINCT ma.clearing_key AS k FROM message_attachments ma\n\t WHERE ma.clearing_key IS NOT NULL\n\t   AND NOT EXISTS (SELECT 1 FROM fanout_owed o WHERE o.change_key = ma.clearing_key\n\t                   AND o.kind = 'job' AND o.event_type = 'storage.clear-attachments')\n\t ORDER BY ma.clearing_key LIMIT ?",
+        "args": [
+          20
+        ]
+      }
+    ]
+  },
+  {
+    "name": "rearm read releases",
+    "ops": [
+      {
+        "kind": "query",
+        "sql": "SELECT DISTINCT CASE WHEN a.owner LIKE 'release:%' THEN substr(a.owner, 9) ELSE a.owner END AS owner FROM avatar_files a\n\t WHERE NOT (EXISTS (SELECT 1 FROM avatar_files s\n\t                 WHERE s.cid = a.cid AND s.owner = a.owner\n\t                   AND s.owner LIKE 'user:%')\n\t      OR EXISTS (SELECT 1 FROM conversations c\n\t                 WHERE 'conversation:' || c.conversation_id = a.owner\n\t                   AND c.deleted_at IS NULL\n\t                   AND (c.avatar_url IN (a.cid, 'ipfs://' || a.cid)\n\t                        OR c.public_avatar_cid = a.cid)))\n\t   AND NOT EXISTS (SELECT 1 FROM fanout_owed o WHERE o.kind = 'job'\n\t                   AND o.event_type = 'storage.unpin-superseded'\n\t                   AND o.part = CASE WHEN a.owner LIKE 'release:%' THEN substr(a.owner, 9) ELSE a.owner END)\n\t ORDER BY 1 LIMIT ?",
+        "args": [
+          20
+        ]
+      }
+    ]
+  },
+  {
+    "name": "rearm owe clearing",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM message_attachments WHERE clearing_key = ?)\n\t AND NOT EXISTS (SELECT 1 FROM fanout_owed WHERE change_key = ? AND kind = 'job'\n\t                 AND event_type = 'storage.clear-attachments')",
+        "args": [
+          "K",
+          "rearmed",
+          "job",
+          "storage.clear-attachments",
+          "null",
+          "null",
+          "K",
+          "K",
+          "job",
+          "K",
+          "K"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "rearm owe release",
+    "ops": [
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM avatar_files a\n\t                 WHERE a.owner IN (?, ?) AND NOT (EXISTS (SELECT 1 FROM avatar_files s\n\t                 WHERE s.cid = a.cid AND s.owner = a.owner\n\t                   AND s.owner LIKE 'user:%')\n\t      OR EXISTS (SELECT 1 FROM conversations c\n\t                 WHERE 'conversation:' || c.conversation_id = a.owner\n\t                   AND c.deleted_at IS NULL\n\t                   AND (c.avatar_url IN (a.cid, 'ipfs://' || a.cid)\n\t                        OR c.public_avatar_cid = a.cid))))\n\t AND NOT EXISTS (SELECT 1 FROM fanout_owed WHERE kind = 'job'\n\t                 AND event_type = 'storage.unpin-superseded' AND part = ?)",
+        "args": [
+          "rearm:c4694f2e93d5c4e7d51f9c5deb75e6cc8be5e1114178c6a45b6fc2c566a0aa8c",
+          "O",
+          "job",
+          "storage.unpin-superseded",
+          "{\"owner\":\"O\"}",
+          "null",
+          "rearm:c4694f2e93d5c4e7d51f9c5deb75e6cc8be5e1114178c6a45b6fc2c566a0aa8c",
+          "rearm:c4694f2e93d5c4e7d51f9c5deb75e6cc8be5e1114178c6a45b6fc2c566a0aa8c",
+          "job",
+          "O",
+          "release:O",
+          "O"
         ]
       }
     ]

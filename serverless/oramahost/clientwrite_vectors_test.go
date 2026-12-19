@@ -202,20 +202,20 @@ func clientWriteVectors(t *testing.T) []sqlVector {
 	// The sweep: the expiry, the selection of the changes due, and the back-off
 	// of the one whose delivery failed.
 	ResetHost()
-	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":0,"attempts":0}]}`, oneOwed}
+	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":0,"attempts":0}]}`, noJobsDue, oneOwed}
 	Host.TxResults = []string{``}
 	Host.RowsAffected = 1
 	if _, failed, err := SweepOwed(30000, 25); err != nil || failed != 1 {
 		t.Fatalf("one failed delivery; failed=%d err=%v", failed, err)
 	}
-	if len(Host.Executes) != 3 {
-		t.Fatalf("the expiry, one back-off and its give-up; got %v", Host.Executes)
+	if len(Host.Executes) != 2 {
+		t.Fatalf("the expiry and one back-off, never a give-up; got %v", Host.Executes)
 	}
 	got = append(got,
 		sqlVector{"sweep expire", callOps("exec", Host.Executes[0])},
 		sqlVector{"sweep select", callOps("query", Host.Queries[0])},
-		sqlVector{"sweep back off", callOps("exec", Host.Executes[1])},
-		sqlVector{"sweep give up", callOps("exec", Host.Executes[2])})
+		sqlVector{"sweep select jobs", callOps("query", Host.Queries[1])},
+		sqlVector{"sweep back off", callOps("exec", Host.Executes[1])})
 
 	// A change that sent its share without failing: the attempt this run
 	// counted (1, from the 0 it read) given back.
@@ -224,7 +224,7 @@ func clientWriteVectors(t *testing.T) []sqlVector {
 	for i := 0; i <= sweepChunks*owedChunk; i++ {
 		rows = append(rows, `{"part":"","topic":"user/m-`+fmt.Sprint(i)+`/feed","kind":"wake","event_type":"x","data":"","ids":"{}"}`)
 	}
-	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":0,"attempts":0}]}`, `{"rows":[` + strings.Join(rows, ",") + `]}`}
+	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":0,"attempts":0}]}`, noJobsDue, `{"rows":[` + strings.Join(rows, ",") + `]}`}
 	for i := 0; i < sweepChunks; i++ {
 		Host.TxResults = append(Host.TxResults, TxAuto)
 	}
@@ -242,6 +242,29 @@ func clientWriteVectors(t *testing.T) []sqlVector {
 		t.Fatalf("the attempt this run counted given back; got %v", giveBack)
 	}
 	got = append(got, sqlVector{"sweep give back", callOps("exec", giveBack[0])})
+
+	// The re-arm of erase marks that lost their job (rearm.go): its two reads,
+	// and the inserts it owes for one clearing key and one owner.
+	ResetHost()
+	Host.QueryResults = []string{`{"rows":[{"k":"K"}]}`, `{"rows":[{"owner":"O"}]}`}
+	Host.TxResults = []string{TxAuto, TxAuto}
+	if _, _, err := RearmErasures(StartPrune("vectors")); err != nil {
+		t.Fatal(err)
+	}
+	if len(Host.Queries) != 2 || len(Host.TxOps) != 2 {
+		t.Fatalf("two reads and two commits; got %d / %d", len(Host.Queries), len(Host.TxOps))
+	}
+	got = append(got, sqlVector{"rearm read clearings", callOps("query", Host.Queries[0])},
+		sqlVector{"rearm read releases", callOps("query", Host.Queries[1])})
+	for i, name := range []string{"rearm owe clearing", "rearm owe release"} {
+		var tx struct {
+			Ops json.RawMessage `json:"ops"`
+		}
+		if err := json.Unmarshal([]byte(Host.TxOps[i]), &tx); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, sqlVector{name, tx.Ops})
+	}
 	return got
 }
 

@@ -16,9 +16,6 @@ const fileID = "0123456789abcdef0123456789abcdef"
 func pruning(t *testing.T, http string, reads ...string) {
 	oh.ResetHost()
 	oh.Host.ClockMs = 1764000000000
-	oh.Host.Secrets["STORAGE_GATEWAY_URL"] = "https://ns.example"
-	oh.Host.Secrets["STORAGE_NS_API_KEY"] = "k"
-	oh.StorageTokenExchanged(t)
 	if http != "" {
 		oh.Host.HTTPResults = []string{http}
 	}
@@ -34,9 +31,9 @@ func TestPrune_theFileGoesFirstThenTheRow(t *testing.T) {
 	if !strings.Contains(out, `"deleted":1`) {
 		t.Fatalf("deleted; got %s", out)
 	}
-	if len(oh.Host.HTTPCalls) != 1 || oh.Host.HTTPCalls[0].Method != "DELETE" ||
-		oh.Host.HTTPCalls[0].URL != "https://ns.example/v1/storage/files/"+fileID+"?immediate=true" {
-		t.Fatalf("an immediate delete of the file; got %+v", oh.Host.HTTPCalls)
+	if len(oh.FileDeleteCalls) != 1 || oh.FileDeleteCalls[0] != fileID ||
+		!strings.Contains(strings.Join(oh.Host.Logs, "\n"), "file="+fileID+" status=ok immediate=true") {
+		t.Fatalf("an immediate delete of the file; got %v / %v", oh.FileDeleteCalls, oh.Host.Logs)
 	}
 	if !txHas("DELETE FROM abuse_reports") {
 		t.Fatal("then the row")
@@ -52,7 +49,8 @@ func TestPrune_theFileGoesFirstThenTheRow(t *testing.T) {
 }
 
 func TestPrune_aFileThatWillNotGoKeepsItsRow(t *testing.T) {
-	pruning(t, `{"status":500,"body":"no"}`, due, `{"rows":[{"n":0}]}`)
+	pruning(t, "", due, `{"rows":[{"n":0}]}`)
+	oh.FileDeleteRefusedAs(fileID, "SERVICE_UNAVAILABLE")
 	out := oh.RunMain(t, main, `{}`)
 	// MUTATION: the row deleted on a failed delete — a sealed file nothing names, kept for good.
 	if !strings.Contains(out, `"kept":1`) || txHas("DELETE FROM abuse_reports") {
@@ -95,4 +93,17 @@ func txHas(fragment string) bool {
 		}
 	}
 	return false
+}
+
+// The host's cap on an invocation's storage calls leaves the rest for the next run, said as kept,
+// never as a file that would not go.
+func TestPrune_theInvocationsStorageCapKeepsTheRestQuietly(t *testing.T) {
+	pruning(t, "", due, `{"rows":[{"n":0}]}`)
+	oh.FileDeleteRefusedAs(fileID, "RATE_LIMITED")
+	out := oh.RunMain(t, main, `{}`)
+	// MUTATION: RATE_LIMITED read as a failed delete — logged as a file that was not deleted.
+	if !strings.Contains(out, `"kept":1`) || txHas("DELETE FROM abuse_reports") ||
+		strings.Contains(strings.Join(oh.Host.Logs, "\n"), "was not deleted") {
+		t.Fatalf("kept quietly; got %s / %v", out, oh.Host.Logs)
+	}
 }

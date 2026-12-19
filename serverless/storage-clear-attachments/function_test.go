@@ -1,11 +1,12 @@
 //go:build !wasip1
 
 // storage.clear-attachments frees what existed when it was asked, however
-// often the outbox sends it: one commit marks the caller's
-// attachments pinned by the request's time — and by the database's clock —
-// and owes the job that frees them (oramahost/jobs.go), which only the sweep
-// runs; a later send is answered as the first was. The statements are
-// executed in tests/specs/storage-clear-sql.test.ts (vectors_test.go).
+// often the outbox sends it: one commit releases the caller's attachments
+// pinned by the request's time — and by the database's clock — and its claims,
+// announces each row, queues every file for erasure (oramahost/erasures.go) and
+// starts the eraser; the request never calls the storage network. A later send
+// is answered as the first was. The statements are executed in
+// tests/specs/storage-clear-sql.test.ts (vectors_test.go).
 //
 // RULE FOR THIS FILE: every assertion traces to that contract.
 package main
@@ -39,82 +40,101 @@ func decoded(t *testing.T) request {
 func asCaller(reads ...string) {
 	oh.ResetHost()
 	oh.Host.CallerJWT = "wallet-1"
-	oh.Host.Secrets["STORAGE_GATEWAY_URL"] = "https://gw.test"
-	oh.Host.Secrets["STORAGE_NS_API_KEY"] = "ak_test:anchat"
-	for i := 0; i < 8; i++ {
-		oh.Host.HTTPResults = append(oh.Host.HTTPResults, `{"status":200,"body":"{\"access_token\":\"t\"}"}`)
-	}
 	oh.Host.QueryResults = append([]string{finished}, reads...)
 }
 
-// owedJob: what the write owes once it committed — its job.
-const owedJob = `{"rows":[{"part":"","topic":"job","kind":"job","event_type":"storage.clear-attachments","data":"null","ids":"null"}]}`
+// owedKick: what the write owes once it committed and the drain delivers — the
+// kick that starts the eraser.
+const owedKick = `{"rows":[{"part":"","topic":"storage:erase","kind":"publish","event_type":"storage.erase","data":"{}","ids":"null"}]}`
 
-func TestClear_marksWhatExistedAndOwesItsJobInOneCommit(t *testing.T) {
-	asCaller(oh.NoRecord, owedJob)
-	oh.Host.TxResults = []string{oh.TxAuto}
+func TestClear_releasesWhatExistedAndQueuesItsFilesInOneCommit(t *testing.T) {
+	asCaller(oh.NoRecord, owedKick)
+	oh.Host.TxResults = []string{oh.TxAuto, oh.TxAuto}
 
 	ack := oh.RunMain(t, main, clear)
 
-	ops := oh.CommitWith(t, "SET clearing_key = ?", "INSERT INTO fanout_owed", "INSERT INTO idempotency_log")
-	mark := oh.SQLOf(ops, "SET clearing_key = ?")
+	ops := oh.CommitWith(t, "SET clearing_key = ?, unpinned_at", "INSERT INTO file_erasures",
+		"UPDATE file_claims SET released_min = ?", "INSERT INTO fanout_owed", "SET clearing_key = NULL",
+		"INSERT INTO idempotency_log")
+	mark := oh.SQLOf(ops, "SET clearing_key = ?, unpinned_at")
 	// MUTATION: the bound dropped — a retry frees what was sent after the tap;
 	// the database's clock dropped — a phone clock ahead frees what was sent
 	// after the tap the first time.
 	if !strings.Contains(mark, "MIN(?, unixepoch('now') * 1000)") ||
-		!strings.Contains(oh.ArgsOf(ops, "SET clearing_key = ?"), fmt.Sprint(float64(requestedMs))) {
-		t.Fatalf("marked by the request's time and the database's clock; got %s", mark)
+		!strings.Contains(oh.ArgsOf(ops, "SET clearing_key = ?, unpinned_at"), fmt.Sprint(float64(requestedMs))) {
+		t.Fatalf("released by the request's time and the database's clock; got %s", mark)
 	}
 	// MUTATION: the sender filter dropped — the caller frees others' media.
 	if !strings.Contains(mark, "m.sender_id = ?") {
 		t.Fatalf("only the caller's own attachments; got %s", mark)
 	}
-	// MUTATION: released rows marked again — a second tap announces
-	// them a second time.
+	// What it releases is what storage-usage shows, from the one text.
+	// MUTATION: a hand-written WHERE that drifts from the rows the card counts.
+	if !strings.Contains(mark, oh.HeldAttachmentRowsSQL) {
+		t.Fatalf("the mark reads oh.HeldAttachmentRowsSQL; got %s", mark)
+	}
+	// MUTATION: released rows marked again — a second tap announces them a
+	// second time.
 	if !strings.Contains(mark, "ma.unpinned_at IS NULL") {
 		t.Fatalf("a row already released is not marked again; got %s", mark)
 	}
-	if got := oh.ArgsOf(ops, "INSERT INTO fanout_owed"); !strings.Contains(got, "storage.clear-attachments") {
-		t.Fatalf("the job is owed in the commit; got %s", got)
+	// The order the commit reads its own writes in: the mark, the rows' files
+	// queued from it, the claims released, their files queued; the mark cleared
+	// last, after the events were owed from it.
+	at := func(fragment string) int {
+		for i, op := range ops {
+			if strings.Contains(op.SQL, fragment) {
+				return i
+			}
+		}
+		return -1
+	}
+	markAt, rowsQueued := at("SET clearing_key = ?, unpinned_at"), at("FROM message_attachments WHERE clearing_key = ?")
+	claimsAt, claimsQueued := at("UPDATE file_claims SET released_min"), at("FROM file_claims WHERE user_id = ? AND released_min = ?")
+	eventsAt, cleared := at("INSERT INTO fanout_owed"), at("SET clearing_key = NULL")
+	// MUTATION: any of them out of order — a queue or an event read from a mark
+	// not yet written or already cleared: a released file nobody erases, or a
+	// row no device is told of.
+	if !(markAt < rowsQueued && claimsAt < claimsQueued && markAt < eventsAt && eventsAt < cleared && rowsQueued < cleared) || markAt < 0 {
+		t.Fatalf("mark %d, rows queued %d, claims %d, queued %d, events %d, cleared %d", markAt, rowsQueued, claimsAt, claimsQueued, eventsAt, cleared)
 	}
 	if !strings.Contains(ack, `"ok":true`) {
 		t.Fatalf("answered once the commit committed, got %s", ack)
 	}
-	// MUTATION: the job run before the answer — the request waits on 15-26 s
-	// storage calls, its client kills it at 30 s having recorded nothing, and
-	// every retry begins again. The job is the sweep's.
+	// MUTATION: the kick not sent — the files wait for the eraser's next minute.
+	kicked := false
+	for _, p := range oh.Host.Publishes {
+		kicked = kicked || p.Topic == oh.EraseKickTopic
+	}
+	if !kicked {
+		t.Fatalf("the eraser is started; publishes %v", oh.Host.Publishes)
+	}
+	// MUTATION: a delete made before the answer — the request waits on the
+	// storage network, is killed at its 30 s, and every retry begins again.
 	assertJobNotRun(t)
 }
 
-// assertJobNotRun: the request answered without reading what is marked or
-// calling the storage network, and left its job owed.
+// assertJobNotRun: the request answered without calling the storage network.
 func assertJobNotRun(t *testing.T) {
 	t.Helper()
-	for _, q := range oh.Host.Queries {
-		if strings.Contains(q.Query, "WHERE ma.clearing_key = ?") {
-			t.Fatalf("the job does not run in the request; queries %v", oh.Host.Queries)
-		}
-	}
-	if len(oh.Host.HTTPCalls) != 0 || oh.Executed("DELETE FROM fanout_owed") {
-		t.Fatalf("no storage call, the job still owed; calls=%v executes=%v", oh.Host.HTTPCalls, oh.Host.Executes)
+	if len(oh.Host.HTTPCalls) != 0 || len(oh.FileDeleteCalls) != 0 || len(oh.ObjectDeleteCalls) != 0 {
+		t.Fatalf("no storage call in the request; calls=%v deletes=%v", oh.Host.HTTPCalls, oh.FileDeleteCalls)
 	}
 }
 
 func TestClear_aRequestMadeAlreadyMarksNothingNewAndLeavesItsJobToTheSweep(t *testing.T) {
-	asCaller(oh.RecordedRow(t, decoded(t), true, 0, `{"result":{}}`), owedJob)
+	asCaller(oh.RecordedRow(t, decoded(t), true, 0, `{"result":{}}`), owedKick)
 
 	ack := oh.RunMain(t, main, clear)
 
 	// MUTATION: a later send marking again — it frees what was sent since.
-	if oh.Executed("clearing_key = ?") || len(oh.Host.TxOps) != 0 {
+	if oh.Executed("clearing_key = ?") || len(oh.Host.TxOps) > 1 {
 		for _, op := range oh.Host.TxOps {
 			if strings.Contains(op, "SET clearing_key") {
 				t.Fatalf("a later send marks nothing; tx %v", oh.Host.TxOps)
 			}
 		}
 	}
-	// MUTATION: a retry running the job inline — the long request starves the
-	// device's socket as the first did.
 	assertJobNotRun(t)
 	if !strings.Contains(ack, `"deduped":true`) {
 		t.Fatalf("it answers as the first send was; got %s", ack)
@@ -123,9 +143,9 @@ func TestClear_aRequestMadeAlreadyMarksNothingNewAndLeavesItsJobToTheSweep(t *te
 
 // A DM's and a private group's files are the caller's claims,
 // not message_attachments rows; "Free up space" releases them in its one
-// commit, beside the mark, for prune-attachments to unpin.
+// commit, beside the mark, and queues their files.
 func TestClear_releasesTheCallersOwnFileClaimsInTheSameCommit(t *testing.T) {
-	asCaller(oh.NoRecord, owedJob)
+	asCaller(oh.NoRecord, owedKick)
 	oh.Host.TxResults = []string{oh.TxAuto}
 
 	ack := oh.RunMain(t, main, clear)
@@ -133,7 +153,7 @@ func TestClear_releasesTheCallersOwnFileClaimsInTheSameCommit(t *testing.T) {
 	// MUTATION: the claims released in a commit of their own (or not at all) —
 	// Free up space frees no DM file, or frees them without its record.
 	ops := oh.CommitWith(t, "SET clearing_key = ?", "UPDATE file_claims SET released_min = ?",
-		"INSERT INTO fanout_owed", "INSERT INTO idempotency_log")
+		"INSERT INTO file_erasures", "INSERT INTO idempotency_log")
 	release := oh.SQLOf(ops, "UPDATE file_claims")
 	// MUTATION: the user filter dropped — the caller frees others' files.
 	// MUTATION: `released_min IS NULL` dropped — a second release moves the
@@ -142,6 +162,10 @@ func TestClear_releasesTheCallersOwnFileClaimsInTheSameCommit(t *testing.T) {
 		if !strings.Contains(release, want) {
 			t.Fatalf("the release lacks %q; got %s", want, release)
 		}
+	}
+	// MUTATION: a hand-written WHERE that drifts from the claims the card counts.
+	if !strings.Contains(release, oh.HeldClaimWhereSQL) {
+		t.Fatalf("the release reads oh.HeldClaimWhereSQL; got %s", release)
 	}
 	// MUTATION: the request's time dropped — a retry frees a file sent after
 	// the tap.
@@ -152,12 +176,12 @@ func TestClear_releasesTheCallersOwnFileClaimsInTheSameCommit(t *testing.T) {
 	if !strings.Contains(ack, `"ok":true`) {
 		t.Fatalf("answered once the commit committed, got %s", ack)
 	}
-	// The unpin is prune-attachments', never the request's.
+	// The delete is storage-erase's, never the request's.
 	assertJobNotRun(t)
 }
 
 func TestClear_aSecondSendReleasesNoClaimAgain(t *testing.T) {
-	asCaller(oh.RecordedRow(t, decoded(t), true, 0, `{"result":{}}`), owedJob)
+	asCaller(oh.RecordedRow(t, decoded(t), true, 0, `{"result":{}}`), owedKick)
 
 	ack := oh.RunMain(t, main, clear)
 

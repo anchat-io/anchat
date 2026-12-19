@@ -4,7 +4,7 @@
 //
 // RETENTION (the owner's: 90 days after a report is closed, 180 at most while
 // open). A due report's sealed file is deleted first (oh.DeleteStoredFile,
-// immediate: a privacy delete, under STORAGE_NS_API_KEY), then its row; a file
+// immediate: a privacy delete, through the host's storage_file_delete), then its row; a file
 // that will not go keeps its row for the next run, so no file outlives the row
 // that names it. Bounded by its run (oramahost/prune.go): a storage call starts
 // only if it ends before the run's end.
@@ -21,6 +21,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	oh "anchat/serverless/oramahost"
@@ -70,6 +71,11 @@ func main() {
 			break
 		}
 		if err := oh.DeleteStoredFile(r.FileID, true); err != nil {
+			if errors.Is(err, oh.ErrStorageCallsSpent) {
+				// The invocation's storage calls are spent: the rest waits for the next run.
+				kept += len(due) - deleted - kept
+				break
+			}
 			oh.LogError(fmt.Sprintf("prune-abuse-reports: a report's file was not deleted (kept, retried next run): %v", err))
 			kept++
 			continue

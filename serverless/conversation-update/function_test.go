@@ -541,7 +541,7 @@ func TestConversationUpdate_anAvatarFileIsTheGroupsAndAnotherOwnersIsRefused(t *
 
 	edit(t, "VIP", group("", 0, ""), changes, oh.TxAuto)
 	ops := oh.CommitWith(t, "UPDATE conversations SET", claim)
-	claims, check, quota := 0, -1, -1
+	claims, check, bound := 0, -1, -1
 	for i, op := range ops {
 		if strings.Contains(op.SQL, claim) {
 			claims++
@@ -554,13 +554,19 @@ func TestConversationUpdate_anAvatarFileIsTheGroupsAndAnotherOwnersIsRefused(t *
 			check = i
 		}
 		if strings.Contains(op.SQL, "AND charged_to = ?") {
-			quota = i
+			bound = i
+			// Held to the group photos' own bound, not to the storage quota.
+			// MUTATION: the bound read from the storage the card shows.
+			if strings.Contains(op.SQL, "message_attachments") || strings.Contains(op.SQL, "file_claims") ||
+				!strings.Contains(fmt.Sprint(op.Args), fmt.Sprint(float64(oh.GroupAvatarBudgetBytes))) {
+				t.Fatalf("the bound is the group photos' budget; %s %v", op.SQL, op.Args)
+			}
 		}
 	}
 	// MUTATION: no claim — a member names the file as their own avatar and
 	// keeps it pinned; or one claim per column — the same file checked twice.
-	if claims != 1 || check < 0 || quota < 0 {
-		t.Fatalf("one claim for the one file, its checks and its quota; ops %v", ops)
+	if claims != 1 || check < 0 || bound < 0 {
+		t.Fatalf("one claim for the one file, its checks and its bound; ops %v", ops)
 	}
 	// One measurement for the one file.
 	if len(oh.StorageStatCalls) != 1 || oh.StorageStatCalls[0] != cid {
@@ -574,11 +580,12 @@ func TestConversationUpdate_anAvatarFileIsTheGroupsAndAnotherOwnersIsRefused(t *
 		!strings.Contains(ack, `"restore"`) {
 		t.Fatalf("refused by name, for good; got %s", ack)
 	}
-	// MUTATION: the quota statement answered as the file being another's.
-	ack = editThen(t, "VIP", group("", 0, ""), changes, failedAt(quota), nil, []string{groupRow})
-	if !strings.Contains(ack, `"TIER_GATE"`) || !strings.Contains(ack, oh.UploadQuotaFull) ||
+	// MUTATION: the bound's statement answered as the file being another's,
+	// or as a plan's limit.
+	ack = editThen(t, "VIP", group("", 0, ""), changes, failedAt(bound), nil, []string{groupRow})
+	if !strings.Contains(ack, `"CONFLICT"`) || !strings.Contains(ack, oh.ReasonGroupPhotoLimit) ||
 		!strings.Contains(ack, `"retryable":false`) || !strings.Contains(ack, `"restore"`) {
-		t.Fatalf("past the quota is refused by name, for good, the group handed back; got %s", ack)
+		t.Fatalf("past the group photos' bound is refused by name, for good, the group handed back; got %s", ack)
 	}
 }
 
@@ -597,6 +604,7 @@ func TestConversationUpdate_sv1_aNewAvatarIsMeasuredBeforeTheCommit(t *testing.T
 	}{
 		"larger than an avatar": {func() { oh.StoredAs(cid, oh.AvatarMaxSealedBytes()+1) }, `"reason":"stored_too_large"`, false},
 		"never uploaded":        {func() { oh.StatRefusedAs(cid, "FORBIDDEN") }, `"reason":"file_not_stored"`, false},
+		"just pinned":           {func() { oh.StatRefusedAs(cid, "CONTENT_NOT_YET_VISIBLE") }, `"reason":"stored_object_not_visible"`, true},
 		"not visible yet":       {func() { oh.StatRefusedAs(cid, "NOT_FOUND") }, `"reason":"stored_object_not_visible"`, true},
 		"the stat failed":       {func() {}, `"STORAGE_ERROR"`, true},
 	} {

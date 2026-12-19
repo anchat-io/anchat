@@ -1,26 +1,25 @@
 // storage-usage — client-invoked read (op "storage.usage").
 //
-// Returns the caller's currently-PINNED network attachment bytes (the quota
-// numerator). Server-authoritative so the client's NetworkStorageCard always
+// Returns the caller's network attachment bytes not released (the quota
+// numerator, exactly what attachment-reserve judges). Server-authoritative so the client's NetworkStorageCard always
 // reflects reality — including after server-side retention prune unpins old
 // attachments, which a purely-local client sum would never learn about.
 //
 // Source of truth: oh.SumStorageUsedBytes → message_attachments WHERE
-// unpinned_at IS NULL (migration 0014, "quota = pinned bytes"), and
-// the DM files the caller claimed and has not released
-// (oh.SumFileClaimedBytes): the quota attachment-reserve judges counts both.
+// unpinned_at IS NULL (migration 0014), and the DM files the caller claimed and
+// has not released (oh.SumFileClaimedBytes): the quota attachment-reserve
+// judges counts both, and so does this.
 //
-// Also `releasing_bytes`: of those, the bytes a "Free up space" has marked and
-// the storage network has not yet released (oh.SumReleasingBytes). The release
-// runs in the background, one storage call at a time, and takes minutes when
-// the storage network is slow; the client says "freeing up space" for exactly
-// as long as this is above zero, instead of guessing with a timer.
-//
-// A claim released (a "Free up space", a delete for everyone, a vanish)
-// is still pinned until its unpin deletes its row (oh.SumFileReleasedBytes):
-// counted as used until then, and as being released while a "Free up space"
-// job that names it is still owed — as a marked `message_attachments` row is.
-// The quota (attachment-reserve) stops counting it at once.
+// Also `releasing_bytes`: the bytes of the caller's files a "Free up space"
+// released that are still on their way off the storage network — queued for
+// erasure, or marked by a clearing whose job has not released them yet
+// (oh.SumReleasing). A delete for everyone or an expiry is not counted: the
+// card says nothing of them. A release frees the quota in its
+// own commit, so these are not in `used_bytes`; the client says files are being
+// removed from the network for exactly as long as this is above zero, instead
+// of guessing with a timer. `releasing_since_ms`: when the oldest of them was
+// queued (0 when none is), so the client can say the removal is taking longer
+// than usual.
 package main
 
 import oh "anchat/serverless/oramahost"
@@ -39,13 +38,15 @@ func main() {
 		oh.AckError("STORAGE_ERROR", "the files claimed could not be read", true)
 		return
 	}
-	claimsReleased, claimsReleasing, ok := oh.SumFileReleasedBytes(caller)
+	releasing, since, ok := oh.SumReleasing(caller)
 	if !ok {
-		oh.AckError("STORAGE_ERROR", "the files released could not be read", true)
+		oh.AckError("STORAGE_ERROR", "the files being released could not be read", true)
 		return
 	}
 	oh.AckOk(map[string]interface{}{
-		"used_bytes":      oh.SumStorageUsedBytes(caller) + claimed + claimsReleased,
-		"releasing_bytes": oh.SumReleasingBytes(caller) + claimsReleasing,
+		// What attachment-reserve judges: the files pinned and not released.
+		"used_bytes":         oh.SumStorageUsedBytes(caller) + claimed,
+		"releasing_bytes":    releasing,
+		"releasing_since_ms": since,
 	})
 }

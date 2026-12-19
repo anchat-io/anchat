@@ -22,6 +22,7 @@ import { NetworkError, SDKError } from "@orama-network/orama";
 import { isStorageNotFound } from "@/core/use-cases/attachments/directFileReleased";
 import { classifyMediaLoadFailure, rearms, retriesOnTap } from "@/shared/mediaLoadFailure";
 import {
+  AttachmentReleasedError,
   isStorageNotYetAvailable,
   NOT_YET_AVAILABLE_DELAYS_MS,
   retryWhileNotYetAvailable,
@@ -191,5 +192,62 @@ describe("a video thumbnail read ahead waits for a fresh pin too", () => {
     expect(prefetch.indexOf("isStorageNotYetAvailable(err)")).toBeLessThan(
       prefetch.lastIndexOf("throw err;"),
     );
+  });
+});
+
+describe("the gateway's codes for a wait", () => {
+  /** An answer whose words say nothing of a wait: only its code can. */
+  const coded = (status: number, code: string) =>
+    SDKError.fromResponse(status, {
+      ok: false,
+      error: { code, message: "refused", retryable: false },
+    });
+
+  it("CONTENT_NOT_YET_VISIBLE and STORAGE_UNREACHABLE are waits whatever their words", () => {
+    for (const err of [
+      coded(404, "CONTENT_NOT_YET_VISIBLE"),
+      coded(409, "CONTENT_NOT_YET_VISIBLE"),
+      coded(500, "STORAGE_UNREACHABLE"),
+    ]) {
+      expect((err as { code?: string }).code).toMatch(
+        /CONTENT_NOT_YET_VISIBLE|STORAGE_UNREACHABLE/,
+      );
+      // MUTATION: the code not read — a 404 whose words name no wait is a release.
+      expect(isStorageNotYetAvailable(err)).toBe(true);
+      expect(isStorageNotFound(err)).toBe(false);
+    }
+  });
+
+  it("NOT_FOUND for content that is gone stays the file's release", () => {
+    const neverPinned = SDKError.fromResponse(404, {
+      ok: false,
+      error: {
+        code: "NOT_FOUND",
+        message:
+          "content QmTukH is not stored in the cluster (never pinned, or unpinned and reclaimed); it cannot be retrieved",
+      },
+    });
+    expect(isStorageNotYetAvailable(neverPinned)).toBe(false);
+    expect(isStorageNotFound(neverPinned)).toBe(true);
+  });
+});
+
+describe("a file the network released is its own kind", () => {
+  it("the final 404 and the row's own word are `released`; a wait is still a wait", () => {
+    // MUTATION: the release folded into no_connection — a red error and a retry
+    // icon for a file that is simply gone.
+    expect(classifyMediaLoadFailure(gone()).kind).toBe("released");
+    expect(classifyMediaLoadFailure(new AttachmentReleasedError()).kind).toBe("released");
+    // MUTATION: a wait read as a release (the old bug back).
+    expect(classifyMediaLoadFailure(notYetVisible()).kind).toBe("not_yet_available");
+    expect(classifyMediaLoadFailure(clusterUnreachable()).kind).toBe("not_yet_available");
+  });
+
+  it("nothing re-arms a released file and a tap does nothing", () => {
+    for (const trigger of ["jwt_refreshed", "reconnected", "caps_arrived", "history_unlocked"] as const) {
+      // MUTATION: a 404 downloaded again on every reconnect.
+      expect(rearms("released", trigger)).toBe(false);
+    }
+    expect(retriesOnTap("released")).toBe(false);
   });
 });

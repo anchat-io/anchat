@@ -79,10 +79,11 @@ func MailboxAccountPurgeOps(userID string) []DBOp {
 		Exec(`DELETE FROM user_lookups WHERE caller_user_id IN (?, ?, ?, ?, ?, ?, ?)`,
 			DoorMintBudgetKey(userID), DoorIntroBudgetKey(userID), DoorQRBudgetKey(userID), DoorRevokeBudgetKey(userID),
 			RecordPutBudgetKey(userID), DoorFlagsBudgetKey(userID), RingsOffBudgetKey(userID)),
-		// The account's sealed records go; its DM files are released, for
-		// prune-attachments to reclaim at once (fileclaims.go) — an unpin is a
-		// storage call, never a commit's.
+		// The account's sealed records go; its DM files are released and
+		// queued for erasure in the same commit, for storage-erase to delete
+		// (erasures.go) — a delete is a storage call, never a commit's.
 		Exec(`DELETE FROM account_records WHERE user_id = ?`, userID),
 		Exec(`UPDATE file_claims SET released_min = COALESCE(released_min, ?) WHERE user_id = ?`, NowMinute(), userID),
+		QueueReleasedClaimsOp(userID),
 	}
 }

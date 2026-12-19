@@ -307,16 +307,13 @@ func main() {
 	// another account could claim a file it saw through discovery, deny the
 	// group its own avatar and keep it pinned after the group replaced it. One
 	// claim when both avatars are one file.
-	// Each is charged to the creator at its measured size, the quota held in
-	// the commit (quotaAt: the statements that fail when it would be exceeded).
+	// Each is charged to the creator at its measured size, the group photos'
+	// bound held in the commit (boundAt: the statements that fail past it).
 	avatarFrom := len(change)
-	quotaAt := map[int]bool{}
+	boundAt := map[int]bool{}
 	for _, cid := range avatarCIDs {
-		ops, at := oh.ClaimGroupAvatarOps(cid, req.ConversationID, caller, avatarSizes[cid],
-			oh.StorageQuotaBytes(creatorTier), oh.NowMillis(), w.Applied())
-		if at >= 0 {
-			quotaAt[len(change)+at] = true
-		}
+		ops, at := oh.ClaimGroupAvatarOps(cid, req.ConversationID, caller, avatarSizes[cid], w.Applied())
+		boundAt[len(change)+at] = true
 		change = append(change, ops...)
 	}
 
@@ -344,9 +341,9 @@ func main() {
 			`FROM conversations c WHERE c.conversation_id = ?`, []interface{}{req.ConversationID}, ids, oh.StampServerSeq),
 		Owe: owe,
 		Taken: func(at int) bool {
-			if quotaAt[at] {
-				oh.AckErrorWithDetails("TIER_GATE", "storage quota exceeded for your tier", false,
-					map[string]interface{}{"reason": oh.UploadQuotaFull, "limit_bytes": oh.StorageQuotaBytes(creatorTier)})
+			if boundAt[at] {
+				oh.AckErrorWithDetails("CONFLICT", oh.GroupPhotoLimitMessage, false,
+					map[string]interface{}{"reason": oh.ReasonGroupPhotoLimit})
 				return true
 			}
 			if at == nameClaimAt {

@@ -4,7 +4,7 @@
     "ops": [
       {
         "kind": "exec",
-        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
         "args": [
           "conversation/c1",
           "c1",
@@ -14,12 +14,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))",
         "args": [
           "conversation/c1",
           "c1",
@@ -29,12 +31,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "attachment.upload-meta:18635ee8bc618ab379f54e4e84aeec7547a199235d801d3a8779ac3485207b9b",
           "attachment.upload-meta",
@@ -47,12 +51,16 @@
           1792764000000,
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "c1",
           "U",
           "att-own",
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -62,6 +70,8 @@
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -75,6 +85,8 @@
           "att-own",
           "U",
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
@@ -194,7 +206,7 @@
     "ops": [
       {
         "kind": "exec",
-        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
         "args": [
           "conversation/c1",
           "c1",
@@ -204,12 +216,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))",
         "args": [
           "conversation/c1",
           "c1",
@@ -219,12 +233,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "attachment.upload-meta:85197d31e03616ee3a7080155a93c09dee7f571fe721487bb462c7adddcc2d84",
           "attachment.upload-meta",
@@ -237,12 +253,16 @@
           1792764000000,
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "c1",
           "U",
           "att-legacy",
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -252,6 +272,8 @@
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -265,6 +287,8 @@
           "att-legacy",
           "U",
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
@@ -384,7 +408,7 @@
     "ops": [
       {
         "kind": "exec",
-        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
         "args": [
           "conversation/c1",
           "c1",
@@ -394,12 +418,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))",
         "args": [
           "conversation/c1",
           "c1",
@@ -409,12 +435,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "attachment.upload-meta:34bdb30fc7a47406f5534050e11fa5932ff7ee762a514b055c7bfe2841f123ea",
           "attachment.upload-meta",
@@ -427,12 +455,16 @@
           1792764000000,
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "c1",
           "U",
           "att-alice",
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -442,6 +474,8 @@
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -455,6 +489,8 @@
           "att-alice",
           "U",
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
@@ -574,7 +610,7 @@
     "ops": [
       {
         "kind": "exec",
-        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
         "args": [
           "conversation/c1",
           "c1",
@@ -584,12 +620,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))",
         "args": [
           "conversation/c1",
           "c1",
@@ -599,12 +637,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "attachment.upload-meta:8641e007872c08aae21a00e69393a62f1393bf118e72c2775753f6587e85ffc2",
           "attachment.upload-meta",
@@ -617,12 +657,16 @@
           1792764000000,
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "c1",
           "U",
           "att-row",
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -632,6 +676,8 @@
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -645,6 +691,8 @@
           "att-row",
           "U",
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
@@ -764,7 +812,7 @@
     "ops": [
       {
         "kind": "exec",
-        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
         "args": [
           "conversation/c1",
           "c1",
@@ -774,12 +822,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))",
         "args": [
           "conversation/c1",
           "c1",
@@ -789,12 +839,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "attachment.upload-meta:19f7156738fb9db47cb01d6b6962b5aafcb5967dca9cd667b881dfd374ee7575",
           "attachment.upload-meta",
@@ -807,12 +859,16 @@
           1792764000000,
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "c1",
           "U",
           "att-unreserved",
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -822,6 +878,8 @@
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -835,6 +893,8 @@
           "att-unreserved",
           "U",
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
@@ -954,7 +1014,7 @@
     "ops": [
       {
         "kind": "exec",
-        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
         "args": [
           "conversation/c1",
           "c1",
@@ -964,12 +1024,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))",
         "args": [
           "conversation/c1",
           "c1",
@@ -979,12 +1041,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "attachment.upload-meta:7361dc24e52dbba94f11ea160f1bb7961bc9ce21eae61879acbd45b72debc63e",
           "attachment.upload-meta",
@@ -997,12 +1061,16 @@
           1792764000000,
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "c1",
           "U",
           "att-expired",
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -1012,6 +1080,8 @@
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -1025,6 +1095,8 @@
           "att-expired",
           "U",
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
@@ -1144,7 +1216,7 @@
     "ops": [
       {
         "kind": "exec",
-        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
         "args": [
           "conversation/c1",
           "c1",
@@ -1154,12 +1226,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))",
         "args": [
           "conversation/c1",
           "c1",
@@ -1169,12 +1243,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "attachment.upload-meta:ba41c282bd156bd5d8f9588e4c676526ea679b5f42bee1ba7c321fb50ac7fa89",
           "attachment.upload-meta",
@@ -1187,12 +1263,16 @@
           1792764000000,
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "c1",
           "U",
           "att-resized",
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -1202,6 +1282,8 @@
           "U",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -1215,6 +1297,8 @@
           "att-resized",
           "U",
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
@@ -1334,7 +1418,7 @@
     "ops": [
       {
         "kind": "exec",
-        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
+        "sql": "INSERT INTO event_seq (topic, next_seq) SELECT ?, 0 WHERE ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))\n\t\t      ON CONFLICT(topic) DO NOTHING",
         "args": [
           "conversation/c1",
           "c1",
@@ -1344,12 +1428,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL))))",
+        "sql": "UPDATE event_seq SET next_seq = next_seq + 1 WHERE topic = ? AND ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, '')))))))",
         "args": [
           "conversation/c1",
           "c1",
@@ -1359,12 +1445,14 @@
           1105,
           1792764000000,
           "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN EXISTS (SELECT 1 FROM file_claims\n\t     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
+        "sql": "INSERT INTO idempotency_log\n\t\t   (key, op, request_digest, applied, server_seq, answer, created_at)\n\t\t VALUES (?, ?, ?, ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))),\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN (SELECT next_seq FROM event_seq WHERE topic = ?) END,\n\t\t         CASE WHEN ((EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')) AND ((EXISTS (SELECT 1 FROM attachment_reservations\n\t                         WHERE attachment_id = ? AND user_id = ? AND sealed_bytes = ? AND expires_at \u003e ?)) AND (NOT (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))))) THEN\n\t\t              CASE WHEN ? = '' THEN ? ELSE json_set(?, '$.result.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)) END\n\t\t              ELSE CASE WHEN NOT EXISTS (SELECT 1 FROM conversation_participants\n\t                WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL\n\t                  AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED') THEN json_object('result', NULL, 'error', json_object('code', 'AUTH_FORBIDDEN', 'message', 'not_a_participant',\n\t          'retryable', json('false'), 'details', json_object('reason', 'not_a_participant')))\n\t        ELSE CASE\n\t    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_missing',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_missing')))\n\t    WHEN EXISTS (SELECT 1 FROM attachment_reservations\n\t                  WHERE attachment_id = ? AND user_id = ? AND expires_at \u003c= ?)\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'reservation_expired',\n\t          'retryable', json('false'), 'details', json_object('reason', 'reservation_expired')))\n\t    WHEN (EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))\n\t  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))\n\t      THEN json_object('result', NULL, 'error', json_object('code', 'CONFLICT', 'message', 'file_claimed',\n\t          'retryable', json('false'), 'details', json_object('reason', 'file_claimed')))\n\t    ELSE json_object('result', NULL, 'error', json_object('code', 'VALIDATION_FAILED', 'message', 'size_differs_from_reservation',\n\t          'retryable', json('false'), 'details', json_object('reason', 'size_differs_from_reservation'))) END END END,\n\t\t         (unixepoch('now') * 1000))",
         "args": [
           "attachment.upload-meta:9421e2a51ddb57cf89c8cffbac78b5729820bc21d68f53168ad9a0f5ab578cbc",
           "attachment.upload-meta",
@@ -1377,12 +1465,16 @@
           1792764000000,
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "c1",
           "R",
           "att-r",
           "R",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -1392,6 +1484,8 @@
           "R",
           1105,
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210",
           "conversation/c1",
@@ -1405,6 +1499,8 @@
           "att-r",
           "R",
           1792764000000,
+          "11112222333344445555666677778888",
+          "fedcba9876543210fedcba9876543210",
           "11112222333344445555666677778888",
           "fedcba9876543210fedcba9876543210"
         ]

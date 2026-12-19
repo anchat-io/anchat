@@ -347,3 +347,22 @@ func TestMailboxAccountPurgeOps_closesTheDoorsAsVanished(t *testing.T) {
 		}
 	}
 }
+
+// A vanish releases the account's DM files and queues them for erasure in the
+// same commit, after the release.
+func TestMailboxAccountPurgeOps_queuesTheReleasedClaimsAfterTheRelease(t *testing.T) {
+	release, queue := -1, -1
+	for i, op := range MailboxAccountPurgeOps("user-1") {
+		if strings.Contains(op.SQL, "UPDATE file_claims SET released_min") {
+			release = i
+		}
+		if strings.Contains(op.SQL, "INSERT INTO file_erasures") {
+			queue = i
+		}
+	}
+	// MUTATION: the queue dropped, or before the release — the vanished
+	// account's DM files wait for the hourly pass, or are never queued.
+	if release < 0 || queue < release {
+		t.Fatalf("released, then queued; release %d queue %d", release, queue)
+	}
+}

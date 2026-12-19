@@ -1,8 +1,9 @@
 /**
  * secrets-catalog — every function secret the serverless code reads, by where
- * its value comes from (docs/run-your-own.md). `tests/specs/secrets-generate.test.ts`
- * holds the four lists, together, equal to what the functions read
- * (infisical-lib `readNames`): a new secret has a place here, or the spec fails.
+ * its value comes from (docs/run-your-own.md), and the one name the source holds
+ * for itself. `tests/specs/secrets-generate.test.ts` holds GENERATED, LISTS and
+ * OPTIONAL, together, equal to what the functions read (infisical-lib
+ * `readNames`): a new secret has a place here, or the spec fails.
  *
  * - GENERATED: random bytes the operator draws (`pnpm secrets:generate`), each 32
  *   bytes as 64 lowercase hex characters, the form every reader checks
@@ -10,7 +11,9 @@
  *   mailboxrefund.go; the pin scripts' parsers). `permanent`: losing or changing
  *   it breaks data the namespace already holds, so it is backed up and never
  *   rotated. `pin`: the script that pins its public half in the config overlay's keys/.
- * - FROM_NAMESPACE: what the operator's Orama namespace gives them.
+ * - FROM_NAMESPACE: what the operator's Orama namespace gives them, kept in the
+ *   source to say which namespace it is for. No function reads it, and no sync
+ *   sets it: secrets-sync and the pin scripts hold it to their target's gateway.
  * - LISTS: a value with a meaning of its own, written by the generator.
  * - OPTIONAL: a third party's credential. Empty means "not configured": the
  *   sync does not set it, and the feature named here is off (`without` says how
@@ -59,9 +62,8 @@ const GENERATED_BYTES = 32;
 const GENERATED_FORM = /^[0-9a-f]{64}$/;
 
 const FROM_NAMESPACE = {
-  STORAGE_GATEWAY_URL: "your namespace's gateway, https://ns-<namespace>.<network base domain>",
-  STORAGE_NS_API_KEY:
-    "a runtime key of your namespace (orama_rk_…) with the storage scope, for unpinning",
+  NAMESPACE_GATEWAY_URL:
+    "your namespace's gateway, https://ns-<namespace>.<network base domain>: it names the namespace this source is for, and is never set as a function secret",
 };
 
 const LISTS = {

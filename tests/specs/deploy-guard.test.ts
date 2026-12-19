@@ -616,8 +616,8 @@ describe("judging a namespace", () => {
     },
     sharedStale: [],
     secrets: {
-      read: ["HELIUS_API_KEY", "STORAGE_NS_API_KEY"],
-      held: ["HELIUS_API_KEY", "STORAGE_NS_API_KEY"],
+      read: ["HELIUS_API_KEY", "GLOG_RECEIPT_KEY"],
+      held: ["HELIUS_API_KEY", "GLOG_RECEIPT_KEY"],
       optional: ["HELIUS_API_KEY"],
     },
     webrtc: { wanted: { require_admission: true }, held: { require_admission: true } },
@@ -632,14 +632,14 @@ describe("judging a namespace", () => {
   it("names a secret a function reads that the namespace lacks, and one it holds that nothing reads", () => {
     const n = clean();
     n.secrets = {
-      read: ["HELIUS_API_KEY", "STORAGE_NS_API_KEY"],
+      read: ["HELIUS_API_KEY", "GLOG_RECEIPT_KEY"],
       held: ["HELIUS_API_KEY", "WALLET_LINK_KEY"],
       optional: ["HELIUS_API_KEY"],
     };
     // MUTATION: either loop removed — a namespace missing a secret, or holding
     // a removed function's, passes the guard.
     expect(lib.judgeNamespace(n)).toEqual([
-      "STORAGE_NS_API_KEY: a function reads this secret, the namespace does not hold it",
+      "GLOG_RECEIPT_KEY: a function reads this secret, the namespace does not hold it",
       "WALLET_LINK_KEY: a secret the namespace holds, read by no function",
     ]);
   });
@@ -647,8 +647,8 @@ describe("judging a namespace", () => {
   it("an optional secret the namespace does not hold is its feature not configured, not a finding", () => {
     const n = clean();
     n.secrets = {
-      read: ["HELIUS_API_KEY", "STORAGE_NS_API_KEY"],
-      held: ["STORAGE_NS_API_KEY"],
+      read: ["HELIUS_API_KEY", "GLOG_RECEIPT_KEY"],
+      held: ["GLOG_RECEIPT_KEY"],
       optional: ["HELIUS_API_KEY"],
     };
     // MUTATION: the optional list ignored — a namespace that runs without a wallet
@@ -1088,8 +1088,8 @@ describe("ws_auth: the door socket's setting", () => {
     },
     sharedStale: [],
     secrets: {
-      read: ["HELIUS_API_KEY", "STORAGE_NS_API_KEY"],
-      held: ["HELIUS_API_KEY", "STORAGE_NS_API_KEY"],
+      read: ["HELIUS_API_KEY", "GLOG_RECEIPT_KEY"],
+      held: ["HELIUS_API_KEY", "GLOG_RECEIPT_KEY"],
       optional: ["HELIUS_API_KEY"],
     },
     webrtc: { wanted: { require_admission: true }, held: { require_admission: true } },

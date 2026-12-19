@@ -1185,29 +1185,28 @@ func CountAcceptedMembers(conversationID string) int {
 	return rows[0].C
 }
 
+// HeldAttachmentRowsSQL is the attachments `?` (an account) holds: each of a
+// message it sent, not released. The rows its storage counts
+// (PinnedAttachmentBytesSQL) and the rows a "Free up space" releases
+// (storage-clear-attachments, cut only by the request's time) are these, from
+// this one text: what the card shows is what the button frees. A FROM clause
+// ending in its WHERE (aliases `ma`, `m`); one placeholder.
+const HeldAttachmentRowsSQL = `message_attachments ma JOIN messages m ON m.message_id = ma.message_id
+	     WHERE m.sender_id = ? AND ma.unpinned_at IS NULL`
+
 // PinnedAttachmentBytesSQL is the bytes `?` (an account) holds pinned: each
-// attachment it sent, its file and its thumbnail, and each group
-// avatar file charged to it (migration 0279: the account that set
-// it, as storage_stat measured it), counted once however many of its groups show
-// it, until the release job drops the claim. One expression for the quota's
-// read, the reservation's commit (attachment-reserve) and a group avatar's claim
-// (ClaimGroupAvatarOps), so none can count differently. One placeholder.
-const PinnedAttachmentBytesSQL = `(SELECT
-	   (SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0)
-	      FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id
-	     WHERE m.sender_id = q.u AND ma.unpinned_at IS NULL)
-	 + (SELECT COALESCE(SUM(af.size_bytes), 0) FROM avatar_files af
-	     WHERE af.charged_to = q.u AND af.owner LIKE 'conversation:%'
-	       AND NOT EXISTS (SELECT 1 FROM avatar_files o
-	                        WHERE o.cid = af.cid AND o.charged_to = af.charged_to
-	                          AND o.owner LIKE 'conversation:%' AND o.owner < af.owner))
-	  FROM (SELECT ? AS u) q)`
+// attachment it sent, its file and its thumbnail (HeldAttachmentRowsSQL). A
+// group's photo is not here: it is the group's, no "Free up space" releases it,
+// and it is held to its own bound (GroupAvatarBudgetBytes). One expression for
+// the quota's read and the reservation's commit (attachment-reserve), so
+// neither can count differently. One placeholder.
+const PinnedAttachmentBytesSQL = `(SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0)
+	      FROM ` + HeldAttachmentRowsSQL + `)`
 
 // SumStorageUsedBytes — currently-PINNED bytes the user is charged for: the
-// attachments it sent and the group avatars it set (PinnedAttachmentBytesSQL).
+// attachments it sent (PinnedAttachmentBytesSQL).
 // Source: `message_attachments` (file_size, and thumbnail_size: a thumbnail is an
-// object of its own, measured when it was registered, migration 0273)
-// and the group rows of `avatar_files` charged to the user (migration 0279);
+// object of its own, measured when it was registered, migration 0273);
 // the legacy `attachments` pin table is dead
 // (migration 0014). Quota = pinned bytes: `unpinned_at IS NULL`
 // excludes retention/clear-freed rows so quota drops as space is reclaimed. No
@@ -1228,179 +1227,119 @@ func SumStorageUsedBytes(userID string) int64 {
 	return rows[0].S
 }
 
-// SumReleasingBytes — the bytes of the user's sent attachments that a "Free up
-// space" (storage.clear-attachments) has marked and the storage network has not
-// yet released: still counted in SumStorageUsedBytes, and on their way out.
-// Only a clearing whose job is still owed counts (fanout_owed): a job that was
-// given up (maxJobAttempts) leaves its marks behind, and those bytes are not
-// being released by anyone — the client must offer the button again, not wait
-// on them for ever. Panics when it cannot read, like its sibling: an absent
-// measurement is an error the client sees, never 0.
-func SumReleasingBytes(userID string) int64 {
-	var rows []struct {
+// releasingQueuedSQL reads the bytes of the user's files a "Free up space"
+// released and still queued for erasure (erasures.go, `cleared`) — its sent
+// attachments' files and thumbnails, and its claims (a DM's or a private
+// group's files) — and the minute the oldest of them was queued. A delete for
+// everyone or an expiry is not counted: the Storage card says nothing of them.
+// Args: the user, three times.
+const releasingQueuedSQL = `WITH q AS (
+	  SELECT ma.file_size AS b, e.queued_min AS qm FROM file_erasures e
+	    JOIN message_attachments ma ON ma.file_id = e.file_id
+	    JOIN messages m ON m.message_id = ma.message_id
+	   WHERE m.sender_id = ? AND ma.unpinned_at IS NOT NULL AND e.cleared = 1
+	  UNION ALL
+	  SELECT COALESCE(ma.thumbnail_size, 0), e.queued_min FROM file_erasures e
+	    JOIN message_attachments ma ON ma.thumbnail_file_id = e.file_id
+	    JOIN messages m ON m.message_id = ma.message_id
+	   WHERE m.sender_id = ? AND ma.unpinned_at IS NOT NULL AND e.cleared = 1
+	  UNION ALL
+	  SELECT fc.size_bytes, e.queued_min FROM file_erasures e
+	    JOIN file_claims fc ON fc.file_id = e.file_id
+	   WHERE fc.user_id = ? AND fc.released_min IS NOT NULL AND e.cleared = 1)
+	SELECT COALESCE(SUM(b), 0) AS s, MIN(qm) AS since FROM q`
+
+// releasingMarkedSQL reads the bytes of the user's sent attachments a change
+// marked and has not released yet (a vanish's, or a clearing marked before
+// "Free up space" released its rows in its own commit), while its job is owed:
+// still counted as used, and on their way out. Args: the user.
+const releasingMarkedSQL = `SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0) AS s
+	 FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id
+	 WHERE m.sender_id = ? AND ma.unpinned_at IS NULL AND ma.clearing_key IS NOT NULL
+	   AND EXISTS (SELECT 1 FROM fanout_owed o WHERE o.change_key = ma.clearing_key AND o.kind = 'job')`
+
+// SumReleasing reads the bytes of `userID`'s files on their way off the
+// storage network (releasingQueuedSQL plus releasingMarkedSQL) and when the
+// oldest of the queued ones was queued, in unix ms (0 when none is). ok=false
+// when either read failed: an absent measurement is never answered as 0.
+func SumReleasing(userID string) (bytes, sinceMs int64, ok bool) {
+	var queued []struct {
+		S     int64  `json:"s"`
+		Since *int64 `json:"since"`
+	}
+	if err := DBQueryV2(releasingQueuedSQL, []interface{}{userID, userID, userID}, &queued); err != nil || len(queued) != 1 {
+		return 0, 0, false
+	}
+	var marked []struct {
 		S int64 `json:"s"`
 	}
-	if err := DBQueryV2(
-		`SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)),0) AS s FROM message_attachments ma
-		 JOIN messages m ON m.message_id = ma.message_id
-		 WHERE m.sender_id = ? AND ma.unpinned_at IS NULL AND ma.clearing_key IS NOT NULL
-		   AND EXISTS (SELECT 1 FROM fanout_owed o WHERE o.change_key = ma.clearing_key AND o.kind = 'job')`,
-		[]interface{}{userID}, &rows,
-	); err != nil {
-		panic("SumReleasingBytes query failed: " + err.Error())
+	if err := DBQueryV2(releasingMarkedSQL, []interface{}{userID}, &marked); err != nil || len(marked) != 1 {
+		return 0, 0, false
 	}
-	if len(rows) != 1 {
-		panic("SumReleasingBytes: expected exactly 1 aggregate row")
+	if queued[0].Since != nil {
+		sinceMs = *queued[0].Since * 60000
 	}
-	return rows[0].S
+	return queued[0].S + marked[0].S, sinceMs, true
 }
 
-// storageJwt exchanges the namespace runtime key for a short-lived gateway JWT
-// that carries the `storage` scope, so storage writes (unpin) satisfy the
-// gateway's user-JWT requirement — a bare API key is rejected (gateway 0.122.79+ accepts this exchanged JWT on unpin, still
-// enforcing namespace ownership).
+// UnpinCID releases this namespace's hold on a content id through the host's `storage_delete`:
+// the function's own namespace is the authority, so no key, session or attestation is involved.
+// With the hold gone the cluster's scheduled collection reclaims the bytes.
 //
-// Cached for the lifetime of the function invocation: each command-mode WASM
-// instance is fresh per invoke and runs well within the token's ~15min TTL, so
-// a batch (e.g. prune-attachments) exchanges once and reuses it for every CID.
-var cachedStorageJwt string
-
-func storageJwt() (string, error) {
-	if cachedStorageJwt != "" {
-		return cachedStorageJwt, nil
-	}
-	base := GetSecret("STORAGE_GATEWAY_URL")
-	key := GetSecret("STORAGE_NS_API_KEY")
-	if base == "" || key == "" {
-		return "", fmt.Errorf("storageJwt: missing STORAGE_GATEWAY_URL / STORAGE_NS_API_KEY secret")
-	}
-	resp := HTTPFetch("POST", base+"/v1/auth/token",
-		map[string]string{"X-API-Key": key, "Content-Type": "application/json"}, "{}")
-	if resp.Status < 200 || resp.Status >= 300 {
-		body := resp.Body
-		if len(body) > 160 {
-			body = body[:160]
-		}
-		return "", fmt.Errorf("storageJwt: token exchange status %d: %s", resp.Status, body)
-	}
-	var out struct {
-		AccessToken string `json:"access_token"`
-	}
-	if err := json.Unmarshal([]byte(resp.Body), &out); err != nil || out.AccessToken == "" {
-		return "", fmt.Errorf("storageJwt: could not parse access_token from exchange response")
-	}
-	cachedStorageJwt = out.AccessToken
-	return cachedStorageJwt, nil
-}
-
-// UnpinCID drops a CID's cluster pin via the gateway's
-// DELETE /v1/storage/unpin/:cid (namespace-isolated — the gateway resolves the
-// namespace from X-API-Key). With orama's scheduled GC (0.122.67) the
-// bytes are actually reclaimed within ~6h. Requires two namespace secrets:
-// STORAGE_GATEWAY_URL (public gateway base, e.g. https://ns-<namespace>.<network domain>)
-// and STORAGE_NS_API_KEY (the "ak_…:namespace" key). Public URL (not localhost)
-// so it survives orama's pending http_fetch SSRF filter.
+// nil when the namespace holds the content no longer: released now ({"ok":true}), or answered
+// FORBIDDEN "this namespace does not hold that object" — already released, or a cid a client wrote
+// into an avatar row that was never ours: nothing of ours to release, and no retry changes that,
+// never a job failing forever (said loudly: it is also what every unpin would answer if the
+// namespace were wrong). A FORBIDDEN for a missing grant, and anything else, is an error, so the
+// caller keeps its row and retries — never a row marked released on a cid still held.
 //
-// Returns nil when the CID ends up absent from the cluster pinset — the only
-// outcome that matters for reclaim: HTTP 200 (just unpinned), 404 (already
-// gone), OR any status whose body says the pin "is not part of the pinset"
-// (already GC'd / never pinned → the desired "not pinned" state already holds,
-// so it's an idempotent success). orama currently wraps that IPFS-cluster 404
-// in an OUTER 500 (a gateway bug, reported upstream), which is why we match
-// the canonical marker rather than the outer status. Any OTHER non-2xx is a
-// real error so the caller does NOT mark the row unpinned on a failed reclaim
-// (it stays pinned / retries — never flip unpinned_at on a still-pinned CID,
-// which would orphan the blob).
-//
-// `immediate` selects the reclaim TIMING, and every caller must state it
-// (gateway ≥ 0.122.81):
-//
-//	true  — privacy delete ("delete for everyone" / "free up space"). Adds
-//	        ?immediate=true so the blob is evicted from every node NOW instead
-//	        of surviving until the next ~6h GC sweep. Without it a recipient can
-//	        still download media the sender just deleted — the whole point of
-//	        The gateway evicts only when NO other namespace still pins
-//	        the CID (and kubo refuses to drop blocks of a pinned DAG), so shared
-//	        content is never destroyed; the outcome is reported back as
-//	        `evicted: true | partial | shared | skipped`, which we log because it
-//	        is the only signal distinguishing "gone" from "kept, still shared".
-//	false — routine reclaim (retention cron, quota GC). Eviction fans work out
-//	        to every node in the cluster, so orama asks that it NOT be requested
-//	        for unpins with no privacy deadline. The scheduled sweep is correct
-//	        there.
-//
-// Deliberately a required parameter rather than a default or a second function:
-// a new call site cannot be added without deciding which one it is, and getting
-// it wrong is invisible at runtime (too eager = needless cluster-wide work; too
-// lazy = media still fetchable after a privacy delete).
+// `immediate` evicts the blocks from every node before the host answers (`storage_delete_immediate`,
+// a privacy delete); without it they go with the cluster's collection.
 func UnpinCID(cid string, immediate bool) error {
 	if !ValidCID(cid) {
-		// Pasted into the URL below: anything but a content id could reshape
-		// the request (`x?immediate=true`).
+		// Handed to the host as the object's name: anything but a content id is refused here.
 		return fmt.Errorf("unpin: not a content id: %q", cid)
 	}
-	base := GetSecret("STORAGE_GATEWAY_URL")
-	key := GetSecret("STORAGE_NS_API_KEY")
-	if base == "" || key == "" {
-		return fmt.Errorf("unpin: missing STORAGE_GATEWAY_URL / STORAGE_NS_API_KEY secret")
-	}
-	// Storage now requires a real user JWT — a bare API key is rejected. Exchange the runtime key for a
-	// storage-scoped JWT and send it as Bearer; X-API-Key still resolves the
-	// namespace for ownership checks.
-	jwt, err := storageJwt()
-	if err != nil {
-		return fmt.Errorf("unpin %s: %w", cid, err)
-	}
-	url := base + "/v1/storage/unpin/" + cid
+	// Two calls, never a function value: a host import is not a value TinyGo
+	// can take.
+	var packed uint64
 	if immediate {
-		url += "?immediate=true"
+		packed = rawStorageDeleteImmediate(strPtr(cid), uint32(len(cid)))
+	} else {
+		packed = rawStorageDelete(strPtr(cid), uint32(len(cid)))
 	}
-	resp := HTTPFetch("DELETE", url,
-		map[string]string{"X-API-Key": key, "Authorization": "Bearer " + jwt}, "")
-	switch resp.Status {
-	case 200, 404:
-		// Eviction is best-effort on the gateway side: it never fails the 200,
-		// it only reports what happened. So the `evicted` marker in the body is
-		// the ONLY way to know whether a privacy delete actually reclaimed the
-		// bytes or left them in place as shared content. Log it verbatim
-		// (truncated) rather than parsing a shape we have not pinned down —
-		// silence here would make a non-reclaiming privacy delete look identical
-		// to a working one.
-		if immediate {
-			body := resp.Body
-			if len(body) > 200 {
-				body = body[:200]
-			}
-			LogInfo(fmt.Sprintf("unpin immediate cid=%s status=%d body=%q", cid, resp.Status, body))
-		} else {
-			// A replaced avatar's release is not immediate, and used
-			// to leave no trace when it worked — "released" and "never ran"
-			// read the same in the log. The status says a pin dropped (200)
-			// from a pin already gone (404).
-			LogInfo(fmt.Sprintf("unpin scheduled cid=%s status=%d", cid, resp.Status))
-		}
+	raw := readGuestBuffer(packed)
+	if raw == "" {
+		return fmt.Errorf("unpin %s: the host answered nothing", cid)
+	}
+	var out struct {
+		OK    bool   `json:"ok"`
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return fmt.Errorf("unpin %s: an answer that is not JSON", cid)
+	}
+	switch {
+	case out.Code == "" && out.OK:
+		LogInfo(fmt.Sprintf("unpin scheduled cid=%s released immediate=%t", cid, immediate))
 		return nil
+	case out.Code == storageCallsSpentCode:
+		return fmt.Errorf("unpin %s: %w", cid, ErrStorageCallsSpent)
+	case out.Code == "FORBIDDEN" && strings.Contains(out.Error, notHeldObject):
+		LogError("unpin: not this namespace's pin, nothing to release cid=" + cid)
+		return nil
+	case out.Code != "":
+		return fmt.Errorf("unpin %s: %s: %s", cid, out.Code, out.Error)
 	default:
-		// Idempotent: CID already not in the pinset = reclaim goal satisfied.
-		if strings.Contains(resp.Body, "not part of the pinset") {
-			return nil
-		}
-		// A cid this namespace holds no pin of (a client wrote it into an
-		// avatar or an attachment row): nothing of ours to release, and no
-		// retry changes that — never a job failing forever.
-		if resp.Status == 403 && strings.Contains(resp.Body, "CID not owned by namespace") {
-			// Said loudly: it is also what a storage key of ANOTHER namespace
-			// answers, and then every unpin of ours is skipped this way.
-			LogError("unpin: not this namespace's pin, nothing to release cid=" + cid)
-			return nil
-		}
-		body := resp.Body
-		if len(body) > 160 {
-			body = body[:160]
-		}
-		return fmt.Errorf("unpin %s: status %d: %s", cid, resp.Status, body)
+		return fmt.Errorf("unpin %s: an answer that does not say the object is released", cid)
 	}
 }
+
+// notHeldObject is the host's words for a content id the namespace holds no pin of (Orama 0.4.13,
+// object_store.go: FORBIDDEN, the code a missing grant also answers with, so the words tell them
+// apart).
+const notHeldObject = "this namespace does not hold that object"
 
 // Idempotency: clientwrite.go.
 

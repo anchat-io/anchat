@@ -13,7 +13,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   FAKE_ADMIN_KEY,
-  FAKE_KEY_FRAGMENT,
   FAKE_RUNTIME_KEY,
   fakeOramaKey,
 } from "../helpers/fakeOramaKeys";
@@ -31,7 +30,7 @@ interface Lib {
   judgeSecrets(
     names: string[],
     secrets: Map<string, string>,
-    opts: { reader: Reader; source: string; optional: string[] },
+    opts: { reader: Reader; source: string; optional: string[]; markers?: string[] },
   ): string[];
   configuredNames(names: string[], secrets: Map<string, string>): string[];
   unconfiguredNames(optional: string[], secrets: Map<string, string>): string[];
@@ -53,8 +52,7 @@ const SERVICE_KEY = FAKE_ADMIN_KEY;
 const own = (extra: Record<string, string> = {}) =>
   new Map(
     Object.entries({
-      STORAGE_GATEWAY_URL: GATEWAY,
-      STORAGE_NS_API_KEY: RUNTIME_KEY,
+      NAMESPACE_GATEWAY_URL: GATEWAY,
       ...extra,
     }),
   );
@@ -94,8 +92,6 @@ describe("this repo", () => {
       // The NFT collections that grant a tier (oramahost/nfttiers.go), a JSON
       // list. The owner sets and edits it; `[]` is a value (no NFT grants a tier).
       "NFT_TIER_COLLECTIONS",
-      "STORAGE_GATEWAY_URL",
-      "STORAGE_NS_API_KEY",
       // The tier certificates' signing seed (tier-cert-issue, oramahost/tiercert.go).
       // The sync names it because the functions read it; the owner sets it, and
       // `pnpm tier-keys` pins its public half in the config overlay's keys/tierKeys.json.
@@ -204,33 +200,43 @@ describe("judging the source", () => {
   });
 });
 
-describe("the values are this namespace's own", () => {
-  it("passes the namespace's gateway (a trailing slash is the same URL) and a runtime key", () => {
+describe("the source is this namespace's own", () => {
+  it("passes the namespace's gateway (a trailing slash is the same URL)", () => {
     expect(lib.namespaceProblems(own(), NS, GATEWAY)).toEqual([]);
-    expect(lib.namespaceProblems(own({ STORAGE_GATEWAY_URL: GATEWAY + "/" }), NS, GATEWAY)).toEqual(
-      [],
-    );
-  });
-
-  it("refuses another namespace's gateway and a service key, without saying what they are", () => {
-    const theirs = own({
-      STORAGE_GATEWAY_URL: OTHER_GATEWAY,
-      STORAGE_NS_API_KEY: SERVICE_KEY,
-    });
-    const problems = lib.namespaceProblems(theirs, NS, GATEWAY);
-    // MUTATION: either check removed — a sync writes one namespace's gateway,
-    // or a key that holds the control plane, into another.
-    expect(problems).toEqual([
-      'STORAGE_GATEWAY_URL is not the gateway of "example"',
-      "STORAGE_NS_API_KEY is not a runtime key (orama_rk_…)",
-    ]);
-    expect(problems.join(" ")).not.toContain(FAKE_KEY_FRAGMENT);
-  });
-
-  it("refuses the old ak_ key", () => {
     expect(
-      lib.namespaceProblems(own({ STORAGE_NS_API_KEY: "ak_abc:example" }), NS, GATEWAY),
-    ).toEqual(["STORAGE_NS_API_KEY is not a runtime key (orama_rk_…)"]);
+      lib.namespaceProblems(own({ NAMESPACE_GATEWAY_URL: GATEWAY + "/" }), NS, GATEWAY),
+    ).toEqual([]);
+  });
+
+  it("refuses another namespace's gateway, without saying what it is", () => {
+    const problems = lib.namespaceProblems(
+      own({ NAMESPACE_GATEWAY_URL: OTHER_GATEWAY }),
+      NS,
+      GATEWAY,
+    );
+    // MUTATION: the check removed — a sync writes one namespace's secrets into another.
+    expect(problems).toEqual(['NAMESPACE_GATEWAY_URL is not the gateway of "example"']);
+    expect(problems.join(" ")).not.toContain(OTHER_GATEWAY);
+  });
+
+  it("refuses a source that does not name its namespace", () => {
+    // MUTATION: an absent marker passed — nothing then says which namespace the secrets are for.
+    for (const source of [new Map<string, string>(), own({ NAMESPACE_GATEWAY_URL: " " })]) {
+      expect(lib.namespaceProblems(source, NS, GATEWAY)).toEqual([
+        "NAMESPACE_GATEWAY_URL: the source does not name its namespace's gateway",
+      ]);
+    }
+  });
+
+  it("holds the marker in the source without asking a function to read it", () => {
+    const problems = lib.judgeSecrets(["A"], new Map([["A", "1"], ["NAMESPACE_GATEWAY_URL", GATEWAY]]), {
+      reader: lib.FUNCTIONS,
+      source: "f",
+      optional: [],
+      markers: ["NAMESPACE_GATEWAY_URL"],
+    });
+    // MUTATION: markers ignored — every sync refused for the name that says its namespace.
+    expect(problems).toEqual([]);
   });
 });
 

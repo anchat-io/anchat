@@ -9,10 +9,11 @@
  * the card still shows a sensible number. Used for the network-storage card +
  * the client-side upload pre-check (the server enforces the real cap).
  *
- * Also `releasingBytes`: of the used bytes, those a "Free up space" has marked
- * and the storage network is still releasing in the background. `null` until
+ * Also `releasingBytes`: the bytes the user released that the server is still
+ * removing from the network, and `releasingSinceMs`, since when. `null` until
  * the server has said (and when only the local sum was available) — never 0 in
- * its place (see storageUsage.ts).
+ * its place (see storageUsage.ts). While bytes are being removed the hook reads
+ * again every few seconds: the removal has no event of its own.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,10 +23,17 @@ import { useSubscription } from "./useSubscription";
 import { getStorageQuotaBytes } from "../gates";
 import { readStorageUsage } from "../storageUsage";
 
+/** How long the hook waits before its `polls`-th read of a removal still running. */
+export function removalPollDelayMs(polls: number): number {
+  return polls < 10 ? 3_000 : 10_000;
+}
+
 interface UseStorageQuotaReturn {
   usedBytes: number;
-  /** Bytes of `usedBytes` being released in the background; null = the server has not said. */
+  /** Bytes released and still being removed from the network; null = the server has not said. */
   releasingBytes: number | null;
+  /** When the oldest of them was queued (unix ms); null when none is or not said. */
+  releasingSinceMs: number | null;
   limitBytes: number | null; // null = unlimited
   isOverLimit: boolean;
   loading: boolean;
@@ -37,6 +45,7 @@ export function useStorageQuota(userId?: string): UseStorageQuotaReturn {
   const limitBytes = getStorageQuotaBytes(tier);
   const [usedBytes, setUsedBytes] = useState(0);
   const [releasingBytes, setReleasingBytes] = useState<number | null>(null);
+  const [releasingSinceMs, setReleasingSinceMs] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const isMountedRef = useRef(true);
   // Monotonic load counter. Triggers overlap (mount, tier change via
@@ -58,6 +67,7 @@ export function useStorageQuota(userId?: string): UseStorageQuotaReturn {
       loadSeqRef.current++; // supersede any in-flight load for the previous user
       setUsedBytes(0);
       setReleasingBytes(null);
+      setReleasingSinceMs(null);
       return;
     }
     const seq = ++loadSeqRef.current;
@@ -70,13 +80,14 @@ export function useStorageQuota(userId?: string): UseStorageQuotaReturn {
       try {
         const res = await infra.rpc.invoke<
           Record<string, never>,
-          { used_bytes?: number; releasing_bytes?: number }
+          { used_bytes?: number; releasing_bytes?: number; releasing_since_ms?: number }
         >("storage.usage", {}, { timeoutMs: 8000 });
         if (stale()) return;
         const usage = readStorageUsage(res);
         if (usage) {
           setUsedBytes(usage.usedBytes);
           setReleasingBytes(usage.releasingBytes);
+          setReleasingSinceMs(usage.releasingSinceMs);
           return;
         }
       } catch (rpcErr) {
@@ -94,8 +105,9 @@ export function useStorageQuota(userId?: string): UseStorageQuotaReturn {
       );
       if (stale()) return;
       setUsedBytes(Number(rows[0]?.total || 0));
-      // The local sum cannot know what the server is still releasing.
-      setReleasingBytes(null);
+      // The local sum cannot know what the server is still releasing: what it
+      // last said stands, so a removal the card follows is read again rather
+      // than dropped on one failed read.
     } catch (err) {
       if (!stale()) console.warn("[useStorageQuota] failed:", err);
     } finally {
@@ -142,7 +154,36 @@ export function useStorageQuota(userId?: string): UseStorageQuotaReturn {
     };
   }, [load, reload, infra]);
 
+  // While files are being removed from the network the card follows them: the
+  // removal announces nothing, so the hook reads again — every few seconds at
+  // first, then less often — until the server says nothing is left.
+  const pollsRef = useRef(0);
+  // Counts the reads done, so the next is scheduled whether or not the answer
+  // changed.
+  const [polled, setPolled] = useState(0);
+  useEffect(() => {
+    if (!infra || releasingBytes === null || releasingBytes <= 0) {
+      pollsRef.current = 0;
+      return;
+    }
+    const timer = setTimeout(() => {
+      pollsRef.current++;
+      void reload().finally(() => {
+        if (isMountedRef.current) setPolled(n => n + 1);
+      });
+    }, removalPollDelayMs(pollsRef.current));
+    return () => clearTimeout(timer);
+  }, [infra, releasingBytes, polled, reload]);
+
   const isOverLimit = limitBytes !== null && usedBytes >= limitBytes;
 
-  return { usedBytes, releasingBytes, limitBytes, isOverLimit, loading, refresh: load };
+  return {
+    usedBytes,
+    releasingBytes,
+    releasingSinceMs,
+    limitBytes,
+    isOverLimit,
+    loading,
+    refresh: load,
+  };
 }

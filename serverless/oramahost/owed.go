@@ -76,17 +76,17 @@ const owedTopicsPerStatement = 1000
 
 // ONE ATTEMPT COUNT A CHANGE.
 //
-// The sweep counts attempts, backs off and gives up per change (SweepOwed,
-// backOff, giveBack, maxJobAttempts), but a change can gain rows after it has
+// The sweep counts attempts and backs off per change (SweepOwed, backOff,
+// giveBack), but a change can gain rows after it has
 // been tried — the groups of a vanish, each its own commit under one
 // change_key; a device's prekey wake owed again after a refill while the last
 // one is still unsent. A row added then used to start at attempts 0 with no
-// wait: it counted from the beginning, reached the give-up later than the rest
+// wait: it counted from the beginning, reached the long wait later than the rest
 // of its change, and backOff (which counts only the rows at the count it read)
 // never touched it while the others stood higher. So EVERY statement that adds
 // a row under a change_key takes the change's current count and wait from the
 // rows it already has, in the same commit as the row itself: a change has one
-// count and one give-up time. The writers are six — owedInsertOp, oweRowsOps,
+// count and one wait. The writers are six — owedInsertOp, oweRowsOps,
 // HomeWakeOp (here), the Across event wake (across.go), PrekeyLowOweSQL
 // (prekeywake.go) and ArchiveWantOweSQL (archivewantwake.go) — and tests/specs/owed-sweep-overlap.test.ts finds any other
 // by text. A change with no rows yet starts at 0, due at once.
@@ -406,7 +406,7 @@ func DrainOwedUpTo(changeKey string, maxChunks int, jobsDeadlineMs int64) error 
 	// is safe on its own — a wake at most once, a job at least once.
 	claimErr := deliverClaims(changeKey, claims, maxChunks)
 	// The first real failure of a job, ahead of a job's "more owed": a job
-	// that failed must count toward its back-off and give-up.
+	// that failed must count toward its back-off.
 	var jobErr error
 	for _, j := range jobs {
 		err := deliverJob(changeKey, j, jobsDeadlineMs)
@@ -571,24 +571,19 @@ func SweepOwed(olderThanMs int64, limit int) (drained, failed int, err error) {
 	if expired > 0 {
 		LogError("fanout sweep: dropped " + fmt.Sprint(expired) + " wakes and triggers owed past the events log's retention, never sent")
 	}
-	var changes []struct {
-		ChangeKey string `json:"change_key"`
-		Stuck     int    `json:"stuck"`
-		Attempts  int64  `json:"attempts"`
+	// Two lanes, read apart: the changes that owe a wake or a trigger first,
+	// then the changes that owe only jobs. A job that keeps failing is never
+	// given up (backOff), so the jobs a long storage outage leaves behind must
+	// never take the places of the wakes and triggers people are waiting for.
+	changes, err := dueChanges(olderThanMs, limit, 0)
+	if err != nil {
+		return 0, 0, err
 	}
-	if err := DBQueryV2(
-		`SELECT change_key, MAX(attempts) AS attempts,
-		        (MIN(armed_at) < (unixepoch('now') * 1000) - 3600000) AS stuck
-		 FROM fanout_owed
-		 WHERE armed_at < (unixepoch('now') * 1000) - ?
-		 GROUP BY change_key
-		 HAVING MAX(next_attempt_at) <= (unixepoch('now') * 1000)
-		 ORDER BY MAX(CASE WHEN next_attempt_at = 0 THEN armed_at ELSE next_attempt_at END), MIN(armed_at)
-		 LIMIT ?`,
-		[]interface{}{olderThanMs, limit}, &changes,
-	); err != nil {
-		return 0, 0, fmt.Errorf("could not read the owed copies: %w", err)
+	jobsOnly, err := dueChanges(olderThanMs, jobChangesPerRun, 1)
+	if err != nil {
+		return 0, 0, err
 	}
+	changes = append(changes, jobsOnly...)
 	for _, ch := range changes {
 		// The attempt is counted before it is made: a run its timeout kills
 		// mid-send (a storage gateway that hangs) still backs the change off,
@@ -619,24 +614,70 @@ func SweepOwed(olderThanMs int64, limit int) (drained, failed int, err error) {
 	return drained, failed, nil
 }
 
-// maxJobAttempts: the sweep's failures after which a job is given up — about
-// two days at the hour's back-off. A job that failed that long fails for a
-// reason no retry ends (an unpin the storage network refuses for good); kept,
-// it would be retried hourly forever, and enough of them hold every other
-// change back.
-const maxJobAttempts = 48
+// jobChangesPerRun: the changes owing only jobs one run tries, after the
+// changes owing wakes and triggers (SweepOwed's second lane).
+const jobChangesPerRun = 25
+
+// owedChange is one change a run reads as due.
+type owedChange struct {
+	ChangeKey string `json:"change_key"`
+	Stuck     int    `json:"stuck"`
+	Attempts  int64  `json:"attempts"`
+}
+
+// dueChanges reads up to `limit` changes owed longer than `olderThanMs` and
+// due now, first due first: those owing a wake or a trigger when `jobsOnly`
+// is 0, those owing only jobs when it is 1.
+func dueChanges(olderThanMs int64, limit int, jobsOnly int) ([]owedChange, error) {
+	var changes []owedChange
+	if err := DBQueryV2(
+		`SELECT change_key, MAX(attempts) AS attempts,
+		        (MIN(armed_at) < (unixepoch('now') * 1000) - 3600000) AS stuck
+		 FROM fanout_owed
+		 WHERE armed_at < (unixepoch('now') * 1000) - ?
+		 GROUP BY change_key
+		 HAVING MAX(next_attempt_at) <= (unixepoch('now') * 1000)
+		    AND MIN(kind = 'job') = ?
+		 ORDER BY MAX(CASE WHEN next_attempt_at = 0 THEN armed_at ELSE next_attempt_at END), MIN(armed_at)
+		 LIMIT ?`,
+		[]interface{}{olderThanMs, jobsOnly, limit}, &changes,
+	); err != nil {
+		return nil, fmt.Errorf("could not read the owed copies: %w", err)
+	}
+	return changes, nil
+}
+
+// A JOB IS NEVER GIVEN UP.
+//
+// Every job erases what a person asked to be gone (jobs.go): a file a clearing
+// or a vanish marked, an avatar nothing shows any more. Dropped, its file would
+// stay stored for good while the account or the person believes it gone. So a
+// job that keeps failing is only backed off: a minute, doubling to an hour, and
+// after jobLongWaitAfter attempts (about two days) every jobLongWaitMs. It
+// stays loud ("STUCK over an hour") on every run that tries it, and it keeps to
+// the jobs' own lane (dueChanges), behind every wake and trigger.
+const (
+	jobLongWaitAfter = 48
+	jobLongWaitMs    = 6 * 3600000
+)
+
+// backOffWaitSQL is the wait backOff sets, in the text the SQL lint reads:
+// jobLongWaitAfter and jobLongWaitMs written out (owed_test.go holds the two
+// to it).
+const backOffWaitSQL = `CASE WHEN attempts >= 48 THEN 21600000
+		                       ELSE MIN(3600000, 60000 * (1 << MIN(attempts, 6))) END`
 
 // backOff counts an attempt at a change and puts it behind the others: its
 // next try a minute after this one, doubling with each attempt, an hour at
-// most — and gives up, loudly, a job of it tried maxJobAttempts times. It
-// counts from `seen`, the count the run read, and only from it: false when
-// another run counted first (the change is that run's) or the count could not
-// be written (said; the change is tried again next run).
+// most, and jobLongWaitMs after jobLongWaitAfter attempts. It counts from
+// `seen`, the count the run read, and only from it: false when another run
+// counted first (the change is that run's) or the count could not be written
+// (said; the change is tried again next run). It never deletes a row.
 func backOff(changeKey string, seen int64) bool {
 	counted, err := DBExecuteV2(
 		`UPDATE fanout_owed
 		 SET attempts = attempts + 1,
-		     next_attempt_at = (unixepoch('now') * 1000) + MIN(3600000, 60000 * (1 << MIN(attempts, 6)))
+		     next_attempt_at = (unixepoch('now') * 1000) + `+backOffWaitSQL+`
 		 WHERE change_key = ? AND attempts = ?`,
 		[]interface{}{changeKey, seen},
 	)
@@ -644,22 +685,7 @@ func backOff(changeKey string, seen int64) bool {
 		LogError("fanout sweep: could not back " + changeKey + " off: " + err.Error())
 		return false
 	}
-	if counted == 0 {
-		return false
-	}
-	abandoned, err := DBExecuteV2(
-		`DELETE FROM fanout_owed WHERE change_key = ? AND kind = 'job' AND attempts >= ?`,
-		[]interface{}{changeKey, maxJobAttempts},
-	)
-	if err != nil {
-		LogError("fanout sweep: could not give up the failed jobs of " + changeKey + ": " + err.Error())
-		return true
-	}
-	if abandoned > 0 {
-		LogError("fanout sweep: GAVE UP " + fmt.Sprint(abandoned) + " job(s) of " + changeKey +
-			" after " + fmt.Sprint(maxJobAttempts) + " failed attempts — what they free stays pinned")
-	}
-	return true
+	return counted > 0
 }
 
 // giveBack returns the attempt this run counted (`counted`, its count after

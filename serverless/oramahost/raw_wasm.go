@@ -207,6 +207,24 @@ func rawStorageFetchCapMintFile(idPtr *byte, idLen uint32, count int32, lifetime
 //go:wasmimport orama storage_file_stat
 func rawStorageFileStat(idPtr *byte, idLen uint32) uint64
 
+//go:wasmimport orama storage_file_delete
+func rawStorageFileDelete(idPtr *byte, idLen uint32) uint64
+
+//go:wasmimport orama storage_file_delete_immediate
+func rawStorageFileDeleteImmediate(idPtr *byte, idLen uint32) uint64
+
+// storage_file_delete_many: a JSON array of up to 50 file ids and the immediate flag
+// (1 or 0); one call on the invocation's budget, one result a file in the ids' order.
+//
+//go:wasmimport orama storage_file_delete_many
+func rawStorageFileDeleteMany(idsPtr *byte, idsLen uint32, immediate uint32) uint64
+
+//go:wasmimport orama storage_delete
+func rawStorageDelete(cidPtr *byte, cidLen uint32) uint64
+
+//go:wasmimport orama storage_delete_immediate
+func rawStorageDeleteImmediate(cidPtr *byte, cidLen uint32) uint64
+
 // =============================================================================
 // Concealed capabilities (groupcalls.go)
 // =============================================================================

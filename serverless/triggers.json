@@ -75,6 +75,10 @@
   "space-reap": [
     "cron:* * * * *"
   ],
+  "storage-erase": [
+    "pubsub:storage:erase",
+    "cron:* * * * *"
+  ],
   "store-sync": [
     "cron:*/5 * * * *"
   ],

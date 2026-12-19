@@ -18,10 +18,15 @@ import "encoding/json"
 //   - a size: the object is held and this is its length;
 //   - FORBIDDEN / VALIDATION_FAILED: the namespace holds no object under that
 //     content id (none was uploaded here) — final for the request that names it;
-//   - NOT_FOUND: the namespace holds it but this node cannot see it stored YET
-//     (a pin requested moments ago, Orama ErrNotYetVisible) or any more
-//     (reclaimed) — Orama gives both one code, so it is retried, never refused
-//     for good: an honest upload claimed right after it went up meets it;
+//   - CONTENT_NOT_YET_VISIBLE: the namespace holds it but this node cannot see
+//     it stored YET (a pin still propagating, or its holders not answering in
+//     time; Orama ErrNotYetVisible) — retried, never refused for good: an
+//     honest upload claimed right after it went up meets it;
+//   - NOT_FOUND: the object is not seen stored (the pin failed or was
+//     reclaimed — or, on a node that cannot read its reference index, a pin
+//     still propagating). Still retried here, not refused for good: it may be a
+//     slow pin, and a refusal named final would refuse the whole edit that
+//     carried it, not only its file;
 //   - anything else, or no answer: the host failed — retried.
 //
 // Never "allowed" on a failed stat.
@@ -34,7 +39,8 @@ const (
 	StatMeasured StatOutcome = iota
 	// StatNotHeld: the namespace holds no object under the content id.
 	StatNotHeld
-	// StatNotVisible: held, but not seen stored on this node (yet, or any more).
+	// StatNotVisible: held, but not seen stored on this node: not yet
+	// (CONTENT_NOT_YET_VISIBLE) or no more (NOT_FOUND). Retried.
 	StatNotVisible
 	// StatFailed: the host failed or answered nothing readable.
 	StatFailed
@@ -67,7 +73,7 @@ func StorageStat(cid string) StoredObject {
 	case "":
 	case "FORBIDDEN", "VALIDATION_FAILED":
 		return StoredObject{Outcome: StatNotHeld}
-	case "NOT_FOUND":
+	case "CONTENT_NOT_YET_VISIBLE", "NOT_FOUND":
 		return StoredObject{Outcome: StatNotVisible}
 	default:
 		return StoredObject{Outcome: StatFailed}

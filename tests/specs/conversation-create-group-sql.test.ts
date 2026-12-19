@@ -274,31 +274,30 @@ describe("no block decides whether a group is born", () => {
 
 /**
  * A group's avatar is measured (storage_stat, before
- * the commit) and COUNTED — charged to its creator at the measured size, in the
- * storage its quota holds (oh.PinnedAttachmentBytesSQL), and refused in the
- * claim's own commit, at its quota statement, when it would take the creator
- * past its tier's quota. One file shown by several of one account's groups is
- * counted once.
+ * the commit) and COUNTED — charged to its creator at the measured size, and
+ * refused in the claim's own commit, at its bound statement, when the group
+ * photos charged to the creator would pass oh.GroupAvatarBudgetBytes. One file
+ * shown by several of one account's groups is counted once.
  */
 describe("a group's avatar is charged to its creator", () => {
   const CID = "QmZr4QqKSbyx7CESSPNhroj32CwYAX7kZ3P43ffxBQbntU";
   const ops = () => VECTORS["a public group with its avatar"];
-  const quotaIndex = () => changeIndex(ops(), "AND charged_to = ?");
-  const quotaOf = () => {
-    const args = ops()[quotaIndex()].args as number[];
-    return { quota: Number(args[args.length - 1]), now: Number(args[args.length - 2]) };
+  const boundIndex = () => changeIndex(ops(), "AND charged_to = ?");
+  const budget = () => {
+    const args = ops()[boundIndex()].args as number[];
+    return Number(args[args.length - 1]);
   };
   const charged = () => {
     const claim = ops().find(o => o.sql.includes("size_bytes, charged_to"));
     return Number((claim?.args as unknown[])[2]);
   };
-  const reserve = (bytes: number) => {
-    const { now } = quotaOf();
-    db.prepare(
-      `INSERT INTO attachment_reservations (attachment_id, user_id, sealed_bytes, expires_at, created_at)
-       VALUES ('r-1', 'user-1', ?, ?, 0)`,
-    ).run(bytes, now + 60_000);
-  };
+  // Another group photo, charged to `to`.
+  const photo = (bytes: number, to = "user-1") =>
+    db
+      .prepare(
+        `INSERT INTO avatar_files (cid, owner, size_bytes, charged_to) VALUES ('QmOther', 'conversation:theirs', ?, ?)`,
+      )
+      .run(bytes, to);
 
   test("claimed once, at its measured size, charged to the creator", () => {
     committed(ops());
@@ -307,38 +306,47 @@ describe("a group's avatar is charged to its creator", () => {
     ]);
   });
 
-  test("within the quota with it, the group is born", () => {
-    reserve(quotaOf().quota - charged());
+  test("within the group photos' bound with it, the group is born", () => {
+    photo(budget() - charged());
     committed(ops());
     expect(one(`SELECT COUNT(*) AS n FROM conversations WHERE conversation_id = 'conv-4'`)).toEqual({
       n: 1,
     });
   });
 
-  test("one byte past the quota fails at the quota statement, on a key, and writes nothing", () => {
-    reserve(quotaOf().quota - charged() + 1);
-    // MUTATION: the quota statement dropped, or the avatar not in the pinned sum.
-    expect(run(ops())).toEqual({ failedAt: quotaIndex(), constraint: true });
-    expect(all(`SELECT * FROM avatar_files`)).toEqual([]);
+  test("one byte past the bound fails at the bound's statement, on a key, and writes nothing", () => {
+    photo(budget() - charged() + 1);
+    // MUTATION: the bound's statement dropped.
+    expect(run(ops())).toEqual({ failedAt: boundIndex(), constraint: true });
+    expect(all(`SELECT * FROM avatar_files WHERE cid != 'QmOther'`)).toEqual([]);
     expect(all(`SELECT * FROM conversations WHERE conversation_id = 'conv-4'`)).toEqual([]);
   });
 
   test("a file another group of the creator already shows is counted once", () => {
     db.prepare(
-      `INSERT INTO avatar_files (cid, owner, size_bytes, charged_to) VALUES (?, 'conversation:theirs', ?, 'user-1')`,
+      `INSERT INTO avatar_files (cid, owner, size_bytes, charged_to) VALUES (?, 'conversation:mine', ?, 'user-1')`,
     ).run(CID, charged());
-    reserve(quotaOf().quota - charged());
-    // MUTATION: the pinned sum counting each group's row — the same file twice, past the quota.
+    photo(budget() - charged());
+    // MUTATION: the sum counting each group's row — the same file twice, past the bound.
     committed(ops());
   });
 
-  test("a file charged to another account is not this creator's", () => {
+  test("a photo charged to another account is not this creator's", () => {
+    photo(budget(), "user-2");
+    committed(ops());
+  });
+
+  test("a full storage quota does not refuse a group photo: it is not the account's storage", () => {
     db.prepare(
-      `INSERT INTO avatar_files (cid, owner, size_bytes, charged_to) VALUES ('QmOther', 'conversation:theirs', ?, 'user-1')`,
-    ).run(quotaOf().quota);
-    // user-1 holds the whole quota in another file: the creation is refused.
-    expect(run(ops())).toEqual({ failedAt: quotaIndex(), constraint: true });
-    db.exec(`UPDATE avatar_files SET charged_to = 'user-2'`);
+      `INSERT INTO attachment_reservations (attachment_id, user_id, sealed_bytes, expires_at, created_at)
+       VALUES ('r-1', 'user-1', ?, ?, 0)`,
+    ).run(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+    db.prepare(
+      `INSERT INTO file_claims (file_id, user_id, attachment_id, size_bytes, claimed_min, expires_min)
+       VALUES ('f-1', 'user-1', 'a-1', ?, 0, 0)`,
+    ).run(Number.MAX_SAFE_INTEGER);
+    // MUTATION: the bound read from the storage quota again.
     committed(ops());
   });
 });
+

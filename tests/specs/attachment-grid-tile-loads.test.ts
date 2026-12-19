@@ -372,3 +372,34 @@ describe("the grid and the service", () => {
     expect(service).toMatch(/\} else \{\s*logger\.error\("attachment\.download_failed"/);
   });
 });
+
+describe("a file the network released: no failure, no retry", () => {
+  it("settles released without the error hook, and nothing starts it again", async () => {
+    const { tiles, calls, failed } = harness(async () => {
+      throw SDKError.fromResponse(404, { ok: false, error: { code: "NOT_FOUND", message: "not found" } });
+    });
+    tiles.request("a", "s");
+    await settle();
+    // MUTATION: the red error for a file that is simply gone.
+    expect(tiles.stateOf("a")).toEqual({ kind: "released" });
+    expect(failed).toEqual([]);
+    // MUTATION: a released tile started again by a tap, a reconnect or caps.
+    expect(TileLoads.retryable(tiles.stateOf("a"))).toBe(false);
+    tiles.retry("a");
+    tiles.connectionRestored();
+    tiles.capsArrived("a");
+    tiles.historyUnlocked();
+    await settle();
+    expect(calls).toEqual(["a"]);
+  });
+
+  it("the collage draws a released tile as the plain placeholder", () => {
+    const grid = read("src/ui/AttachmentGrid/AttachmentGrid.tsx");
+    // MUTATION: a released tile drawn as failed — the retry icon on a file that is gone.
+    expect(grid).toMatch(/const isFailed = !imageUri && tile\?\.kind === "failed";/);
+    const loads = read("src/ui/AttachmentGrid/tileLoads.ts");
+    // MUTATION: the released check after the error hook — the red error back.
+    expect(loads.indexOf('failure.kind === "released"')).toBeGreaterThan(-1);
+    expect(loads.indexOf('failure.kind === "released"')).toBeLessThan(loads.indexOf("this.hooks.failed(id"));
+  });
+});

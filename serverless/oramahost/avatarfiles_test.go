@@ -17,12 +17,6 @@ const avatarCID = "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ"
 func TestUnpinSuperseded_releasesOnlyWhatItsOwnerClaimed(t *testing.T) {
 	run := func(owned, shows, used int) (unpinned, dropped bool) {
 		ResetHost()
-		cachedStorageJwt = ""
-		Host.Secrets["STORAGE_GATEWAY_URL"] = "https://ns.example"
-		Host.Secrets["STORAGE_NS_API_KEY"] = "k"
-		token, _ := json.Marshal(map[string]interface{}{"status": 200, "body": `{"access_token":"jwt"}`})
-		ok, _ := json.Marshal(map[string]interface{}{"status": 200, "body": `{}`})
-		Host.HTTPResults = []string{string(token), string(ok)}
 		row, _ := json.Marshal(map[string]interface{}{"owned": owned, "shows": shows, "used": used})
 		Host.QueryResults = []string{`{"rows":[` + string(row) + `],"error":""}`}
 		Host.ExecuteResults = []string{`{"rows_affected":1}`}
@@ -34,7 +28,7 @@ func TestUnpinSuperseded_releasesOnlyWhatItsOwnerClaimed(t *testing.T) {
 				dropped = true
 			}
 		}
-		return len(Host.HTTPResults) == 0, dropped
+		return len(ObjectDeleteCalls) == 1, dropped
 	}
 
 	// MUTATION: a file never claimed released — any account names another's

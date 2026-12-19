@@ -909,17 +909,14 @@
       },
       {
         "kind": "exec",
-        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files\n\t\t       WHERE cid = ? AND owner = ? AND charged_to = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t         AND ((SELECT\n\t   (SELECT COALESCE(SUM(ma.file_size + COALESCE(ma.thumbnail_size, 0)), 0)\n\t      FROM message_attachments ma JOIN messages m ON m.message_id = ma.message_id\n\t     WHERE m.sender_id = q.u AND ma.unpinned_at IS NULL)\n\t + (SELECT COALESCE(SUM(af.size_bytes), 0) FROM avatar_files af\n\t     WHERE af.charged_to = q.u AND af.owner LIKE 'conversation:%'\n\t       AND NOT EXISTS (SELECT 1 FROM avatar_files o\n\t                        WHERE o.cid = af.cid AND o.charged_to = af.charged_to\n\t                          AND o.owner LIKE 'conversation:%' AND o.owner \u003c af.owner))\n\t  FROM (SELECT ? AS u) q) + (SELECT COALESCE(SUM(fc.size_bytes), 0) FROM file_claims fc\n\t  WHERE fc.user_id = ? AND fc.released_min IS NULL)\n\t + (SELECT COALESCE(SUM(r.sealed_bytes), 0) FROM attachment_reservations r\n\t     WHERE r.user_id = ? AND r.expires_at \u003e ?)) \u003e ?",
+        "sql": "INSERT INTO avatar_files (cid, owner)\n\t\t      SELECT cid, owner FROM avatar_files\n\t\t       WHERE cid = ? AND owner = ? AND charged_to = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t         AND (SELECT COALESCE(SUM(af.size_bytes), 0) FROM avatar_files af\n\t     WHERE af.charged_to = ? AND af.owner LIKE 'conversation:%'\n\t       AND NOT EXISTS (SELECT 1 FROM avatar_files o\n\t                        WHERE o.cid = af.cid AND o.charged_to = af.charged_to\n\t                          AND o.owner LIKE 'conversation:%' AND o.owner \u003c af.owner)) \u003e ?",
         "args": [
           "QmZr4QqKSbyx7CESSPNhroj32CwYAX7kZ3P43ffxBQbntU",
           "conversation:conv-4",
           "user-1",
           "conversation.create-group:4b2e3e48325ab05e1c219aa60a0f08ecced2667fe64ed0e54fb9eed4e1ab3002",
           "user-1",
-          "user-1",
-          "user-1",
-          1761213600000,
-          26843545600
+          52428800
         ]
       },
       {

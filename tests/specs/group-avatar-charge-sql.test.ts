@@ -195,7 +195,7 @@ describe("A group avatar's charge follows the group", () => {
     ]);
   });
 
-  test("the moved bytes count in the owner's storage, and the departed admin's is free", () => {
+  test("the moved bytes count in the owner's group photos, and the departed admin's is free", () => {
     member("group-1", "user-1", "MEMBER", { left: true });
     charged("cid-a", "group-1", "user-1");
     const pinned = (u: string) =>

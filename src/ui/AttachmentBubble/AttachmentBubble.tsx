@@ -7,6 +7,7 @@ import { useOnHistoryOpened } from "@/presentation/hooks/historyOpenings";
 import { AttachmentMetadata, downloadAttachmentInto } from "@/services/AttachmentService";
 import { sentThumbnailPath } from "@/shared/mediaPaths";
 import { useTheme } from "@/ui/theme";
+import { UnavailableMedia } from "@/ui/UnavailableMedia/UnavailableMedia";
 import { IconSymbol } from "@/ui/IconSymbol";
 import {
   cacheAttachment,
@@ -629,7 +630,8 @@ export function AttachmentBubble({
       // by the download (`attachment.download_waiting_offline`); the latched
       // `no_connection` re-arms on reconnect (readyEpoch), so it is a wait, not a
       // failure, and says nothing more here. Everything else stays a warning.
-      if (!isTransportDown(err)) {
+      // Released: the download said it once, at info, and kept it on a DM's row.
+      if (!isTransportDown(err) && failure.kind !== "released") {
         console.warn("[AttachmentBubble] Load failed:", failure.kind, failure.detail);
       }
       setError(failure);
@@ -688,7 +690,7 @@ export function AttachmentBubble({
       // Video is now cached - user can tap again to play
     } catch (err) {
       const failure = classifyMediaLoadFailure(err);
-      if (!isTransportDown(err)) {
+      if (!isTransportDown(err) && failure.kind !== "released") {
         console.error("[AttachmentBubble] Video download failed:", failure.kind, failure.detail);
       }
       setError(failure);
@@ -818,6 +820,10 @@ export function AttachmentBubble({
     // still loading or waiting for a key. A failure a reconnect could change (a
     // file not yet served by the network) is also tried again
     // by a tap, as a collage's tile is (`retriesOnTap`); one the core refused is not.
+    // A file the network no longer holds is drawn as every released file is.
+    if (error?.kind === "released") {
+      return <UnavailableMedia type={isVideo ? "VIDEO" : "IMAGE"} />;
+    }
     if (error) {
       const tapRetries = retriesOnTap(error.kind);
       const placeholder = (

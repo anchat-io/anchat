@@ -40,5 +40,5 @@ export { useTierBadgeColors } from "./hooks/useTierBadgeColors";
 export { useTierRefreshTick } from "./hooks/useTierRefreshTick";
 export { useStorageQuota } from "./hooks/useStorageQuota";
 export { useStorageClearQueued } from "./hooks/useStorageClearQueued";
-export { freeingUpSpace } from "./storageUsage";
+export { storageCardState, storageStatusText } from "./storageUsage";
 export { useGroupManagementGate } from "./hooks/useGroupManagementGate";

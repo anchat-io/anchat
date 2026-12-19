@@ -273,13 +273,30 @@ describe("attachment.upload-meta", () => {
         retryable: false,
         details: { reason: "file_claimed" },
       });
-      // A claim released is being let go, and holds nothing (the refusal's
+      // A claim released is being let go: still refused, or the file Alice
+      // deleted for everyone stays fetchable in that group (the refusal's
       // record cleared, as a new request would bring its own).
       db.exec(`UPDATE file_claims SET released_min = 5; DELETE FROM idempotency_log`);
+      committed(VECTORS["att-own for m1"]);
+      // MUTATION: `released_min IS NULL` back in the guard.
+      expect(rows().filter(r => r.attachment_id === "att-own")).toEqual([]);
+      // Erased (the claim gone with its file): nothing holds it any more.
+      db.exec(`DELETE FROM file_claims; DELETE FROM idempotency_log`);
       committed(VECTORS["att-own for m1"]);
       expect(rows()).toContainEqual({ attachment_id: "att-own", message_id: "m1" });
     },
   );
+
+  test("a file queued for erasure is refused file_claimed until it is erased", () => {
+    db.exec(`INSERT INTO file_erasures (file_id, privacy, queued_min) VALUES ('11112222333344445555666677778888', 1, 1)`);
+    committed(VECTORS["att-own for m1"]);
+    // MUTATION: the queue not read in the guard — a public group's released
+    // file registered again and kept on the network.
+    expect(rows().filter(r => r.attachment_id === "att-own")).toEqual([]);
+    db.exec(`DELETE FROM file_erasures; DELETE FROM idempotency_log`);
+    committed(VECTORS["att-own for m1"]);
+    expect(rows()).toContainEqual({ attachment_id: "att-own", message_id: "m1" });
+  });
 
   /** A commit refused by its guard: nothing stored, its refusal named. */
   function refusedAs(name: string, id: string, reason: string) {

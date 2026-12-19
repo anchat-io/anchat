@@ -151,78 +151,160 @@ func TestStorageFileFetchCapMint_refusesAnAnswerThatIsNotFileBound(t *testing.T)
 	}
 }
 
-// The delete is the stored file's own route, under the storage key's session;
-// deleted (200), being deleted (202) and the answer that names the file as gone
-// are done, anything else keeps the claim — a bare 404 above all.
-func TestDeleteStoredFile_theFilesRouteAndWhatDone(t *testing.T) {
+// The delete is the host's storage_file_delete, asked with the file id alone: no key, session or
+// HTTP route. Deleted ("ok"), being deleted ("deleting") and NOT_FOUND (the cluster-wide registry
+// holds no such file of the namespace) are done; anything else keeps the claim.
+func TestDeleteStoredFile_theHostCallAndWhatDone(t *testing.T) {
 	for name, c := range map[string]struct {
-		status    int
-		body      string
-		immediate bool
-		ok        bool
+		raw string
+		ok  bool
 	}{
-		"deleted":         {200, `{}`, false, true},
-		"deleted at once": {200, `{}`, true, true},
-		"being deleted":   {202, `{}`, true, true},
-		"named gone":      {404, goneBody, true, true},
-		// MUTATION: any 404 read as gone — the claim row deleted on an answer that says
-		// nothing of the file (a node-local read), the file stored for good.
-		"bare 404":          {404, `{}`, true, false},
-		"404 not json":      {404, `404 page not found`, false, false},
-		"404 another route": {404, `{"ok":false,"error":{"code":"NOT_FOUND","message":"no such stored-file route","retryable":false}}`, false, false},
-		"404 another code":  {404, `{"ok":false,"error":{"code":"FILE_GONE","message":"no such file"}}`, false, false},
-		"refused":           {403, `{}`, true, false},
-		"unavailable":       {503, `{}`, false, false},
+		"deleted": {`{"ok":true,"file_id":"` + storedFile + `","status":"ok","evicted":"pending"}`, true},
+		// Its rows are gone: nothing can ask again; said at error, not a failure.
+		"not evicted": {`{"ok":true,"file_id":"` + storedFile + `","status":"ok","evicted":"skipped"}`, true},
+		"shared":      {`{"ok":true,"file_id":"` + storedFile + `","status":"ok","evicted":"shared"}`, true},
+		// MUTATION: a privacy delete answered without a word on eviction read as done.
+		"no word on eviction": {`{"ok":true,"file_id":"` + storedFile + `","status":"ok"}`, false},
+		"being deleted":       {`{"ok":true,"file_id":"` + storedFile + `","status":"deleting"}`, true},
+		"not found":           {`{"error":"no such file","code":"NOT_FOUND"}`, true},
+		// MUTATION: a refusal read as deleted — the claim ends, the file stays stored.
+		"forbidden":   {`{"error":"needs storage:write","code":"FORBIDDEN"}`, false},
+		"unavailable": {`{"error":"down","code":"SERVICE_UNAVAILABLE"}`, false},
+		"rate":        {`{"error":"too many","code":"RATE_LIMITED"}`, false},
+		// MUTATION: an answer without a code read as deleted.
+		"another file":   {`{"ok":true,"file_id":"other","status":"ok"}`, false},
+		"another status": {`{"ok":true,"file_id":"` + storedFile + `","status":"kept"}`, false},
+		"not ok":         {`{"ok":false,"file_id":"` + storedFile + `","status":"ok"}`, false},
+		"not json":       {`nope`, false},
+		"no answer":      {``, false},
 	} {
-		slowStorage(t)
-		Host.HTTPResults = []string{httpResult(c.status, c.body)}
-		err := DeleteStoredFile(storedFile, c.immediate)
+		ResetHost()
+		FileDeleteAnswers(storedFile, c.raw)
+		err := DeleteStoredFile(storedFile, true)
 		if (err == nil) != c.ok {
 			t.Fatalf("%s: err %v", name, err)
 		}
-		if c.status == 404 && !c.ok && !errors.Is(err, ErrStoredFileNotFoundUnnamed) {
-			t.Fatalf("%s: a 404 that names nothing is said by name: %v", name, err)
-		}
-		call := Host.HTTPCalls[0]
-		want := "https://ns.example/v1/storage/files/" + storedFile
-		if c.immediate {
-			want += "?immediate=true"
-		}
-		// MUTATION: the old content-id unpin route, or the eviction lost.
-		if call.Method != "DELETE" || call.URL != want {
-			t.Fatalf("%s: %s %s", name, call.Method, call.URL)
+		// MUTATION: the HTTP route back — a key and an attested session the namespace's
+		// functions do not have.
+		if len(FileDeleteCalls) != 1 || FileDeleteCalls[0] != storedFile || len(Host.HTTPCalls) != 0 {
+			t.Fatalf("%s: one host call, no HTTP; got %v / %v", name, FileDeleteCalls, Host.HTTPCalls)
 		}
 	}
 	ResetHost()
-	if err := DeleteStoredFile("x?immediate=true", true); err == nil || len(Host.HTTPCalls) != 0 {
-		t.Fatal("no value but a file id reaches the URL")
+	if err := DeleteStoredFile("x?immediate=true", true); err == nil || len(FileDeleteCalls) != 0 {
+		t.Fatal("no value but a file id reaches the host")
 	}
 }
 
-// What Orama 0.4.7 answers for a file its registry holds no row of (files_handler.go).
-const goneBody = `{"ok":false,"error":{"code":"NOT_FOUND","message":"no such file","retryable":false}}`
+func TestDeleteStoredFile_beingDeletedWithEvictionSkippedIsSaid(t *testing.T) {
+	ResetHost()
+	FileDeleteAnswers(storedFile, `{"ok":true,"file_id":"`+storedFile+`","status":"deleting","evicted":"skipped"}`)
+	if err := DeleteStoredFile(storedFile, true); err != nil {
+		t.Fatalf("the file goes; err %v", err)
+	}
+	// MUTATION: a privacy delete whose blocks may stay, passed in silence or at info.
+	if !saidAtError("evicted=skipped") {
+		t.Fatalf("said at error; logs %v", Host.Logs)
+	}
+}
 
 func httpResult(status int, body string) string {
 	b, _ := json.Marshal(map[string]interface{}{"status": status, "body": body})
 	return string(b)
 }
 
-func TestStoredFileGoneAnswer_onlyTheWordsThatNameTheFile(t *testing.T) {
-	if !StoredFileGoneAnswer(404, goneBody) {
-		t.Fatal("the gateway's no such file is gone")
+// The host's per-invocation cap is a stop, not a failure: RATE_LIMITED says the call was not made.
+func TestDeleteStoredFile_theInvocationsCapIsAStopNotAFailure(t *testing.T) {
+	ResetHost()
+	FileDeleteRefusedAs(storedFile, "RATE_LIMITED")
+	// MUTATION: the cap read as an ordinary failure — a healthy row backed off, a job given up.
+	if err := DeleteStoredFile(storedFile, true); !errors.Is(err, ErrStorageCallsSpent) {
+		t.Fatalf("the cap is said by name; got %v", err)
 	}
-	for name, c := range map[string]struct {
-		status int
-		body   string
-	}{
-		"200 with the words": {200, goneBody},
-		"410":                {410, goneBody},
-		"empty":              {404, ``},
-		"no error":           {404, `{"ok":false}`},
-		"message only":       {404, `{"error":"no such file"}`},
-	} {
-		if StoredFileGoneAnswer(c.status, c.body) {
-			t.Fatalf("%s: not gone", name)
+	ResetHost()
+	FileDeleteRefusedAs(storedFile, "SERVICE_UNAVAILABLE")
+	if err := DeleteStoredFile(storedFile, true); err == nil || errors.Is(err, ErrStorageCallsSpent) {
+		t.Fatalf("any other refusal is a failure; got %v", err)
+	}
+}
+
+// A privacy delete evicts the blocks at once; any other delete leaves them to the cluster's
+// collection. The export asked is the only thing that tells the two apart on the host.
+func TestDeleteStoredFile_immediateAsksTheEvictingExport(t *testing.T) {
+	for _, immediate := range []bool{true, false} {
+		ResetHost()
+		if err := DeleteStoredFile(storedFile, immediate); err != nil {
+			t.Fatalf("immediate=%t: %v", immediate, err)
 		}
+		// MUTATION: every delete sent to storage_file_delete — a privacy delete leaves the
+		// blocks on the nodes until the cluster's collection.
+		if len(FileDeleteImmediate) != 1 || FileDeleteImmediate[0] != immediate {
+			t.Fatalf("immediate=%t: asked %v", immediate, FileDeleteImmediate)
+		}
+	}
+}
+
+func TestUnpinCID_immediateAsksTheEvictingExport(t *testing.T) {
+	cid := "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG"
+	for _, immediate := range []bool{true, false} {
+		ResetHost()
+		if err := UnpinCID(cid, immediate); err != nil {
+			t.Fatalf("immediate=%t: %v", immediate, err)
+		}
+		// MUTATION: every unpin sent to storage_delete.
+		if len(ObjectDeleteImmediate) != 1 || ObjectDeleteImmediate[0] != immediate {
+			t.Fatalf("immediate=%t: asked %v", immediate, ObjectDeleteImmediate)
+		}
+	}
+}
+
+func TestDeleteStoredFiles_boundsItsInputBeforeTheHost(t *testing.T) {
+	ResetHost()
+	many := make([]string, MaxFilesPerDelete+1)
+	for i := range many {
+		many[i] = storedFile
+	}
+	// MUTATION: no bound — an empty or oversized call the host refuses, counted
+	// as a failure of every file; a value that is not a file id handed on.
+	for _, ids := range [][]string{nil, many, {storedFile, "x?immediate=true"}} {
+		if _, err := DeleteStoredFiles(ids, true); err == nil {
+			t.Fatalf("refused: %d ids", len(ids))
+		}
+	}
+	if len(FileDeleteManyCalls) != 0 {
+		t.Fatalf("no call; %v", FileDeleteManyCalls)
+	}
+}
+
+func TestDeleteStoredFiles_eachAnswerItsOutcome(t *testing.T) {
+	for name, c := range map[string]struct {
+		item      string
+		immediate bool
+		want      EraseOutcome
+	}{
+		"gone":             {`{"error":"no such file","code":"NOT_FOUND"}`, true, Erased},
+		"routine ok":       {`{"ok":true,"status":"ok"}`, false, Erased},
+		"routine deleting": {`{"ok":true,"status":"deleting"}`, false, Erased},
+		"privacy evicting": {`{"ok":true,"status":"ok","evicted":"pending"}`, true, Erased},
+		"privacy skipped":  {`{"ok":true,"status":"ok","evicted":"skipped"}`, true, ErasedUnevicted},
+		"privacy shared":   {`{"ok":true,"status":"ok","evicted":"shared"}`, true, ErasedShared},
+		"privacy deleting": {`{"ok":true,"status":"deleting","evicted":"pending"}`, true, EraseAgain},
+		"privacy no word":  {`{"ok":true,"status":"ok"}`, true, EraseFailed},
+		"refused":          {`{"error":"down","code":"SERVICE_UNAVAILABLE"}`, true, EraseFailed},
+		"another status":   {`{"ok":true,"status":"kept"}`, false, EraseFailed},
+	} {
+		ResetHost()
+		FileDeleteAnswers(storedFile, c.item)
+		got, err := DeleteStoredFiles([]string{storedFile}, c.immediate)
+		// MUTATION: any row of the outcome table read as another.
+		if err != nil || len(got) != 1 || got[0].Outcome != c.want || got[0].FileID != storedFile {
+			t.Fatalf("%s: got %+v err %v", name, got, err)
+		}
+	}
+	ResetHost()
+	FileDeleteManyAnswers = []string{`{"error":"too many","code":"RATE_LIMITED"}`}
+	// MUTATION: a call never made counted as failed.
+	if _, err := DeleteStoredFiles([]string{storedFile}, true); !errors.Is(err, ErrStorageCallsSpent) {
+		t.Fatalf("spent; %v", err)
 	}
 }

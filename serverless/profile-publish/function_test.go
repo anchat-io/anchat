@@ -781,13 +781,16 @@ func TestPublish_anAvatarLargerThanItsSealedCapIsRefusedForGood(t *testing.T) {
 }
 
 func TestPublish_anAvatarNotYetVisibleIsRetriedNeverRefused(t *testing.T) {
-	script(none)
-	oh.StatRefusedAs(cidA, "NOT_FOUND")
-	ack := oh.RunMain(t, main, publishBody(body{"avatar_claim": body{"cid": cidA}}))
-	// MUTATION: NOT_FOUND read as final — an honest upload claimed right after it went up fails.
-	if !strings.Contains(ack, `"STORAGE_ERROR"`) || !strings.Contains(ack, `"reason":"`+oh.ReasonStoredObjectNotVisible+`"`) ||
-		!strings.Contains(ack, `"retryable":true`) || len(oh.WriteTxs(t)) != 0 {
-		t.Fatalf("retryable stored_object_not_visible, nothing written; got %s", ack)
+	for _, code := range []string{"CONTENT_NOT_YET_VISIBLE", "NOT_FOUND"} {
+		script(none)
+		oh.StatRefusedAs(cidA, code)
+		ack := oh.RunMain(t, main, publishBody(body{"avatar_claim": body{"cid": cidA}}))
+		// MUTATION: a stored object not seen yet read as final or as a failure —
+		// an honest upload claimed right after it went up fails, or loses its reason.
+		if !strings.Contains(ack, `"STORAGE_ERROR"`) || !strings.Contains(ack, `"reason":"`+oh.ReasonStoredObjectNotVisible+`"`) ||
+			!strings.Contains(ack, `"retryable":true`) || len(oh.WriteTxs(t)) != 0 {
+			t.Fatalf("%s: retryable stored_object_not_visible, nothing written; got %s", code, ack)
+		}
 	}
 	// A publish with no avatar measures nothing.
 	script(none)

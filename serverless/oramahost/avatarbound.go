@@ -14,10 +14,14 @@ package oramahost
 //
 // A group's avatar is also COUNTED (migration 0279): charged to
 // the account that set it (and, once that account no longer stands, to the
-// group's owner: GroupAvatarChargeOp below), at its measured size, in the storage its quota holds
-// (PinnedAttachmentBytesSQL), and refused in the claim's own commit when it would
-// take that account past its tier's quota (ClaimGroupAvatarOps). A profile
-// avatar is measured, not counted.
+// group's owner: GroupAvatarChargeOp below), at its measured size, and refused
+// in the claim's own commit when the group photos charged to that account would
+// pass GroupAvatarBudgetBytes (ClaimGroupAvatarOps). Nothing else bounds how
+// many groups an account makes, so this bound is what keeps the photos it pins
+// finite. It is not the account's storage: a group's photo is the group's, a
+// "Free up space" never releases it, and the storage an account is shown is
+// what that button frees (PinnedAttachmentBytesSQL). A profile avatar is
+// measured, not counted.
 
 // AvatarMaxSealedBytes is the largest stored avatar: SealedFileBytes(AvatarMaxBytes).
 func AvatarMaxSealedBytes() int64 { return SealedFileBytes(AvatarMaxBytes) }
@@ -78,13 +82,25 @@ func (r *StoredRefusal) Ack(what string) {
 	AckReason(r.Code, r.Reason, r.Retryable, map[string]interface{}{"object": what})
 }
 
-// StorageHeldBytesSQL is what an account's storage quota holds against it at
-// `now`: what it has pinned (PinnedAttachmentBytesSQL), the DM files it claimed
-// and has not released (FileClaimedBytesSQL) and its live reservations — the
-// sum attachment-reserve judges. Args: user, user, user, now (ms).
-const StorageHeldBytesSQL = `(` + PinnedAttachmentBytesSQL + ` + ` + FileClaimedBytesSQL + `
-	 + (SELECT COALESCE(SUM(r.sealed_bytes), 0) FROM attachment_reservations r
-	     WHERE r.user_id = ? AND r.expires_at > ?))`
+// GroupAvatarBudgetBytes bounds the group photos charged to one account, on
+// every plan: about 480 photos of a usual size, 47 at the largest. It only
+// refuses a new photo; a photo already set is never removed for it.
+const GroupAvatarBudgetBytes int64 = 50 * 1024 * 1024
+
+// ReasonGroupPhotoLimit names a group photo refused for GroupAvatarBudgetBytes.
+const ReasonGroupPhotoLimit = "group_photo_limit"
+
+// GroupPhotoLimitMessage is what the person is told of that refusal.
+const GroupPhotoLimitMessage = "You have set photos for too many groups. Remove one and try again."
+
+// ChargedGroupAvatarBytesSQL is the bytes of the group photos charged to `?`
+// (an account), each file counted once however many of its groups show it,
+// until the release job drops the claim. One placeholder.
+const ChargedGroupAvatarBytesSQL = `(SELECT COALESCE(SUM(af.size_bytes), 0) FROM avatar_files af
+	     WHERE af.charged_to = ? AND af.owner LIKE 'conversation:%'
+	       AND NOT EXISTS (SELECT 1 FROM avatar_files o
+	                        WHERE o.cid = af.cid AND o.charged_to = af.charged_to
+	                          AND o.owner LIKE 'conversation:%' AND o.owner < af.owner))`
 
 // ClaimGroupAvatarOps claims `cid` as the group `conversationID`'s avatar file
 // (ClaimAvatarOps' rules), charged to `chargedTo` at its measured `sizeBytes`
@@ -92,32 +108,27 @@ const StorageHeldBytesSQL = `(` + PinnedAttachmentBytesSQL + ` + ` + FileClaimed
 // the group claims already keeps the charge it has.
 //
 // After the claim, one more statement fails on the claim's own key when the
-// row is charged to `chargedTo` and its storage now exceeds `quotaBytes` (its
-// tier's StorageQuotaBytes; a negative quota is unlimited and adds nothing):
-// the quota held in the commit, against the state it commits on, as
-// attachment-reserve holds it. `quotaAt` is that statement's index in `ops`
-// (-1 when there is none): a commit that fails there is refused TIER_GATE
-// storage_quota_exceeded; one that fails at any other is the claim's
-// avatar_not_owned.
-func ClaimGroupAvatarOps(cid, conversationID, chargedTo string, sizeBytes, quotaBytes, nowMs int64, applied Cond) (ops []DBOp, quotaAt int) {
+// row is charged to `chargedTo` and the group photos charged to it now exceed
+// GroupAvatarBudgetBytes: the bound held in the commit, against the state it
+// commits on. `boundAt` is that statement's index in `ops`: a commit that fails
+// there is refused CONFLICT group_photo_limit; one that fails at any other is
+// the claim's avatar_not_owned.
+func ClaimGroupAvatarOps(cid, conversationID, chargedTo string, sizeBytes int64, applied Cond) (ops []DBOp, boundAt int) {
 	owner := AvatarOwnerOfConversation(conversationID)
 	with := func(args ...interface{}) []interface{} { return append(args, applied.Args...) }
 	ops = append(ops, Exec(`INSERT INTO avatar_files (cid, owner, size_bytes, charged_to) SELECT ?, ?, ?, ? WHERE `+applied.SQL+`
 		      ON CONFLICT(cid, owner) DO NOTHING`, with(cid, owner, sizeBytes, chargedTo)...))
 	ops = append(ops, ClaimAvatarOps(cid, owner, applied)[1:]...)
-	if quotaBytes < 0 {
-		return ops, -1
-	}
 	ops = append(ops, Exec(`INSERT INTO avatar_files (cid, owner)
 		      SELECT cid, owner FROM avatar_files
 		       WHERE cid = ? AND owner = ? AND charged_to = ? AND `+applied.SQL+`
-		         AND `+StorageHeldBytesSQL+` > ?`,
-		append(with(cid, owner, chargedTo), chargedTo, chargedTo, chargedTo, nowMs, quotaBytes)...))
+		         AND `+ChargedGroupAvatarBytesSQL+` > ?`,
+		append(with(cid, owner, chargedTo), chargedTo, GroupAvatarBudgetBytes)...))
 	return ops, len(ops) - 1
 }
 
 // A GROUP AVATAR'S CHARGE FOLLOWS THE GROUP, CARRIED BY ITS OWNER. The account that set the file is charged first
-// (ClaimGroupAvatarOps: its quota is the one the claim is held to), and keeps
+// (ClaimGroupAvatarOps: its bound is the one the claim is held to), and keeps
 // the charge only while it may still release the file — the group's owner
 // (`conversations.created_by`), or an accepted, current OWNER or ADMIN of it.
 // Every commit that can end that standing moves the charge in the same commit:
@@ -128,11 +139,10 @@ func ClaimGroupAvatarOps(cid, conversationID, chargedTo string, sizeBytes, quota
 // vanish of the setter (account-vanish, every group at once). A deleted group
 // has no owner: its rows are charged to nobody (ConversationDeleteOps), and the
 // release job it owes unpins them. A throwaway admin that set a file and left
-// no longer leaves it counted in nobody's quota.
+// no longer leaves it counted against nobody's bound.
 //
-// The move is never refused for the owner's quota: a departure is not the
-// owner's to refuse, and the owner sees the bytes in its storage and can
-// replace or remove the avatar. An unfinished account (prune-pending-users)
+// The move is never refused for the owner's bound: a departure is not the
+// owner's to refuse, and the owner can replace or remove the avatar. An unfinished account (prune-pending-users)
 // carries no charge: every claim of a group avatar is a finished caller's
 // (RequireFinishedCaller in conversation-create-group and conversation-update).
 

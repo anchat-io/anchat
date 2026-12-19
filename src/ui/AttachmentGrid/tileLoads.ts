@@ -45,6 +45,8 @@ export type TileState =
   | { kind: "loaded"; uri: string }
   | { kind: "empty" }
   | { kind: "waiting" }
+  /** The storage network no longer holds the file: not a failure, never tried again. */
+  | { kind: "released" }
   | { kind: "failed"; failure: MediaLoadFailure };
 
 /** Every input the load reads: a tile whose signature changed is loaded afresh. */
@@ -171,6 +173,12 @@ export class TileLoads {
         // drawn as waiting (never "failed"), and loads again at the unlock (`historyUnlocked`).
         if (failure.kind === "locked") {
           this.settle(id, attempt, { kind: "waiting" });
+          return;
+        }
+        // Released: the download said it once, at info, and kept it on a DM's row;
+        // the tile draws nothing to retry and logs no error.
+        if (failure.kind === "released") {
+          this.settle(id, attempt, { kind: "released" });
           return;
         }
         this.hooks.failed(id, failure, err);

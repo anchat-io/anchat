@@ -3,7 +3,7 @@
 package oramahost
 
 import (
-	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -33,45 +33,51 @@ func TestValidCID_onlyAContentIDsShape(t *testing.T) {
 	}
 }
 
-func unpinAnswered(t *testing.T, status int, body string) error {
+func unpinAnswered(t *testing.T, raw string) error {
 	t.Helper()
 	ResetHost()
-	cachedStorageJwt = ""
-	Host.Secrets["STORAGE_GATEWAY_URL"] = "https://ns.example"
-	Host.Secrets["STORAGE_NS_API_KEY"] = "k"
-	token, _ := json.Marshal(map[string]interface{}{"status": 200, "body": `{"access_token":"jwt"}`})
-	answer, _ := json.Marshal(map[string]interface{}{"status": status, "body": body})
-	Host.HTTPResults = []string{string(token), string(answer)}
-	return UnpinCID("QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ", false)
+	ObjectDeleteAnswers(testCID, raw)
+	return UnpinCID(testCID, false)
 }
 
-func TestUnpinCID_aCidThisNamespaceNeverPinnedIsNothingToRelease(t *testing.T) {
+const testCID = "QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ"
+
+func TestUnpinCID_aCidThisNamespaceDoesNotHoldIsNothingToRelease(t *testing.T) {
 	// MUTATION: the refusal taken for a failure — a cid a client wrote into
 	// an avatar owes a job that fails forever.
-	if err := unpinAnswered(t, 403, `{"error":"access denied: CID not owned by namespace"}`); err != nil {
+	if err := unpinAnswered(t, `{"error":"this namespace does not hold that object","code":"FORBIDDEN"}`); err != nil {
 		t.Fatalf("nothing of ours to release; got %v", err)
 	}
-	if err := unpinAnswered(t, 403, `{"error":"forbidden"}`); err == nil {
+	// MUTATION: every FORBIDDEN read as not ours — a missing grant ends the job, the pin held.
+	if err := unpinAnswered(t, `{"error":"needs storage:write (grant it with orama app grants)","code":"FORBIDDEN"}`); err == nil {
 		t.Fatal("any other refusal is a failure, retried")
+	}
+	for _, raw := range []string{`{"error":"down","code":"SERVICE_UNAVAILABLE"}`, `{"ok":false}`, `nope`, ``} {
+		if err := unpinAnswered(t, raw); err == nil {
+			t.Fatalf("%q: a failure, retried", raw)
+		}
 	}
 }
 
-// A release that worked is said, whichever its timing: a replaced
-// avatar's unpin is not immediate, and was the one release that left no line,
-// so a device test could not tell "released" from "never ran".
-func TestUnpinCID_aScheduledReleaseIsSaidWithItsStatus(t *testing.T) {
-	// MUTATION: no line for a non-immediate unpin — silence on success.
-	if err := unpinAnswered(t, 200, `{}`); err != nil {
+// A release that worked is said: a replaced avatar's unpin was the one release that left no line,
+// so its logs could not tell "released" from "never ran". Through the host, never HTTP.
+func TestUnpinCID_aReleaseIsSaidAndGoesThroughTheHost(t *testing.T) {
+	// MUTATION: no line on success — silence.
+	if err := unpinAnswered(t, `{"ok":true}`); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(Host.Logs, "\n"); !strings.Contains(got, "unpin scheduled cid=QmXUHCgwvfSYyvrgBastAL6hykSqQd7ygU5xjHBwkMwptZ status=200") {
+	if got := strings.Join(Host.Logs, "\n"); !strings.Contains(got, "unpin scheduled cid="+testCID+" released immediate=false") {
 		t.Fatalf("a released avatar is said; logs %v", Host.Logs)
 	}
-	// MUTATION: the status left out — a pin dropped and a pin already gone read alike.
-	if err := unpinAnswered(t, 404, `{}`); err != nil {
-		t.Fatal(err)
+	// MUTATION: the HTTP route back — a key and a session the functions do not have.
+	if len(ObjectDeleteCalls) != 1 || ObjectDeleteCalls[0] != testCID || len(Host.HTTPCalls) != 0 {
+		t.Fatalf("one host call, no HTTP; got %v / %v", ObjectDeleteCalls, Host.HTTPCalls)
 	}
-	if got := strings.Join(Host.Logs, "\n"); !strings.Contains(got, "status=404") {
-		t.Fatalf("a pin already gone is said apart from one dropped; logs %v", Host.Logs)
+}
+
+func TestUnpinCID_theInvocationsCapIsAStopNotAFailure(t *testing.T) {
+	// MUTATION: the cap read as an ordinary failure.
+	if err := unpinAnswered(t, `{"error":"an invocation may delete at most 128 objects","code":"RATE_LIMITED"}`); !errors.Is(err, ErrStorageCallsSpent) {
+		t.Fatalf("the cap is said by name; got %v", err)
 	}
 }

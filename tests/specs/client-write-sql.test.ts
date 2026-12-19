@@ -293,9 +293,9 @@ describe("what a write owes", () => {
 
 describe("a part added to a change takes the change's count", () => {
   // A change commits in parts under one change_key (the groups of a vanish, each
-  // its own commit). The sweep counts, backs off and gives up per change, so a
+  // its own commit). The sweep counts and backs off per change, so a
   // part added after the change was tried must start where the change stands:
-  // one count, one wait, one give-up time. These run the real statements of the
+  // one count, one wait. These run the real statements of the
   // four writers of owed rows behind a client write against a change that was tried five times.
   const HOUR = 3600000;
   const nowMs = () => Number(one(`SELECT unixepoch('now') * 1000 AS n`)?.n);
@@ -334,7 +334,7 @@ describe("a part added to a change takes the change's count", () => {
       committed(ops);
 
       // MUTATION: a writer that does not carry the count (attempts 0, due at
-      // once): that part reaches the give-up later than the rest of its change.
+      // once): that part reaches the long wait later than the rest of its change.
       const added = laterParts();
       expect(added.length).toBeGreaterThan(3);
       for (const r of added) {
@@ -389,8 +389,11 @@ describe("the sweep", () => {
          VALUES (?, '', 'user/M/feed', ?, 'x', '{}', '{}', ?)`,
       )
       .run(key, kind, nowMs() - ageMs);
-  const select = (limit: number) =>
-    all(VECTORS["sweep select"][0].sql, 30000, limit).map(r => r.change_key);
+  // The sweep's two reads: the changes owing a wake or a trigger, then those
+  // owing only jobs (dueChanges).
+  const lane = (jobsOnly: 0 | 1, limit: number) =>
+    all(VECTORS["sweep select"][0].sql, 30000, jobsOnly, limit).map(r => r.change_key);
+  const select = (limit: number) => [...lane(0, limit), ...lane(1, limit)];
   const attemptsOf = (key: string) =>
     Number(one(`SELECT MAX(attempts) AS a FROM fanout_owed WHERE change_key = ?`, key)?.a);
   // A run counts from the count it read.
@@ -398,15 +401,36 @@ describe("the sweep", () => {
     Number(db.prepare(VECTORS["sweep back off"][0].sql).run(key, seen).changes);
   const DAY = 86400000;
 
-  test("changes that keep failing are backed off, so a newer one is reached", () => {
+  test("jobs that keep failing never take the places of a wake or a trigger", () => {
     for (let i = 0; i < 25; i++) owe(`stuck-${String(i).padStart(2, "0")}`, "job", 3 * DAY);
     owe("fresh", "event", 60000);
-    expect(select(25)).not.toContain("fresh");
 
-    for (const key of select(25)) backOff(String(key));
+    // MUTATION: one read for both — 25 old jobs fill the run and the fresh
+    // change waits behind them.
+    expect(lane(0, 25)).toEqual(["fresh"]);
+    expect(lane(1, 25)).not.toContain("fresh");
+  });
+
+  test("jobs that keep failing are backed off, so a newer job is reached", () => {
+    for (let i = 0; i < 25; i++) owe(`stuck-${String(i).padStart(2, "0")}`, "job", 3 * DAY);
+    owe("fresh", "job", 60000);
+    expect(lane(1, 25)).not.toContain("fresh");
+
+    for (const key of lane(1, 25)) backOff(String(key));
 
     // The backed-off ones are not due; the fresh one is the run's.
-    expect(select(25)).toEqual(["fresh"]);
+    expect(lane(1, 25)).toEqual(["fresh"]);
+  });
+
+  test("a change owing a wake and a job is in the wakes' lane", () => {
+    owe("both", "job", 60000);
+    db.prepare(
+      `INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at)
+       VALUES ('both', '', 'user/N/feed', 'wake', 'x', '{}', '{}', ?)`,
+    ).run(nowMs() - 60000);
+
+    expect(lane(0, 25)).toEqual(["both"]);
+    expect(lane(1, 25)).toEqual([]);
   });
 
   test("a change never tried goes before ones whose back-off just ran out", () => {
@@ -436,16 +460,26 @@ describe("the sweep", () => {
     expect(select(25).slice(0, 2)).toEqual(["fresh", "ring"]);
   });
 
-  test("a job that failed too long is given up; nothing else of the change is", () => {
+  test("a job that keeps failing is never given up: past 48 attempts it waits six hours", () => {
     owe("k", "job", 3 * DAY);
-    owe("k2", "job", 3 * DAY);
-    db.exec(`UPDATE fanout_owed SET attempts = 47`);
-    const giveUp = (key: string) => db.prepare(VECTORS["sweep give up"][0].sql).run(key, 48);
+    db.exec(`UPDATE fanout_owed SET attempts = 48`);
 
     backOff("k");
-    expect(Number(giveUp("k").changes)).toBe(1);
-    expect(Number(giveUp("k2").changes)).toBe(0);
-    expect(all(`SELECT change_key FROM fanout_owed`).map(r => r.change_key)).toEqual(["k2"]);
+
+    // MUTATION: the give-up restored, or the long wait dropped (an hour).
+    const row = one(`SELECT attempts, next_attempt_at - (unixepoch('now') * 1000) AS wait FROM fanout_owed WHERE change_key = 'k'`);
+    expect(Number(row?.attempts)).toBe(49);
+    expect(Math.abs(Number(row?.wait) - 6 * 3600000)).toBeLessThan(5000);
+  });
+
+  test("before 48 attempts the wait still doubles to an hour", () => {
+    owe("k", "job", 3 * DAY);
+    db.exec(`UPDATE fanout_owed SET attempts = 47`);
+
+    backOff("k");
+
+    const row = one(`SELECT next_attempt_at - (unixepoch('now') * 1000) AS wait FROM fanout_owed WHERE change_key = 'k'`);
+    expect(Math.abs(Number(row?.wait) - 3600000)).toBeLessThan(5000);
   });
 
   test("a change never tried is due when it was armed — never ahead of one waiting since before it", () => {

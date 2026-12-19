@@ -33,11 +33,14 @@ describe("the bubble's load failure log", () => {
 
   it("warns only when the transfer was not transport-down; the load runs only while no failure is latched", () => {
     expect(bubble).toMatch(
-      /if \(!isTransportDown\(err\)\) \{\s+console\.warn\("\[AttachmentBubble\] Load failed:"/,
+      /if \(!isTransportDown\(err\) && failure\.kind !== "released"\) \{\s+console\.warn\("\[AttachmentBubble\] Load failed:"/,
     );
     expect(bubble).toMatch(
-      /if \(!isTransportDown\(err\)\) \{\s+console\.error\("\[AttachmentBubble\] Video download failed:"/,
+      /if \(!isTransportDown\(err\) && failure\.kind !== "released"\) \{\s+console\.error\("\[AttachmentBubble\] Video download failed:"/,
     );
+    // MUTATION: a released file warned about and drawn as a failure, not as every
+    // released file is.
+    expect(bubble).toMatch(/if \(error\?\.kind === "released"\) \{\s+return <UnavailableMedia/);
     expect(bubble).toContain("if (!imageUri && !decryptBlocked && !error) {");
   });
 });

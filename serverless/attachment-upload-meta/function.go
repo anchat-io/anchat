@@ -250,9 +250,12 @@ func main() {
 	// other direction. A member who received Alice's file names its id in a
 	// message of a public group of their own: registered here, it would be
 	// minted fetch caps for that group and unpinned by their clearing, under
-	// Alice's standing claim. A claim released is being let go, and holds
-	// nothing. Read in the commit, with the reservation.
-	unclaimed := oh.Cond{SQL: `NOT ` + claimedFileSQL, Args: []interface{}{req.FileID, thumbnailFileID}}
+	// Alice's standing claim. Nor a file being let go — a claim released, or a
+	// file queued for erasure: registered between its release and its erase, it
+	// would keep the file Alice deleted for everyone on the network, fetchable
+	// in that group. Read in the commit, with the reservation.
+	unclaimed := oh.Cond{SQL: `NOT ` + claimedFileSQL,
+		Args: []interface{}{req.FileID, thumbnailFileID, req.FileID, thumbnailFileID}}
 	guard := oh.AndCond(oh.MemberStands(req.ConversationID, caller), oh.AndCond(reserved, unclaimed))
 	reservationRefused := oh.RefusedFrom(`CASE
 	    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)
@@ -263,7 +266,7 @@ func main() {
 	    WHEN `+claimedFileSQL+`
 	      THEN `+oh.RefusalSQL("CONFLICT", reasonFileClaimed)+`
 	    ELSE `+oh.RefusalSQL("VALIDATION_FAILED", "size_differs_from_reservation")+` END`,
-		req.AttachmentID, caller, req.AttachmentID, caller, now, req.FileID, thumbnailFileID)
+		req.AttachmentID, caller, req.AttachmentID, caller, now, req.FileID, thumbnailFileID, req.FileID, thumbnailFileID)
 	refused := oh.MemberWriteRefusal(req.ConversationID, caller, reservationRefused)
 	applied := w.Applied()
 	w.Commit(oh.Write{
@@ -322,10 +325,12 @@ func main() {
 	}, oh.Done(map[string]interface{}{"attachment_id": req.AttachmentID}), refused)
 }
 
-// claimedFileSQL: a file claim not released holds the file or the thumbnail
-// (none when ”). Args: the file's id, the thumbnail's.
-const claimedFileSQL = `EXISTS (SELECT 1 FROM file_claims
-	     WHERE file_id IN (?, NULLIF(?, '')) AND released_min IS NULL)`
+// claimedFileSQL: a file claim holds the file or the thumbnail (none when ”) —
+// a claim released too, whose file is being erased — or the file is queued for
+// erasure (a public group's released file). Args: the file's id, the
+// thumbnail's, twice.
+const claimedFileSQL = `(EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, NULLIF(?, '')))
+	  OR EXISTS (SELECT 1 FROM file_erasures WHERE file_id IN (?, NULLIF(?, ''))))`
 
 // reasonFileClaimed — a registration naming a file another upload's claim holds. Final: the file is not this message's to register.
 const reasonFileClaimed = "file_claimed"

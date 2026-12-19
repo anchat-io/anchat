@@ -574,11 +574,19 @@ func TestCreateGroup_claimsItsAvatarFilesAndRefusesAnotherOwners(t *testing.T) {
 	if !strings.Contains(ack, "avatar_not_owned") || !strings.Contains(ack, `"retryable":false`) {
 		t.Fatalf("refused by name, for good; got %s", ack)
 	}
-	// MUTATION: the quota statement answered as the file being another's.
+	// Held to the group photos' own bound, not to the storage quota.
+	// MUTATION: the bound read from the storage the card shows.
+	bound := ops[indexOf(ops, "AND charged_to = ?")]
+	if strings.Contains(bound.SQL, "message_attachments") || strings.Contains(bound.SQL, "file_claims") ||
+		!strings.Contains(fmt.Sprint(bound.Args), fmt.Sprint(float64(oh.GroupAvatarBudgetBytes))) {
+		t.Fatalf("the bound is the group photos' budget; %s %v", bound.SQL, bound.Args)
+	}
+	// MUTATION: the bound's statement answered as the file being another's,
+	// or as a plan's limit.
 	ack = run(t, body, vip, constraintAt(indexOf(ops, "AND charged_to = ?")))
-	if !strings.Contains(ack, `"TIER_GATE"`) || !strings.Contains(ack, oh.UploadQuotaFull) ||
-		!strings.Contains(ack, `"retryable":false`) {
-		t.Fatalf("past the quota is refused by name, for good; got %s", ack)
+	if !strings.Contains(ack, `"CONFLICT"`) || !strings.Contains(ack, oh.ReasonGroupPhotoLimit) ||
+		!strings.Contains(ack, oh.GroupPhotoLimitMessage) || !strings.Contains(ack, `"retryable":false`) {
+		t.Fatalf("past the group photos' bound is refused by name, for good; got %s", ack)
 	}
 }
 
@@ -597,6 +605,7 @@ func TestCreateGroup_sv1_itsAvatarIsMeasuredBeforeTheCommit(t *testing.T) {
 	}{
 		"larger than an avatar": {func() { oh.StoredAs(cid, oh.AvatarMaxSealedBytes()+1) }, `"reason":"stored_too_large"`, false},
 		"never uploaded":        {func() { oh.StatRefusedAs(cid, "FORBIDDEN") }, `"reason":"file_not_stored"`, false},
+		"just pinned":           {func() { oh.StatRefusedAs(cid, "CONTENT_NOT_YET_VISIBLE") }, `"reason":"stored_object_not_visible"`, true},
 		"not visible yet":       {func() { oh.StatRefusedAs(cid, "NOT_FOUND") }, `"reason":"stored_object_not_visible"`, true},
 		"the stat failed":       {func() {}, `"STORAGE_ERROR"`, true},
 	} {

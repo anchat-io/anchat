@@ -33,7 +33,6 @@ import { useStorageReadyGate } from "@/shared/hooks/useStorageReadyGate";
 import { formatUserError, mediaFromOlderVersion } from "@/shared/errorMessages";
 import { classifyMediaLoadFailure, type MediaLoadFailureKind } from "@/shared/mediaLoadFailure";
 import {
-  AttachmentReleasedError,
   fetchAttachmentFile,
   heldAttachmentFile,
   STORAGE_NOT_READY_ALERT,
@@ -200,7 +199,8 @@ export function useProfileAttachment(
             showAlert(STORAGE_NOT_READY_ALERT.title, STORAGE_NOT_READY_ALERT.message);
             return;
           }
-          if (err instanceof AttachmentReleasedError) {
+          // The row's own word, or the download's final 404: the same release.
+          if (failure.kind === "released") {
             setFile({ kind: "released" });
             showAlert(releasedTitle(row.attachment_type), RELEASED_LINE);
             return;

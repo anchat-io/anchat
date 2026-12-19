@@ -87,12 +87,6 @@ orama network use <network>
 <vault> run -- orama auth whoami        # namespace: <namespace>, role: admin
 ```
 
-Mint the runtime key (`orama_rk_…`) the functions use to reclaim storage, and put its value in your vault. It is shown only once.
-
-```bash
-<vault> run -- orama namespace keys create --namespace <namespace> --scope storage --label unpin-fn
-```
-
 **Name it in the overlay.** Do this before step 4: every operator script reads these files.
 
 - `networks.json`: name the network and the host of its gateway (the host of the URL you gave `orama network add`), and set `variants.development` to it. The name here is yours (lowercase), and it is the first half of every `<network>/<namespace>` id; it need not be the CLI's name for the network. `variants.production` must name a different network. While you only build the development variant, the example's second entry can stay.
@@ -114,7 +108,7 @@ This writes a dotenv file, owner-only (0600), outside the repository. It refuses
 |---|---|
 | `USERNAME_PEPPER`, `MAILBOX_REFUND_KEY` | Random, 64 hex characters. **Permanent.** Losing or changing either one breaks data the namespace already holds: usernames and pair codes can no longer be found, and stored deposits can no longer be refunded. There is no rotation. Back them up. |
 | `TIER_CERT_SEED`, `INTRO_OPRF_SEED`, `GLOG_OPRF_SEED`, `GLOG_RECEIPT_KEY` | Random, 64 hex characters. Their public halves are pinned in the app (step 8). A new value means pinning again and releasing the app. |
-| `STORAGE_GATEWAY_URL`, `STORAGE_NS_API_KEY` | Empty. Fill them in: your namespace's gateway (`https://ns-<namespace>.<network gateway host>`), and the runtime key from step 1. They are required. |
+| `NAMESPACE_GATEWAY_URL` | Empty. Fill it in with your namespace's gateway (`https://ns-<namespace>.<network gateway host>`). It is required: it says which namespace the file is for, and it is never set as a function secret. |
 | `NFT_TIER_COLLECTIONS` | `[]`: no NFT collection grants a tier. |
 | The optional credentials below | Empty, each with a comment. |
 
@@ -134,10 +128,9 @@ The file is the source of truth for the namespace's secrets. Keep it in your vau
 The sync refuses (exit 2) in any of these cases:
 
 - the file is inside the repository;
-- it does not name every secret the functions read, or it names one they do not read;
+- it does not name every secret the functions read, or it names one they do not read (besides `NAMESPACE_GATEWAY_URL`);
 - a required secret is empty;
-- `STORAGE_GATEWAY_URL` is not this namespace's gateway;
-- `STORAGE_NS_API_KEY` is not a runtime key (`orama_rk_…`).
+- `NAMESPACE_GATEWAY_URL` is empty or is not this namespace's gateway.
 
 **An empty optional secret means "not configured".** The sync does not set it and prints `not configured: <NAME> — <feature> is off`. If the namespace still holds a secret that the file now leaves empty, the sync names it and stops. Either delete it yourself (`orama function secrets delete <NAME>`, which switches its feature off) or give it a value. A name missing from the file entirely is refused, because it may be a typo. Write `NAME=` to leave one unconfigured.
 
@@ -201,7 +194,7 @@ When it sets a minimum, `min-build` also writes the device attestation policy fr
 
 ## 8. Pin the public keys
 
-These five pin scripts need no admin key. Each pin script reads one secret from the environment, writes only its public half into the overlay's `keys/*.json` under `<network>/<namespace>` (creating the file the first time), and never prints the secret. The network is read from the gateway of the CLI network you name, which must be the one the CLI points at (`orama network use`), and the secrets' `STORAGE_GATEWAY_URL` must be that namespace's gateway: a seed of another namespace is refused. Run them with the secrets file as the environment:
+These five pin scripts need no admin key. Each pin script reads one secret from the environment, writes only its public half into the overlay's `keys/*.json` under `<network>/<namespace>` (creating the file the first time), and never prints the secret. The network is read from the gateway of the CLI network you name, which must be the one the CLI points at (`orama network use`), and the secrets' `NAMESPACE_GATEWAY_URL` must be that namespace's gateway: a seed of another namespace is refused. Run them with the secrets file as the environment:
 
 ```bash
 node --env-file=$HOME/secure/<namespace>.env scripts/directory-keys.mjs --network <network> --namespace <namespace>
@@ -211,7 +204,7 @@ node --env-file=$HOME/secure/<namespace>.env scripts/token-keys.mjs --network <n
 node --env-file=$HOME/secure/<namespace>.env scripts/glog-receipt-key.mjs --network <network> --namespace <namespace>
 ```
 
-They read `USERNAME_PEPPER`, `TIER_CERT_SEED`, `INTRO_OPRF_SEED`, `GLOG_OPRF_SEED` and `GLOG_RECEIPT_KEY`. The same scripts are `pnpm directory-keys`, `pnpm tier-keys`, `pnpm token-keys` and `pnpm glog-receipt-key` (each with `--deployment <name>`) when your vault puts the secrets, `STORAGE_GATEWAY_URL` included, in the environment itself. Each exits 1 when the namespace is already pinned to another key.
+They read `USERNAME_PEPPER`, `TIER_CERT_SEED`, `INTRO_OPRF_SEED`, `GLOG_OPRF_SEED` and `GLOG_RECEIPT_KEY`. The same scripts are `pnpm directory-keys`, `pnpm tier-keys`, `pnpm token-keys` and `pnpm glog-receipt-key` (each with `--deployment <name>`) when your vault puts the secrets, `NAMESPACE_GATEWAY_URL` included, in the environment itself. Each exits 1 when the namespace is already pinned to another key.
 
 The sixth pin is the report key. Its seed is the operator's own, kept beside the admin key and never with the functions' secrets, and `secrets:generate` does not draw it. Draw 32 random bytes as 64 lowercase hex characters straight into your vault as `REPORT_KEY_SEED` (`openssl rand -hex 32` prints such a value), then run this with the seed and the admin key in the environment:
 

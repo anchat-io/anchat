@@ -118,6 +118,14 @@ describe("attachment.reserve's commit", () => {
     expect(reservations()).toEqual([]);
   });
 
+  test("counts a group photo charged to the account for nothing: it is the group's", () => {
+    db.prepare(
+      `INSERT INTO avatar_files (cid, owner, size_bytes, charged_to) VALUES ('QmGroup', 'conversation:c1', ?, 'U')`,
+    ).run(FREE_QUOTA);
+    // MUTATION: the group photos back in the storage sum — the photo fills the quota.
+    expect(granted("U reserves att-x, 10 bytes")).toBe(true);
+  });
+
   test("counts another pinned account's files for nothing", () => {
     pinned("m2", FREE_QUOTA);
     expect(granted("U reserves att-x, 10 bytes")).toBe(true);

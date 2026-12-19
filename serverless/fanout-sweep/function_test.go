@@ -20,6 +20,7 @@ func TestSweep_saysWhatItDelivered(t *testing.T) {
 	oh.ResetHost()
 	oh.Host.QueryResults = []string{
 		`{"rows":[{"change_key":"k1","stuck":0}]}`,
+		`{"rows":[]}`, // the jobs' lane: nothing due
 		`{"rows":[{"part":"","topic":"user/m-1/feed","kind":"wake","event_type":"conversation.deleted","data":"","ids":"{}"}]}`,
 	}
 	oh.Host.TxResults = []string{oh.TxAuto}

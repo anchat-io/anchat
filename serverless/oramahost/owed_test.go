@@ -9,11 +9,22 @@ package oramahost
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
 
 const oneOwed = `{"rows":[{"part":"","topic":"user/m-1/feed","kind":"wake","event_type":"x","data":"","ids":"{}"}]}`
+
+// saidAtError: something logged at error says `fragment`.
+func saidAtError(fragment string) bool {
+	for _, l := range Host.ErrorLogs {
+		if strings.Contains(l, fragment) {
+			return true
+		}
+	}
+	return false
+}
 
 func loggedSaying(fragment string) bool {
 	for _, l := range Host.Logs {
@@ -28,7 +39,7 @@ func TestSweepOwed_deliversWhatIsOwedLongestAndCarriesOnPastAFailure(t *testing.
 	ResetHost()
 	Host.RowsAffected = 1 // every attempt this run reads is its to count
 	Host.QueryResults = []string{
-		`{"rows":[{"change_key":"k1","stuck":0},{"change_key":"k2","stuck":0}]}`,
+		`{"rows":[{"change_key":"k1","stuck":0},{"change_key":"k2","stuck":0}]}`, noJobsDue,
 		oneOwed, oneOwed,
 	}
 	// k1's delivery fails; k2's lands.
@@ -63,7 +74,7 @@ func TestSweepOwed_aChangeThatSentItsShareIsGivenItsAttemptBack(t *testing.T) {
 		rows = append(rows, `{"part":"","topic":"user/m-`+string(rune('a'+i%26))+string(rune('a'+(i/26)%26))+string(rune('a'+i/676))+
 			`/feed","kind":"wake","event_type":"x","data":"","ids":"{}"}`)
 	}
-	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":0}]}`, `{"rows":[` + strings.Join(rows, ",") + `]}`}
+	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":0}]}`, noJobsDue, `{"rows":[` + strings.Join(rows, ",") + `]}`}
 	for i := 0; i < sweepChunks; i++ {
 		Host.TxResults = append(Host.TxResults, TxAuto)
 	}
@@ -130,11 +141,12 @@ func TestSweepOwed_whatItCouldNotReadIsAnError(t *testing.T) {
 func TestSweepOwed_aChangeStuckForAnHourIsSaidLoudly(t *testing.T) {
 	ResetHost()
 	Host.RowsAffected = 1 // every attempt this run reads is its to count
-	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":1}]}`, ``}
+	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":1}]}`, noJobsDue, ``}
 
 	_, failed, _ := SweepOwed(30000, 25)
 
-	if failed != 1 || !loggedSaying("STUCK over an hour") {
+	// MUTATION: the stuck change said at info, where no alert reads it.
+	if failed != 1 || !saidAtError("STUCK over an hour") {
 		t.Fatalf("a change stuck an hour is said; failed=%d logs %v", failed, Host.Logs)
 	}
 }
@@ -143,7 +155,7 @@ func TestSweepOwed_dropsWhatTheEventsLogNoLongerKeepsAndSaysSo(t *testing.T) {
 	ResetHost()
 	Host.RowsAffected = 1 // every attempt this run reads is its to count
 	Host.ExecuteResults = []string{`{"rows_affected":3}`}
-	Host.QueryResults = []string{`{"rows":[]}`}
+	Host.QueryResults = []string{`{"rows":[]}`, noJobsDue}
 
 	if _, _, err := SweepOwed(30000, 25); err != nil {
 		t.Fatal(err)
@@ -164,7 +176,7 @@ func TestSweepOwed_aChangeOwingMoreThanARunDeliversItsShareAndCountsAsDrained(t 
 		rows = append(rows, `{"part":"","topic":"user/m-`+strings.Repeat("x", i%7)+string(rune('a'+i%26))+string(rune('a'+(i/26)%26))+string(rune('a'+i/676))+
 			`/feed","kind":"wake","event_type":"x","data":"","ids":"{}"}`)
 	}
-	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":0}]}`, `{"rows":[` + strings.Join(rows, ",") + `]}`}
+	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":0}]}`, noJobsDue, `{"rows":[` + strings.Join(rows, ",") + `]}`}
 	for i := 0; i < sweepChunks; i++ {
 		Host.TxResults = append(Host.TxResults, TxAuto)
 	}
@@ -197,24 +209,81 @@ func TestDrainOwed_aFailingJobHoldsBackNoWake(t *testing.T) {
 	}
 }
 
-func TestSweepOwed_aJobThatFailedTooLongIsGivenUpLoudly(t *testing.T) {
+func TestSweepOwed_aJobThatKeepsFailingIsNeverGivenUp(t *testing.T) {
 	ResetHost()
 	Host.RowsAffected = 1 // every attempt this run reads is its to count
-	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":1}]}`, ``}
-	Host.ExecuteResults = []string{`{"rows_affected":0}`, `{"rows_affected":1}`, `{"rows_affected":1}`}
+	Host.QueryResults = []string{noJobsDue, `{"rows":[{"change_key":"k1","stuck":1,"attempts":200}]}`, ``}
 
 	SweepOwed(30000, 25)
 
-	// MUTATION: no give-up — an unpin the storage network refuses for good
-	// is retried hourly forever, and enough of them hold every change back.
-	if !loggedSaying("GAVE UP 1 job(s) of k1") {
-		t.Fatalf("a job past its attempts is given up and said; logs %v", Host.Logs)
+	// MUTATION: the give-up restored — a file a vanish or a clearing marked
+	// stays stored for good once the storage network has failed for two days.
+	for _, e := range Host.Executes {
+		if strings.Contains(e.Query, "DELETE FROM fanout_owed") && strings.Contains(e.Query, "kind = 'job'") {
+			t.Fatalf("a job is never deleted for failing; executed %v", e.Query)
+		}
+	}
+	if loggedSaying("GAVE UP") {
+		t.Fatalf("nothing is given up; logs %v", Host.Logs)
+	}
+	if !loggedSaying("STUCK over an hour") {
+		t.Fatalf("a job failing that long stays loud; logs %v", Host.Logs)
+	}
+}
+
+func TestSweepOwed_aJobPastTwoDaysOfFailuresWaitsSixHours(t *testing.T) {
+	ResetHost()
+	Host.RowsAffected = 1
+	Host.QueryResults = []string{noJobsDue, `{"rows":[{"change_key":"k1","stuck":1,"attempts":48}]}`, ``}
+
+	SweepOwed(30000, 25)
+
+	var back *SQLCall
+	for i, e := range Host.Executes {
+		if strings.Contains(e.Query, "SET attempts = attempts + 1") {
+			back = &Host.Executes[i]
+		}
+	}
+	// MUTATION: the long wait dropped — a job that fails for good is tried
+	// every hour for ever, each try a storage call in every run's budget.
+	if back == nil || !strings.Contains(back.Query, "CASE WHEN attempts >= "+fmt.Sprint(jobLongWaitAfter)+" THEN "+fmt.Sprint(jobLongWaitMs)+"\n") {
+		t.Fatalf("after %d attempts the wait is %d ms; got %+v", jobLongWaitAfter, jobLongWaitMs, back)
+	}
+}
+
+func TestSweepOwed_changesOwingOnlyJobsAreReadApartAndTriedAfterTheWakes(t *testing.T) {
+	ResetHost()
+	Host.RowsAffected = 1
+	Host.QueryResults = []string{
+		`{"rows":[{"change_key":"wake1","stuck":0}]}`,
+		`{"rows":[{"change_key":"job1","stuck":0}]}`,
+		oneOwed, ``,
+	}
+	Host.TxResults = []string{TxAuto}
+
+	SweepOwed(30000, 25)
+
+	// MUTATION: one list — a backlog of jobs that keep failing takes the
+	// places of the wakes and triggers people wait for.
+	if len(Host.Queries) < 2 ||
+		!strings.Contains(Host.Queries[0].Query, "MIN(kind = 'job') = ?") || Host.Queries[0].Args != `[30000,0,25]` ||
+		Host.Queries[1].Args != "[30000,1,"+fmt.Sprint(jobChangesPerRun)+"]" {
+		t.Fatalf("the wakes' lane, then the jobs' own; queries %+v", Host.Queries)
+	}
+	var tried []string
+	for _, e := range Host.Executes {
+		if strings.Contains(e.Query, "SET attempts = attempts + 1") {
+			tried = append(tried, strings.SplitN(strings.Trim(e.Args, `[]"`), `"`, 2)[0])
+		}
+	}
+	if fmt.Sprint(tried) != "[wake1 job1]" {
+		t.Fatalf("the change owing a wake first, the jobs after; got %v", tried)
 	}
 }
 
 func TestSweepOwed_aChangeAnOverlappingSweepCountedFirstIsLeftToIt(t *testing.T) {
 	ResetHost()
-	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":0,"attempts":2}]}`}
+	Host.QueryResults = []string{`{"rows":[{"change_key":"k1","stuck":0,"attempts":2}]}`, noJobsDue}
 	Host.RowsAffected = 0 // the count moved since this run read it
 
 	drained, failed, err := SweepOwed(30000, 25)
@@ -320,3 +389,6 @@ func TestOwedWriters_everyRowAddedToAChangeTakesTheChangesCountAndWait(t *testin
 		}
 	}
 }
+
+// noJobsDue is the second lane's read (dueChanges, jobs only) with nothing due.
+const noJobsDue = `{"rows":[]}`

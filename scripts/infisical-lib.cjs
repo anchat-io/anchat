@@ -100,9 +100,12 @@ const APP = { one: "the app", none: "nothing in the app" };
  * (secrets-catalog.cjs) may be empty, which means "not configured": the sync
  * sets nothing for it and the feature it serves is off. `reader` says who reads
  * them (FUNCTIONS or APP), `source` how the source is named in the reasons.
+ * `markers` are the source's own names, read by no reader: they say which
+ * namespace the source is for (NAMESPACE_GATEWAY_URL, secrets-catalog.cjs
+ * FROM_NAMESPACE), are judged by namespaceProblems and are never set.
  */
-function judgeSecrets(names, secrets, { reader, source, optional }) {
-  if (!reader || typeof source !== "string" || !Array.isArray(optional)) {
+function judgeSecrets(names, secrets, { reader, source, optional, markers = [] }) {
+  if (!reader || typeof source !== "string" || !Array.isArray(optional) || !Array.isArray(markers)) {
     throw new Error("judgeSecrets: reader, source and optional are required");
   }
   const problems = [];
@@ -118,7 +121,9 @@ function judgeSecrets(names, secrets, { reader, source, optional }) {
     }
   }
   for (const name of secrets.keys()) {
-    if (!names.includes(name)) problems.push(`${name}: in ${source}, read by ${reader.none}`);
+    if (!names.includes(name) && !markers.includes(name)) {
+      problems.push(`${name}: in ${source}, read by ${reader.none}`);
+    }
   }
   return problems;
 }
@@ -133,31 +138,29 @@ function unconfiguredNames(optional, secrets) {
   return optional.filter(name => secrets.get(name) === "");
 }
 
-/** An Orama 0.3 runtime key by its label: `orama_rk_<payload>_<checksum>`.
- *  The label is what matters — a service key (`orama_sk_`) holds the control
- *  plane and belongs in neither a function secret nor a bundle. */
-const RUNTIME_KEY = /^orama_rk_[0-9A-Za-z]+_[0-9A-Za-z]+$/;
 /** Any Orama key, runtime or service (`orama_<rk|sk>_<payload>_<checksum>`). */
 const ORAMA_KEY = /^orama_(rk|sk)_[0-9A-Za-z]+_[0-9A-Za-z]+$/;
 
 /**
- * Whether the functions' values are this namespace's own: the gateway the
- * storage calls go to must be the namespace gateway the CLI is signed in to,
- * and the key a runtime key — or a sync would write one namespace's gateway,
- * or an admin key, into another. Returns reasons, never values.
+ * Whether the functions' source is this namespace's own: its
+ * NAMESPACE_GATEWAY_URL (secrets-catalog.cjs FROM_NAMESPACE) must be the
+ * namespace gateway the CLI is signed in to, or a sync would write one
+ * namespace's secrets into another. The source must name it: nothing else in it
+ * says which namespace it is for. Returns reasons, never values.
  */
 function namespaceProblems(secrets, namespace, namespaceGateway) {
-  const problems = [];
-  const url = secrets.get("STORAGE_GATEWAY_URL");
-  if (url !== undefined && trimSlash(url) !== trimSlash(namespaceGateway)) {
-    problems.push(`STORAGE_GATEWAY_URL is not the gateway of "${namespace}"`);
+  const url = secrets.get(NAMESPACE_MARKER);
+  if (url === undefined || url.trim() === "") {
+    return [`${NAMESPACE_MARKER}: the source does not name its namespace's gateway`];
   }
-  const key = secrets.get("STORAGE_NS_API_KEY");
-  if (key !== undefined && !RUNTIME_KEY.test(key)) {
-    problems.push("STORAGE_NS_API_KEY is not a runtime key (orama_rk_…)");
+  if (trimSlash(url.trim()) !== trimSlash(namespaceGateway)) {
+    return [`${NAMESPACE_MARKER} is not the gateway of "${namespace}"`];
   }
-  return problems;
+  return [];
 }
+
+/** The source's own name for the namespace it is for (secrets-catalog.cjs FROM_NAMESPACE). */
+const NAMESPACE_MARKER = "NAMESPACE_GATEWAY_URL";
 
 /**
  * Whether the app's values point at this namespace: its name, and exactly its

@@ -26,7 +26,7 @@ func TestUsage_vectors(t *testing.T) {
 		Name string `json:"name"`
 		Ops  []op   `json:"ops"`
 	}
-	asCaller(`{"rows":[{"s":0}]}`, `{"rows":[{"released":0,"releasing":0}]}`, `{"rows":[{"s":300}]}`, `{"rows":[{"s":120}]}`)
+	asCaller(reads("0", "0", "null", "120", "300")...)
 	oh.RunMain(t, main, ``)
 	// The read of the sum that holds `has` and not `hasNot`.
 	read := func(has, hasNot string) []op {
@@ -38,11 +38,19 @@ func TestUsage_vectors(t *testing.T) {
 		t.Fatalf("no read holding %q; queries %v", has, oh.Host.Queries)
 		return nil
 	}
+	// A group's photo is the group's: no "Free up space" releases it, so the
+	// storage shown never counts it.
+	// MUTATION: the group photos' sum added back to the used bytes.
+	for _, q := range oh.Host.Queries {
+		if strings.Contains(q.Query, "avatar_files") {
+			t.Fatalf("storage.usage reads no group photo: %s", q.Query)
+		}
+	}
 	got := []vector{
 		{"used", read("SUM(ma.file_size", "clearing_key")},
 		{"releasing", read("ma.clearing_key IS NOT NULL", "")},
-		{"claimed", read("FROM file_claims fc", "released_min IS NOT NULL")},
-		{"claims released", read("fc.released_min IS NOT NULL", "")},
+		{"claimed", read("SUM(size_bytes), 0) FROM file_claims", "released_min IS NOT NULL")},
+		{"releasing queued", read("file_erasures", "")},
 	}
 	out, err := json.MarshalIndent(got, "", "  ")
 	if err != nil {

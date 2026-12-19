@@ -34,8 +34,10 @@ import {
   clearAll,
   clearMediaType,
   autoCleanup,
+  deleteKeptSoleCopies,
   type CleanupResult,
 } from "../services/CacheCleanup";
+import { clearOutcome, deletedOutcome } from "../services/clearOutcome";
 import { createStyles, MEDIA_COLORS } from "./StorageScreen.styles";
 import { NetworkStorageCard } from "../components/NetworkStorageCard";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
@@ -130,6 +132,41 @@ export default function StorageScreen() {
     return loadData();
   }, [loadData, gaugeProgress]);
 
+  // What a manual clear kept is said, and may be deleted on the person's word.
+  const tellCleared = useCallback(
+    (result: CleanupResult, clearedTitle: string) => {
+      const outcome = clearOutcome(result, clearedTitle, formatBytes);
+      if (!outcome.offerDelete) {
+        showAlert(outcome.title, outcome.body);
+        return;
+      }
+      showAlert(outcome.title, outcome.body, [
+        { text: "Keep", style: "cancel" },
+        {
+          text: "Delete anyway",
+          style: "destructive",
+          onPress: async () => {
+            setIsClearing(true);
+            try {
+              const deleted = await deleteKeptSoleCopies(result.keptSoleCopies.files);
+              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              const told = deletedOutcome(deleted, formatBytes);
+              showAlert(told.title, told.body);
+              loadData();
+            } catch (error) {
+              console.error("[StorageScreen] Error deleting kept files:", error);
+              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+              showAlert("Error", "Failed to clear");
+            } finally {
+              setIsClearing(false);
+            }
+          },
+        },
+      ]);
+    },
+    [showAlert, loadData],
+  );
+
   // Clear all cache
   const handleClearAll = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -146,10 +183,7 @@ export default function StorageScreen() {
             try {
               const result = await clearAll();
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              showAlert(
-                "Cache Cleared",
-                `Freed ${formatBytes(result.freedBytes)}${keptNote(result)}`,
-              );
+              tellCleared(result, "Cache Cleared");
               gaugeProgress.value = 0;
               loadData();
             } catch (error) {
@@ -163,7 +197,7 @@ export default function StorageScreen() {
         },
       ],
     );
-  }, [showAlert, loadData, gaugeProgress]);
+  }, [showAlert, loadData, gaugeProgress, tellCleared]);
 
   // Clear by type
   const handleClearType = useCallback(
@@ -179,7 +213,7 @@ export default function StorageScreen() {
             try {
               const result = await clearMediaType(type);
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              showAlert("Cleared", `Freed ${formatBytes(result.freedBytes)}${keptNote(result)}`);
+              tellCleared(result, "Cleared");
               loadData();
             } catch (error) {
               console.error("[StorageScreen] Error clearing:", error);
@@ -192,7 +226,7 @@ export default function StorageScreen() {
         },
       ]);
     },
-    [showAlert, loadData],
+    [showAlert, loadData, tellCleared],
   );
 
   // Smart cleanup

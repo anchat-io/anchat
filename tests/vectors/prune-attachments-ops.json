@@ -1,10 +1,41 @@
 [
   {
-    "name": "due_claims",
-    "sql": "SELECT file_id, attachment_id, released_min FROM file_claims\n\t\t WHERE (released_min IS NOT NULL OR expires_min \u003c= ?) AND file_id \u003e ?\n\t\t ORDER BY file_id\n\t\t LIMIT ?"
+    "name": "expired_claims",
+    "sql": "SELECT file_id FROM file_claims WHERE released_min IS NULL AND expires_min \u003c= ?"
   },
   {
-    "name": "delete_claim",
-    "sql": "DELETE FROM file_claims WHERE file_id = ? AND attachment_id = ?"
+    "name": "release_expired",
+    "sql": "UPDATE file_claims SET released_min = ? WHERE released_min IS NULL AND expires_min \u003c= ?"
+  },
+  {
+    "name": "released_claims",
+    "sql": "SELECT file_id FROM file_claims WHERE released_min IS NOT NULL"
+  },
+  {
+    "name": "pass at minute 100",
+    "ops": [
+      {
+        "sql": "INSERT INTO file_erasures (file_id, privacy, cleared, queued_min)\n\t\t SELECT DISTINCT q.file_id, ?, ?, CAST(unixepoch('now') / 60 AS INTEGER)\n\t\t FROM (SELECT file_id FROM file_claims WHERE released_min IS NULL AND expires_min \u003c= ?) q WHERE q.file_id IS NOT NULL\n\t\t ON CONFLICT(file_id) DO UPDATE SET privacy = MAX(privacy, excluded.privacy),\n\t\t                                    cleared = MAX(cleared, excluded.cleared)",
+        "args": [
+          0,
+          0,
+          100
+        ]
+      },
+      {
+        "sql": "UPDATE file_claims SET released_min = ? WHERE released_min IS NULL AND expires_min \u003c= ?",
+        "args": [
+          100,
+          100
+        ]
+      },
+      {
+        "sql": "INSERT INTO file_erasures (file_id, privacy, cleared, queued_min)\n\t\t SELECT DISTINCT q.file_id, ?, 0, CAST(unixepoch('now') / 60 AS INTEGER)\n\t\t FROM (SELECT file_id FROM file_claims WHERE released_min IS NOT NULL) q WHERE q.file_id IS NOT NULL\n\t\t ON CONFLICT(file_id) DO NOTHING",
+        "args": [
+          1
+        ]
+      }
+    ],
+    "sql": ""
   }
 ]

@@ -10,17 +10,22 @@
  * so the row was marked `unpinned_at` and the bubble said "No longer
  * stored" for good, on a file a few seconds later anyone could have read.
  *
- * The SDK (0.4.7) gives these answers no code of their own: the 404 is a
- * `NotFoundError` with the generic `NOT_FOUND`/`HTTP_404`, and the gateway sets no
- * `retryable` on it. So the gateway's own words are matched, conservatively (each
- * phrase names a wait, none can be said of a file that is gone), beside the
- * `retryable` verdict and the statuses that mean "ask again". An Orama ticket asks
- * for a distinct retryable status; when it lands, its code joins `retryable` here.
+ * The gateway names both answers by code: `CONTENT_NOT_YET_VISIBLE` for content
+ * the namespace holds that the node asked does not serve yet (still HTTP 404, so
+ * the code is what tells it from a file that is gone), and `STORAGE_UNREACHABLE`
+ * for a cluster it could not ask. The SDK unwraps the answer's envelope, so the
+ * code is the error's `code`. A gateway from before these codes answers the same
+ * waits with the generic `NOT_FOUND` and only its words say which it is, so the
+ * words are still matched, conservatively (each phrase names a wait, none can be
+ * said of a file that is gone), beside the `retryable` verdict and the statuses
+ * that mean "ask again".
  */
 
 import { isTransportDown } from "@/shared/transportDown";
 
-/** The gateway's words for content stored but not yet served by the node asked. */
+/** The gateway's codes for a wait: content on its way to the node asked, a cluster it could not ask. */
+const WAIT_CODES: ReadonlySet<string> = new Set(["CONTENT_NOT_YET_VISIBLE", "STORAGE_UNREACHABLE"]);
+/** The gateway's words for content stored but not yet served by the node asked (a gateway without the codes). */
 const NOT_YET_VISIBLE = /not yet visible|pinned moments ago|retry shortly/i;
 /** The gateway's words for a cluster it could not ask where the content is. */
 const CLUSTER_UNREACHABLE = /could not be reached/i;
@@ -28,6 +33,7 @@ const CLUSTER_UNREACHABLE = /could not be reached/i;
 const ASK_AGAIN_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 
 interface StorageAnswer {
+  code?: unknown;
   httpStatus?: unknown;
   message?: unknown;
   retryable?: unknown;
@@ -43,8 +49,9 @@ export function isStorageNotYetAvailable(err: unknown): boolean {
   if (err === null || typeof err !== "object" || isTransportDown(err)) return false;
   const answer = err as StorageAnswer;
   if (typeof answer.httpStatus !== "number") return false;
+  if (typeof answer.code === "string" && WAIT_CODES.has(answer.code)) return true;
   const message = typeof answer.message === "string" ? answer.message : "";
-  // The words first: a gateway that marks every refusal `retryable: false` must
+  // The words before `retryable`: a gateway that marks every refusal `retryable: false` must
   // not turn "retry shortly" into a release.
   if (NOT_YET_VISIBLE.test(message) || CLUSTER_UNREACHABLE.test(message)) return true;
   if (answer.retryable === true) return true;
@@ -57,6 +64,23 @@ export function isStorageNotYetAvailable(err: unknown): boolean {
  */
 export function isStorageNotFound(err: unknown): boolean {
   return (err as StorageAnswer | null)?.httpStatus === 404 && !isStorageNotYetAvailable(err);
+}
+
+/** The network released the file and this phone holds no copy of it. */
+export class AttachmentReleasedError extends Error {
+  constructor() {
+    super("the file is no longer stored on the network and this phone holds no copy");
+    this.name = "AttachmentReleasedError";
+  }
+}
+
+/**
+ * The storage network no longer holds the file: its row says so
+ * (`AttachmentReleasedError`), or the download answered the final 404 of a file
+ * released (`isStorageNotFound`). A release, never a failure: nothing tries it again.
+ */
+export function isStorageReleased(err: unknown): boolean {
+  return err instanceof AttachmentReleasedError || isStorageNotFound(err);
 }
 
 /**

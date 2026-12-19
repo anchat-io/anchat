@@ -114,19 +114,19 @@ function pinTargetOf(want, networkJson) {
  * reads its seed from Infisical `/functions` (tier-keys, directory-keys,
  * token-keys, glog-receipt-key) is run under `infisical run --env <slug>`, and
  * nothing in the seed says which namespace it is: the folder's
- * STORAGE_GATEWAY_URL does (the gateway the functions' storage calls go to,
- * which secrets-sync holds to the namespace gateway, infisical-lib
+ * NAMESPACE_GATEWAY_URL does (secrets-catalog.cjs FROM_NAMESPACE, which
+ * secrets-sync holds to the namespace gateway, infisical-lib
  * namespaceProblems). It must be the target's namespace gateway, or the run
  * would pin one network's key under the other's id. Never prints a value.
  */
 function pinSeedEnvProblem(env, networkGateway, namespace) {
-  const url = env.STORAGE_GATEWAY_URL;
+  const url = env.NAMESPACE_GATEWAY_URL;
   if (typeof url !== "string" || url.trim() === "") {
-    return "STORAGE_GATEWAY_URL is not in the environment: run it with the target's function secrets in the environment (its secrets file or vault)";
+    return "NAMESPACE_GATEWAY_URL is not in the environment: run it with the target's function secrets in the environment (its secrets file or vault)";
   }
   const want = namespaceGatewayOf(networkGateway, namespace);
   if (url.trim().replace(/\/+$/, "") !== want) {
-    return `the environment's STORAGE_GATEWAY_URL is not the gateway of ${namespace} on this network (${want}): the seed is another namespace's (the secrets named are the wrong environment's)`;
+    return `the environment's NAMESPACE_GATEWAY_URL is not the gateway of ${namespace} on this network (${want}): the seed is another namespace's (the secrets named are the wrong environment's)`;
   }
   return null;
 }

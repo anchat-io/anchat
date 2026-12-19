@@ -58,7 +58,11 @@ function renderSecretsFile(randomBytes) {
       `${name}=${value}`,
     );
   }
-  out.push("", "# --- From your Orama namespace (required: secrets:sync refuses them empty).");
+  out.push(
+    "",
+    "# --- From your Orama namespace (required: secrets:sync refuses it empty). It says",
+    "# which namespace this file is for, and is never set as a function secret.",
+  );
   for (const [name, what] of Object.entries(catalog.FROM_NAMESPACE)) {
     out.push(`# ${what}`, `${name}=`);
   }

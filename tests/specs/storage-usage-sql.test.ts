@@ -1,8 +1,8 @@
 /**
- * storage.usage's two reads, EXECUTED: the caller's pinned bytes, and of those
- * the ones a "Free up space" has marked and the storage network has not yet
- * released — counted only while the clearing's job is still owed, so a job that
- * was given up leaves the card waiting on nothing. Written to
+ * storage.usage's reads, EXECUTED: the caller's bytes not released (what the
+ * quota judges), and the bytes on their way off the network — queued for
+ * erasure, or marked by a change whose job is still owed, so a job that was
+ * given up leaves the card waiting on nothing. Written to
  * tests/vectors/storage-usage-ops.json by
  * serverless/storage-usage/vectors_test.go, run here against a real SQLite with
  * db/schema.server.sql.
@@ -72,45 +72,34 @@ describe("storage.usage", () => {
     expect(sum(V.releasing)).toBe(100);
   });
 
-  it("claims released and not yet reclaimed are used; those an owed clearing names are being released", () => {
+  it("claims: only those not released are used; those released and queued are being released", () => {
     db.exec(`INSERT INTO file_claims (file_id, user_id, attachment_id, size_bytes, claimed_min, expires_min, released_min)
-             VALUES ('f1', 'user-1', 'c1', 7, 1, 9, 2),       -- released by a clearing still owed
-                    ('f3', 'user-1', 'c3', 3, 1, 9, 4),       -- released by a delete for everyone (or a clearing given up)
+             VALUES ('f1', 'user-1', 'c1', 7, 1, 9, 2),       -- released, queued
+                    ('f3', 'user-1', 'c3', 3, 1, 9, 4),       -- released, its erase done or lost
                     ('f2', 'user-1', 'c2', 40, 1, 9, NULL),   -- held, counted as claimed
                     ('f9', 'someone', 'c9', 5000, 1, 9, 2);   -- someone else's
-             INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at)
-             VALUES ('k2', '', 'job', 'job', 'storage.clear-attachments', '{"owner":"user-1","released_min":2}', '', 1)`);
-    const both = () =>
+             INSERT INTO file_erasures (file_id, privacy, cleared, queued_min) VALUES ('f1', 1, 1, 2), ('f9', 1, 1, 2)`);
+    const queued = () =>
       db
-        .prepare(V["claims released"].sql)
-        .get(...((V["claims released"].args ?? []) as never[])) as {
-        released: number;
-        releasing: number;
-      };
-    // MUTATION: the user filter dropped — 5000 of someone else's. MUTATION:
-    // the owed-job condition dropped — f3 counts as being released for ever.
-    expect(both()).toEqual({ released: 10, releasing: 7 });
+        .prepare(V["releasing queued"].sql)
+        .get(...((V["releasing queued"].args ?? []) as never[])) as { s: number; since: number };
     // MUTATION: the released filter dropped from the quota read — a release frees no quota.
     expect(sum(V.claimed)).toBe(40);
-    // Unpinned (the job deletes the claim): nothing left of it.
-    db.exec(`DELETE FROM file_claims WHERE file_id = 'f1'`);
-    expect(both()).toEqual({ released: 3, releasing: 0 });
-    // A clearing given up (its owed row deleted): still used, no longer being released.
-    db.exec(
-      `UPDATE file_claims SET released_min = 2 WHERE file_id = 'f3'; DELETE FROM fanout_owed WHERE change_key = 'k2'`,
-    );
-    expect(both()).toEqual({ released: 3, releasing: 0 });
+    // MUTATION: the user filter dropped — 5000 of someone else's.
+    expect(queued()).toEqual({ s: 7, since: 2 });
+    db.exec(`DELETE FROM file_erasures WHERE file_id = 'f1'`);
+    expect(queued()).toEqual({ s: 0, since: null });
   });
 
-  it("a group avatar charged to the caller is used, once per file, until its claim goes", () => {
+  it("a group photo charged to the caller is not used: it is the group's, and no Free up space releases it", () => {
     db.exec(`INSERT INTO avatar_files (cid, owner, size_bytes, charged_to)
              VALUES ('g1', 'conversation:c1', 300, 'user-1'),
                     ('g1', 'conversation:c2', 300, 'user-1'),   -- the same file in another of its groups
                     ('g2', 'release:conversation:c3', 50, 'user-1'), -- not a group's claim
                     ('g3', 'conversation:c4', 7000, 'someone'),
                     ('u1', 'user:user-1', NULL, NULL);          -- a profile avatar: measured, not counted`);
-    // MUTATION: counted per row — 300 twice. MUTATION: the charge filter dropped — someone's 7000.
-    expect(sum(V.used)).toBe(100 + 1 + 1000 + 300);
+    // MUTATION: the group photos' sum added back — 300 more the button never frees.
+    expect(sum(V.used)).toBe(100 + 1 + 1000);
     // Nothing of an avatar is "being released" by a clearing.
     expect(sum(V.releasing)).toBe(100);
     db.exec(`DELETE FROM avatar_files WHERE cid = 'g1'`);
