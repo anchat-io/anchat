@@ -309,9 +309,11 @@ describe("a group's avatar is charged to its creator", () => {
   test("within the group photos' bound with it, the group is born", () => {
     photo(budget() - charged());
     committed(ops());
-    expect(one(`SELECT COUNT(*) AS n FROM conversations WHERE conversation_id = 'conv-4'`)).toEqual({
-      n: 1,
-    });
+    expect(one(`SELECT COUNT(*) AS n FROM conversations WHERE conversation_id = 'conv-4'`)).toEqual(
+      {
+        n: 1,
+      },
+    );
   });
 
   test("one byte past the bound fails at the bound's statement, on a key, and writes nothing", () => {
@@ -350,3 +352,39 @@ describe("a group's avatar is charged to its creator", () => {
   });
 });
 
+describe("the public groups an account owns are held to its plan in the creation's commit", () => {
+  const ops = () => VECTORS["a public group"];
+  const boundIndex = () => changeIndex(ops(), "is_public = 1");
+  const limit = () => {
+    const args = ops()[boundIndex()].args as number[];
+    return Number(args[args.length - 1]);
+  };
+  /** `n` live public groups user-1 created, and some that must not count. */
+  const owned = (n: number) => {
+    const add = db.prepare(
+      `INSERT INTO conversations (conversation_id, conversation_type, created_by, created_at, updated_at, status, is_public)
+       VALUES (?, 'GROUP', ?, 't', 't', ?, ?)`,
+    );
+    for (let i = 0; i < n; i++) add.run(`owned-${i}`, "user-1", "ACTIVE", 1);
+    // Not counted: a deleted group, someone else's.
+    add.run("deleted-1", "user-1", "DELETED", 1);
+    add.run("theirs-2", "user-9", "ACTIVE", 1);
+    db.exec(`UPDATE conversations SET deleted_at = 't' WHERE conversation_id = 'deleted-1'`);
+  };
+
+  test("the last place is taken; one past it fails at the limit's statement, on a key, writing nothing", () => {
+    expect(limit()).toBe(50);
+    owned(limit() - 1);
+    committed(ops());
+  });
+
+  test("one past the plan's limit is refused, and nothing of the group is written", () => {
+    owned(limit());
+    // MUTATION: the statement dropped — a paid account creates without end.
+    // MUTATION: deleted or other accounts' groups counted — refused before the limit.
+    expect(run(ops())).toEqual({ failedAt: boundIndex(), constraint: true });
+    expect(
+      all(`SELECT conversation_id FROM conversations WHERE conversation_id = 'conv-1'`),
+    ).toEqual([]);
+  });
+});

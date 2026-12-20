@@ -17,6 +17,7 @@ import { showAlert } from "@/shared/alert";
 
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { rollbackFailedGroupConversation } from "@/core/use-cases/conversations/rollbackFailedGroupConversation";
+import { rollbackRefusedRoomCreate } from "@/core/use-cases/groups/rollbackRefusedRoomCreate";
 import { countUnsentMessages } from "@/core/use-cases/conversations/countUnsentMessages";
 import {
   JOIN_REQUEST_CREATE_OP,
@@ -203,6 +204,22 @@ async function handleFailedGroupConversation(payload: OutboxOpFailed): Promise<v
       code: payload.code,
     });
     showAlert("Couldn't create group", formatUserError(privateGroupCreateRefused) + dropped);
+  } else if (payload.reason === "group_limit") {
+    // The public groups this account owns are at its plan's limit (the server holds it in the
+    // creation's commit). Not an upgrade prompt for VIP: there is no plan above it.
+    const myTier = subscriptionService.peekTier(authStore.getState().userId ?? "") ?? "FREE";
+    const body =
+      myTier === "VIP"
+        ? "VIP includes up to 50 public groups. Delete one or hand one over to create another."
+        : "Premium includes up to 10 public groups. Delete one or hand one over, or upgrade to VIP for up to 50.";
+    showAlert("Group limit reached", body + dropped);
+  } else if (payload.reason === "group_create_budget") {
+    // More creations in the last hour or day than an account makes: refused for good,
+    // taken back above, made again later.
+    showAlert(
+      "Too many new groups",
+      "You've created many groups in a short time. Try again later." + dropped,
+    );
   } else if (payload.code === "TIER_GATE") {
     const myTier = subscriptionService.peekTier(authStore.getState().userId ?? "") ?? "FREE";
     // Map the server's reason to the matching upgrade copy.
@@ -766,6 +783,33 @@ async function handleFailedPrivacyException(payload: OutboxOpFailed): Promise<vo
  * delete it: the room still exists there, so it comes back here
  * (restoreRefusedRoomDelete — the tombstone kept it).
  */
+/**
+ * room.create refused for good: the room exists nowhere else, so it goes from this
+ * device with what was typed into it, and the admin is told why.
+ */
+async function handleFailedRoomCreate(payload: OutboxOpFailed): Promise<void> {
+  const infra = getLocalFirstInfra();
+  try {
+    const taken = await rollbackRefusedRoomCreate(payload.outboxId, {
+      db: infra.db,
+      outbox: infra.outboxRepo,
+      groupLog: infra.groupLogStore,
+    });
+    if (!taken) return;
+    // The room's own sentence when it is the rooms limit; any other refusal is said plainly
+    // (the server's words name an internal rule).
+    const body =
+      payload.reason === "room_limit" && payload.message
+        ? payload.message
+        : "The room could not be created. Please try again.";
+    showAlert("Couldn't create room", body);
+  } catch (err) {
+    logger.error("outbox_failure.room_create_rollback_error", err, {
+      outboxId: payload.outboxId,
+    });
+  }
+}
+
 async function handleFailedRoomDelete(payload: OutboxOpFailed): Promise<void> {
   const infra = getLocalFirstInfra();
   try {
@@ -1087,6 +1131,8 @@ export async function handleOutboxOpFailed(p: OutboxOpFailed): Promise<void> {
     await handleRefusedGroupBan(p);
   } else if (p.op === "room.delete") {
     await handleFailedRoomDelete(p);
+  } else if (p.op === "room.create") {
+    await handleFailedRoomCreate(p);
   } else if (p.op === "conversation.update") {
     handleRefusedGroupUpdate(p);
   } else if (p.op === USERNAME_SET_OP) {

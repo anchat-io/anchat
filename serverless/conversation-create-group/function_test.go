@@ -102,13 +102,17 @@ func withMembers(ids ...string) string {
 // run sends `body` from user-1 with `reads` after the caller and the record
 // read (none recorded), the genesis guard's reads, the commit answered `tx`
 // (none: it fails) and nothing owed after it.
+// budget: the creation budget's commit, which spends one (AckGroupCreateBudgetSpent).
+const budget = oh.TxAuto
+
 func run(t *testing.T, body string, reads []string, tx ...string) string {
 	t.Helper()
 	oh.ResetHost()
 	oh.Host.CallerJWT = "user-1"
 	oh.Host.QueryResults = append(append([]string{finished, oh.NoRecord}, withReservation(body, reads)...), oh.NothingOwed)
 	oh.Host.BatchResults = guardReads()
-	oh.Host.TxResults = tx
+	// The creation budget's commit first (AckGroupCreateBudgetSpent), then the creation's.
+	oh.Host.TxResults = append([]string{budget}, tx...)
 	storedAvatars(body)
 	return oh.RunMain(t, main, body)
 }
@@ -402,7 +406,7 @@ func TestCreateGroup_anotherRequestUnderTheSameKeyIsAConflict(t *testing.T) {
 		oh.RecordedRow(t, other, true, 4, `{"result":{"conversation_id":"conv-1","server_seq":4}}`)}
 	oh.Host.QueryResults = append(append(oh.Host.QueryResults, public()...), oh.NameFreeRows, oh.NothingOwed) // the rest would create
 	oh.Host.BatchResults = guardReads()
-	oh.Host.TxResults = []string{oh.TxAuto}
+	oh.Host.TxResults = []string{budget, oh.TxAuto}
 
 	ack := oh.RunMain(t, main, createBody(1, "a-group"))
 
@@ -420,7 +424,7 @@ func TestCreateGroup_aRecordReadThatFailedIsRetryableAndCreatesNothing(t *testin
 	// closed stops the creation.
 	oh.Host.QueryResults = append(append([]string{finished, ``}, public()...), oh.NothingOwed)
 	oh.Host.BatchResults = guardReads()
-	oh.Host.TxResults = []string{oh.TxAuto}
+	oh.Host.TxResults = []string{budget, oh.TxAuto}
 
 	ack := oh.RunMain(t, main, createBody(1, "a-group"))
 
@@ -508,7 +512,7 @@ func TestCreateGroup_everyOtherGateStillRefuses(t *testing.T) {
 		oh.Host.CallerJWT = "user-1"
 		oh.Host.QueryResults = append([]string{finished, oh.NoRecord}, withReservation(c.body, c.reads)...)
 		oh.Host.BatchResults = guardReads()
-		oh.Host.TxResults = []string{oh.TxAuto}
+		oh.Host.TxResults = []string{budget, oh.TxAuto}
 
 		ack := oh.RunMain(t, main, c.body)
 
@@ -615,8 +619,9 @@ func TestCreateGroup_sv1_itsAvatarIsMeasuredBeforeTheCommit(t *testing.T) {
 			t.Fatalf("%s: answered %s (retryable %v); got %s", name, c.want, c.retryable, ack)
 		}
 		// MUTATION: the stat's answer ignored — the file claimed unmeasured.
+		// MUTATION: the creation budget charged before the checks — a refusal costs a creation.
 		if len(oh.Host.TxOps) != 0 {
-			t.Fatalf("%s: nothing is committed", name)
+			t.Fatalf("%s: nothing is committed, the budget's charge included", name)
 		}
 	}
 }
@@ -631,7 +636,7 @@ func TestCreateGroup_aHeldSlugIsRefused_aGrantedOneCreatedAndItsGrantConsumed(t 
 	oh.Host.CallerJWT = "user-1"
 	oh.Host.QueryResults = append(append([]string{finished, oh.NoRecord}, withReservationAs(body, public(), oh.NameHeldRows)...), oh.NothingOwed)
 	oh.Host.BatchResults = guardReads()
-	oh.Host.TxResults = []string{oh.TxAuto}
+	oh.Host.TxResults = []string{budget, oh.TxAuto}
 	ack := oh.RunMain(t, main, body)
 	// MUTATION: the hold ignored — a slug the operator holds is taken.
 	if !strings.Contains(ack, "this slug is reserved") || created(t) {
@@ -643,7 +648,7 @@ func TestCreateGroup_aHeldSlugIsRefused_aGrantedOneCreatedAndItsGrantConsumed(t 
 	oh.Host.CallerJWT = "user-1"
 	oh.Host.QueryResults = append(append([]string{finished, oh.NoRecord}, withReservationAs(body, public(), oh.NameGrantedRows)...), oh.NothingOwed)
 	oh.Host.BatchResults = guardReads()
-	oh.Host.TxResults = []string{oh.TxAuto}
+	oh.Host.TxResults = []string{budget, oh.TxAuto}
 	ack = oh.RunMain(t, main, body)
 	if !strings.Contains(ack, `"ok":true`) {
 		t.Fatalf("a granted reserved slug is created; got %s", ack)
@@ -671,7 +676,7 @@ func TestCreateGroup_aHeldSlugIsRefused_aGrantedOneCreatedAndItsGrantConsumed(t 
 	oh.Host.CallerJWT = "user-1"
 	oh.Host.QueryResults = append(append([]string{finished, oh.NoRecord}, withReservationAs(body, public(), oh.NameGrantedRows)...), oh.NothingOwed)
 	oh.Host.BatchResults = guardReads()
-	oh.Host.TxResults = []string{string(failed)}
+	oh.Host.TxResults = []string{budget, string(failed)}
 	ack = oh.RunMain(t, main, body)
 	if !strings.Contains(ack, `"name_reserved"`) || !strings.Contains(ack, `"AUTH_FORBIDDEN"`) {
 		t.Fatalf("a grant spent since the read fails the commit by name; got %s", ack)
@@ -684,7 +689,7 @@ func TestCreateGroup_aFailedReservationReadIsRetryableAndCreatesNothing(t *testi
 	oh.Host.CallerJWT = "user-1"
 	oh.Host.QueryResults = append([]string{finished, oh.NoRecord}, withReservationAs(body, public(), ``)...)
 	oh.Host.BatchResults = guardReads()
-	oh.Host.TxResults = []string{oh.TxAuto}
+	oh.Host.TxResults = []string{budget, oh.TxAuto}
 	ack := oh.RunMain(t, main, body)
 	if !strings.Contains(ack, `"STORAGE_ERROR"`) || !strings.Contains(ack, `"retryable":true`) || created(t) {
 		t.Fatalf("could not read is retryable, never free; got %s", ack)
@@ -702,7 +707,7 @@ func TestCreateGroup_aGrantedAccountCreatesItsGroup_anotherIsRefused_aSecondCrea
 		oh.Host.CallerJWT = jwt
 		oh.Host.QueryResults = append(append([]string{finished, oh.NoRecord}, withReservationAs(body, public(), reservation)...), oh.NothingOwed)
 		oh.Host.BatchResults = guardReads()
-		oh.Host.TxResults = []string{tx}
+		oh.Host.TxResults = []string{budget, tx}
 		return oh.RunMain(t, main, body)
 	}
 	// The grantee creates: done, its grant consumed in the creation's commit.
@@ -737,5 +742,62 @@ func TestCreateGroup_aGrantedAccountCreatesItsGroup_anotherIsRefused_aSecondCrea
 	failed, _ = json.Marshal(map[string]interface{}{"committed": false, "failed_index": slugAt, "results": results[:slugAt+1]})
 	if ack := script("user-1", oh.NameFreeRows, string(failed)); !strings.Contains(ack, "slug already taken") {
 		t.Fatalf("a second creation with the slug is taken; got %s", ack)
+	}
+}
+
+// HOW MANY PUBLIC GROUPS ONE ACCOUNT OWNS is held in the creation's own commit: a
+// statement after the row's insert counts the creator's live public groups against
+// its plan's limit and fails on the row's key past it, answered CONFLICT
+// group_limit, for good, with a sentence a build before this one prints as it is.
+func TestCreateGroup_theCreatorsPublicGroupsAreHeldToItsPlanInTheCommit(t *testing.T) {
+	body := createBody(1, "a-group")
+	run(t, body, vip, oh.TxAuto)
+	ops := oh.CommitWith(t, "INSERT INTO conversations")
+	at := indexOf(ops, oh.LivePublicGroupsOwnedSQL)
+	// MUTATION: the statement dropped — a paid account creates without end.
+	if at < 0 {
+		t.Fatalf("the owned-groups limit is a statement of the commit; ops %v", ops)
+	}
+	// The creator, and its plan's limit (VIP 50).
+	if args := fmt.Sprint(ops[at].Args); !strings.Contains(args, "user-1") || !strings.Contains(args, "50") {
+		t.Fatalf("held to the creator's own plan; args %s", args)
+	}
+	if oh.PublicGroupsOwnedLimit("PREMIUM") != 10 || oh.PublicGroupsOwnedLimit("VIP") != 50 ||
+		oh.PublicGroupsOwnedLimit("FREE") != 0 {
+		t.Fatalf("Premium 10, VIP 50, Free none")
+	}
+	// MUTATION: answered as the slug taken, or as a plan to upgrade to (TIER_GATE).
+	ack := run(t, body, vip, constraintAt(at))
+	if !strings.Contains(ack, `"CONFLICT"`) || !strings.Contains(ack, oh.ReasonGroupLimit) ||
+		!strings.Contains(ack, oh.GroupLimitMessage) || !strings.Contains(ack, `"retryable":false`) {
+		t.Fatalf("past the limit is refused by name, for good; got %s", ack)
+	}
+}
+
+// A creation over the hour's or the day's budget is refused RATE_LIMITED by name,
+// retryable, and nothing of the group is written. The budget is charged last, so a
+// creation refused by an earlier check costs nothing.
+func TestCreateGroup_aCreationOverTheBudgetIsRefusedForGoodAndWritesNoGroup(t *testing.T) {
+	const overBudget = `{"committed":true,"results":[{"kind":"exec","rows_affected":1},{"kind":"exec","rows_affected":0}]}`
+	oh.ResetHost()
+	oh.Host.CallerJWT = "user-1"
+	body := createBody(1, "a-group")
+	// Every check of the creation passes; the budget, charged last, is spent.
+	oh.Host.QueryResults = append(append([]string{finished, oh.NoRecord}, withReservation(body, vip)...), oh.NothingOwed)
+	oh.Host.BatchResults = append(guardReads(), `{"results":[{"rows":[]},{"rows":[{"hour_limit":10}]}]}`)
+	oh.Host.TxResults = []string{overBudget, `{"rows":[]}`, `{"rows":[{"hour_limit":10}]}`}
+	storedAvatars(body)
+	ack := oh.RunMain(t, main, body)
+	// MUTATION: no budget — a create-and-delete loop without end.
+	// MUTATION: RATE_LIMITED — the app holds the group back for an hour, a group in the
+	// creator's list that nobody else can see.
+	if !strings.Contains(ack, `"CONFLICT"`) || !strings.Contains(ack, oh.ReasonGroupCreateBudget) ||
+		!strings.Contains(ack, `"retryable":false`) || !strings.Contains(ack, `"retry_after"`) {
+		t.Fatalf("over budget is a final CONFLICT by name, with retry_after; got %s", ack)
+	}
+	for _, tx := range oh.Host.TxOps {
+		if strings.Contains(tx, "INSERT INTO conversations") {
+			t.Fatalf("no group is written over budget")
+		}
 	}
 }

@@ -115,6 +115,16 @@
       },
       {
         "kind": "exec",
+        "sql": "INSERT INTO group_rooms SELECT * FROM group_rooms\n\t\t  WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t    AND (SELECT COUNT(*) FROM group_rooms WHERE parent_group_id = ?) \u003e ?",
+        "args": [
+          "room-1",
+          "room.create:c8a3c94817d8a644a8c60b57d0c73fe9d1acbd87b523ba507f8cac7cdd1f2b49",
+          "group-1",
+          20
+        ]
+      },
+      {
+        "kind": "exec",
         "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "conversation/group-1",
@@ -348,6 +358,16 @@
           "group-1",
           "room.create:bc65c111abc152bb6173804befd880ee0eecb6d90397ac60f9072118835d67e5",
           "room"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_rooms SELECT * FROM group_rooms\n\t\t  WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t    AND (SELECT COUNT(*) FROM group_rooms WHERE parent_group_id = ?) \u003e ?",
+        "args": [
+          "room-4",
+          "room.create:bc65c111abc152bb6173804befd880ee0eecb6d90397ac60f9072118835d67e5",
+          "group-1",
+          20
         ]
       },
       {
@@ -589,6 +609,16 @@
       },
       {
         "kind": "exec",
+        "sql": "INSERT INTO group_rooms SELECT * FROM group_rooms\n\t\t  WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t    AND (SELECT COUNT(*) FROM group_rooms WHERE parent_group_id = ?) \u003e ?",
+        "args": [
+          "room-2",
+          "room.create:56019c2e8cec421b6e2da6ffe060961906087bbc75affd978571c05579effee2",
+          "group-1",
+          20
+        ]
+      },
+      {
+        "kind": "exec",
         "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('room_id', r.room_id, 'conversation_id', COALESCE(r.conversation_id, ''), 'parent_group_id', COALESCE(r.parent_group_id, ''), 'name', COALESCE(r.name, ''), 'description', r.description, 'emoji', r.emoji, 'is_default', COALESCE(r.is_default, 0), 'sort_order', COALESCE(r.sort_order, 0), 'posting_admins_only', COALESCE(r.posting_admins_only, 0), 'created_by', COALESCE(r.created_by, ''), 'created_at', COALESCE(r.created_at, ''), 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM group_rooms r WHERE r.room_id = ?) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "conversation/group-1",
@@ -822,6 +852,16 @@
           "group-1",
           "room.create:308ecd26d550cad136a94e17a1d4667e9e4b9d8b7f77624c3dbca590906ab941",
           "room"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO group_rooms SELECT * FROM group_rooms\n\t\t  WHERE room_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t    AND (SELECT COUNT(*) FROM group_rooms WHERE parent_group_id = ?) \u003e ?",
+        "args": [
+          "room-theirs",
+          "room.create:308ecd26d550cad136a94e17a1d4667e9e4b9d8b7f77624c3dbca590906ab941",
+          "group-1",
+          20
         ]
       },
       {

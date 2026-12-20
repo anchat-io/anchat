@@ -80,10 +80,11 @@
       "pair-code:user-1",
       "archive-want:user-1",
       "escrowfetch:user-1",
-      "nft-reconcile:user-1"
+      "nft-reconcile:user-1",
+      "group-create:user-1"
     ],
     "kind": "exec",
-    "sql": "DELETE FROM user_lookups WHERE caller_user_id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "sql": "DELETE FROM user_lookups WHERE caller_user_id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   },
   {
     "args": [

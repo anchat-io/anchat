@@ -135,7 +135,8 @@ func TestVanish_endsTheAccountsLookupBudgetWithIt(t *testing.T) {
 	// MUTATION: the archive-want signal budget's rows left behind - when the account asked for keys.
 	// MUTATION: the escrow-read budget's rows left behind - when the account read its profile escrow.
 	// MUTATION: the NFT-reconcile budget's rows left behind - when the account asked its NFT tier again.
-	if got := oh.ArgsOf(ops, "DELETE FROM user_lookups WHERE caller_user_id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"); got != "[[user-1 self-revoke:user-1 block:user-1 gift:user-1 group-invite:user-1 join-request:user-1 archivekeymail:user-1 fetchcaps:user-1 pushtopic:user-1 pair-code:user-1 archive-want:user-1 escrowfetch:user-1 nft-reconcile:user-1]]" {
+	// MUTATION: the group-creation budget's rows left behind - when the account created public groups.
+	if got := oh.ArgsOf(ops, "DELETE FROM user_lookups WHERE caller_user_id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"); got != "[[user-1 self-revoke:user-1 block:user-1 gift:user-1 group-invite:user-1 join-request:user-1 archivekeymail:user-1 fetchcaps:user-1 pushtopic:user-1 pair-code:user-1 archive-want:user-1 escrowfetch:user-1 nft-reconcile:user-1 group-create:user-1]]" {
 		t.Fatalf("every lookup row of the account must go, and only its own; got %s", got)
 	}
 	// MUTATION: only the Helius relay key deleted — the Alchemy and Esplora budgets of a gone

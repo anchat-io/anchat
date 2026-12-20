@@ -225,6 +225,19 @@ func main() {
 			append([]interface{}{req.CreatedAt}, membersArgs...)...,
 		),
 	}
+	// HOW MANY ROOMS THE GROUP HOLDS, held in the commit: every room mirrors every
+	// member of its group, so rooms multiply the group's rows. This statement fails
+	// on the new room's own key when the group's rooms, the new one counted, exceed
+	// oh.PublicGroupMaxRooms. A group already over it keeps its rooms.
+	// MUTATION: the statement dropped — one admin makes rooms without end.
+	roomLimitAt := len(change)
+	change = append(change, oh.Exec(
+		`INSERT INTO group_rooms SELECT * FROM group_rooms
+		  WHERE room_id = ? AND `+applied.SQL+`
+		    AND (SELECT COUNT(*) FROM group_rooms WHERE parent_group_id = ?) > ?`,
+		append(append([]interface{}{req.RoomID}, applied.Args...),
+			req.ParentGroupID, oh.PublicGroupMaxRooms)...,
+	))
 	// Every member's feed is told of the room's conversation —
 	// at the room's seq — and then of the room — at the parent's — so an idle
 	// member resolves the room's parent and holds its row before a room
@@ -250,6 +263,14 @@ func main() {
 		Event: w.EventFrom(home, "room.created", oh.RoomJSON("r"), `FROM group_rooms r WHERE r.room_id = ?`,
 			[]interface{}{req.RoomID}, roomIDs, oh.StampServerSeq),
 		Owe: owe,
+		Taken: func(at int) bool {
+			if at != roomLimitAt {
+				return false
+			}
+			oh.AckErrorWithDetails("CONFLICT", oh.RoomLimitMessage, false,
+				map[string]interface{}{"reason": oh.ReasonRoomLimit, "limit": oh.PublicGroupMaxRooms})
+			return true
+		},
 	}, oh.Done(map[string]interface{}{
 		"room_id":          req.RoomID,
 		"conversation_id":  req.ConversationID,

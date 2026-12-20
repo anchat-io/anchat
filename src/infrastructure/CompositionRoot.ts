@@ -834,6 +834,7 @@ import { makeAccountVanishCheck } from "@/infrastructure/sync/accountVanishCheck
 import { isVanishInProgress } from "@/shared/vanishInProgress";
 import { DEVICE_ACTING, makeDeviceMembership } from "@/infrastructure/sync/deviceMembership";
 import { restoreRefusedRoomDeletes } from "@/core/use-cases/groups/restoreRefusedRoomDelete";
+import { rollbackRefusedRoomCreates } from "@/core/use-cases/groups/rollbackRefusedRoomCreate";
 import { settleOwedAccountErase } from "@/features/settings/services/owedAccountErase";
 import { subscriptionService } from "@/features/subscription/services/SubscriptionService";
 import { tierWithin } from "@/features/subscription/tierWithin";
@@ -8547,6 +8548,12 @@ export async function createLocalFirstInfra(
           "room.restore_refused",
           () => restoreRefusedRoomDeletes({ db, roomRepo }),
           err => logStepFailure("room.restore_refused_failed", err),
+        );
+        // A room create the server refused while nothing listened: the room goes.
+        lifetime.run(
+          "room.rollback_refused_create",
+          () => rollbackRefusedRoomCreates({ db, outbox: outboxRepo, groupLog: groupLogStore }),
+          err => logStepFailure("room.rollback_refused_create_failed", err),
         );
         // A JOB OF THIS STACK, AND ITS WAITS END WITH IT. It was a bare `void (async …)` with timers of its own: a stack
         // torn down while it waited for the connection or the backfill had it

@@ -322,3 +322,36 @@ describe("the caller's role is asked in the commit", () => {
     });
   });
 });
+
+describe("the rooms a group holds are held to their limit in the room's commit", () => {
+  const ops = () => VECTORS["create room-1"];
+  const boundIndex = () =>
+    ops().findIndex(o => o.sql.includes("INSERT INTO group_rooms SELECT * FROM group_rooms"));
+  const limit = () => {
+    const args = ops()[boundIndex()].args as number[];
+    return Number(args[args.length - 1]);
+  };
+  /** `n` rooms of group-1 already. */
+  const rooms = (n: number) => {
+    const add = db.prepare(
+      `INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at)
+       VALUES (?, ?, 'group-1', 'r', 'user-1', 't')`,
+    );
+    for (let i = 0; i < n; i++) add.run(`have-${i}`, `have-conv-${i}`);
+  };
+
+  test("the last room is made", () => {
+    expect(limit()).toBe(20);
+    rooms(limit() - 1);
+    committed(ops());
+  });
+
+  test("one past the limit fails at the limit's statement, on a key, and writes nothing", () => {
+    rooms(limit());
+    // MUTATION: the statement dropped — one admin makes rooms without end.
+    expect(run(ops())).toEqual({ failedAt: boundIndex(), constraint: true });
+    expect(
+      db.prepare(`SELECT COUNT(*) AS n FROM group_rooms WHERE parent_group_id = 'group-1'`).get(),
+    ).toEqual({ n: limit() });
+  });
+});

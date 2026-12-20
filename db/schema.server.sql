@@ -4,7 +4,7 @@
 -- End state of the server (RQLite namespace) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 14 migration(s) applied, through 0368_file_erasures.sql.
+-- 15 migration(s) applied, through 0369_public_groups_owned_index.sql.
 
 CREATE TABLE abuse_reports (
     report_id               TEXT PRIMARY KEY,
@@ -1343,6 +1343,10 @@ CREATE INDEX idx_conv_privacy_exceptions_user
 
 CREATE INDEX idx_conversations_public
     ON conversations(is_public, last_message_at DESC) WHERE is_public = 1;
+
+CREATE INDEX idx_conversations_public_groups_owned
+  ON conversations(created_by)
+  WHERE conversation_type = 'GROUP' AND is_public = 1 AND deleted_at IS NULL;
 
 CREATE UNIQUE INDEX idx_conversations_slug_unique
     ON conversations(slug) WHERE slug IS NOT NULL;

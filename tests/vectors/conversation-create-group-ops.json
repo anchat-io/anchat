@@ -84,6 +84,16 @@
       },
       {
         "kind": "exec",
+        "sql": "INSERT INTO conversations (conversation_id, conversation_type, crypto_model, created_at, updated_at)\n\t\t SELECT conversation_id, conversation_type, crypto_model, created_at, updated_at FROM conversations\n\t\t  WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t    AND (SELECT COUNT(*) FROM conversations\n\t  WHERE created_by = ? AND conversation_type = 'GROUP' AND is_public = 1\n\t    AND deleted_at IS NULL AND COALESCE(status, '') \u003c\u003e 'DELETED') \u003e ?",
+        "args": [
+          "conv-1",
+          "conversation.create-group:bee30eb14ec9e6f2df17519907db5539404397650f47d28fd833ee0aabdabe73",
+          "user-1",
+          50
+        ]
+      },
+      {
+        "kind": "exec",
         "sql": "INSERT INTO held_names (name, reason, note, created_at)\n\t\t\tSELECT ?, 'refused', NULL, 0\n\t\t\tWHERE (EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1))\n\t\t\t  AND NOT (EXISTS (SELECT 1 FROM reserved_name_grants\n\tWHERE name_key = ? AND kind = ? AND user_id = ? AND expires_at \u003e (unixepoch('now') * 1000))\n\t\t\t        OR NOT (EXISTS (SELECT 1 FROM held_names WHERE name = ?) OR EXISTS (SELECT 1 FROM held_patterns WHERE instr(?, pattern) \u003e 0))\n\t\t\t        OR (EXISTS (SELECT 1 FROM reserved_name_operators WHERE user_id = ?) AND NOT EXISTS (SELECT 1 FROM held_names WHERE name = ? AND reason = 'takedown')))",
         "args": [
           "a-group",
@@ -275,6 +285,16 @@
           "9CCOZtAYd1plmmH4Nz5mE72Dq504QBH6ZZTgYBxBqdNnU9hlE919kigfJdLhWya018uWTprw4An/7xoJS4YYAg==",
           "2026-09-23T10:00:00.000Z",
           "conversation.create-group:3b7fe4b06379b34d7ff49a95ac761211c1cebe5c7049ee41927f5e3ebed7fca7"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversations (conversation_id, conversation_type, crypto_model, created_at, updated_at)\n\t\t SELECT conversation_id, conversation_type, crypto_model, created_at, updated_at FROM conversations\n\t\t  WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t    AND (SELECT COUNT(*) FROM conversations\n\t  WHERE created_by = ? AND conversation_type = 'GROUP' AND is_public = 1\n\t    AND deleted_at IS NULL AND COALESCE(status, '') \u003c\u003e 'DELETED') \u003e ?",
+        "args": [
+          "conv-2",
+          "conversation.create-group:3b7fe4b06379b34d7ff49a95ac761211c1cebe5c7049ee41927f5e3ebed7fca7",
+          "user-1",
+          50
         ]
       },
       {
@@ -474,6 +494,16 @@
       },
       {
         "kind": "exec",
+        "sql": "INSERT INTO conversations (conversation_id, conversation_type, crypto_model, created_at, updated_at)\n\t\t SELECT conversation_id, conversation_type, crypto_model, created_at, updated_at FROM conversations\n\t\t  WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t    AND (SELECT COUNT(*) FROM conversations\n\t  WHERE created_by = ? AND conversation_type = 'GROUP' AND is_public = 1\n\t    AND deleted_at IS NULL AND COALESCE(status, '') \u003c\u003e 'DELETED') \u003e ?",
+        "args": [
+          "conv-3",
+          "conversation.create-group:a1654a437c09d12f02f69bc4eb02aef0d09220719c7a220e5e318800c1ebde1f",
+          "user-1",
+          50
+        ]
+      },
+      {
+        "kind": "exec",
         "sql": "INSERT INTO held_names (name, reason, note, created_at)\n\t\t\tSELECT ?, 'refused', NULL, 0\n\t\t\tWHERE (EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1))\n\t\t\t  AND NOT (EXISTS (SELECT 1 FROM reserved_name_grants\n\tWHERE name_key = ? AND kind = ? AND user_id = ? AND expires_at \u003e (unixepoch('now') * 1000))\n\t\t\t        OR NOT (EXISTS (SELECT 1 FROM held_names WHERE name = ?) OR EXISTS (SELECT 1 FROM held_patterns WHERE instr(?, pattern) \u003e 0))\n\t\t\t        OR (EXISTS (SELECT 1 FROM reserved_name_operators WHERE user_id = ?) AND NOT EXISTS (SELECT 1 FROM held_names WHERE name = ? AND reason = 'takedown')))",
         "args": [
           "taken-slug",
@@ -669,6 +699,16 @@
       },
       {
         "kind": "exec",
+        "sql": "INSERT INTO conversations (conversation_id, conversation_type, crypto_model, created_at, updated_at)\n\t\t SELECT conversation_id, conversation_type, crypto_model, created_at, updated_at FROM conversations\n\t\t  WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t    AND (SELECT COUNT(*) FROM conversations\n\t  WHERE created_by = ? AND conversation_type = 'GROUP' AND is_public = 1\n\t    AND deleted_at IS NULL AND COALESCE(status, '') \u003c\u003e 'DELETED') \u003e ?",
+        "args": [
+          "dm-1",
+          "conversation.create-group:9b01e17b2cf912fe2e08b020a45e9359e59653f8576fb395f4cec38fb9d40807",
+          "user-1",
+          50
+        ]
+      },
+      {
+        "kind": "exec",
         "sql": "INSERT INTO held_names (name, reason, note, created_at)\n\t\t\tSELECT ?, 'refused', NULL, 0\n\t\t\tWHERE (EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1))\n\t\t\t  AND NOT (EXISTS (SELECT 1 FROM reserved_name_grants\n\tWHERE name_key = ? AND kind = ? AND user_id = ? AND expires_at \u003e (unixepoch('now') * 1000))\n\t\t\t        OR NOT (EXISTS (SELECT 1 FROM held_names WHERE name = ?) OR EXISTS (SELECT 1 FROM held_patterns WHERE instr(?, pattern) \u003e 0))\n\t\t\t        OR (EXISTS (SELECT 1 FROM reserved_name_operators WHERE user_id = ?) AND NOT EXISTS (SELECT 1 FROM held_names WHERE name = ? AND reason = 'takedown')))",
         "args": [
           "a-group-2",
@@ -860,6 +900,16 @@
           "Gq/Dl9XQWZmTQetC7qwCnJ4tiW04IWBnRRMgyYg6D1gl7yOMEHjVZN1VXwq7LobaGT02pJwAC/RnrdugL6qFBA==",
           "2026-09-23T10:00:00.000Z",
           "conversation.create-group:4b2e3e48325ab05e1c219aa60a0f08ecced2667fe64ed0e54fb9eed4e1ab3002"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO conversations (conversation_id, conversation_type, crypto_model, created_at, updated_at)\n\t\t SELECT conversation_id, conversation_type, crypto_model, created_at, updated_at FROM conversations\n\t\t  WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t    AND (SELECT COUNT(*) FROM conversations\n\t  WHERE created_by = ? AND conversation_type = 'GROUP' AND is_public = 1\n\t    AND deleted_at IS NULL AND COALESCE(status, '') \u003c\u003e 'DELETED') \u003e ?",
+        "args": [
+          "conv-4",
+          "conversation.create-group:4b2e3e48325ab05e1c219aa60a0f08ecced2667fe64ed0e54fb9eed4e1ab3002",
+          "user-1",
+          50
         ]
       },
       {

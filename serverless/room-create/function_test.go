@@ -16,6 +16,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -528,5 +529,27 @@ func TestRoomCreate_aReadOnlyRoomOfAPrivateGroupIsRefusedByName(t *testing.T) {
 	}
 	if len(oh.Host.TxOps) != 0 {
 		t.Fatalf("nothing written; got %v", oh.Host.TxOps)
+	}
+}
+
+// HOW MANY ROOMS A GROUP HOLDS is held in the room's own commit: a statement after
+// the room's row counts the group's rooms against oh.PublicGroupMaxRooms and fails
+// on the room's key past it, answered CONFLICT room_limit, for good.
+func TestRoomCreate_theGroupsRoomsAreHeldToTheirLimitInTheCommit(t *testing.T) {
+	create(t, `[{"crypto_model":"archive"}]`, oh.TxAuto)
+	ops := oh.CommitWith(t, "INSERT INTO group_rooms SELECT * FROM group_rooms")
+	at := indexOf(ops, "INSERT INTO group_rooms SELECT * FROM group_rooms")
+	// MUTATION: the statement dropped — one admin makes rooms without end.
+	if at < 0 || !strings.Contains(fmt.Sprint(ops[at].Args), fmt.Sprint(oh.PublicGroupMaxRooms)) {
+		t.Fatalf("the rooms limit is a statement of the commit; ops %v", ops)
+	}
+	if oh.PublicGroupMaxRooms != 20 {
+		t.Fatalf("20 rooms a group")
+	}
+	// MUTATION: answered as an id taken.
+	ack := create(t, `[{"crypto_model":"archive"}]`, constraintAt(at))
+	if !strings.Contains(ack, `"CONFLICT"`) || !strings.Contains(ack, oh.ReasonRoomLimit) ||
+		!strings.Contains(ack, `"retryable":false`) {
+		t.Fatalf("past the rooms limit is refused by name, for good; got %s", ack)
 	}
 }

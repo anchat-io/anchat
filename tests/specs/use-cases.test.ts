@@ -14,6 +14,7 @@
  * invariant the source states.
  */
 import { rollbackFailedGroupConversation } from "@/core/use-cases/conversations/rollbackFailedGroupConversation";
+import { rollbackRefusedRoomCreate } from "@/core/use-cases/groups/rollbackRefusedRoomCreate";
 import { isValidUsername } from "@/core/use-cases/settings";
 import { OutboxRepository } from "@/data/repositories/OutboxRepository";
 import { GroupLogStore } from "@/infrastructure/grouplog/GroupLogStore";
@@ -40,7 +41,7 @@ const rows = (table: string, where = "1=1") =>
  */
 function seedConversation(opts: {
   id: string;
-  type: "DIRECT" | "GROUP";
+  type: "DIRECT" | "GROUP" | "CHANNEL";
   status: string;
   serverSeq: number | null;
 }) {
@@ -110,6 +111,18 @@ describe("rollbackFailedGroupConversation", () => {
     expect(rows("messages")).toBe(0);
   });
 
+  it("an open chat of the group is told the conversation is gone", async () => {
+    seedConversation({ id: "g-dead", type: "GROUP", status: "ACTIVE", serverSeq: null });
+
+    const told: string[] = [];
+    f.emitter.on("conversation_meta_changed:g-dead", () => told.push("meta"));
+    f.emitter.on("participants_changed:g-dead", () => told.push("participants"));
+
+    // MUTATION: only the list told — the open chat keeps showing a group that no longer exists.
+    expect(await rollbackFailedGroupConversation("g-dead", deps())).toBe(true);
+    expect(told.sort()).toEqual(["meta", "participants"]);
+  });
+
   it("NEVER touches a group the server acknowledged", async () => {
     seedConversation({ id: "g-real", type: "GROUP", status: "ACTIVE", serverSeq: 99 });
 
@@ -124,6 +137,68 @@ describe("rollbackFailedGroupConversation", () => {
     // delete different table sets, so applying the wrong one leaves debris.
     expect(await rollbackFailedGroupConversation("c-dm", deps())).toBe(false);
     expect(rows("conversations")).toBe(1);
+  });
+});
+
+describe("rollbackRefusedRoomCreate", () => {
+  /** A room of an acknowledged group, written here first, and its create's outbox row. */
+  function seedRoom(status: "FAILED" | "PENDING", terminal: 0 | 1, roomSeq: number | null = null) {
+    seedConversation({ id: "g-real", type: "GROUP", status: "ACTIVE", serverSeq: 7 });
+    seedConversation({ id: "room-conv", type: "CHANNEL", status: "ACTIVE", serverSeq: roomSeq });
+    f.raw
+      .prepare(
+        `INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at)
+         VALUES ('room-1', 'room-conv', 'g-real', 'r', ?, ?)`,
+      )
+      .run(USER, NOW);
+    f.raw
+      .prepare(
+        `INSERT INTO outbox (outbox_id, op, idempotency_key, payload, status, conversation_id,
+                             enqueued_at, user_id, terminal, failed_reason)
+         VALUES ('ob-1', 'room.create', 'room-1', ?, ?, 'g-real', ?, ?, ?, 'CONFLICT:room_limit')`,
+      )
+      .run(
+        JSON.stringify({
+          room_id: "room-1",
+          conversation_id: "room-conv",
+          parent_group_id: "g-real",
+        }),
+        status,
+        NOW,
+        USER,
+        terminal,
+      );
+  }
+
+  it("a room refused for good goes with what was typed into it; its group stays", async () => {
+    seedRoom("FAILED", 1);
+
+    let told = 0;
+    f.emitter.on("rooms_changed:g-real", () => told++);
+
+    // MUTATION: no compensation — a room that exists nowhere else stays on the screen.
+    expect(await rollbackRefusedRoomCreate("ob-1", deps())).toBe(true);
+    // MUTATION: the group's room list not told — the room stays in it until something else reloads it.
+    expect(told).toBe(1);
+    expect(rows("group_rooms")).toBe(0);
+    expect(rows("conversations", "conversation_id = 'room-conv'")).toBe(0);
+    expect(rows("messages", "conversation_id = 'room-conv'")).toBe(0);
+    expect(rows("conversations", "conversation_id = 'g-real'")).toBe(1);
+    expect(rows("messages", "conversation_id = 'g-real'")).toBe(1);
+  });
+
+  it("a create not refused for good, or a room the server acknowledged, is left alone", async () => {
+    seedRoom("PENDING", 0);
+    // MUTATION: a create still on its way taken back — the room lands with nothing here.
+    expect(await rollbackRefusedRoomCreate("ob-1", deps())).toBe(false);
+    expect(rows("group_rooms")).toBe(1);
+  });
+
+  it("NEVER touches a room the server acknowledged", async () => {
+    seedRoom("FAILED", 1, 12);
+    expect(await rollbackRefusedRoomCreate("ob-1", deps())).toBe(false);
+    expect(rows("group_rooms")).toBe(1);
+    expect(rows("conversations", "conversation_id = 'room-conv'")).toBe(1);
   });
 });
 

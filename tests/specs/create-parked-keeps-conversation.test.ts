@@ -26,6 +26,7 @@ const mockReconcile = jest.fn(async () => undefined);
 const mockRefusedBlock = jest.fn(async () => undefined);
 const mockInfraReads = jest.fn();
 let mockInfra: unknown;
+let mockTier = "PREMIUM";
 
 jest.mock("@/shared/alert", () => ({ showAlert: (...args: unknown[]) => mockAlert(...args) }));
 jest.mock("@/infrastructure/CompositionRoot", () => ({
@@ -40,7 +41,9 @@ jest.mock("@/infrastructure/sync/reconcileConversations", () => ({
 jest.mock("@/state/stores/authStore", () => ({
   authStore: { getState: () => ({ userId: "me" }) },
 }));
-jest.mock("@/features/subscription", () => ({}));
+jest.mock("@/features/subscription", () => ({
+  subscriptionService: { peekTier: () => mockTier },
+}));
 jest.mock("@/features/subscription/components/upgradeCopy", () => ({}));
 jest.mock("@/features/settings/services/clockAheadNotice", () => ({
   tellClockAheadOnce: jest.fn(),
@@ -77,6 +80,7 @@ beforeEach(async () => {
   outbox = new OutboxRepository(f.db as never, "me");
   mockInfra = { db: f.db, outboxRepo: outbox, groupLogStore: new GroupLogStore() };
   mockAlert.mockClear();
+  mockTier = "PREMIUM";
   mockReconcile.mockClear();
   mockRefusedBlock.mockClear();
   mockInfraReads.mockClear();
@@ -362,6 +366,136 @@ describe("only a REFUSAL takes a conversation back, and says what went with it",
     expect(mockAlert.mock.calls[0][1]).toContain("The message you wrote in it was not sent.");
   });
 
+  it("a creation past the plan's public groups is rolled back and named as the limit, not an upgrade", async () => {
+    await seedNewGroup();
+    const run = startFlusher(async () => {
+      throw new RpcError({
+        code: "CONFLICT",
+        message: "You own the most public groups your plan allows.",
+        retryable: false,
+        details: { reason: "group_limit", limit: 10 },
+      });
+    }, 8);
+    await run.started;
+    await run.failed();
+    const refused = run.failedEvents()[0];
+    await flusher!.stop();
+    flusher = null;
+
+    await handleOutboxOpFailed(refused.payload as never);
+
+    expect(count("conversations", "conversation_id = ?", GROUP)).toBe(0);
+    // MUTATION: the generic "Couldn't create group" — the person is not told it is a limit.
+    expect(mockAlert.mock.calls[0][0]).toBe("Group limit reached");
+    // A Premium account is told its 10, and that VIP holds 50.
+    expect(mockAlert.mock.calls[0][1]).toContain("up to 10 public groups");
+    expect(mockAlert.mock.calls[0][1]).toContain("VIP for up to 50");
+  });
+
+  it("a creation over the account's creation budget is rolled back and said plainly", async () => {
+    await seedNewGroup();
+    const run = startFlusher(async () => {
+      throw new RpcError({
+        code: "CONFLICT",
+        message: "You've created many groups in a short time. Try again later.",
+        retryable: false,
+        details: { reason: "group_create_budget", retry_after: 1200 },
+      });
+    }, 8);
+    await run.started;
+    await run.failed();
+    const refused = run.failedEvents()[0];
+    await flusher!.stop();
+    flusher = null;
+
+    await handleOutboxOpFailed(refused.payload as never);
+
+    // MUTATION: held back as a wait — the group stands in the list, unseen by anyone else.
+    expect(count("conversations", "conversation_id = ?", GROUP)).toBe(0);
+    // MUTATION: the generic "Couldn't create group" — the person is not told to wait.
+    expect(mockAlert.mock.calls[0][0]).toBe("Too many new groups");
+    expect(mockAlert.mock.calls[0][1]).toContain(
+      "You've created many groups in a short time. Try again later.",
+    );
+  });
+
+  it("a VIP account is told its 50, with no upgrade offered", async () => {
+    mockTier = "VIP";
+    await seedNewGroup();
+    const run = startFlusher(async () => {
+      throw new RpcError({
+        code: "CONFLICT",
+        message: "You own the most public groups your plan allows.",
+        retryable: false,
+        details: { reason: "group_limit", limit: 50 },
+      });
+    }, 8);
+    await run.started;
+    await run.failed();
+    const refused = run.failedEvents()[0];
+    await flusher!.stop();
+    flusher = null;
+
+    await handleOutboxOpFailed(refused.payload as never);
+
+    expect(mockAlert.mock.calls[0][0]).toBe("Group limit reached");
+    // MUTATION: the Premium text for every plan — a VIP is offered the plan they hold.
+    expect(mockAlert.mock.calls[0][1]).toContain("VIP includes up to 50 public groups");
+    expect(mockAlert.mock.calls[0][1]).not.toContain("upgrade");
+  });
+
+  it("a room past the group's rooms is taken back and named as the limit", async () => {
+    const at = new Date().toISOString();
+    for (const [id, type, seq] of [
+      ["g-real", "GROUP", 7],
+      ["room-conv", "CHANNEL", null],
+    ] as const) {
+      await f.db.execute(
+        `INSERT INTO conversations
+           (conversation_id, conversation_type, created_by, created_at, updated_at, status,
+            encryption_version, is_public, join_allowed_tiers, screenshot_block_enabled,
+            last_seq, client_status, client_unread_count, member_list_hidden, server_seq)
+         VALUES (?, ?, 'me', ?, ?, 'ACTIVE', 3, 1, '[]', 0, 0, 'PENDING', 0, 0, ?)`,
+        [id, type, at, at, seq],
+      );
+    }
+    await f.db.execute(
+      `INSERT INTO group_rooms (room_id, conversation_id, parent_group_id, name, created_by, created_at)
+       VALUES ('room-1', 'room-conv', 'g-real', 'r', 'me', ?)`,
+      [at],
+    );
+    await f.db.execute(
+      `INSERT INTO outbox (outbox_id, op, idempotency_key, payload, status, conversation_id,
+                           enqueued_at, user_id, terminal, failed_reason)
+       VALUES ('ob-room', 'room.create', 'room-1', ?, 'FAILED', 'g-real', ?, 'me', 1, 'CONFLICT:room_limit')`,
+      [
+        JSON.stringify({
+          room_id: "room-1",
+          conversation_id: "room-conv",
+          parent_group_id: "g-real",
+        }),
+        at,
+      ],
+    );
+    const sentence = "This group has the most rooms a group can hold. Delete one and try again.";
+
+    await handleOutboxOpFailed({
+      op: "room.create",
+      code: "CONFLICT",
+      message: sentence,
+      reason: "room_limit",
+      exhausted: false,
+      conversationId: "g-real",
+      outboxId: "ob-room",
+    } as never);
+
+    // MUTATION: no room branch in the dispatch — the room stays and nothing is said.
+    expect(count("group_rooms", "room_id = ?", "room-1")).toBe(0);
+    expect(count("conversations", "conversation_id = ?", "g-real")).toBe(1);
+    expect(mockAlert).toHaveBeenCalledTimes(1);
+    expect(mockAlert.mock.calls[0]).toEqual(["Couldn't create room", sentence]);
+  });
+
   it("says nothing of messages when there were none, and counts them when there were several", () => {
     expect(unsentMessagesNote(0)).toBe("");
     expect(unsentMessagesNote(1)).toBe(" The message you wrote in it was not sent.");
@@ -385,6 +519,7 @@ describe("an exhausted event compensates NOTHING, for any op", () => {
     ["conversation.transfer-owner", { code: "CONFLICT" }],
     ["conversation.privacy-exception-set", { code: "TIER_GATE" }],
     ["join-request.create", { code: "TIER_GATE" }],
+    ["room.create", { code: "CONFLICT" }],
     ["room.delete", { code: "AUTH_FORBIDDEN" }],
     ["block.group", { code: "CONFLICT" }],
     [

@@ -55,7 +55,52 @@ const (
 	// tests/specs/group-member-limits.test.ts holds them equal).
 	PublicGroupMaxMembers  = 1024
 	PrivateGroupMaxMembers = 256
+	// PublicGroupMaxRooms: the rooms one public group holds. Every room mirrors
+	// every member of its group (MirrorIntoRooms), so rooms multiply the group's
+	// member rows: bounded in room-create's commit. A group already over it keeps
+	// its rooms.
+	PublicGroupMaxRooms = 20
 )
+
+// HOW MANY PUBLIC GROUPS AN ACCOUNT OWNS. Each holds up to PublicGroupMaxMembers
+// and a permanent archive, and nothing else bounded how many one paid account
+// makes. Held in conversation-create-group's commit, counted over the live public
+// groups the account created (`created_by`). Only a new creation is refused: an
+// account already over it keeps every group, and a group handed to it is never
+// refused (it counts toward its next creation). Free creates none
+// (CanCreatePublicGroup).
+const (
+	publicGroupsOwnedPremium = 10
+	publicGroupsOwnedVIP     = 50
+)
+
+// PublicGroupsOwnedLimit is the live public groups `tier` may own when it creates
+// one; 0 for a tier that creates none.
+func PublicGroupsOwnedLimit(tier string) int {
+	switch tier {
+	case "VIP":
+		return publicGroupsOwnedVIP
+	case "PREMIUM":
+		return publicGroupsOwnedPremium
+	default:
+		return 0
+	}
+}
+
+// Refusals of the group limits: CONFLICT, final, with a readable message the
+// builds before this one print as they are.
+const (
+	ReasonGroupLimit  = "group_limit"
+	GroupLimitMessage = "You own the most public groups your plan allows. Delete one or hand one over, then try again."
+	ReasonRoomLimit   = "room_limit"
+	RoomLimitMessage  = "This group has the most rooms a group can hold. Delete one and try again."
+)
+
+// LivePublicGroupsOwnedSQL counts the live public groups `?` (an account)
+// created. One placeholder.
+const LivePublicGroupsOwnedSQL = `(SELECT COUNT(*) FROM conversations
+	  WHERE created_by = ? AND conversation_type = 'GROUP' AND is_public = 1
+	    AND deleted_at IS NULL AND COALESCE(status, '') <> 'DELETED')`
 
 // ReasonFieldTooLong names a field over its bound; ReasonFieldType one of the
 // wrong type. Both final: the same value is refused again.

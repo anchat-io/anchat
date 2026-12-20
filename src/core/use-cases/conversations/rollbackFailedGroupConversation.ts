@@ -23,6 +23,11 @@
  * holds no tail) is taken back, with everything the device holds of its log (`forget`). Its
  * create is the write loop's `grp.log-append`, refused for good (`GroupLogWriter.onFailed`).
  *
+ * A ROOM refused for good (room-create: the group holds the most rooms it can) is the same
+ * phantom one level down: its own CHANNEL conversation, its row in `group_rooms`, its members,
+ * what was typed into it. It is taken back here too, under the same guard (`server_seq IS NULL`,
+ * never acknowledged), by `rollbackRefusedRoomCreate`.
+ *
  * Raw SQL is deliberate: a cross-table cleanup of a single failed optimistic
  * write, not a domain mutation that maps to one repository.
  */
@@ -38,7 +43,7 @@ import { logger } from "@/infrastructure/logger";
 import type { GroupLogStore } from "@/infrastructure/grouplog/GroupLogStore";
 import { ERASURE_CHECKPOINT_OWED } from "@/infrastructure/db/erasureCheckpoint";
 
-interface RollbackFailedGroupConversationDeps {
+export interface RollbackFailedGroupConversationDeps {
   db: Pick<LocalDb, "runInTransaction">;
   outbox: Pick<OutboxRepository, "deleteByConversationId"> & UnsentFilesOutbox;
   /** A private group's log rows (`forget`): its create was refused before any entry landed. */
@@ -55,9 +60,9 @@ export async function rollbackFailedGroupConversation(
     // Guard: only ever roll back a GROUP the server never acknowledged
     // (server_seq IS NULL). A synced group carries a server_seq, so this can
     // never touch a real group.
-    const conv = await tx.get<{ conversation_id: string }>(
-      `SELECT conversation_id FROM conversations
-        WHERE conversation_id = ? AND server_seq IS NULL AND conversation_type = 'GROUP'`,
+    const conv = await tx.get<{ conversation_type: string }>(
+      `SELECT conversation_type FROM conversations
+        WHERE conversation_id = ? AND server_seq IS NULL AND conversation_type IN ('GROUP', 'CHANNEL')`,
       [conversationId],
     );
     if (!conv) {
@@ -109,6 +114,15 @@ export async function rollbackFailedGroupConversation(
 
     // Group-specific: child rooms of this phantom group.
     await tx.execute(`DELETE FROM group_rooms WHERE parent_group_id = ?`, [conversationId]);
+    // A room: its own row, and its group's room list is told it is gone.
+    if (conv.conversation_type === "CHANNEL") {
+      const room = await tx.get<{ parent_group_id: string }>(
+        `SELECT parent_group_id FROM group_rooms WHERE conversation_id = ?`,
+        [conversationId],
+      );
+      await tx.execute(`DELETE FROM group_rooms WHERE conversation_id = ?`, [conversationId]);
+      if (room) tx.emit(`rooms_changed:${room.parent_group_id}`);
+    }
 
     // The v2 chain and any sender key minted against it. The
     // genesis link is written in the creation transaction and travels inside
@@ -153,6 +167,12 @@ export async function rollbackFailedGroupConversation(
 
     tx.emit(`conversations_changed`, { conversationId });
     tx.emit(`messages_changed:${conversationId}`, {});
+    // The conversation's own topics: its participants' (an open chat of it
+    // finds this account no longer a member and leaves, instead of staying on
+    // a conversation that no longer exists) and its own (whatever draws it
+    // reads it again and finds nothing).
+    tx.emit(`conversation_meta_changed:${conversationId}`);
+    tx.emit(`participants_changed:${conversationId}`);
     logger.info("conversation.rolled_back_failed_group", { conversationId });
     return true;
   });

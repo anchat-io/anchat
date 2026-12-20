@@ -503,14 +503,16 @@ func main() {
 	// And its archive-want signal budget: when it asked for keys.
 	// And its escrow-read budget: when it read its profile escrow.
 	// And its NFT-reconcile budget: when it asked its NFT tier again.
+	// And its group-creation budget: when it created public groups.
 	inviteKey, joinKey := oh.ContactBudgetRowKeys(req.UserID)
-	change = append(change, oh.Exec(`DELETE FROM user_lookups WHERE caller_user_id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	change = append(change, oh.Exec(`DELETE FROM user_lookups WHERE caller_user_id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		req.UserID, oh.SelfRevokeBudgetRowKey(req.UserID),
 		oh.BlockBudgetRowKey(req.UserID), oh.GiftBudgetRowKey(req.UserID),
 		inviteKey, joinKey, oh.KeyMailboxBudgetRowKey(req.UserID),
 		oh.FetchCapsBudgetKey(req.UserID), oh.PushTopicBudgetKey(req.UserID),
 		oh.PairCodeBudgetRowKey(req.UserID), oh.ArchiveWantSignalRowKey(req.UserID),
-		oh.EscrowFetchBudgetKey(req.UserID), oh.NftReconcileBudgetRowKey(req.UserID)))
+		oh.EscrowFetchBudgetKey(req.UserID), oh.NftReconcileBudgetRowKey(req.UserID),
+		oh.GroupCreateBudgetRowKey(req.UserID)))
 	// And its relay budgets, one key per provider (oh.RelayProviders, oh.RelayBudgetRowKey):
 	// `solana-relay:` (Helius), `relay-alchemy:` (Alchemy), `relay-esplora:` (Esplora) and
 	// `relay-prices:` (the prices endpoint past its cache), each with the account's id — when

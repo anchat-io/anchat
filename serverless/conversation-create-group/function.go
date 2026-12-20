@@ -294,6 +294,20 @@ func main() {
 				req.GenesisAuthorSig, req.CreatedAt}, applied.Args...)...,
 		),
 	}
+	// HOW MANY PUBLIC GROUPS THE CREATOR OWNS, held in the commit: this statement
+	// fails on the new row's own key when the creator's live public groups, the new
+	// one counted, exceed its plan's limit. No read before the commit decides it, so
+	// two creations racing for the last place cannot both land.
+	// MUTATION: the statement dropped — a paid account creates without end.
+	ownedLimitAt := len(change)
+	change = append(change, oh.Exec(
+		`INSERT INTO conversations (conversation_id, conversation_type, crypto_model, created_at, updated_at)
+		 SELECT conversation_id, conversation_type, crypto_model, created_at, updated_at FROM conversations
+		  WHERE conversation_id = ? AND `+applied.SQL+`
+		    AND `+oh.LivePublicGroupsOwnedSQL+` > ?`,
+		append(append([]interface{}{req.ConversationID}, applied.Args...),
+			req.CreatorID, oh.PublicGroupsOwnedLimit(creatorTier))...,
+	))
 	// The slug's reservation, judged again in the commit, and a grant for it
 	// consumed there (oh.NameClaimOps): a slug held, or its grant revoked or
 	// spent, since the read above fails the commit at nameClaimAt.
@@ -334,6 +348,14 @@ func main() {
 		Args: []interface{}{req.ConversationID},
 	})
 
+	// How fast an account creates groups: charged last, just before the creation's
+	// commit — a creation answered from its record, or refused by a check above
+	// (a retryable one included: the avatar not visible yet), costs nothing.
+	// MUTATION: no budget — a create-and-delete loop without end.
+	if !oh.AckGroupCreateBudgetSpent(caller) {
+		return
+	}
+
 	w.Commit(oh.Write{
 		Home:   home,
 		Change: change,
@@ -341,6 +363,12 @@ func main() {
 			`FROM conversations c WHERE c.conversation_id = ?`, []interface{}{req.ConversationID}, ids, oh.StampServerSeq),
 		Owe: owe,
 		Taken: func(at int) bool {
+			if at == ownedLimitAt {
+				oh.AckErrorWithDetails("CONFLICT", oh.GroupLimitMessage, false,
+					map[string]interface{}{"reason": oh.ReasonGroupLimit,
+						"limit": oh.PublicGroupsOwnedLimit(creatorTier)})
+				return true
+			}
 			if boundAt[at] {
 				oh.AckErrorWithDetails("CONFLICT", oh.GroupPhotoLimitMessage, false,
 					map[string]interface{}{"reason": oh.ReasonGroupPhotoLimit})
