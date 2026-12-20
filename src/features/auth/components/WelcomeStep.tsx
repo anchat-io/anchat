@@ -192,8 +192,8 @@ export default function WelcomeStep({
         style={styles.container}
         contentContainerStyle={[
           styles.content,
-          // The same space below as above, so the block sits in the middle of the screen.
-          { paddingTop: insets.top + 24, paddingBottom: insets.top + 24 },
+          // A little more space above than below: the block sits just under the middle.
+          { paddingTop: insets.top + 64, paddingBottom: insets.top + 24 },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -275,8 +275,15 @@ export default function WelcomeStep({
         {!isVerifying && (
           <View style={localStyles.footer}>
             <Link style={localStyles.footerLinkRow} href="https://anchat.io/docs">
-              <IconSymbol name="doc.text" size={12} color={theme.colors.textSecondary as string} />
-              <Text style={localStyles.footerLink}> Read the docs</Text>
+              <Text style={localStyles.footerLink}>Read the docs </Text>
+              {/* It opens outside the app. */}
+              <IconSymbol
+                name="arrow.up.right.square"
+                size={12}
+                color={theme.colors.textSecondary as string}
+                // Its optical centre on the text's line.
+                style={{ transform: [{ translateY: 1.5 }] }}
+              />
             </Link>
             <Text style={localStyles.footerVersion}>v{pkg.version}</Text>
           </View>

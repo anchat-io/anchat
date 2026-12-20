@@ -27,6 +27,8 @@ const MAPPING = {
   "arrow.turn.right.up": "send",
   "arrow.up.circle.fill": "arrow-circle-up",
   "arrow.up": "arrow-upward",
+  // A link that opens outside the app.
+  "arrow.up.right.square": "open-in-new",
   // Expand the composer to the full screen, and collapse it. The SF symbols are the ones whose
   // arrows run on the same diagonal as Material's "open-in-full" / "close-fullscreen" (bottom-left
   // to top-right), so both phones draw the same arrow.
