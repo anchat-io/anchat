@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -41,8 +42,13 @@ func vectorCommit(t *testing.T, body string) json.RawMessage {
 	if err := json.Unmarshal([]byte(writes[0]), &batch); err != nil {
 		t.Fatal(err)
 	}
-	return batch.Ops
+	// The erase kick's nonce is random by design: written as a placeholder so the
+	// vectors do not move with it.
+	return json.RawMessage(kickNonce.ReplaceAll(batch.Ops, []byte(`{\"k\":\"<nonce>\"}`)))
 }
+
+// kickNonce is the erase kick's payload as it sits, escaped, in a commit's ops.
+var kickNonce = regexp.MustCompile(`\{\\"k\\":\\"[0-9a-f]{16}\\"\}`)
 
 func TestBulkDelete_vectors(t *testing.T) {
 	// The read above found m1 and m2 deletable and m3 gone; both accepted

@@ -7,7 +7,9 @@
 // event, its record and one copy owed to each member's feed naming that
 // member's own messages among those deleted — delivered after the commit by
 // this run, by any later run of the same request, and by fanout-sweep. A retry
-// no longer re-reads the logged event to tell the members again.
+// no longer re-reads the logged event to tell the members again. The deleted
+// messages' stored files are queued for a privacy erase and released in the
+// same commit, and storage-erase is kicked (oramahost/deletedmessagefiles.go).
 //
 // Eligibility mirrors message-delete exactly: the sender can always delete
 // their own, and an OWNER/ADMIN can delete anyone's in a group they manage.
@@ -168,7 +170,7 @@ func main() {
 		Guard: oh.Cond{SQL: `EXISTS (SELECT 1 FROM messages WHERE conversation_id = ? AND deleted_at IS NULL
 		                      AND message_id IN (SELECT value FROM json_each(?)))`,
 			Args: []interface{}{req.ConversationID, string(ownedJSON)}},
-		Change: []oh.DBOp{
+		Change: append([]oh.DBOp{
 			oh.Exec(
 				`UPDATE messages
 				 SET deleted_at = ?, encrypted_content = '',
@@ -193,6 +195,14 @@ func main() {
 				append([]interface{}{req.ConversationID, string(ownedJSON)}, applied.Args...)...,
 			),
 		},
+			// Their files leave the storage network with them, as a single delete's
+			// (oramahost/deletedmessagefiles.go). Only the messages this commit stamped:
+			// one deleted by someone else in between had its files taken by that delete.
+			// MUTATION: not queued — the files stay on the network after the delete.
+			oh.DeletedMessageFilesOps(
+				`SELECT message_id FROM messages WHERE conversation_id = ? AND server_seq = `+oh.SeqRefSQL()+`
+				   AND message_id IN (SELECT value FROM json_each(?))`,
+				[]interface{}{req.ConversationID, topic, string(ownedJSON)}, applied)...),
 		// The wake carries ids, so the client takes it for a wake and pulls
 		// the event (SyncEngine.isWakeUpShape): a wake with none was applied as
 		// the row itself, its `message_ids` undefined, and the deletion lost
@@ -207,7 +217,7 @@ func main() {
 		// of their own messages among those this commit deleted, one copy a
 		// member, built in one statement. A member none of whose messages
 		// this commit deleted is owed nothing.
-		Owe: w.OweRows(topic, oh.Copy{Kind: oh.CopyEvent, EventType: "messages.deleted", IDs: ids, Stamp: oh.StampServerSeq},
+		Owe: append(w.OweRows(topic, oh.Copy{Kind: oh.CopyEvent, EventType: "messages.deleted", IDs: ids, Stamp: oh.StampServerSeq},
 			oh.RowData{
 				Topic: `'user/' || e.key || '/feed'`,
 				JSON: `json_object('conversation_id', k.conversation_id,
@@ -218,6 +228,8 @@ func main() {
 				       WHERE json_array_length(` + stampedIDs("k.conversation_id", "k.topic", "(SELECT value FROM json_each(e.value))") + `) > 0`,
 				Args: []interface{}{string(entitledJSON), req.ConversationID, req.DeletedAt, topic},
 			}),
+			// storage-erase started at once for the files queued above.
+			w.OweTo("", oh.NewEraseKickCopy(), []string{oh.EraseKickTopic})...),
 	}, oh.Done(map[string]interface{}{
 		"deleted": owned,
 		// Requested ids that were already gone. The client leaves these hidden;

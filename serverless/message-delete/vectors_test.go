@@ -12,11 +12,15 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	oh "anchat/serverless/oramahost"
 )
+
+// kickNonce is the erase kick's payload as it sits, escaped, in a commit's ops.
+var kickNonce = regexp.MustCompile(`\{\\"k\\":\\"[0-9a-f]{16}\\"\}`)
 
 type sqlVector struct {
 	Name string          `json:"name"`
@@ -40,7 +44,9 @@ func vectorCommit(t *testing.T, body string) json.RawMessage {
 	if err := json.Unmarshal([]byte(writes[0]), &batch); err != nil {
 		t.Fatal(err)
 	}
-	return batch.Ops
+	// The erase kick's nonce is random by design: written as a placeholder so the
+	// vectors do not move with it.
+	return json.RawMessage(kickNonce.ReplaceAll(batch.Ops, []byte(`{\"k\":\"<nonce>\"}`)))
 }
 
 func TestDelete_vectors(t *testing.T) {

@@ -298,6 +298,21 @@ describe("attachment.upload-meta", () => {
     expect(rows()).toContainEqual({ attachment_id: "att-own", message_id: "m1" });
   });
 
+  test("a deleted message registers no file: refused message_deleted", () => {
+    db.exec(`UPDATE messages SET deleted_at = '2026-12-20T12:00:00.000Z' WHERE message_id = 'm1'`);
+    const { reads } = committed(VECTORS["att-own for m1"]);
+    // MUTATION: the parent not read in the guard — a deleted message's file pinned,
+    // counted in the quota and never erased.
+    expect(rows().filter(r => r.attachment_id === "att-own")).toEqual([]);
+    expect(all(`SELECT * FROM events`)).toEqual([]);
+    const rec = reads[reads.length - 1][0];
+    expect(rec?.applied).toBe(0);
+    expect(JSON.parse(String(rec?.answer)).error).toMatchObject({
+      code: "CONFLICT",
+      details: { reason: "message_deleted" },
+    });
+  });
+
   /** A commit refused by its guard: nothing stored, its refusal named. */
   function refusedAs(name: string, id: string, reason: string) {
     const { reads } = committed(VECTORS[name]);

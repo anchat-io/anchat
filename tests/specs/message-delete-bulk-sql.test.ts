@@ -104,10 +104,50 @@ const copies = () =>
   );
 /** What is left owed after the commit: one wake per copy appended, nothing else. */
 /** The members' copies owed — the conversation's own wake (part '#home') apart. */
+/** The members' copies owed (the erase kick, a publish, is read on its own: `kick`). */
 const owed = () =>
-  all(`SELECT topic, kind, event_type, data FROM fanout_owed WHERE part != '#home' ORDER BY topic`);
+  all(
+    `SELECT topic, kind, event_type, data FROM fanout_owed
+      WHERE part != '#home' AND kind != 'publish' ORDER BY topic`,
+  );
+const kick = () =>
+  all(
+    `SELECT topic, event_type FROM fanout_owed WHERE kind = 'publish' AND topic = 'storage:erase'`,
+  );
 const homeWake = () =>
   all(`SELECT part, topic, kind, event_type, data FROM fanout_owed WHERE part = '#home'`);
+
+describe("the deleted messages' files leave the storage network", () => {
+  test("the files of the messages this deletion stamped are queued and released, no other", () => {
+    db.exec(`INSERT INTO message_attachments (attachment_id, message_id, attachment_type, file_id, thumbnail_file_id)
+             VALUES ('a1', 'm1', 'image', 'f1', NULL), ('a2', 'm2', 'video', 'f2', 't2'),
+                    ('a3', 'm3', 'image', 'f3', NULL), ('a9', 'x9', 'image', 'f9', NULL)`);
+    committed(DELETE);
+    // MUTATION: not queued — the files stay on the network after the delete.
+    expect(all(`SELECT file_id, privacy FROM file_erasures ORDER BY file_id`)).toEqual([
+      { file_id: "f1", privacy: 1 },
+      { file_id: "f2", privacy: 1 },
+      { file_id: "t2", privacy: 1 },
+    ]);
+    expect(
+      all(
+        `SELECT attachment_id FROM message_attachments WHERE unpinned_at IS NOT NULL ORDER BY attachment_id`,
+      ),
+    ).toEqual([{ attachment_id: "a1" }, { attachment_id: "a2" }]);
+    // storage-erase started at once.
+    expect(kick()).toEqual([{ topic: "storage:erase", event_type: "storage.erase" }]);
+  });
+
+  test("a file a message claimed at its create, not registered yet, is queued too", () => {
+    db.exec(`INSERT INTO attachment_files (file_id, attachment_id, message_id, role)
+             VALUES ('f-late', 'a-late', 'm2', 'file'), ('f-other', 'a-other', 'x9', 'file')`);
+    committed(DELETE);
+    // MUTATION: only the registered rows read — an upload still on its way keeps its file.
+    expect(all(`SELECT file_id FROM file_erasures ORDER BY file_id`)).toEqual([
+      { file_id: "f-late" },
+    ]);
+  });
+});
 
 describe("a bulk deletion", () => {
   test("deletes and unpins at one seq, announces those rows, and owes each member their own", () => {
@@ -217,7 +257,8 @@ describe("a bulk deletion", () => {
     // The home event and the two feeds' copies, once — owed with the
     // conversation's own wake, once.
     expect(all(`SELECT * FROM events`)).toHaveLength(3);
-    expect(all(`SELECT * FROM fanout_owed`)).toHaveLength(3);
+    // Two copies, the home wake and the erase kick.
+    expect(all(`SELECT * FROM fanout_owed`)).toHaveLength(4);
   });
 });
 

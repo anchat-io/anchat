@@ -6,7 +6,9 @@
 // One commit: the delete, its
 // event, its record and a copy owed to the feed of every member entitled to
 // the message, delivered after the commit by this run, by any later run of the
-// same delete, and by fanout-sweep.
+// same delete, and by fanout-sweep. The message's stored files are queued for
+// a privacy erase and released in the same commit, and storage-erase is
+// kicked (oramahost/deletedmessagefiles.go).
 package main
 
 import (
@@ -122,7 +124,7 @@ func main() {
 	w.Commit(oh.Write{
 		Home:  topic,
 		Guard: oh.AndCond(right, oh.Cond{SQL: notDeleted, Args: []interface{}{req.MessageID, req.ConversationID}}),
-		Change: []oh.DBOp{
+		Change: append([]oh.DBOp{
 			oh.Exec(
 				`UPDATE messages
 				 SET deleted_at = ?, encrypted_content = '',
@@ -148,6 +150,9 @@ func main() {
 				append([]interface{}{req.ConversationID, req.MessageID}, applied.Args...)...,
 			),
 		},
+			// Its files leave the storage network with it (oramahost/deletedmessagefiles.go).
+			// MUTATION: not queued — the file stays on the network after the delete.
+			oh.DeletedMessageFilesOps(`?`, []interface{}{req.MessageID}, applied)...),
 		Event: w.Event(topic, "message.deleted", deletion, ids, oh.StampServerSeq),
 		// Feed copies: a member subscribes to conversation/<id> only
 		// while the chat is open, but to their feed always, and the feed is
@@ -155,9 +160,11 @@ func main() {
 		// back on their next login. Each copy carries the conversation's seq as
 		// the message's version (the client's canonicalSeq). To every
 		// accepted member. Owed in the commit, so a crash after it loses none.
-		Owe: w.OweTo(topic, oh.Copy{
+		Owe: append(w.OweTo(topic, oh.Copy{
 			Kind: oh.CopyEvent, EventType: "message.deleted", Data: deletion, IDs: ids, Stamp: oh.StampServerSeq,
 		}, members),
+			// storage-erase started at once for the files queued above.
+			w.OweTo("", oh.NewEraseKickCopy(), []string{oh.EraseKickTopic})...),
 	}, oh.Done(map[string]interface{}{
 		"message_id": req.MessageID,
 		"deleted_at": req.DeletedAt,

@@ -74,6 +74,36 @@
       },
       {
         "kind": "exec",
+        "sql": "INSERT INTO file_erasures (file_id, privacy, cleared, queued_min)\n\t\t SELECT DISTINCT q.file_id, ?, ?, CAST(unixepoch('now') / 60 AS INTEGER)\n\t\t FROM (SELECT file_id FROM attachment_files WHERE message_id IN (SELECT message_id FROM messages WHERE conversation_id = ? AND server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t\t\t   AND message_id IN (SELECT value FROM json_each(?))) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t UNION SELECT file_id FROM message_attachments WHERE message_id IN (SELECT message_id FROM messages WHERE conversation_id = ? AND server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t\t\t   AND message_id IN (SELECT value FROM json_each(?))) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)\n\t\t\t UNION SELECT thumbnail_file_id AS file_id FROM message_attachments WHERE message_id IN (SELECT message_id FROM messages WHERE conversation_id = ? AND server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t\t\t   AND message_id IN (SELECT value FROM json_each(?))) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)) q WHERE q.file_id IS NOT NULL\n\t\t ON CONFLICT(file_id) DO UPDATE SET privacy = MAX(privacy, excluded.privacy),\n\t\t                                    cleared = MAX(cleared, excluded.cleared)",
+        "args": [
+          1,
+          0,
+          "c-1",
+          "conversation/c-1",
+          "[\"m1\",\"m2\"]",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "c-1",
+          "conversation/c-1",
+          "[\"m1\",\"m2\"]",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "c-1",
+          "conversation/c-1",
+          "[\"m1\",\"m2\"]",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "UPDATE message_attachments\n\t\t\t    SET unpinned_at = COALESCE(unpinned_at, unixepoch('now') * 1000)\n\t\t\t  WHERE message_id IN (SELECT message_id FROM messages WHERE conversation_id = ? AND server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t\t\t\t   AND message_id IN (SELECT value FROM json_each(?))) AND EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "c-1",
+          "conversation/c-1",
+          "[\"m1\",\"m2\"]",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
         "sql": "INSERT INTO events (topic, seq, type, data, server_timestamp)\n\t\t SELECT ?, (SELECT next_seq FROM event_seq WHERE topic = ?), ?, json_set(t.data, '$.server_seq', (SELECT next_seq FROM event_seq WHERE topic = ?)), (unixepoch('now') * 1000)\n\t\t FROM (SELECT json_object('conversation_id', d.conversation_id, 'message_ids', json(d.message_ids),\n\t                   'deleted_at', d.deleted_at, 'server_timestamp', (unixepoch('now') * 1000)) AS data FROM (SELECT ? AS conversation_id, ? AS deleted_at,\n\t\t\t              json((SELECT json_group_array(x.message_id) FROM (\n\t          SELECT sm.message_id FROM messages sm\n\t           WHERE sm.conversation_id = ? AND sm.message_id IN (SELECT value FROM json_each(?))\n\t             AND sm.server_seq = (SELECT next_seq FROM event_seq WHERE topic = ?)\n\t           ORDER BY sm.message_id) x)) AS message_ids) d) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
         "args": [
           "conversation/c-1",
@@ -104,6 +134,22 @@
           "c-1",
           "2026-10-20T12:00:00.000Z",
           "conversation/c-1",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
+        ]
+      },
+      {
+        "kind": "exec",
+        "sql": "INSERT INTO fanout_owed (change_key, part, topic, kind, event_type, data, ids, armed_at, attempts, next_attempt_at)\n\t\t SELECT DISTINCT ?, ?, t.topic, ?, ?, ?, ?, (unixepoch('now') * 1000), (SELECT COALESCE(MAX(attempts), 0) FROM fanout_owed WHERE change_key = ?),\n\t\t              (SELECT COALESCE(MAX(next_attempt_at), 0) FROM fanout_owed WHERE change_key = ?)\n\t\t FROM (SELECT column1 AS topic FROM (VALUES (?))) t\n\t\t WHERE EXISTS (SELECT 1 FROM idempotency_log WHERE key = ? AND applied = 1)",
+        "args": [
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "",
+          "publish",
+          "storage.erase",
+          "{\"k\":\"\u003cnonce\u003e\"}",
+          "null",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec",
+          "storage:erase",
           "message.delete-bulk:fb04880aa532baab18499c555fcd268516ccc0fbaee67f713943f480bfa80dec"
         ]
       },

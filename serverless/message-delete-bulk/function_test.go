@@ -14,6 +14,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -104,8 +105,9 @@ func TestBulkDelete_owesEachMemberOneCopyOfTheirOwnMessages(t *testing.T) {
 	ops := oh.CommitWith(t, "INSERT INTO fanout_owed")
 	var copies []oh.TxOp
 	for _, op := range ops {
-		// The conversation's own wake (oh.HomeWakeOwed) is not a member's copy.
-		if strings.Contains(op.SQL, "INSERT INTO fanout_owed") && !strings.Contains(op.SQL, "SELECT ?, ?, ?, 'wake'") {
+		// The conversation's own wake (oh.HomeWakeOwed) and the erase kick are not a member's copy.
+		if strings.Contains(op.SQL, "INSERT INTO fanout_owed") && !strings.Contains(op.SQL, "SELECT ?, ?, ?, 'wake'") &&
+			!strings.Contains(fmt.Sprint(op.Args), oh.EraseKickTopic) {
 			copies = append(copies, op)
 		}
 	}

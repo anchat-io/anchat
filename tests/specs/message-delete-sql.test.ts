@@ -137,6 +137,13 @@ describe("a delete of a message not deleted yet", () => {
         `SELECT topic, kind, event_type, data FROM fanout_owed WHERE part != '#home' ORDER BY topic`,
       ),
     ).toEqual([
+      // storage-erase, started for the message's files (none here: a run that finds nothing).
+      {
+        topic: "storage:erase",
+        kind: "publish",
+        event_type: "storage.erase",
+        data: '{"k":"<nonce>"}',
+      },
       { topic: "user/alice/feed", kind: "wake", event_type: "message.deleted", data: "" },
       { topic: "user/user-1/feed", kind: "wake", event_type: "message.deleted", data: "" },
     ]);
@@ -154,6 +161,71 @@ describe("a delete of a message not deleted yet", () => {
     });
     // The home event and the two feeds' copies, once.
     expect(all(`SELECT * FROM events`)).toHaveLength(3);
+  });
+});
+
+describe("the deleted message's files leave the storage network", () => {
+  const seedFiles = () =>
+    db.exec(`INSERT INTO message_attachments (attachment_id, message_id, attachment_type, file_id,
+                                               thumbnail_file_id, pinned_at)
+             VALUES ('a-1', 'm-1', 'image', 'f-photo', NULL, 1),
+                    ('a-2', 'm-1', 'video', 'f-video', 'f-thumb', 1)`);
+
+  test("its files and thumbnails are queued for a privacy erase and released", () => {
+    seedFiles();
+    committed(VECTORS["delete m-1"]);
+
+    // MUTATION: not queued — the file stays on the network after the delete.
+    expect(all(`SELECT file_id, privacy, cleared FROM file_erasures ORDER BY file_id`)).toEqual([
+      { file_id: "f-photo", privacy: 1, cleared: 0 },
+      { file_id: "f-thumb", privacy: 1, cleared: 0 },
+      { file_id: "f-video", privacy: 1, cleared: 0 },
+    ]);
+    // Released: the sender's quota drops and no fetch capability is minted again.
+    const rows = all(
+      `SELECT attachment_id, unpinned_at, thumbnail_unpinned_at FROM message_attachments ORDER BY attachment_id`,
+    );
+    expect(rows[0].unpinned_at).not.toBeNull();
+    expect(rows[1].unpinned_at).not.toBeNull();
+    // storage-erase is started at once.
+    expect(all(`SELECT topic FROM fanout_owed WHERE event_type = 'storage.erase'`)).toEqual([
+      { topic: "storage:erase" },
+    ]);
+  });
+
+  test("a file the message claimed at its create, not registered yet, is queued too", () => {
+    db.exec(`INSERT INTO attachment_files (file_id, attachment_id, message_id, role)
+             VALUES ('f-late', 'a-late', 'm-1', 'file'), ('f-late-thumb', 'a-late', 'm-1', 'thumbnail')`);
+    committed(VECTORS["delete m-1"]);
+    // MUTATION: only the registered rows read — an upload still on its way keeps its file.
+    expect(all(`SELECT file_id FROM file_erasures ORDER BY file_id`)).toEqual([
+      { file_id: "f-late" },
+      { file_id: "f-late-thumb" },
+    ]);
+  });
+
+  test("a row released earlier keeps its first release time", () => {
+    seedFiles();
+    db.exec(`UPDATE message_attachments SET unpinned_at = 42 WHERE attachment_id = 'a-1'`);
+    committed(VECTORS["delete m-1"]);
+    expect(one(`SELECT unpinned_at FROM message_attachments WHERE attachment_id = 'a-1'`)).toEqual({
+      unpinned_at: 42,
+    });
+  });
+
+  test("a delete that finds the message deleted already queues nothing more", () => {
+    seedFiles();
+    committed(VECTORS["delete m-1"]);
+    db.exec(`DELETE FROM file_erasures`);
+
+    committed(VECTORS["delete m-1 later"]);
+
+    expect(all(`SELECT * FROM file_erasures`)).toEqual([]);
+  });
+
+  test("a message with no files queues nothing", () => {
+    committed(VECTORS["delete m-1"]);
+    expect(all(`SELECT * FROM file_erasures`)).toEqual([]);
   });
 });
 

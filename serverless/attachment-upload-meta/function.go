@@ -256,8 +256,18 @@ func main() {
 	// in that group. Read in the commit, with the reservation.
 	unclaimed := oh.Cond{SQL: `NOT ` + claimedFileSQL,
 		Args: []interface{}{req.FileID, thumbnailFileID, req.FileID, thumbnailFileID}}
-	guard := oh.AndCond(oh.MemberStands(req.ConversationID, caller), oh.AndCond(reserved, unclaimed))
+	// NOT ON A DELETED MESSAGE. A delete queues the files its message
+	// named and releases its rows; a registration that lands after it (an upload
+	// sent from a phone that was offline) would pin a file of a message nobody can
+	// see again, counted in the quota and never erased. Read in the commit.
+	// MUTATION: not read — the file of a deleted message stays on the network.
+	parentStands := oh.Cond{SQL: `NOT EXISTS (SELECT 1 FROM messages WHERE message_id = ? AND deleted_at IS NOT NULL)`,
+		Args: []interface{}{req.MessageID}}
+	guard := oh.AndCond(oh.MemberStands(req.ConversationID, caller),
+		oh.AndCond(parentStands, oh.AndCond(reserved, unclaimed)))
 	reservationRefused := oh.RefusedFrom(`CASE
+	    WHEN EXISTS (SELECT 1 FROM messages WHERE message_id = ? AND deleted_at IS NOT NULL)
+	      THEN `+oh.RefusalSQL("CONFLICT", reasonMessageDeleted)+`
 	    WHEN NOT EXISTS (SELECT 1 FROM attachment_reservations WHERE attachment_id = ? AND user_id = ?)
 	      THEN `+oh.RefusalSQL("CONFLICT", "reservation_missing")+`
 	    WHEN EXISTS (SELECT 1 FROM attachment_reservations
@@ -266,7 +276,7 @@ func main() {
 	    WHEN `+claimedFileSQL+`
 	      THEN `+oh.RefusalSQL("CONFLICT", reasonFileClaimed)+`
 	    ELSE `+oh.RefusalSQL("VALIDATION_FAILED", "size_differs_from_reservation")+` END`,
-		req.AttachmentID, caller, req.AttachmentID, caller, now, req.FileID, thumbnailFileID, req.FileID, thumbnailFileID)
+		req.MessageID, req.AttachmentID, caller, req.AttachmentID, caller, now, req.FileID, thumbnailFileID, req.FileID, thumbnailFileID)
 	refused := oh.MemberWriteRefusal(req.ConversationID, caller, reservationRefused)
 	applied := w.Applied()
 	w.Commit(oh.Write{
@@ -334,6 +344,10 @@ const claimedFileSQL = `(EXISTS (SELECT 1 FROM file_claims WHERE file_id IN (?, 
 
 // reasonFileClaimed — a registration naming a file another upload's claim holds. Final: the file is not this message's to register.
 const reasonFileClaimed = "file_claimed"
+
+// reasonMessageDeleted — a registration for a deleted message. Final:
+// the message is gone, and its file with it.
+const reasonMessageDeleted = "message_deleted"
 
 // claimedFiles checks the files a registration names against the claims its
 // message took (attachment_files rows of the attachment): its file is the one
