@@ -63,6 +63,14 @@ export const PUBLIC_GROUP_MAX_MEMBERS = 1024;
 export const PRIVATE_GROUP_MAX_MEMBERS = 256;
 
 /**
+ * The live public groups an account may own, by plan, and the rooms one public
+ * group holds: the server's (`oh.PublicGroupsOwnedLimit`, `oh.PublicGroupMaxRooms`
+ * in serverless/oramahost/grouplimits.go), shown in the plan's perks.
+ */
+export const PUBLIC_GROUPS_OWNED_LIMIT: Record<Tier, number> = { FREE: 0, PREMIUM: 10, VIP: 50 };
+export const PUBLIC_GROUP_MAX_ROOMS = 20;
+
+/**
  * The cap a group's OWNER's plan puts on it, creator included. `null`: the plan
  * puts none, and the group's kind is the limit (`PUBLIC_GROUP_MAX_MEMBERS`,
  * `PRIVATE_GROUP_MAX_MEMBERS`) — never "unlimited".

@@ -156,6 +156,7 @@ describe("every limit has its perk", () => {
     MAX_FILE_BYTES: "file-size",
     PRIVATE_GROUP_LIMIT: "private-groups",
     GROUP_MEMBER_LIMIT: "group-size",
+    PUBLIC_GROUPS_OWNED_LIMIT: "public-groups",
   };
   const isTierFigures = (v: unknown) =>
     typeof v === "object" &&

@@ -22,6 +22,8 @@ import {
   GROUP_MEMBER_LIMIT,
   PRIVATE_GROUP_MAX_MEMBERS,
   PUBLIC_GROUP_MAX_MEMBERS,
+  PUBLIC_GROUP_MAX_ROOMS,
+  PUBLIC_GROUPS_OWNED_LIMIT,
 } from "@/features/subscription/constants";
 import { FREE_GROUP_MAX_MEMBERS, GROUP_MAX_MEMBERS } from "@/data/crypto/v2/groupRules";
 import { tierPerks } from "@/features/subscription/tierPerks";
@@ -70,5 +72,28 @@ describe("a paid plan lifts its cap, never the group's", () => {
     // MUTATION: "Groups of any size" — a promise the server refuses at 1025.
     expect(line).toBe("Groups of up to 1024 members (256 in a private group)");
     expect(tierPerks("FREE").find(p => p.id === "group-size")).toBeUndefined();
+  });
+});
+
+describe("the public group limits the plans show are the server's", () => {
+  it("owned public groups: Premium 10, VIP 50, Free none", () => {
+    expect(Number(goConst("grouplimits.go", "publicGroupsOwnedPremium"))).toBe(
+      PUBLIC_GROUPS_OWNED_LIMIT.PREMIUM,
+    );
+    expect(Number(goConst("grouplimits.go", "publicGroupsOwnedVIP"))).toBe(
+      PUBLIC_GROUPS_OWNED_LIMIT.VIP,
+    );
+    expect(PUBLIC_GROUPS_OWNED_LIMIT.FREE).toBe(0);
+  });
+
+  it("rooms per public group: 20", () => {
+    expect(Number(goConst("grouplimits.go", "PublicGroupMaxRooms"))).toBe(PUBLIC_GROUP_MAX_ROOMS);
+  });
+
+  it("each paid plan's perk line names its own figures", () => {
+    const line = (t: "PREMIUM" | "VIP") => tierPerks(t).find(p => p.id === "public-groups")?.line;
+    // MUTATION: one figure for both plans — VIP's 50 shown as Premium's 10.
+    expect(line("PREMIUM")).toBe("Create up to 10 public groups, with up to 20 rooms each");
+    expect(line("VIP")).toBe("Create up to 50 public groups, with up to 20 rooms each");
   });
 });

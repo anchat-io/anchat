@@ -17,6 +17,8 @@ import {
   PRIVATE_GROUP_LIMIT,
   PRIVATE_GROUP_MAX_MEMBERS,
   PUBLIC_GROUP_MAX_MEMBERS,
+  PUBLIC_GROUP_MAX_ROOMS,
+  PUBLIC_GROUPS_OWNED_LIMIT,
   SPACE_HOST_LIMITS,
   STORAGE_QUOTA_BYTES,
 } from "./constants";
@@ -60,7 +62,8 @@ export interface TierPerk {
 interface FlagPerk {
   id: string;
   gate: (tier: Tier) => boolean;
-  line: string;
+  /** The line, or the line for the tier when its figure differs by tier. */
+  line: string | ((tier: Tier) => string);
 }
 
 /** The privacy features a tier can turn on, in the order the welcome lists them. */
@@ -99,7 +102,12 @@ const PRIVACY_PERKS: readonly FlagPerk[] = [
 
 /** Things a tier can DO. */
 const FLAG_PERKS: readonly FlagPerk[] = [
-  { id: "public-groups", gate: canCreatePublicGroup, line: "Create public groups" },
+  {
+    id: "public-groups",
+    gate: canCreatePublicGroup,
+    line: tier =>
+      `Create up to ${PUBLIC_GROUPS_OWNED_LIMIT[tier]} public groups, with up to ${PUBLIC_GROUP_MAX_ROOMS} rooms each`,
+  },
   { id: "group-admin", gate: canBeGroupAdmin, line: "Make members admins of your groups" },
   {
     id: "group-calls",
@@ -164,7 +172,9 @@ const LIMIT_PERKS: readonly LimitPerk[] = [
 ];
 
 const unlocked = (perks: readonly FlagPerk[], tier: Tier, group: PerkGroup): TierPerk[] =>
-  perks.filter(p => p.gate(tier) && !p.gate("FREE")).map(p => ({ id: p.id, group, line: p.line }));
+  perks
+    .filter(p => p.gate(tier) && !p.gate("FREE"))
+    .map(p => ({ id: p.id, group, line: typeof p.line === "function" ? p.line(tier) : p.line }));
 
 /**
  * What `tier` unlocks over FREE, in the order the welcome lists it: the privacy
