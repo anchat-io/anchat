@@ -82,10 +82,12 @@ const base = {
 describe("storageCardState", () => {
   it("offers the button and says nothing when nothing is on its way", () => {
     expect(storageCardState(base)).toEqual({ line: null, showButton: true, slot: "button" });
+    // Nothing to free: the button is still drawn, dimmed and not pressable.
+    // MUTATION: an empty slot — the card loses its button and its look.
     expect(storageCardState({ ...base, usedBytes: 0 })).toEqual({
       line: null,
       showButton: false,
-      slot: "empty",
+      slot: "button",
     });
   });
 
@@ -159,7 +161,7 @@ describe("storageCardState", () => {
     expect(storageCardState({ ...base, usedBytes: 0, clearFailed: true })).toEqual({
       line: null,
       showButton: false,
-      slot: "empty",
+      slot: "button",
     });
   });
 

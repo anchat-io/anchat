@@ -69,7 +69,7 @@ export function NetworkStorageCard() {
   // from this phone, refused, or the server still removing files it freed.
   // The space comes back in the server's own commit; removing the files from
   // the network goes on after it and blocks nothing.
-  const { line, slot } = storageCardState({
+  const { line, slot, showButton } = storageCardState({
     usedBytes,
     clearQueued: clear.queued,
     online: connection === "connected",
@@ -240,20 +240,26 @@ export function NetworkStorageCard() {
               {storageStatusText(line, formatBytes)}
             </Text>
           </View>
-        ) : slot === "button" ? (
+        ) : (
+          // Always drawn; with nothing to free it is dimmed and takes no tap.
           <Pressable
             onPress={handleFreeSpace}
+            disabled={!showButton}
             hitSlop={4}
             accessibilityRole="button"
+            accessibilityState={{ disabled: !showButton }}
             style={({ pressed }) => [
               styles.freeButton,
-              { borderColor: "#EF4444" + "55", opacity: pressed ? 0.6 : 1 },
+              {
+                borderColor: "#EF4444" + "55",
+                opacity: !showButton ? 0.4 : pressed ? 0.6 : 1,
+              },
             ]}
           >
             <IconSymbol name="trash" size={14} color="#EF4444" />
             <Text style={[styles.freeButtonText, { color: "#EF4444" }]}>Free up space</Text>
           </Pressable>
-        ) : null}
+        )}
       </View>
     </CardWrapper>
   );

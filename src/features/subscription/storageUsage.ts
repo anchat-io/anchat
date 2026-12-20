@@ -52,15 +52,17 @@ export interface StorageCardState {
     | { kind: "sending" | "offline" | "failed" | "slow" | "done" }
     | { kind: "removing"; bytesLeft: number }
     | null;
-  /** The "Free up space" button is offered. */
+  /** The "Free up space" button can be pressed: there is something to free. */
   showButton: boolean;
   /**
-   * What the card's one place under the bar draws: the line, the button, the
-   * failed line as the retry itself (it says "Try again", so it is the button),
-   * or nothing. A removal still running yields to the button when there is
-   * something new to free: it blocks nothing.
+   * What the card's one place under the bar draws: the line, the button, or
+   * the failed line as the retry itself (it says "Try again", so it is the
+   * button). With nothing to free the button is still drawn, dimmed and not
+   * pressable (`showButton` false), so the card keeps its look. A removal
+   * still running yields to the button when there is something new to free:
+   * it blocks nothing.
    */
-  slot: "line" | "button" | "retry" | "empty";
+  slot: "line" | "button" | "retry";
 }
 
 /**
@@ -109,10 +111,10 @@ export function storageCardState(input: {
   if (input.clearFailed) {
     return showButton
       ? { line: { kind: "failed" }, showButton, slot: "retry" }
-      : { line: null, showButton, slot: "empty" };
+      : { line: null, showButton, slot: "button" };
   }
   if (input.justFinished) return { line: { kind: "done" }, showButton, slot: "line" };
-  return { line: null, showButton, slot: showButton ? "button" : "empty" };
+  return { line: null, showButton, slot: "button" };
 }
 
 /**
