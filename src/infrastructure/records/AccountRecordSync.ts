@@ -210,6 +210,15 @@ export class AccountRecordSync implements AccountRecords {
   private listed = false;
   /** No fetch owed after the last drain round, and none noted since. */
   private nothingOwed = false;
+  /**
+   * The device serves the account (`start`): its session is bound to it. Nothing is asked of
+   * the server before: it refuses every records call to a session bound to no device, and a
+   * new account's device signs up before it is bound. What is noted meanwhile (`noteChanged`,
+   * `noteCaughtUp`) is kept and fetched once it serves.
+   */
+  private serving = false;
+  /** A gap of the records topic seen before the device served: listed whole once it does. */
+  private gapOwed = false;
   private wasCurrent = false;
   /** This device's id once read (`ownDeviceId`), for the lines a laid record writes. */
   private deviceId: string | null = null;
@@ -602,6 +611,12 @@ export class AccountRecordSync implements AccountRecords {
   onTopicGap(topic: string): void {
     const self = this.deps.selfUserId();
     if (!self || topic !== recordsTopic(self)) return;
+    // Before the device serves, nothing is asked: the gap is listed whole by `start`.
+    // MUTATION: forgotten — a gap between the first listing and the start is never read.
+    if (!this.serving) {
+      this.gapOwed = true;
+      return;
+    }
     this.deps.run(
       "account_records.list_whole",
       () => this.listWhole("gap"),
@@ -626,10 +641,15 @@ export class AccountRecordSync implements AccountRecords {
    * run the listing ahead still never prunes before it.
    */
   start(): void {
+    this.serving = true;
     this.deps.run(
       "account_records.start",
       async () => {
         await this.listFirst();
+        if (this.gapOwed) {
+          this.gapOwed = false;
+          await this.listWhole("gap");
+        }
         // The fetches a failure or a kill left owed (migration 0366).
         this.drain();
         await this.pruneTombstones();
@@ -645,6 +665,8 @@ export class AccountRecordSync implements AccountRecords {
   }
 
   private drain(): void {
+    // MUTATION: drained before the device serves — refused "bound to no device" after a sign-up.
+    if (!this.serving) return;
     if (this.draining) {
       this.rerun = true;
       return;

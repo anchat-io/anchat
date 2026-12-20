@@ -144,6 +144,11 @@ interface UseAuthFlowReturn {
   generatedSeed: Uint8Array | null;
 
   existingAccount: PickerAccount[] | null;
+  /**
+   * Log In was tapped before the phone's accounts were read (a slow secure element
+   * takes seconds): the button shows it is loading, and the list opens once they are.
+   */
+  signInWaiting: boolean;
   handleCreateWallet: () => Promise<void>;
   handleBeginSignUp: () => void;
   handleSignupNotice: (choice: SignupNoticeChoice) => Promise<void>;
@@ -361,6 +366,8 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
 
   const [walletSignature, setWalletSignature] = useState<string | null>(null);
   const [existingAccount, setExistingAccount] = useState<PickerAccount[] | null>(null);
+  const [accountsRead, setAccountsRead] = useState(false);
+  const [signInWaiting, setSignInWaiting] = useState(false);
 
   // Root Wallet SDK hooks
   const {
@@ -467,6 +474,9 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         setExistingAccount(null);
       } catch (e) {
         console.warn("[Auth] detectExistingAccounts error:", e);
+      } finally {
+        // MUTATION: never set — a Log In tapped early waits for ever.
+        setAccountsRead(true);
       }
     };
     detectExistingAccounts();
@@ -1210,6 +1220,10 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
               accountId: remintAcct.id,
               address: remintAddr,
               chain: "solana",
+              // The key the sign-up just signed in with, never a new one: a new key
+              // is a second device of the new account, held pending by the gateway.
+              // MUTATION: a key made here — the sign-up's last step is refused.
+              existingKeyOnly: true,
             })
               .then(async () => {
                 console.log("[Auth] silent re-mint ok — JWT now carries account_id");
@@ -1921,8 +1935,28 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
 
   const handleSignIn = useCallback(() => {
     setError(null);
+    // The list needs the phone's accounts: tapped before they are read, the button
+    // waits for them instead of opening an empty list.
+    if (!accountsRead) {
+      setSignInWaiting(true);
+      return;
+    }
     setStep("account-picker");
-  }, []);
+  }, [accountsRead]);
+
+  // A Log In that waited goes on the moment the accounts are read, unless the person
+  // moved on meanwhile (Create Account, Import): then it is forgotten.
+  // MUTATION: the step not checked — a sign-up begun meanwhile is pulled to the list.
+  useEffect(() => {
+    if (!signInWaiting) return;
+    if (step !== "welcome") {
+      setSignInWaiting(false);
+      return;
+    }
+    if (!accountsRead) return;
+    setSignInWaiting(false);
+    setStep("account-picker");
+  }, [signInWaiting, accountsRead, step]);
 
   const handleError = useCallback((errorMsg: string) => {
     setError(errorMsg);
@@ -2023,6 +2057,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
     generatedMnemonic,
     generatedSeed,
     existingAccount,
+    signInWaiting,
 
     handleCreateWallet,
     handleBeginSignUp,

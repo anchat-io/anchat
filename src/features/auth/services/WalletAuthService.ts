@@ -294,9 +294,16 @@ async function waitForAppActive(maxWaitMs: number = 5000): Promise<void> {
 export async function requestSignInMessage(
   wallet: string,
   chainType: "SOL" | "ETH",
+  opts: { existingKeyOnly?: boolean } = {},
 ): Promise<string> {
   try {
-    const signer = await deviceSignerFor(wallet);
+    // A sign-in that only renews a session already bound (the re-mint after a
+    // sign-up) signs with the key this install holds, never a new one: a new key
+    // is a new device of the account, which the gateway holds pending.
+    const signer = opts.existingKeyOnly
+      ? await existingDeviceSignerFor(wallet)
+      : await deviceSignerFor(wallet);
+    if (!signer) throw new Error("no device key for this account on this install");
     const { message } = await getClient().auth.challenge({
       wallet,
       purpose: "authentication",
@@ -409,11 +416,15 @@ export async function siweReauth(params: {
   accountId?: string;
   address: string;
   chain: "solana" | "evm";
+  /** Sign with the device key this install holds, never a new one (`requestSignInMessage`). */
+  existingKeyOnly?: boolean;
 }): Promise<void> {
-  const { signMessage, accountId, address, chain } = params;
+  const { signMessage, accountId, address, chain, existingKeyOnly } = params;
 
   const pwd = await getInternalPassword();
-  const message = await requestSignInMessage(address, chain === "solana" ? "SOL" : "ETH");
+  const message = await requestSignInMessage(address, chain === "solana" ? "SOL" : "ETH", {
+    existingKeyOnly,
+  });
   const signed = await signMessage({ message, chain, password: pwd, accountId });
   if (!signed?.signature) {
     throw new Error("siweReauth: signMessage returned no signature");

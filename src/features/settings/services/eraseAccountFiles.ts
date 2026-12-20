@@ -314,7 +314,23 @@ interface AccountsOnDevice {
  * its root id still counts.
  */
 export async function readAccountsOnDevice(): Promise<AccountsOnDevice> {
-  const accounts = await SeedStorage.readDeviceAccountsStrict();
+  return readAccountsWith(() => SeedStorage.readDeviceAccountsStrict());
+}
+
+/**
+ * `readAccountsOnDevice` by the ids alone: no account's names are opened, so no
+ * secure-element read (slow on some phones, and the login screen waits on the same
+ * element). `solAddresses` is untold (null): the addresses are sealed names.
+ */
+export async function readAccountIdsOnDevice(): Promise<AccountsOnDevice> {
+  const ids = await readAccountsWith(() => SeedStorage.readDeviceAccountIdsStrict());
+  return { ...ids, solAddresses: null };
+}
+
+async function readAccountsWith(
+  read: () => Promise<Awaited<ReturnType<typeof SeedStorage.readDeviceAccountsStrict>>>,
+): Promise<AccountsOnDevice> {
+  const accounts = await read();
   const rootIds = accounts.map(a => a.rootId).filter((r): r is string => !!r);
   let userIds: Set<string> | null = accounts.some(a => !a.userId)
     ? null

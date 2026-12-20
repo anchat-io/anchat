@@ -210,6 +210,20 @@ export async function dropDeviceKeyEnd(address: string): Promise<void> {
 // could land on the new one the sign-in made a moment later.
 const lanes = new Map<string, Promise<unknown>>();
 
+/**
+ * The aliases whose key this process signs, or is about to sign, with: a sign-in
+ * that is under way (a sign-up's account is in no registry until it ends) is never
+ * an "unknown account" to the launch sweep, which ran 30 s behind a sign-up on a
+ * phone with another account kept and slow secure-element reads, and deleted the
+ * new account's key between its sign-in and the re-mint after it.
+ */
+const liveAliases = new Set<string>();
+
+/** A new process, for a spec modelling keys an earlier run left: nothing is held live. */
+export function __forgetLiveDeviceKeysForTests(): void {
+  liveAliases.clear();
+}
+
 function inLane<T>(alias: string, work: () => Promise<T>): Promise<T> {
   const run = (lanes.get(alias) ?? Promise.resolve()).then(work, work);
   const tail = run.then(
@@ -318,6 +332,7 @@ async function findOrMakeKey(alias: string, address: string): Promise<DeviceKey>
 /** The account's device key as the SDK signs with it, created in hardware on first use: for a sign-in. */
 export async function deviceSignerFor(address: string): Promise<DeviceSigner> {
   const alias = deviceKeyAlias(ENV.NAMESPACE, address);
+  liveAliases.add(alias);
   let pending = ensuring.get(alias);
   if (!pending) {
     pending = inLane(alias, () => findOrMakeKey(alias, address)).finally(() =>
@@ -337,6 +352,7 @@ export async function deviceSignerFor(address: string): Promise<DeviceSigner> {
  */
 export async function existingDeviceSignerFor(address: string): Promise<DeviceSigner | null> {
   const alias = deviceKeyAlias(ENV.NAMESPACE, address);
+  liveAliases.add(alias);
   const key = await findDeviceKey(alias);
   return key && !(await isEndedKey(address, key)) ? signerOf(alias, key) : null;
 }
@@ -479,7 +495,8 @@ export async function forgetDeviceKey(address: string): Promise<void> {
  * the read began (a sign-in right now) is never a candidate. A retirement's
  * record goes with them. Removes NOTHING
  * when the device cannot tell which accounts it holds: `readKnownAddresses`
- * throwing, or answering null.
+ * throwing, or answering null. Never a key a sign-in of this process signs with
+ * (`liveAliases`): a sign-up's account is in no registry until it ends.
  */
 export async function sweepDeviceKeysOfUnknownAccounts(
   readKnownAddresses: () => Promise<Set<string> | null>,
@@ -496,8 +513,14 @@ export async function sweepDeviceKeysOfUnknownAccounts(
   const kept = new Set([...known].map(address => deviceKeyAlias(ENV.NAMESPACE, address)));
   for (const alias of new Set([...recorded, ...retired, ...held])) {
     if (kept.has(alias)) continue;
-    if (recorded.includes(alias)) await AsyncStorage.removeItem(DEVICE_KEY_RECORD_PREFIX + alias);
-    if (retired.includes(alias)) await AsyncStorage.removeItem(DEVICE_KEY_END_PREFIX + alias);
-    if (held.includes(alias)) await deleteDeviceKey(alias);
+    // In the key's lane, and never a key this process signs with: a sign-in under
+    // way holds it, whether or not its account is registered yet.
+    // MUTATION: the live check dropped — a sign-up's key is deleted mid sign-up.
+    await inLane(alias, async () => {
+      if (liveAliases.has(alias)) return;
+      if (recorded.includes(alias)) await AsyncStorage.removeItem(DEVICE_KEY_RECORD_PREFIX + alias);
+      if (retired.includes(alias)) await AsyncStorage.removeItem(DEVICE_KEY_END_PREFIX + alias);
+      if (held.includes(alias)) await deleteDeviceKey(alias);
+    });
   }
 }

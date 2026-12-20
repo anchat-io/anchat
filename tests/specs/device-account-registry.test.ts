@@ -110,6 +110,22 @@ describe("what names an account is never in AsyncStorage", () => {
     }
   });
 
+  it("the ids alone are read without opening the names: no history key, no secure-element read", async () => {
+    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u-alice", username: "alice" });
+    const keys = deviceKey as unknown as { __setLocked: (l: boolean) => void };
+    // Locked: any open of the names would answer `namesLocked`; the ids read never asks.
+    keys.__setLocked(true);
+    try {
+      // MUTATION: the names opened for the ids — every launch sweep queues on the secure
+      // element the login screen is waiting for.
+      expect(await SeedStorage.readDeviceAccountIdsStrict()).toEqual([
+        { rootId: "r1", userId: "u-alice" },
+      ]);
+    } finally {
+      keys.__setLocked(false);
+    }
+  });
+
   it("an item with names in the clear is at-rest layout 1, refused by name", async () => {
     mockStore[KEY] = JSON.stringify([{ rootId: "r1" }]);
     await SecureStore.setItemAsync(PROFILE("r1"), JSON.stringify({ userId: "u1", username: "a" }));

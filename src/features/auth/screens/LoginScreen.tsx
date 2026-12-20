@@ -26,6 +26,7 @@ import ImportChoiceStep from "@/features/deviceLink/components/ImportChoiceStep"
 import LinkAcceptStep from "@/features/deviceLink/components/LinkAcceptStep";
 import MnemonicStep from "../components/MnemonicStep";
 import { NameForm } from "../components/NameForm";
+import { OpenedLinkNotice } from "../components/OpenedLinkNotice";
 import { RemovedDeviceNotice } from "../components/RemovedDeviceNotice";
 import { UsernameForm } from "../components/UsernameForm";
 import VerifyRecoveryPhraseStep from "../components/VerifyRecoveryPhraseStep";
@@ -50,6 +51,7 @@ export default function LoginScreen() {
     generatedMnemonic,
     generatedSeed,
     existingAccount,
+    signInWaiting,
     handleBeginSignUp,
     handleSignupNotice,
     handleSignIn,
@@ -143,6 +145,7 @@ export default function LoginScreen() {
         style={styles.container}
       >
         <RemovedDeviceNotice />
+        <OpenedLinkNotice atEntry />
         <AccountPickerStep
           accounts={existingAccount ?? []}
           onAccountTap={handleAccountTap}
@@ -171,6 +174,7 @@ export default function LoginScreen() {
       style={styles.container}
     >
       <RemovedDeviceNotice />
+      <OpenedLinkNotice atEntry={step === "welcome"} />
       <ScrollView
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -193,6 +197,7 @@ export default function LoginScreen() {
               onAccountTap={handleAccountTap}
               onImportAccount={handleImportAccount}
               existingAccount={existingAccount?.[0] ?? null}
+              signInWaiting={signInWaiting}
               isVerifying={isVerifying}
               signupStep={signupStepNow}
               error={error}

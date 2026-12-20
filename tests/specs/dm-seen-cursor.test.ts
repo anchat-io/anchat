@@ -113,7 +113,9 @@ describe("a DM's seen cursors across the account's phones", () => {
     fb = await makeLocalDb();
     a = makeRecords(fa, { userId: ME, rpc: server });
     b = makeRecords(fb, { userId: ME, rpc: server, deviceId: "device-b" });
-    await b.sync.ensureListed();
+    // B serves the account (its listing: nothing yet).
+    b.sync.start();
+    await b.settle();
   });
   afterEach(async () => {
     await fa.close();

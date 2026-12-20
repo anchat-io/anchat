@@ -105,6 +105,17 @@ function hrefPathname(href: string): string {
 }
 
 /**
+ * Which screen a route is, for the log: its first segment, every segment after it
+ * a placeholder, no query. A route carries a group's slug, a chat's or a person's
+ * id, or a friend code's secret in its query; none of it is the log's to keep.
+ */
+export function routeShapeForLog(href: string): string {
+  const [first, ...rest] = hrefPathname(href).split("/").filter(Boolean);
+  if (first === undefined) return "/";
+  return "/" + [first, ...rest.map(() => ":")].join("/");
+}
+
+/**
  * The focused route as the navigation store holds it. expo-router (57) types its
  * container ref by `ReactNavigation.RootParamList`, which it declares empty (the
  * app's routes are typed by href), so the ref's own route type is `never`; this
@@ -157,7 +168,7 @@ export function useGuardedRouter(): ImperativeRouter {
             // buffer with the exact reason + the routes involved.
             logger.info("nav.push_dropped", {
               reason: "already_at_destination",
-              href,
+              href: routeShapeForLog(href),
               current: currentRoute.name,
             });
             return;
@@ -177,8 +188,8 @@ export function useGuardedRouter(): ImperativeRouter {
         ) {
           logger.info("nav.push_dropped", {
             reason: "sibling_mid_transition",
-            href: path,
-            previous: lastPushPath,
+            href: routeShapeForLog(path),
+            previous: routeShapeForLog(lastPushPath),
             age_ms: now - lastPushAt,
           });
           return;
@@ -190,7 +201,7 @@ export function useGuardedRouter(): ImperativeRouter {
           if (withinWindow || onPushedScreen) {
             logger.info("nav.push_dropped", {
               reason: withinWindow ? "within_window" : "on_pushed_screen",
-              href: key,
+              href: typeof href === "string" ? routeShapeForLog(href) : "object",
               age_ms: now - lastPushAt,
             });
             return;

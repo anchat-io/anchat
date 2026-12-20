@@ -32,6 +32,8 @@ interface WelcomeStepProps {
   /** The step running now: the line under the spinner says it. */
   signupStep?: SignupStep | null;
   error?: string | null;
+  /** Log In was tapped before the phone's accounts were read: the button shows it is loading. */
+  signInWaiting?: boolean;
 }
 
 export default function WelcomeStep({
@@ -44,6 +46,7 @@ export default function WelcomeStep({
   isVerifying = false,
   signupStep = null,
   error,
+  signInWaiting = false,
 }: WelcomeStepProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -217,7 +220,11 @@ export default function WelcomeStep({
               activeOpacity={0.85}
               style={[localStyles.primaryBtn, isProcessing && localStyles.disabledBtn]}
             >
-              <IconSymbol name="lock.fill" size={18} color="#000" />
+              {signInWaiting ? (
+                <Spinner size={18} tone="onPrimary" />
+              ) : (
+                <IconSymbol name="lock.fill" size={18} color="#000" />
+              )}
               <Text style={localStyles.primaryBtnText}>Log In</Text>
             </TouchableOpacity>
 

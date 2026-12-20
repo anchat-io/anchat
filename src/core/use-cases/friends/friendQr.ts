@@ -32,9 +32,9 @@ export interface FriendQr {
   fingerprint: string;
 }
 
-/** The seven parameters, in the order the link writes them. */
-export const FRIEND_QR_PARAMS = ["u", "v", "i", "x", "d", "s", "f"] as const;
-export type FriendQrParam = (typeof FRIEND_QR_PARAMS)[number];
+import { FRIEND_QR_PARAMS, type FriendQrParam } from "./friendQrParams";
+
+export { FRIEND_QR_PARAMS, type FriendQrParam };
 
 function friendQrQuery(qr: FriendQr): string {
   return new URLSearchParams({

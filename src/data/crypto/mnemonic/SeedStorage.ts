@@ -586,7 +586,10 @@ export class SeedStorage {
    * device is unlocked. Locked, the entry says so (`namesLocked`), never "no names". An item
    * holding names in the clear is layout 1, refused by name.
    */
-  private static async readProfile(rootId: string): Promise<DeviceAccountProfile | null> {
+  private static async readProfile(
+    rootId: string,
+    opts: { names?: boolean } = {},
+  ): Promise<DeviceAccountProfile | null> {
     const raw = await SecureStore.getItemAsync(this.profileKey(rootId), this.PROFILE_KEYCHAIN_OPTS);
     if (raw === null) return null;
     const parsed: unknown = JSON.parse(raw);
@@ -599,6 +602,8 @@ export class SeedStorage {
     const base: DeviceAccountProfile = userId !== undefined ? { userId } : {};
     if (typeof item.names !== "string") return base;
     if (!item.names.startsWith(SEALED_NAMES_PREFIX)) throw new SeedLayoutUnsupportedError();
+    // The ids alone: the names stay sealed, no history key is opened.
+    if (opts.names === false) return base;
     let key: Uint8Array;
     try {
       key = await historyKeyForSeed(rootId, false);
@@ -707,6 +712,21 @@ export class SeedStorage {
     const accounts: DeviceAccount[] = [];
     for (const shell of shells) {
       const profile = await this.readProfile(shell.rootId);
+      accounts.push({ ...(profile ?? {}), ...shell });
+    }
+    return accounts;
+  }
+
+  /**
+   * The accounts registered on this device by their ids alone (root id, user id),
+   * the names left sealed: no history key is opened, so no secure-element read. For
+   * the launch sweeps that judge by ids; throws as `readDeviceAccountsStrict` does.
+   */
+  static async readDeviceAccountIdsStrict(): Promise<DeviceAccount[]> {
+    const shells = await this.readShellStrict();
+    const accounts: DeviceAccount[] = [];
+    for (const shell of shells) {
+      const profile = await this.readProfile(shell.rootId, { names: false });
       accounts.push({ ...(profile ?? {}), ...shell });
     }
     return accounts;

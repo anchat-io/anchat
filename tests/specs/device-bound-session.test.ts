@@ -19,6 +19,7 @@ import {
   forgetDeviceKey,
   refreshWithDeviceKey,
   sweepDeviceKeysOfUnknownAccounts,
+  __forgetLiveDeviceKeysForTests,
 } from "@/infrastructure/auth/deviceSessionKey";
 import { AsyncStorageAdapter } from "@/infrastructure/sdk/AsyncStorageAdapter";
 import { purgeWalletArtifacts } from "@/features/settings/services/walletArtifacts";
@@ -382,11 +383,47 @@ describe("a forgotten account's device key goes with it", () => {
     expect(await purge("root-c")).not.toContain("device-key");
     expect(await existingDeviceSignerFor(ALICE)).toBeNull();
 
-    await deviceSignerFor(BOB); // an account whose address no record holds
+    // A key an earlier run left for an account whose address no record holds (made by
+    // no sign-in of this process).
+    const orphan = deviceKeyAlias(ENV.NAMESPACE, "orphan-address");
+    await deviceKeyStub.ensureDeviceKey(orphan);
     expect(await purge("root-d")).not.toContain("device-key");
-    expect(await existingDeviceSignerFor(BOB)).not.toBeNull();
+    expect(await deviceKeyStub.findDeviceKey(orphan)).not.toBeNull();
     await sweepDeviceKeysOfUnknownAccounts(async () => (await readAccountsOnDevice()).solAddresses);
-    expect(await existingDeviceSignerFor(BOB)).toBeNull();
+    expect(await deviceKeyStub.findDeviceKey(orphan)).toBeNull();
+  });
+
+  it("the launch sweep never deletes a key a sign-in of this process holds, registered or not", async () => {
+    // A sign-up under way: its key made, its account in no registry until it ends,
+    // while the launch sweep runs behind it (a phone with another account kept).
+    const signUp = "sign-up-address";
+    await deviceSignerFor(signUp);
+    // MUTATION: the live check dropped — the new account's key is deleted, the
+    // re-mint makes a second device and the sign-up is refused at its last step.
+    await sweepDeviceKeysOfUnknownAccounts(async () => (await readAccountsOnDevice()).solAddresses);
+    expect(await deviceKeyStub.findDeviceKey(deviceKeyAlias(ENV.NAMESPACE, signUp))).not.toBeNull();
+  });
+
+  it("the sign-up's re-mint asks for the key held; the launch sweeps start once per process", () => {
+    // MUTATION: the flag dropped from the re-mint — it makes a second key.
+    expect(source("src/features/auth/hooks/useAuthFlow.ts")).toMatch(
+      /siweReauth\(\{[^}]*existingKeyOnly: true,/s,
+    );
+    // MUTATION: run per mount — a second chain deletes what a sign-up just made.
+    const provider = source("src/providers/AuthProvider.tsx");
+    expect(provider).toMatch(/if \(launchSweepsStarted\) return;\s*launchSweepsStarted = true;/);
+  });
+
+  it("the re-mint after a sign-up signs with the key held, and never makes one", async () => {
+    mockSdkAuth.challenge.mockResolvedValue({ message: "m" });
+    const none = "no-key-address";
+    // MUTATION: existingKeyOnly ignored — a second key, a second device of the account.
+    await expect(requestSignInMessage(none, "SOL", { existingKeyOnly: true })).rejects.toThrow(
+      /no device key/,
+    );
+    expect(await deviceKeyStub.findDeviceKey(deviceKeyAlias(ENV.NAMESPACE, none))).toBeNull();
+    await deviceSignerFor(none);
+    await expect(requestSignInMessage(none, "SOL", { existingKeyOnly: true })).resolves.toBe("m");
   });
 
   it("12.1 the erase (a duress Vanish's included) deletes the unlock probe key; the next probe makes it again", async () => {
@@ -433,6 +470,8 @@ describe("a forgotten account's device key goes with it", () => {
     await register("root-b", BOB);
     await deviceSignerFor(ALICE); // its account was forgotten, the delete refused
     await deviceSignerFor(BOB);
+    // The next launch: keys an earlier run made, no sign-in of this process holding one.
+    __forgetLiveDeviceKeysForTests();
     await sweepDeviceKeysOfUnknownAccounts(async () => (await readAccountsOnDevice()).solAddresses);
     expect(await existingDeviceSignerFor(ALICE)).toBeNull();
     expect(await existingDeviceSignerFor(BOB)).not.toBeNull();

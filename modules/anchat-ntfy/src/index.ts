@@ -68,6 +68,8 @@ type NativeModuleWithEvents = IAnchatNtfy & {
   addListener(event: "onCallTick", listener: (e: { at: number }) => void): { remove(): void };
   addListener(event: "onCallLaunchChanged", listener: () => void): { remove(): void };
   addListener(event: "onCallTaskRemoved", listener: () => void): { remove(): void };
+  addListener(event: "onOpenedLink", listener: () => void): { remove(): void };
+  takePendingOpenedLink?(): string | null;
   addListener(
     event: "onKeyguardChanged",
     listener: (e: { locked: boolean }) => void,
@@ -205,6 +207,27 @@ export async function dismissNtfyTypeNotifications(types: readonly string[]): Pr
 export function addNtfyCallPushListener(listener: (e: NtfyCallPushEvent) => void): () => void {
   if (!nativeModule) return () => {};
   const sub = nativeModule.addListener("onCallPush", listener);
+  return () => sub.remove();
+}
+
+/**
+ * The link another app opened AnChat with (Android, LinkReceiveActivity), taken once from
+ * native memory: null when none waits, on iOS, or where the native function is missing (a
+ * build before it).
+ */
+export function takePendingOpenedLink(): string | null {
+  if (!nativeModule?.takePendingOpenedLink) return null;
+  try {
+    return nativeModule.takePendingOpenedLink() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Hear that a link waits to be taken (Android). A no-op disposer where the module is absent. */
+export function addOpenedLinkListener(listener: () => void): () => void {
+  if (!nativeModule?.takePendingOpenedLink) return () => {};
+  const sub = nativeModule.addListener("onOpenedLink", listener);
   return () => sub.remove();
 }
 

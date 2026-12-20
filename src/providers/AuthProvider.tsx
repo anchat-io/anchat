@@ -1,6 +1,7 @@
 // Auth provider for session restoration
 import {
   readAccountsOnDevice,
+  readAccountIdsOnDevice,
   sweepFilesOfUnknownAccounts,
   sweepNotificationDirectories,
   sweepPickerAvatarsOfUnknownAccounts,
@@ -340,6 +341,9 @@ function readAuthStatus() {
  * AuthProvider ensures session restoration runs on every app launch
  */
 
+/** The launch sweeps start once per process (see the effect in AuthProvider). */
+let launchSweepsStarted = false;
+
 export function AuthProvider({ children }: AuthProviderProps) {
   const [isRestoring, setIsRestoring] = useState(true);
   const [isEncryptionReady, setIsEncryptionReady] = useState(false);
@@ -387,24 +391,31 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // that wipe it happened. Asking a question that is equally true after an
   // ordinary logout is the whole design.
   useEffect(() => {
+    // Once per process, not per mount: a provider mounted again (a second root, a
+    // remount) would start the chain again under a sign-in already under way.
+    // MUTATION: run per mount — a second chain deletes what a sign-up just made.
+    if (launchSweepsStarted) return;
+    launchSweepsStarted = true;
     void (async () => {
       try {
         // Databases and files of accounts no longer on this device — what a
         // Forget, Vanish or destruct could not finish. Every launch.
         // Both read the accounts STRICTLY (readAccountsOnDevice): a registry
         // that cannot be read stops both sweeps, never reads as "no accounts".
-        await sweepFilesOfUnknownAccounts(async () => (await readAccountsOnDevice()).userIds);
+        // By the ids alone (readAccountIdsOnDevice): no sealed name is opened, so the
+        // login screen's own read of the accounts never queues behind these.
+        await sweepFilesOfUnknownAccounts(async () => (await readAccountIdsOnDevice()).userIds);
         // The notification directories: all but the signed-in account's.
         await sweepNotificationDirectories(() => authStore.getState().userId);
         // The picker's copies of avatars, named by root id.
         await sweepPickerAvatarsOfUnknownAccounts(
-          async () => (await readAccountsOnDevice()).rootIds,
+          async () => (await readAccountIdsOnDevice()).rootIds,
         );
         // The seeds no registered account owns and no import here is writing:
         // an import whose sign-in never landed. Launch
         // only, before anything of this run imports.
-        await sweepOrphanSeeds(async () => (await readAccountsOnDevice()).rootIds);
-        const { rootIds } = await readAccountsOnDevice();
+        await sweepOrphanSeeds(async () => (await readAccountIdsOnDevice()).rootIds);
+        const { rootIds } = await readAccountIdsOnDevice();
         await keyStore.sweepKeysForUnknownAccounts(rootIds);
         // The device key each account's session is bound to.
         await sweepDeviceKeysOfUnknownAccounts(

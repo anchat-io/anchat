@@ -1,4 +1,5 @@
 // Auth state store (using simple state management - can be replaced with Zustand/Jotai later)
+import { openedLink } from "./openedLink";
 import type { AuthState } from "@/domain/auth";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
@@ -121,6 +122,11 @@ export const authStore = {
 
   setLoggingOut: (value: boolean, message?: string, silent?: boolean): void => {
     if (loggingOut === value) return;
+    // A link held for a sign-in never outlives the account's teardown, the duress
+    // wipe included: dropped before anything of the teardown is drawn.
+    // MUTATION: dropped only on a teardown that is not silent — after a duress wipe
+    // the login screen tells of the link, or opens it under the next account.
+    if (value) openedLink.drop();
     loggingOut = value;
     loggingOutMessage = value ? (message ?? null) : null;
     loggingOutSilent = value ? !!silent : false;

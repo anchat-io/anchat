@@ -759,8 +759,9 @@ describe("following the records topic", () => {
     const fb = await makeLocalDb();
     const a = makeRecords(fa, { userId: USER, rpc: server });
     const b = makeRecords(fb, { userId: USER, rpc: server, deviceId: "device-b" });
-    // B listed (nothing) before A wrote.
-    await b.sync.ensureListed();
+    // B serves (its listing: nothing) before A wrote.
+    b.sync.start();
+    await b.settle();
     await fa.db.runInTransaction(tx =>
       a.sync.put("background", "c1", { background_id: "aurora" }, tx),
     );
@@ -833,6 +834,8 @@ describe("following the records topic", () => {
         }) as unknown as RpcClient["invoke"],
       };
       const b = makeRecords(fb, { userId: USER, rpc: flaky, deviceId: "device-b" });
+      b.sync.start();
+      await b.settle();
       await fb.db.runInTransaction(async tx => {
         for (const id of ids) {
           await applyRecordChanged(b.sync)({ record_id: id, version: 1 }, tx, {} as never);
@@ -875,6 +878,8 @@ describe("following the records topic", () => {
         }) as unknown as RpcClient["invoke"],
       };
       const b = makeRecords(fb, { userId: USER, rpc: refusing, deviceId: "device-b" });
+      b.sync.start();
+      await b.settle();
       await fb.db.runInTransaction(async tx => {
         for (const id of ids) {
           await applyRecordChanged(b.sync)({ record_id: id, version: 1 }, tx, {} as never);
@@ -886,6 +891,26 @@ describe("following the records topic", () => {
         fb.raw.prepare(`SELECT record_id FROM account_records_local ORDER BY record_id`).all(),
       ).toEqual([{ record_id: ids[1] }, { record_id: ids[2] }]);
       expect(wantedOf(fb)).toEqual([{ record_id: ids[0], version: 1 }]);
+      await fb.close();
+    });
+
+    it("nothing is asked of the server before the device serves; what was noted is fetched once it does", async () => {
+      const server = recordServer();
+      const fb = await makeLocalDb();
+      const b = makeRecords(fb, { userId: USER, rpc: server, deviceId: "device-b" });
+      const ids = await threeWritten(server);
+      server.calls.length = 0;
+      // A sign-up: the sync catches up and a sibling's change lands before the session is bound.
+      b.sync.noteCaughtUp();
+      await b.sync.noteChanged(ids[0], 1);
+      await b.settle();
+      // MUTATION (drain before serving): the server refuses these "bound to no device".
+      expect(server.calls).toEqual([]);
+      expect(wantedOf(fb)).toEqual([{ record_id: ids[0], version: 1 }]);
+      b.sync.start();
+      await b.settle();
+      expect(server.calls).toContain("account-records.list");
+      expect(wantedOf(fb)).toEqual([]);
       await fb.close();
     });
 
@@ -939,6 +964,8 @@ describe("following the records topic", () => {
       fb.db.getAll = (async (sql: string, args?: unknown[]) =>
         sql.includes("account_records_wanted") ? [] : readAll(sql, args as never)) as never;
       const b = makeRecords(fb, { userId: USER, rpc: server, deviceId: "device-b" });
+      b.sync.start();
+      await b.settle();
       await fb.db.runInTransaction(tx =>
         applyRecordChanged(b.sync)({ record_id: ids[0], version: 1 }, tx, {} as never),
       );
@@ -959,6 +986,8 @@ describe("following the records topic", () => {
       const h = makeRecords(f, { userId: USER, rpc: server });
       await f.db.runInTransaction(tx => h.sync.put("mute", "c1", { muted_until: null }, tx));
       await flush(f, h);
+      h.sync.start();
+      await h.settle();
       const [id] = [...server.rows.keys()];
       server.calls.length = 0;
       await f.db.runInTransaction(tx =>

@@ -90,6 +90,18 @@ describe("the wiring", () => {
   });
 });
 
+describe("Log In waits for the phone's accounts, inside its own button", () => {
+  it("tapped before the accounts are read, the button shows it loading and the list opens after", () => {
+    const flow = read("src/features/auth/hooks/useAuthFlow.ts");
+    // MUTATION: the list opened at once — an empty list on a slow secure element.
+    expect(flow).toMatch(/if \(!accountsRead\) \{\s*setSignInWaiting\(true\);\s*return;/);
+    // MUTATION: set only on success — a Log In tapped early waits for ever.
+    expect(flow).toMatch(/\} finally \{[^}]*setAccountsRead\(true\);/s);
+    const welcome = read("src/features/auth/components/WelcomeStep.tsx");
+    expect(welcome).toMatch(/signInWaiting \? \(\s*<Spinner/);
+  });
+});
+
 describe("the words", () => {
   it("say the ticket's text, with the app's own names", () => {
     expect(SIGNUP_NOTICE_TITLE).toBe("Before you begin");

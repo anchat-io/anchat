@@ -104,7 +104,7 @@ describe("where it runs, and what it spares", () => {
   it("runs at launch against the registry's root ids, and every import marks itself live", () => {
     // MUTATION: the sweep not called at launch.
     expect(src("providers/AuthProvider.tsx")).toContain(
-      "await sweepOrphanSeeds(async () => (await readAccountsOnDevice()).rootIds);",
+      "await sweepOrphanSeeds(async () => (await readAccountIdsOnDevice()).rootIds);",
     );
     // MUTATION: the typed restore or the link session not marked live.
     expect(src("features/auth/hooks/useAuthFlow.ts")).toContain(

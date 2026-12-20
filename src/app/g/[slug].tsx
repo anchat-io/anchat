@@ -1,9 +1,10 @@
 /**
  * Public group screen — the single destination for a group link.
  *
- * `anchat://g/<slug>` / `anchat-dev://g/<slug>` map here directly (expo-router:
- * host "g" + "<slug>" → /g/<slug>). The https form and the Public Groups list
- * navigate here too. ONE server lookup by slug, then:
+ * A group link the system opened the app with (`anchat://g/<slug>`, the https
+ * form) is opened here by `OpenedLinkHost` once the app may show it; a link
+ * tapped in a chat and the Public Groups list navigate here too. ONE server
+ * lookup by slug, then:
  *   - already a member → replace with the chat
  *   - otherwise        → render the rich preview + Request / Cancel-request
  *
@@ -13,7 +14,6 @@
  */
 
 import type { Conversation } from "@/db/types";
-import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { useJoinRequest } from "@/presentation/hooks/useJoinRequest";
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
 import {
@@ -99,6 +99,12 @@ export default function PublicGroupScreen() {
   // Single load: resolve the group by slug (public info + member count) from the
   // server (authed — AnChat users only), then route members straight to chat.
   useEffect(() => {
+    // No account's stack (yet, or any more): nothing to ask with. The screen
+    // stays on its spinner and the lookup starts when the stack arrives; a
+    // missing stack is not a failed lookup.
+    // MUTATION: the singleton read again — with no account the throw shows
+    // "Couldn't load this group" and Try again never sends anything.
+    if (!liveInfra) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -108,8 +114,7 @@ export default function PublicGroupScreen() {
           exitToTabs(routerRef.current);
           return;
         }
-        const infra = getLocalFirstInfra();
-        const result = await infra.rpc.invoke<
+        const result = await liveInfra.rpc.invoke<
           { slug: string },
           { conversation: Conversation | null; member_count?: number }
         >(
@@ -185,7 +190,7 @@ export default function PublicGroupScreen() {
     };
     // Identity inputs only — joinRequest/router are accessed via refs. `attempt`
     // is "Try again".
-  }, [slug, userId, attempt]);
+  }, [slug, userId, attempt, liveInfra]);
 
   // Re-derive membership when this group's participant rows change. A
   // request withdrawn by the outbox compensation must not leave the button on

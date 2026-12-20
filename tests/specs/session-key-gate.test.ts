@@ -35,6 +35,7 @@ import {
   recordDeviceKeyEnded,
   retireDeviceKey,
   sweepDeviceKeysOfUnknownAccounts,
+  __forgetLiveDeviceKeysForTests,
   type GatewaySessionEnd,
 } from "@/infrastructure/auth/deviceSessionKey";
 import {
@@ -607,6 +608,8 @@ describe("the record lives and dies with the key", () => {
     const BOB = "BobSoLAddress22222222222222222222222222222222";
     await deviceSignerFor(ADDR);
     await deviceSignerFor(BOB);
+    // The next launch: keys an earlier run made, no sign-in of this process holding one.
+    __forgetLiveDeviceKeysForTests();
     await sweepDeviceKeysOfUnknownAccounts(async () => new Set([BOB]));
     expect(await readDeviceKeyRecord(ADDR)).toBeNull();
     expect(await heldDeviceKeyDid(ADDR)).toBeNull();
@@ -769,6 +772,8 @@ describe("the old gateway device is ended before its key goes", () => {
 
     await deviceSignerFor(ADDR);
     await recordDeviceKeyEnded(ADDR, "did-of-an-earlier-key");
+    // The next launch: no sign-in of this process holds the key.
+    __forgetLiveDeviceKeysForTests();
     // MUTATION: the sweep leaves retirement records of accounts no longer here.
     await sweepDeviceKeysOfUnknownAccounts(async () => new Set());
     expect(await readDeviceKeyEnd(ADDR)).toBeNull();

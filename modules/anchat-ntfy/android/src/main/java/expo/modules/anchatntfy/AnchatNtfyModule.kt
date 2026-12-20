@@ -77,7 +77,21 @@ class AnchatNtfyModule : Module() {
       "onCallLaunchChanged",
       "onKeyguardChanged",
       "onCallTaskRemoved",
+      "onOpenedLink",
     )
+
+    // A link another app opened AnChat with (LinkReceiveActivity): taken once, from memory.
+    Function("takePendingOpenedLink") {
+      PendingLink.take()
+    }
+    OnStartObserving("onOpenedLink") {
+      PendingLink.listener = {
+        this@AnchatNtfyModule.sendEvent("onOpenedLink", emptyMap<String, Any>())
+      }
+    }
+    OnStopObserving("onOpenedLink") {
+      PendingLink.listener = null
+    }
 
     // The task swiped away during a call (CallMediaForegroundService.onTaskRemoved).
     OnStartObserving("onCallTaskRemoved") {

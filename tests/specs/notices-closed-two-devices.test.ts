@@ -134,7 +134,17 @@ async function flush(d: Device) {
 }
 
 /** B hears every record the server changed (the topic's wake), and lays it. */
+/** A device serves the account once: from then its records are fetched (AccountRecordSync.start). */
+const serving = new WeakSet<Device>();
+async function serve(d: Device) {
+  if (serving.has(d)) return;
+  serving.add(d);
+  d.h.sync.start();
+  await d.h.settle();
+}
+
 async function hear(d: Device, server: ReturnType<typeof recordServer>) {
+  await serve(d);
   for (const [id, row] of server.rows) await d.h.sync.noteChanged(id, row.version);
   await d.h.settle();
 }

@@ -17,7 +17,6 @@ import { Spinner } from "@/ui/motion";
 import { useAppInitialization } from "@/shared/hooks/useAppInitialization";
 import { humanizeError, formatUserError } from "@/shared/errorMessages";
 import {
-  useDeepLinks,
   usePushNotifications,
   useDismissKeyboardOnBackground,
 } from "@/shared/hooks/useAppLifecycle";
@@ -54,9 +53,7 @@ function InitializedApp({ children }: { children: ReactNode }) {
   // Leaving the app closes the keyboard; the draft text stays.
   useDismissKeyboardOnBackground();
 
-  // Wire deep link routing (anchat://g/{slug}, https://<link host>/{slug})
   const { userId } = useAuthUser();
-  useDeepLinks(userId || undefined);
 
   // Turn every paid setting off when the subscription lapses.
   // Mounted HERE and nowhere else — see the hook's header for why it cannot

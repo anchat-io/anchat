@@ -154,6 +154,11 @@ async function account(): Promise<Account> {
   fp.emitter.on(DOORS_CHANGED, payload => {
     acc.doorsChanged.push((payload as { userId: string }).userId);
   });
+  // Both phones serve the account: their records are fetched.
+  acc.iphone.rec.sync.start();
+  acc.pixel.rec.sync.start();
+  await acc.iphone.rec.settle();
+  await acc.pixel.rec.settle();
   return acc;
 }
 

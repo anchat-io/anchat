@@ -2,7 +2,6 @@
 import { useEffect, useRef } from "react";
 import { AppState, Keyboard, Platform } from "react-native";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
-import * as Linking from "expo-linking";
 import * as Notifications from "expo-notifications";
 import { authStore } from "@/state/stores/authStore";
 import { addNtfyMessageTapListener, consumePendingNtfyMessageTap } from "anchat-ntfy";
@@ -280,42 +279,6 @@ async function openDepositTap(router: PushRouter, data: PushTapData): Promise<vo
 // "launched from a notification" check must run only ONCE per app process, not on
 // every login/logout. See the usage in usePushNotifications for why.
 let coldStartNotificationConsumed = false;
-
-export function useDeepLinks(userId?: string) {
-  const router = useGuardedRouter();
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const handle = async (url: string) => {
-      try {
-        const { handleDeepLink } = await import("@/services/DeepLinkService");
-        if (cancelled) return;
-        await handleDeepLink(url, userId || "", {
-          push: (path: string) => router.push(path as any),
-          replace: (path: string) => router.replace(path as any),
-        });
-      } catch (error) {
-        console.error("[DeepLink] Error handling URL:", error);
-      }
-    };
-
-    // Handle the initial URL the app was opened with (cold start)
-    Linking.getInitialURL().then(url => {
-      if (url) handle(url);
-    });
-
-    // Handle subsequent URLs while app is running
-    const subscription = Linking.addEventListener("url", ({ url }) => {
-      handle(url);
-    });
-
-    return () => {
-      cancelled = true;
-      subscription.remove();
-    };
-  }, [router, userId]);
-}
 
 export function usePushNotifications() {
   const router = useGuardedRouter();

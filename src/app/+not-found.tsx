@@ -4,21 +4,18 @@
  * Branded to match the app's in-screen error states (e.g. GroupProfileScreen's
  * "Group not found"): icon + title + subtitle + a single primary action.
  *
- * Manually-handled deep links (anchat://g/<slug> → DeepLinkService →
- * /group-preview) transiently land here for a moment before the listener
- * redirects, because expo-router can't map those URL shapes to a file route.
- * So we show a spinner first and only reveal the real not-found UI if no
- * redirect happens within a short window — no "page not found" flash.
+ * Only an in-app route that does not exist lands here: no address the system
+ * opens the app with is routed (`+native-intent`). A spinner first, the
+ * not-found UI after a short window, so a route that is being replaced never
+ * flashes "page not found".
  */
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Spinner } from "@/ui/motion";
 import { Stack, usePathname } from "expo-router";
-import * as Linking from "expo-linking";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
-import { extractGroupSlugFromUrl } from "@/services/DeepLinkService";
 import { useTheme } from "@/ui/theme";
 import { IconSymbol } from "@/ui/IconSymbol/IconSymbol";
 import { logger } from "@/infrastructure/logger";
@@ -29,37 +26,15 @@ export default function NotFoundScreen() {
   const insets = useSafeAreaInsets();
   const [showNotFound, setShowNotFound] = useState(false);
 
-  // A group link (https://<link host>/<slug> or anchat://g/<slug>) can't be
-  // mapped to a file route by expo-router, so it transiently lands here. Resolve
-  // it OURSELVES — the single recovery point:
-  //   - REPLACE (not push) so this not-found screen leaves the stack — otherwise
-  //     "back" from the group returns here (the reported bug).
-  //   - Driven off Linking.useURL() so it fires the instant the URL is known,
-  //     NOT after the bootstrap-gated useDeepLinks handler (which is why the
-  //     "page not found" text used to show for a few seconds before the group).
-  // extractGroupSlugFromUrl returns null for any non-group URL, so a genuine
-  // 404 still falls through to the real not-found UI below.
-  const url = Linking.useURL();
-  const redirectedRef = useRef(false);
-  useEffect(() => {
-    if (redirectedRef.current || !url) return;
-    const slug = extractGroupSlugFromUrl(url);
-    if (slug) {
-      redirectedRef.current = true;
-      router.replace(`/g/${encodeURIComponent(slug)}` as any);
-    }
-  }, [url, router]);
-
-  // Which address landed here, said when the screen is shown (it showed
-  // after a call, and nothing said what the app had been opened with).
+  // Which in-app route landed here, said when the screen is shown.
   const pathname = usePathname();
   useEffect(() => {
     const t = setTimeout(() => {
       setShowNotFound(true);
-      logger.warn("route.not_found", { pathname, url: url ?? null });
+      logger.warn("route.not_found", { pathname });
     }, 2500);
     return () => clearTimeout(t);
-  }, [pathname, url]);
+  }, [pathname]);
 
   const goHome = () => {
     if (router.canGoBack()) router.back();

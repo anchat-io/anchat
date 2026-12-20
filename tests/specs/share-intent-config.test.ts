@@ -35,6 +35,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+// The door `+native-intent` reads the deployment's link host; none here.
+jest.mock("@/config/env", () => ({ ENV: { LINK_HOST: null } }));
+// The door clears the native launch address after each hand-over (iOS).
+jest.mock("expo-linking", () => ({ clearInitialURL: () => {} }));
+
 const ROOT = resolve(__dirname, "..", "..");
 
 /**
@@ -592,6 +597,8 @@ describe("the dependency and its patch", () => {
   });
 
   it("the share URL the extension opens the app with is not routed as a screen", () => {
+    // A group link below is parked with its 30-minute timer: fake, so none is left running.
+    jest.useFakeTimers();
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { redirectSystemPath } = require(join(ROOT, "src", "app", "+native-intent.tsx"));
     // A cold start has to start somewhere: the home route, as any launch.
@@ -618,11 +625,11 @@ describe("the dependency and its patch", () => {
         initial: false,
       }),
     ).toBeNull();
-    expect(redirectSystemPath({ path: "/chat/abc", initial: true })).toBe("/chat/abc");
-    expect(redirectSystemPath({ path: "/chat/abc", initial: false })).toBe("/chat/abc");
-    expect(redirectSystemPath({ path: "anchat://g/some-slug", initial: true })).toBe(
-      "anchat://g/some-slug",
-    );
+    // No other outside address is routed either: a group link is parked for the
+    // host, anything else is ignored (opened-link.test.ts holds the gate).
+    expect(redirectSystemPath({ path: "anchat://chat/abc", initial: false })).toBeNull();
+    expect(redirectSystemPath({ path: "anchat://g/some-slug", initial: false })).toBeNull();
+    jest.useRealTimers();
   });
 });
 

@@ -91,6 +91,15 @@ const recordRows = (d: Device) =>
     .all() as unknown as OutboxRow[];
 
 /** Flush every waiting record row the way the flusher hands them over. */
+/** A device serves the account once: from then its records are fetched (AccountRecordSync.start). */
+const serving = new WeakSet<Device>();
+async function serve(d: Device) {
+  if (serving.has(d)) return;
+  serving.add(d);
+  d.h.sync.start();
+  await d.h.settle();
+}
+
 async function flush(d: Device) {
   for (const row of recordRows(d).filter(r => r.status === "PENDING")) {
     d.f.raw.prepare(`UPDATE outbox SET status = 'INFLIGHT' WHERE outbox_id = ?`).run(row.outbox_id);
@@ -366,6 +375,7 @@ describe("a notice seen on one device is seen on every device of the account", (
     await mark(a, [N2]);
     await flush(a);
     const [[id, row]] = [...server.rows.entries()];
+    await serve(b);
     await b.h.sync.noteChanged(id, row.version);
     await b.h.settle();
     expect(await keys(b)).toEqual([N1.key, N2.key]);
@@ -386,6 +396,7 @@ describe("a notice seen on one device is seen on every device of the account", (
     await flush(b);
     expect(await keys(b)).toEqual([N1.key, N2.key]);
     const id = [...server.rows.keys()].find(k => server.rows.get(k)!.version === 2)!;
+    await serve(a);
     await a.h.sync.noteChanged(id, 2);
     await a.h.settle();
     expect(await keys(a)).toEqual([N1.key, N2.key]);

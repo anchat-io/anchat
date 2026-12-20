@@ -18,6 +18,8 @@ import { AppRefusalBanner } from "@/providers/AppRefusalBanner";
 import { DeviceRemovedGate } from "../providers/DeviceRemovedGate";
 import { DeviceAdmissionGate } from "../providers/DeviceAdmissionGate";
 import { OutboxFailureNotices } from "@/presentation/hooks/useOutboxFailureHandler";
+import { OpenedLinkHost } from "@/features/links/OpenedLinkHost";
+import { useAndroidOpenedLinks } from "@/features/links/useAndroidOpenedLinks";
 import { ShareIntentHost } from "@/features/share/ShareIntentHost";
 import { NewDeviceAlert } from "@/features/settings/components/NewDeviceAlert";
 import { JoinRequestAlert } from "@/features/settings/components/JoinRequestAlert";
@@ -92,6 +94,9 @@ const channelErrorStyles = StyleSheet.create({
   body: { fontSize: 15, lineHeight: 22, color: darkTheme.colors.textSecondary },
 });
 
+/** The root layouts mounted in this process (more than one is two React roots). */
+let liveRoots = 0;
+
 export default function RootLayout() {
   // A build fed another channel's bundle refuses to run, before anything of the
   // account starts: the ErrorBoundary above shows why and which Metro to start.
@@ -107,6 +112,9 @@ export default function RootLayout() {
   // Send a duress Vanish that had no connection, once there is one — behind
   // the app lock if need be.
   usePendingVanishRetry();
+  // Android: a link another app opened AnChat with, taken from its native slot and
+  // parked, above the lock and the account (it opens only when both allow).
+  useAndroidOpenedLinks();
 
   // Each mount of the root says so, and its end: a second mount_id inside one run is the whole
   // tree (providers, sessions, the account's stack) built again (seen on a phone at a
@@ -116,8 +124,16 @@ export default function RootLayout() {
   // expo-router's own root stack, whose REPLACE gives the root route a new key.
   const [mountId] = useState(() => Math.random().toString(36).slice(2, 10));
   useEffect(() => {
-    logger.info("app.root_mounted", { mount_id: mountId });
-    return () => logger.info("app.root_unmounted", { mount_id: mountId });
+    liveRoots += 1;
+    // Above 1: two React roots in one process (two activities on Android), the state
+    // every link and share trampoline exists to prevent.
+    if (liveRoots > 1)
+      logger.warn("app.root_mounted", { mount_id: mountId, live_roots: liveRoots });
+    else logger.info("app.root_mounted", { mount_id: mountId, live_roots: liveRoots });
+    return () => {
+      liveRoots -= 1;
+      logger.info("app.root_unmounted", { mount_id: mountId, live_roots: liveRoots });
+    };
   }, [mountId]);
 
   // Force the app to always use dark mode, regardless of system settings
@@ -337,6 +353,9 @@ export default function RootLayout() {
               sheet: held until the app lock is passed and an account
               serves, then a "Share to…" picker; nothing is sent without a tap. */}
           <ShareIntentHost />
+          {/* A group link or a friend code the system opened the app with: held until
+              the app lock is passed and an account serves, then opened. */}
+          <OpenedLinkHost />
           {/* A device joined this account with its recovery phrase:
               over every screen until the owner answers. */}
           <NewDeviceAlert />

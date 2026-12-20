@@ -425,6 +425,11 @@ const config = {
     // owns the share intent filters and forwards into the app's own task; MainActivity
     // has none (a filter there started a second instance in the sharer's task). See plugins/withShareTrampoline.js.
     "./plugins/withShareTrampoline",
+    // The Android link target: a no-UI trampoline owns the VIEW filters of the app's
+    // scheme and its https link host, holds the link in memory and brings the one
+    // MainActivity forward; MainActivity has none (a filter there let a camera start a
+    // second instance in its own task). See plugins/withLinkTrampoline.js.
+    "./plugins/withLinkTrampoline",
     // Minimum-OS floors (safety cushion — no support below ~2-year-old OS).
     // iOS 18.0 / Android 14 (API 34). Dependency floors are far lower
     // (iOS 15.1 / API 24) so nothing breaks; this is a deliberate device-reach
