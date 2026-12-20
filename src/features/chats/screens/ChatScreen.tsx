@@ -1811,18 +1811,28 @@ export default function ChatScreen() {
   }, []);
 
   // Called when delete animation completes
+  // The row stays "deleting" — collapsed, taking no height — until the delete has
+  // taken it out of the list, so no gap stands where it was while the delete is
+  // written. A delete that fails gives the row back as it was.
+  // A delete already sent for an id is not sent again: a row the list mounts again
+  // while its delete is being written plays its animation again and ends it again.
+  const deletesInFlightRef = useRef(new Set<string>());
   const handleDeleteAnimationComplete = useCallback(
     (messageId: string) => {
-      // Remove from deleting set
-      setDeletingMessageIds(prev => {
-        const next = new Set(prev);
-        next.delete(messageId);
-        return next;
-      });
-      // Actually delete the message
-      deleteMessage(messageId).catch(error => {
-        console.error("[ChatScreen] Error deleting message after animation:", error);
-      });
+      if (deletesInFlightRef.current.has(messageId)) return;
+      deletesInFlightRef.current.add(messageId);
+      deleteMessage(messageId)
+        .catch(error => {
+          console.error("[ChatScreen] Error deleting message after animation:", error);
+        })
+        .finally(() => {
+          deletesInFlightRef.current.delete(messageId);
+          setDeletingMessageIds(prev => {
+            const next = new Set(prev);
+            next.delete(messageId);
+            return next;
+          });
+        });
     },
     [deleteMessage],
   );

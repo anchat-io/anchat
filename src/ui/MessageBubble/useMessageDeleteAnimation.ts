@@ -93,16 +93,29 @@ export function useMessageDeleteAnimation({
     );
   }, [progress, pop, reduced, handleAnimationComplete]);
 
-  // Auto-trigger when isDeleting becomes true
+  // Auto-trigger when isDeleting becomes true. When it turns false again with the
+  // row still drawn, the delete did not happen (refused, or it threw): the row
+  // comes back as it was.
+  // MUTATION: not reset — a delete that failed leaves an invisible row.
   useEffect(() => {
     if (isDeleting && !isAnimatingRef.current) {
       triggerDelete();
+    } else if (!isDeleting && progress.value > 0) {
+      isAnimatingRef.current = false;
+      progress.value = 0;
+      pop.value = 0;
     }
-  }, [isDeleting, triggerDelete]);
+  }, [isDeleting, triggerDelete, progress, pop]);
 
-  // Container style - height collapse
+  // Container style - height collapse. At the end the row takes no height at
+  // all (a scale leaves its layout height in place): the list closes the gap
+  // as the animation ends, not when the delete is written.
+  // MUTATION: no `display: "none"` at the end — a blank gap, then a snap.
   const animatedStyle = useAnimatedStyle(() => {
-    if (reduced) return { overflow: "hidden" as const };
+    const gone = progress.value >= 1;
+    if (reduced) {
+      return { overflow: "hidden" as const, display: gone ? ("none" as const) : ("flex" as const) };
+    }
     const scaleY = interpolate(progress.value, [0, 0.5, 1], [1, 1, 0]);
 
     const marginValue = interpolate(progress.value, [0, 0.7, 1], [4, 4, 0]);
@@ -111,6 +124,7 @@ export function useMessageDeleteAnimation({
       marginVertical: marginValue,
       overflow: "hidden" as const,
       transform: [{ scaleY }],
+      display: gone ? ("none" as const) : ("flex" as const),
     };
   }, [reduced]);
 
