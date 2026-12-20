@@ -469,11 +469,17 @@ function hashesText(entries) {
  *   right before the SVG attribute name 'stroke-opacity="'. generic-api-key read the word
  *   "token" as a key name and the attribute as its value. The APK's bundle holds both strings
  *   apart and passes. An attribute name, not a secret.
+ * - "migrateV1ToV2_setOpacityToo" (build 120, the APK bundle only): the same packing put the
+ *   log text "push:fcmToken send failed" before the wallet library's identifier
+ *   "db:migrateV1ToV2", an animation function name "_setOpacity" and the start of the message
+ *   "Too late to ask the sender again". generic-api-key read "Token" as a key name and the
+ *   identifiers as its value. Names, not a secret.
  */
 const BUNDLE_NON_SECRETS = Object.freeze([
   "migrateV1ToV2The",
   "x1c1fbe6cee3161c6naturalWidthe",
   "stroke-opacity=",
+  "migrateV1ToV2_setOpacityToo",
 ]);
 
 function gitleaksConfig(allowedValues) {

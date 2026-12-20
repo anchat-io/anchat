@@ -411,9 +411,10 @@ describe("the artifacts and their check", () => {
       "migrateV1ToV2The",
       "x1c1fbe6cee3161c6naturalWidthe",
       "stroke-opacity=",
+      "migrateV1ToV2_setOpacityToo",
     ]);
     expect(lib.gitleaksConfig([...lib.BUNDLE_NON_SECRETS])).toContain(
-      "regexes = ['''^migrateV1ToV2The$''', '''^x1c1fbe6cee3161c6naturalWidthe$''', '''^stroke-opacity=$''']",
+      "regexes = ['''^migrateV1ToV2The$''', '''^x1c1fbe6cee3161c6naturalWidthe$''', '''^stroke-opacity=$''', '''^migrateV1ToV2_setOpacityToo$''']",
     );
     const check = readFileSync(join(ROOT, "scripts/release-check.mjs"), "utf8");
     expect(check).toContain("let allowed = [...lib.BUNDLE_NON_SECRETS];");
