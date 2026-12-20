@@ -63,8 +63,9 @@ import { MediaViewerVideoPage } from "./MediaViewerVideoPage";
 import { saveMediaToPhotos } from "@/shared/saveToPhotos";
 import { createViewerStyles } from "./MediaViewer.styles";
 import { MediaViewerChrome } from "./MediaViewerChrome";
-import { chromeShownFor } from "./viewerChrome";
+import { chromeShownFor, closeShownFor } from "./viewerChrome";
 import { useLockSuppressed } from "@/shared/hooks/useLockSuppressed";
+import { useAppLockActive } from "@/features/auth/appLock/appLockVisibility";
 
 export interface MediaViewerItem {
   /**
@@ -194,9 +195,14 @@ function MediaViewerPage({
       else runOnJS(setZoomed)(true);
     });
 
+  // The single tap waits for the double to fail (`Gesture.Exclusive` below): the double gives
+  // up a quarter second after the first tap, and the single may last half a second, twice
+  // that, so a tap is never lost to the wait. A single that also waited on its own (an extra
+  // `requireExternalGestureToFail`) or ended at a quarter second failed most taps.
   const doubleTapGesture = Gesture.Tap()
     .numberOfTaps(2)
     .maxDuration(250)
+    .maxDelay(250)
     .onEnd(() => {
       if (scale.value > 1.05) {
         resetZoom();
@@ -209,11 +215,10 @@ function MediaViewerPage({
 
   const singleTapGesture = Gesture.Tap()
     .numberOfTaps(1)
-    .maxDuration(250)
+    .maxDuration(500)
     .onEnd(() => {
       runOnJS(onToggleControls)();
-    })
-    .requireExternalGestureToFail(doubleTapGesture);
+    });
 
   const composed = Gesture.Simultaneous(
     pinchGesture,
@@ -276,8 +281,27 @@ export function MediaViewer({
   // this a viewer closed while zoomed or on page 3 reopens that way — which is
   // what `AttachmentGrid`'s viewer did, since it reset nothing and relied on
   // unmounting to forget.
+  // Whether the Modal has been presented (its fade-in ended): the buttons are
+  // mounted only then, shown, so a glass button is never laid under a view that
+  // is still nearly transparent, nor first laid hidden. Closing sets it back to
+  // false, and so does an iOS dismissal (the app lock hides the Modal without
+  // closing the viewer); Android reports no dismissal, and draws no glass. A
+  // dismissal that lands while the Modal is meant to show (a reopen inside the
+  // fade-out) is not taken, so Close can never be left unmounted.
+  const appLocked = useAppLockActive();
+  const meantToShow = visible && !appLocked;
+  const meantToShowRef = useRef(meantToShow);
+  meantToShowRef.current = meantToShow;
+  const [presented, setPresented] = useState(false);
+  const onShown = useCallback(() => setPresented(true), []);
+  const onDismissed = useCallback(() => {
+    if (!meantToShowRef.current) setPresented(false);
+  }, []);
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      setPresented(false);
+      return;
+    }
     setPage(index);
     setZoomed(false);
     setShowControls(true);
@@ -290,7 +314,12 @@ export function MediaViewer({
   // A video page keeps the chrome: it has no tap of ours to bring it back (the
   // player's taps are its own), and the player is laid out between it. Hidden on
   // an image page, it comes back on a video page.
-  const chromeShown = chromeShownFor({ showControls, isVideo: !!item && isVideoItem(item) });
+  const chromeShown = chromeShownFor({
+    showControls,
+    isVideo: !!item && isVideoItem(item),
+    presented,
+  });
+  const closeShown = closeShownFor({ presented });
   // The chrome's measured heights, which a video page is inset by.
   const [headerHeight, setHeaderHeight] = useState(0);
   const [footerHeight, setFooterHeight] = useState(0);
@@ -441,9 +470,21 @@ export function MediaViewer({
   if (items.length === 0) return null;
 
   return (
-    <LockAwareModal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <LockAwareModal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+      onShow={onShown}
+      onDismiss={onDismissed}
+    >
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <SafeAreaView style={styles.container}>
+        <SafeAreaView
+          style={styles.container}
+          // A screen reader stays inside the viewer, and its escape gesture closes it.
+          accessibilityViewIsModal
+          onAccessibilityEscape={onClose}
+        >
           <FlatList
             ref={listRef}
             data={items}
@@ -468,17 +509,20 @@ export function MediaViewer({
             style={styles.fullImage}
           />
 
-          <MediaViewerChrome
-            shown={chromeShown}
-            counter={items.length > 1 ? `${page + 1} / ${items.length}` : null}
-            canDelete={isFromUser}
-            onClose={onClose}
-            onSave={handleSaveToPhotos}
-            onShare={handleShare}
-            onDelete={handleDelete}
-            onHeaderLayout={setHeaderHeight}
-            onFooterLayout={setFooterHeight}
-          />
+          {presented && (
+            <MediaViewerChrome
+              shown={chromeShown}
+              closeShown={closeShown}
+              counter={items.length > 1 ? `${page + 1} / ${items.length}` : null}
+              canDelete={isFromUser}
+              onClose={onClose}
+              onSave={handleSaveToPhotos}
+              onShare={handleShare}
+              onDelete={handleDelete}
+              onHeaderLayout={setHeaderHeight}
+              onFooterLayout={setFooterHeight}
+            />
+          )}
 
           {showSavedIndicator && (
             <Animated.View

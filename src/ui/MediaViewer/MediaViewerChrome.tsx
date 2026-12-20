@@ -9,8 +9,9 @@
  * stay with the viewer that holds the file).
  *
  * It stays mounted while hidden. `shown` fades the buttons and takes their taps
- * away (`chromePointerEvents`); nothing here mounts or unmounts on it. The two
- * rows report their heights, which a video page is laid out between.
+ * away (`chromePointerEvents`); nothing here mounts or unmounts on it. Close
+ * follows `closeShown` alone: the toggle never takes it away. The two rows
+ * report their heights, which a video page is laid out between.
  */
 import React, { useMemo } from "react";
 import { Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
@@ -21,6 +22,8 @@ import { ViewerButton, viewerButtonSlot, ViewerPill } from "./ViewerButton";
 
 export interface MediaViewerChromeProps {
   shown: boolean;
+  /** Close: shown once the viewer is presented, whatever `shown` says. */
+  closeShown: boolean;
   /** "2 / 5" in a collage; none for a single item. */
   counter?: string | null;
   /** The sender's own message: Delete is offered. */
@@ -35,6 +38,7 @@ export interface MediaViewerChromeProps {
 
 export function MediaViewerChrome({
   shown,
+  closeShown,
   counter,
   canDelete,
   onClose,
@@ -66,22 +70,31 @@ export function MediaViewerChrome({
           // Android needs extra padding since SafeAreaView doesn't work well in Modals
           { paddingTop: Platform.OS === "android" ? insets.top + 16 : insets.top + 8 },
         ]}
-        pointerEvents={pointerEvents}
+        // The row lets Close take its taps whatever the toggle says; the counter
+        // takes none of its own.
+        pointerEvents={chromePointerEvents(closeShown)}
         onLayout={(e: LayoutChangeEvent) => onHeaderLayout?.(e.nativeEvent.layout.height)}
-        {...a11yHidden}
       >
         {counter ? (
-          <ViewerPill text={counter} surface={surface} shown={shown} />
+          <View {...a11yHidden}>
+            <ViewerPill text={counter} surface={surface} shown={shown} />
+          </View>
         ) : (
           <View style={{ width: slot }} />
         )}
-        <ViewerButton
-          icon="xmark"
-          label="Close"
-          surface={surface}
-          shown={shown}
-          onPress={onClose}
-        />
+        <View
+          pointerEvents={chromePointerEvents(closeShown)}
+          accessibilityElementsHidden={!closeShown}
+          importantForAccessibility={closeShown ? "auto" : "no-hide-descendants"}
+        >
+          <ViewerButton
+            icon="xmark"
+            label="Close"
+            surface={surface}
+            shown={closeShown}
+            onPress={onClose}
+          />
+        </View>
       </View>
 
       <View

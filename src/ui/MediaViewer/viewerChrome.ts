@@ -13,18 +13,33 @@ import { motion } from "@/ui/theme/motion";
 export type ChromeSurface = "glass" | "blur" | "material";
 
 /**
- * Whether the buttons are shown. A video page keeps them whatever the toggle
- * says: a tap on a video belongs to the player's own controls, so nothing of
- * ours could bring them back, and the player is laid out between them.
+ * Whether the buttons are shown. None before the viewer is presented: the
+ * buttons enter once the viewer's own fade-in has ended, so a glass button
+ * never mounts under a view that is still nearly transparent (the system skips
+ * its effect there and never installs it again). A video page keeps them
+ * whatever the toggle says: a tap on a video belongs to the player's own
+ * controls, so nothing of ours could bring them back, and the player is laid
+ * out between them.
  */
 export function chromeShownFor({
   showControls,
   isVideo,
+  presented,
 }: {
   showControls: boolean;
   isVideo: boolean;
+  presented: boolean;
 }): boolean {
-  return showControls || isVideo;
+  return presented && (showControls || isVideo);
+}
+
+/**
+ * Whether Close is shown: always, once the viewer is presented. The tap that
+ * hides the other buttons never hides it, since on iOS it is the only way out
+ * (no back button, and closing is not a swipe by decision).
+ */
+export function closeShownFor({ presented }: { presented: boolean }): boolean {
+  return presented;
 }
 
 /**

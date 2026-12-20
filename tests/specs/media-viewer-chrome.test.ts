@@ -15,6 +15,7 @@ import {
   chromePointerEvents,
   chromeShownFor,
   chromeSurfaceOf,
+  closeShownFor,
   glassSeconds,
 } from "@/ui/MediaViewer/viewerChrome";
 import { motion } from "@/ui/theme/motion";
@@ -35,10 +36,26 @@ const BUBBLE = "ui/AttachmentBubble/AttachmentBubble.tsx";
 describe("the viewer's buttons: the rules", () => {
   it("a video page keeps the buttons whatever the toggle says; a picture follows the toggle", () => {
     // MUTATION: `chromeShownFor` returns `showControls` alone.
-    expect(chromeShownFor({ showControls: false, isVideo: true })).toBe(true);
-    expect(chromeShownFor({ showControls: true, isVideo: true })).toBe(true);
-    expect(chromeShownFor({ showControls: false, isVideo: false })).toBe(false);
-    expect(chromeShownFor({ showControls: true, isVideo: false })).toBe(true);
+    const presented = true;
+    expect(chromeShownFor({ showControls: false, isVideo: true, presented })).toBe(true);
+    expect(chromeShownFor({ showControls: true, isVideo: true, presented })).toBe(true);
+    expect(chromeShownFor({ showControls: false, isVideo: false, presented })).toBe(false);
+    expect(chromeShownFor({ showControls: true, isVideo: false, presented })).toBe(true);
+  });
+
+  it("nothing is shown before the viewer is presented: the glass never mounts under its fade-in", () => {
+    // MUTATION: `presented` ignored — the buttons mount while the viewer is still fading in.
+    for (const showControls of [true, false]) {
+      for (const isVideo of [true, false]) {
+        expect(chromeShownFor({ showControls, isVideo, presented: false })).toBe(false);
+      }
+    }
+    expect(closeShownFor({ presented: false })).toBe(false);
+  });
+
+  it("Close is shown whenever the viewer is presented, whatever the toggle says", () => {
+    // MUTATION: Close follows the toggle — a tap hides the only way out on iOS.
+    expect(closeShownFor({ presented: true })).toBe(true);
   });
 
   it("hidden buttons take no taps; shown, a tap between them reaches the picture", () => {
@@ -85,7 +102,7 @@ describe("the viewer's buttons: the source", () => {
   it("the viewer's Modal is mounted whether or not the viewer is open", () => {
     const viewer = read(VIEWER);
     // MUTATION: wrap `<LockAwareModal>` in `visible &&`.
-    expect(viewer).toMatch(/return \(\s*<LockAwareModal visible=\{visible\}/);
+    expect(viewer).toMatch(/return \(\s*<LockAwareModal\s+visible=\{visible\}/);
     expect(viewer).not.toMatch(
       /(visible|showControls|chromeShown|isOpen)\s*&&\s*\(?\s*<LockAwareModal/,
     );
@@ -100,10 +117,57 @@ describe("the viewer's buttons: the source", () => {
     const chrome = read(CHROME);
     expect(chrome).not.toMatch(/\bshown\s*&&/);
     expect(chrome).not.toMatch(/\bshown\s*\?\s*\(?\s*</);
-    expect(chrome.match(/pointerEvents=\{pointerEvents\}/g)).toHaveLength(2);
+    expect(chrome.match(/pointerEvents=\{pointerEvents\}/g)).toHaveLength(1);
     expect(chrome).toMatch(/const pointerEvents = chromePointerEvents\(shown\);/);
-    // The viewer hands the chrome its rule's answer.
-    expect(read(VIEWER)).toMatch(/<MediaViewerChrome\s+shown=\{chromeShown\}/);
+    // The viewer hands the chrome its rules' answers.
+    expect(read(VIEWER)).toMatch(
+      /<MediaViewerChrome\s+shown=\{chromeShown\}\s+closeShown=\{closeShown\}/,
+    );
+  });
+
+  it("Close follows `closeShown` alone, outside what hides the other buttons", () => {
+    const chrome = read(CHROME);
+    // MUTATION: Close given `shown` — the toggle hides it again.
+    expect(chrome).toMatch(
+      /icon="xmark"\s+label="Close"\s+surface=\{surface\}\s+shown=\{closeShown\}/,
+    );
+    // The header row and Close's own wrapper take their taps by `closeShown`.
+    expect(chrome.match(/pointerEvents=\{chromePointerEvents\(closeShown\)\}/g)).toHaveLength(2);
+    expect(chrome).toMatch(/accessibilityElementsHidden=\{!closeShown\}/);
+  });
+
+  it("both viewers present their buttons only once their Modal is shown", () => {
+    const viewer = read(VIEWER);
+    const bubble = read(BUBBLE);
+    // MUTATION: no `onShow` — `presented` never turns true and nothing is drawn.
+    expect(viewer).toMatch(/onShow=\{onShown\}/);
+    expect(viewer).toMatch(/const chromeShown = chromeShownFor\(\{[\s\S]*?presented,\s*\}\)/);
+    expect(bubble.match(/onShow=\{\(\) => setVideoPresented\(true\)\}/g)).toHaveLength(2);
+    expect(bubble).toMatch(/shown=\{videoPresented && !videoChromeAway\}/);
+  });
+
+  it("a tap on the picture is never lost to the double tap's wait", () => {
+    const viewer = read(VIEWER);
+    const single = viewer.match(/const singleTapGesture = Gesture\.Tap\(\)[\s\S]*?;/)?.[0] ?? "";
+    const double =
+      viewer.match(/const doubleTapGesture = Gesture\.Tap\(\)[\s\S]*?\.onEnd/)?.[0] ?? "";
+    // MUTATION: the single at a quarter second, or waiting on its own — it ends before the
+    // double gives up, and fails.
+    expect(single).toMatch(/\.numberOfTaps\(1\)\s*\.maxDuration\(500\)/);
+    expect(single).not.toMatch(/maxDelay|requireExternalGestureToFail/);
+    // The double gives up a quarter second after the first tap; the one wait is the Exclusive's.
+    expect(double).toMatch(/\.maxDelay\(250\)/);
+    expect(viewer).toMatch(/Gesture\.Exclusive\(doubleTapGesture, singleTapGesture\)/);
+  });
+
+  it("a screen reader stays inside both viewers, and its escape closes them", () => {
+    // MUTATION: no escape — with the buttons hidden VoiceOver had no way out.
+    expect(read(VIEWER)).toMatch(/accessibilityViewIsModal\s+onAccessibilityEscape=\{onClose\}/);
+    expect(
+      read(BUBBLE).match(
+        /accessibilityViewIsModal\s+onAccessibilityEscape=\{\(\) => closeViewer\(\)\}/g,
+      ),
+    ).toHaveLength(2);
   });
 
   it("hidden buttons are hidden from a screen reader too", () => {
@@ -113,10 +177,12 @@ describe("the viewer's buttons: the source", () => {
     expect(chrome).toMatch(
       /importantForAccessibility: shown \? \("auto" as const\) : \("no-hide-descendants" as const\),/,
     );
-    // Both rows carry it, next to the pointerEvents that takes their taps.
+    // The footer row carries it next to the pointerEvents that takes its taps; in the
+    // header only the counter does, since Close is never hidden by the toggle.
     expect(
       chrome.match(/pointerEvents=\{pointerEvents\}[\s\S]{0,120}?\{\.\.\.a11yHidden\}/g),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
+    expect(chrome).toMatch(/<View \{\.\.\.a11yHidden\}>\s*<ViewerPill/);
   });
 
   it("Delete is offered only on the sender's own message", () => {
@@ -133,7 +199,7 @@ describe("the viewer's buttons: the source", () => {
     expect(viewer.match(/<MediaViewerChrome\b/g)).toHaveLength(1);
     expect(bubble.match(/<MediaViewerChrome\b/g)).toHaveLength(1);
     // Drawn in both of the player's branches, and only there.
-    expect(bubble.match(/\{renderVideoChrome\(\)\}/g)).toHaveLength(2);
+    expect(bubble.match(/\{videoPresented && renderVideoChrome\(\)\}/g)).toHaveLength(2);
     // MUTATION: restore `renderViewerHeader`.
     for (const src of [viewer, bubble]) {
       expect(src).not.toMatch(/renderViewerHeader|renderViewerFooter/);
@@ -172,10 +238,12 @@ describe("the viewer's buttons: the source", () => {
     for (const view of swiped) expect(view).not.toMatch(/renderVideoChrome|MediaViewerChrome/);
     // A sibling, after the gesture's view, in both branches.
     expect(
-      bubble.match(/<\/GestureDetector>\s*\{renderVideoChrome\(\)\}\s*<\/GestureHandlerRootView>/g),
+      bubble.match(
+        /<\/GestureDetector>\s*\{videoPresented && renderVideoChrome\(\)\}\s*<\/GestureHandlerRootView>/g,
+      ),
     ).toHaveLength(2);
     // They step aside while a drag is under way, and come back when it does not close.
-    expect(bubble).toMatch(/shown=\{!videoChromeAway\}/);
+    expect(bubble).toMatch(/shown=\{videoPresented && !videoChromeAway\}/);
     expect(bubble).toMatch(/\.onStart\(\(\) => \{\s*runOnJS\(setVideoChromeAway\)\(true\);/);
     expect(bubble).toMatch(
       /viewerOpacity\.value = withTiming\(1, \{ duration: 200 \}\);\s*runOnJS\(setVideoChromeAway\)\(false\);/,

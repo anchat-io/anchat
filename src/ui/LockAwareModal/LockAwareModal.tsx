@@ -24,10 +24,11 @@
  * "react-native" everywhere but this file and the two call-surface components
  * that must NOT be gated — see the rule's message for why they are exempt.
  *
- * Hiding is not unmounting: `visible={false}` keeps children mounted, which is
- * what MediaViewer's never-unmount rule requires (unmounting it takes
- * GestureHandlerRootView with it). A modal open when the lock engages re-appears
- * on unlock.
+ * Hiding is not unmounting: `visible={false}` keeps this Modal element mounted,
+ * which is what MediaViewer's never-unmount rule requires. Its children are not
+ * kept: React Native draws nothing for a hidden Modal (on iOS once its dismissal
+ * ends), so whatever is inside mounts again at every presentation. A modal open
+ * when the lock engages re-appears on unlock.
  */
 
 // This file IS the wrapper the rule points everything else at — the one place

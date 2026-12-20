@@ -164,9 +164,7 @@ describe("one fetch, one opener: every caller goes through them", () => {
     expect(hook).toMatch(
       /if \(!mounted\.current\) \{[\s\S]{0,120}return;\s*\}\s*setFile\(\{ kind: "held", uri \}\);\s*await use\(uri\);/,
     );
-    for (const tab of [
-      "features/profile/components/FriendSharedTabs.tsx",
-    ]) {
+    for (const tab of ["features/profile/components/FriendSharedTabs.tsx"]) {
       const src = read(tab);
       expect(src).toMatch(/useProfileAttachment\(/);
       expect(src).toMatch(/openDocument\(\s*uri,/);
@@ -186,7 +184,7 @@ describe("one fetch, one opener: every caller goes through them", () => {
     expect(page).toMatch(/<AttachmentVideoPlayer/);
     // Between the chrome, which a video page keeps shown.
     expect(viewer).toMatch(
-      /const chromeShown = chromeShownFor\(\{ showControls, isVideo: !!item && isVideoItem\(item\) \}\);/,
+      /const chromeShown = chromeShownFor\(\{\s*showControls,\s*isVideo: !!item && isVideoItem\(item\),\s*presented,\s*\}\);/,
     );
     expect(page).toMatch(/paddingTop: insetTop,\s*paddingBottom: insetBottom/);
     // A refused copy goes the image page's way; locked is its own state.

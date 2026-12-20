@@ -43,7 +43,15 @@ import Animated, {
   FadeOut,
 } from "react-native-reanimated";
 import { isTransportDown } from "@/shared/transportDown";
-import React, { useMemo, useState, useEffect, useRef, useSyncExternalStore } from "react";
+import React, {
+  useCallback,
+  useMemo,
+  useState,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
+import { useAppLockActive } from "@/features/auth/appLock/appLockVisibility";
 import {
   isOwnCopyOwed,
   onOwedOwnCopiesChanged,
@@ -152,6 +160,18 @@ export function AttachmentBubble({
   // The player's buttons step aside while a swipe-down drags the player, and as
   // it closes: they fade by their own style, not with the player's opacity.
   const [videoChromeAway, setVideoChromeAway] = useState(false);
+  // Whether the player's Modal has been presented (its fade-in ended): its
+  // buttons are mounted only then, shown, so a glass button is never laid under
+  // a view that is still nearly transparent, nor first laid hidden. Closing sets
+  // it back to false, and so does an iOS dismissal while the player is not meant
+  // to show (the app lock); Android reports no dismissal, and draws no glass.
+  const [videoPresented, setVideoPresented] = useState(false);
+  const videoAppLocked = useAppLockActive();
+  const videoMeantToShowRef = useRef(false);
+  videoMeantToShowRef.current = showVideoPlayer && !videoAppLocked;
+  const onVideoDismissed = useCallback(() => {
+    if (!videoMeantToShowRef.current) setVideoPresented(false);
+  }, []);
 
   // Only what the VIDEO player still needs. Zoom and its pan offsets moved into
   // MediaViewer with the image viewer they belonged to.
@@ -283,6 +303,7 @@ export function AttachmentBubble({
   const closeViewer = () => {
     setShowImageViewer(false);
     setShowVideoPlayer(false);
+    setVideoPresented(false);
   };
 
   // A single-image bubble is a one-item viewer. Same component the collage
@@ -750,7 +771,8 @@ export function AttachmentBubble({
   // while it is open: a tap on a video belongs to the player.
   const renderVideoChrome = () => (
     <MediaViewerChrome
-      shown={!videoChromeAway}
+      shown={videoPresented && !videoChromeAway}
+      closeShown={videoPresented && !videoChromeAway}
       canDelete={isFromUser}
       onClose={() => closeViewer()}
       onSave={handleSaveToPhotos}
@@ -1165,8 +1187,15 @@ export function AttachmentBubble({
             transparent
             animationType="fade"
             onRequestClose={() => closeViewer()}
+            onShow={() => setVideoPresented(true)}
+            onDismiss={onVideoDismissed}
           >
-            <GestureHandlerRootView style={{ flex: 1 }}>
+            <GestureHandlerRootView
+              style={{ flex: 1 }}
+              // A screen reader stays inside the player, and its escape gesture closes it.
+              accessibilityViewIsModal
+              onAccessibilityEscape={() => closeViewer()}
+            >
               <GestureDetector gesture={panGesture}>
                 <Animated.View style={[{ flex: 1 }, animatedViewerStyle]}>
                   <SafeAreaView style={styles.videoPlayerContainer}>
@@ -1192,7 +1221,7 @@ export function AttachmentBubble({
                   </SafeAreaView>
                 </Animated.View>
               </GestureDetector>
-              {renderVideoChrome()}
+              {videoPresented && renderVideoChrome()}
             </GestureHandlerRootView>
           </LockAwareModal>
         )}
@@ -1230,8 +1259,15 @@ export function AttachmentBubble({
           transparent
           animationType="fade"
           onRequestClose={() => closeViewer()}
+          onShow={() => setVideoPresented(true)}
+          onDismiss={onVideoDismissed}
         >
-          <GestureHandlerRootView style={{ flex: 1 }}>
+          <GestureHandlerRootView
+            style={{ flex: 1 }}
+            // A screen reader stays inside the player, and its escape gesture closes it.
+            accessibilityViewIsModal
+            onAccessibilityEscape={() => closeViewer()}
+          >
             <GestureDetector gesture={panGesture}>
               <Animated.View style={[{ flex: 1 }, animatedViewerStyle]}>
                 <View style={styles.videoPlayerContainer}>
@@ -1256,7 +1292,7 @@ export function AttachmentBubble({
                 </View>
               </Animated.View>
             </GestureDetector>
-            {renderVideoChrome()}
+            {videoPresented && renderVideoChrome()}
           </GestureHandlerRootView>
         </LockAwareModal>
       )}
