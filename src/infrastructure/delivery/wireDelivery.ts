@@ -209,6 +209,13 @@ export interface WireDeliveryInput {
   handshakeSignedPrekey: (envelope: Uint8Array) => Promise<string | null>;
   /** What a pull lays in is told (`openedTeller.ts`). */
   told: NonNullable<MailboxPullerDeps["told"]>;
+  /**
+   * Whether this account's relations are built (they need this device's identity). The
+   * waiting deposits are judged through them (`SenderRosters`, the opener): before they are
+   * built a retry pass has nothing to judge with, and the serving run's own pass, after the
+   * build, is the first.
+   */
+  relationsBuilt: () => boolean;
   /** The mailbox was read to its end: the retry barrier's fact (`MailboxPullerDeps.drained`). */
   drained: NonNullable<MailboxPullerDeps["drained"]>;
   /** The clock sender keys reads are stamped with (`DepositPipelineDeps.readClock`). */
@@ -553,6 +560,9 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
     }
   };
   const retryWaiting = tracked(async (): Promise<void> => {
+    // MUTATION: run before the relations — every waiting row fails "SenderRosters is not
+    // wired", is logged as an error and sent to its backoff.
+    if (!input.relationsBuilt()) return;
     await input.told.before();
     await pipeline.retryWaiting();
     await input.told.after("retry");

@@ -5046,6 +5046,8 @@ export async function createLocalFirstInfra(
       });
     },
     told: openedTeller,
+    // The waiting deposits' retry runs only once the relations it judges through are built.
+    relationsBuilt: () => accountRelations !== null,
     // The mailbox read to its end is what a retry waits for (the owed queue's old fact).
     drained: startedAtIso => noteRetryFact(SELF, "mailbox-drained", startedAtIso),
     // The clock the served keys cache stamps its reads with (`doorKeys.clock`): "read after the
