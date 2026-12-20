@@ -52,7 +52,7 @@ export const PARTICIPANT_ROWS_PROJECTED = "participant_rows_projected";
  */
 export const ROOMS_CHANGED = "rooms_changed";
 
-function emitRoomsChanged(tx: Tx, parentGroupId: string): void {
+export function emitRoomsChanged(tx: Tx, parentGroupId: string): void {
   tx.emit(`rooms_changed:${parentGroupId}`);
   tx.emit(ROOMS_CHANGED, { parentGroupId });
 }

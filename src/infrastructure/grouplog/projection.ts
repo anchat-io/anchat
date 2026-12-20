@@ -16,6 +16,7 @@ import type { GroupMemberV4, GroupStateLinkV4Fields } from "@/data/crypto/v2/gro
 import { isUserPurged } from "@/data/repositories/purgedUsers";
 import {
   PARTICIPANT_ROWS_PROJECTED,
+  emitRoomsChanged,
   layConversationSeen,
 } from "@/data/repositories/ParticipantRoomRepositories";
 import { ensureParticipantUser } from "@/data/repositories/userStub";
@@ -182,6 +183,14 @@ export async function projectPrivateGroupHead(
     if (rec) await layConversationSeen(tx, self, conv, JSON.parse(rec.body) as GroupSeenBody);
   }
 
+  // The rooms as this device drew them before the head: a head that adds, removes, renames,
+  // reorders or re-describes a room says so as every other room writer does, so the group's
+  // room strip and the notification directory read them again.
+  const roomsBefore = await tx.getAll<RoomShape>(
+    `SELECT room_id, name, description, emoji, is_default, sort_order
+       FROM group_rooms WHERE parent_group_id = ?`,
+    [conv],
+  );
   const roomIds = head.rooms.map(r => r.roomId);
   const notIn = roomIds.length ? `AND room_id NOT IN (${roomIds.map(() => "?").join(", ")})` : "";
   await tx.execute(`DELETE FROM group_rooms WHERE parent_group_id = ? ${notIn}`, [
@@ -215,11 +224,40 @@ export async function projectPrivateGroupHead(
     );
   }
 
+  // MUTATION: not told — a room another member made appears only when something else reloads.
+  if (!sameRooms(roomsBefore, head.rooms)) emitRoomsChanged(tx, conv);
   tx.emit(`participants_changed:${conv}`);
   tx.emit(PARTICIPANT_ROWS_PROJECTED, { conversationId: conv });
   tx.emit(`conversations_changed`, { conversationId: conv });
   tx.emit(`conversation_meta_changed:${conv}`);
   return facts;
+}
+
+/** A room as `group_rooms` holds what the head says of it. */
+interface RoomShape {
+  room_id: string;
+  name: string;
+  description: string | null;
+  emoji: string | null;
+  is_default: number;
+  sort_order: number;
+}
+
+/** Whether the rows drawn before are the head's rooms, field for field as they are written. */
+function sameRooms(before: RoomShape[], rooms: GroupStateLinkV4Fields["rooms"]): boolean {
+  if (before.length !== rooms.length) return false;
+  const held = new Map(before.map(r => [r.room_id, r]));
+  return rooms.every(r => {
+    const b = held.get(r.roomId);
+    return (
+      b !== undefined &&
+      b.name === r.name &&
+      b.description === (r.description === "" ? null : r.description) &&
+      b.emoji === (r.emoji === "" ? null : r.emoji) &&
+      b.is_default === (r.isDefault ? 1 : 0) &&
+      b.sort_order === r.sortOrder
+    );
+  });
 }
 
 async function upsertMember(
