@@ -194,7 +194,8 @@ export async function recordOwnAdmissionLink(
           link_blob: wire.link_blob as string,
           author_user_id: link.authorUserId,
           author_sig: wire.author_sig as string,
-          created_at: wire.created_at as string,
+          // The time the link signs, as every stored row takes it.
+          created_at: link.createdAt,
         },
       ],
       tx,

@@ -130,6 +130,15 @@ describe("an acknowledged admission's link", () => {
     }
   });
 
+  it("is stored with the time its link signs, not the one sent beside it", async () => {
+    const { admission } = await heldChainAndAdmission();
+    // MUTATION: the sent time stored — a row that disagrees with its own link.
+    await expect(
+      record({ ...admission.wire, created_at: "1999-01-01T00:00:00.000Z" }),
+    ).resolves.toEqual({ kind: "stored", seq: 2 });
+    expect((await repo.findChain(G)).map(r => r.created_at)[2]).toBe(admission.row.created_at);
+  });
+
   it("already held with the same bytes (a fetch stored it first) is held, nothing written", async () => {
     const { admission } = await heldChainAndAdmission();
     await repo.appendNew(G, [admission.row], db.tx() as never);

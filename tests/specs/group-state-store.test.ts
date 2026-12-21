@@ -206,6 +206,60 @@ describe("a refresh's store", () => {
   });
 });
 
+describe("a row is stored as its verified link says", () => {
+  // Rows served as given, from `after_seq` on.
+  const serves = (rows: Array<{ seq: number }>, head: number) => ({
+    invoke: async (_op: string, req: { after_seq: number }) => ({
+      links: rows.filter(r => r.seq > req.after_seq),
+      head_seq: head,
+      more: false,
+      members: [],
+    }),
+  });
+  const read = (rpc: { invoke: unknown }) =>
+    refreshGroupState(
+      { conversationId: G, selfUserId: ME, selfAccountPublicKey: me.publicKey },
+      {
+        db: { runInTransaction: async <T>(fn: (tx: never) => Promise<T>) => fn(db.tx() as never) },
+        groupState: repo,
+        peerTrust: { findAccountIdentitiesFor: async () => [] } as never,
+        rpc: rpc as never,
+      },
+    );
+
+  it("files each link at the position, author and time it signs", async () => {
+    const links = chain(4);
+    const honest = links.map(l => ({ ...l.wire, author_user_id: ME }));
+    // The fields beside links 0 and 1 disagree with the links.
+    const beside = [
+      { ...honest[0], seq: 5, author_user_id: OTHER, created_at: "1999-01-01T00:00:00.000Z" },
+      { ...honest[1], seq: 9, author_user_id: OTHER, created_at: "1999-01-01T00:00:00.000Z" },
+    ];
+    // MUTATION: the served fields stored — the held copy no longer reads as a chain.
+    expect((await read(serves(beside, 9))).verdict.kind).toBe("verified");
+    expect((await repo.findChain(G)).map(r => [r.seq, r.author_user_id, r.created_at])).toEqual(
+      links.slice(0, 2).map(l => [l.row.seq, ME, l.row.created_at]),
+    );
+
+    expect((await read(serves(honest, 3))).verdict.kind).toBe("verified");
+    expect((await repo.findChain(G)).map(r => r.link_blob)).toEqual(
+      links.map(l => l.row.link_blob),
+    );
+    const crypto = new GroupMessageCryptoAdapter(async () => ({}) as never);
+    const local = await (
+      crypto as unknown as {
+        verifyLocalChain: (id: string, config: unknown) => Promise<{ kind: string }>;
+      }
+    ).verifyLocalChain(G, {
+      groupState: repo,
+      selfUserId: ME,
+      selfAccountPublicKey: me.publicKey,
+      peerTrust: { findAccountIdentitiesFor: async () => [] },
+    });
+    expect(local.kind).toBe("verified");
+  });
+});
+
 describe("signatures checked once, when a link arrives", () => {
   // A chain of 13 links re-verified in full on every
   // read and every fetch — ~3 s per pass in the iOS background.

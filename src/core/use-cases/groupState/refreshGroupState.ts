@@ -237,13 +237,16 @@ export async function refreshGroupState(
     // checked to be the same links (`appendNew`).
     ({ forkedAt } = await deps.groupState.appendNew(
       input.conversationId,
-      wire.map(w => ({
+      // A ROW IS WHAT ITS VERIFIED LINK SAYS IT IS: its position, author and time
+      // are the signed ones, never the fields sent beside the blob.
+      // MUTATION: the served `seq` stored — the held copy no longer reads as a chain.
+      links.map((link, i) => ({
         conversation_id: input.conversationId,
-        seq: w.seq,
-        link_blob: w.link_blob,
-        author_user_id: w.author_user_id,
-        author_sig: w.author_sig,
-        created_at: w.created_at,
+        seq: link.seq,
+        link_blob: wire[i].link_blob,
+        author_user_id: link.authorUserId,
+        author_sig: wire[i].author_sig,
+        created_at: link.createdAt,
       })),
       tx,
     ));
