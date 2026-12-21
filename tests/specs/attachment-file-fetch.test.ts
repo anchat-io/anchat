@@ -158,7 +158,8 @@ describe("one fetch, one opener: every caller goes through them", () => {
   it("the profile tabs fetch and open through the same two, never a copy", () => {
     const hook = read("features/profile/hooks/useProfileAttachment.ts");
     // Every tap through the fetch (its first step is the lookup): no path kept from mount.
-    expect(hook).toMatch(/const uri = await fetchAttachmentFile\(\{/);
+    expect(hook).toMatch(/oneFetch\(\(\) =>\s*fetchAttachmentFile\(\{/);
+    expect(hook).toMatch(/const uri = await fetchFile\(\);/);
     expect(hook).not.toMatch(/file\.kind === "held"\s*\?\s*file\.uri/);
     // A fetch that lands after unmount opens nothing.
     expect(hook).toMatch(

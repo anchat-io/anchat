@@ -13,3 +13,22 @@ export function mediaColumns<T>(items: readonly T[]): T[][] {
   for (let i = 0; i < items.length; i += rows) columns.push(items.slice(i, i + rows));
   return columns;
 }
+
+/**
+ * Which columns of the strip are on screen, `first` up to `end` (not included), when its
+ * visible part runs from `left` (the scroll offset) for `width`, each column `columnWidth`
+ * wide. A column counts once more than half a pixel of it shows: the rounding of a third of
+ * the panel never brings the next column in.
+ */
+export function columnsOnScreen(
+  left: number,
+  width: number,
+  columnWidth: number,
+): { first: number; end: number } {
+  if (!(columnWidth > 0) || !(width > 0) || !Number.isFinite(left)) return { first: 0, end: 0 };
+  const from = Math.max(0, left);
+  return {
+    first: Math.max(0, Math.floor((from + 0.5) / columnWidth)),
+    end: Math.max(0, Math.ceil((from + width - 0.5) / columnWidth)),
+  };
+}

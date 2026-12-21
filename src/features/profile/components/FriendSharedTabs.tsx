@@ -1,13 +1,18 @@
 /**
  * The friend profile's tabs: Media / Files / Groups, no Links
- * (Links need a link index). The lists are what this phone already
- * holds; only a tap on a file this phone has no copy of downloads it, as the chat.
+ * (Links need a link index). The lists are the chat's rows on this phone. A photo whose
+ * tile is on screen loads by itself, as the chat's photos do when they come into view; a
+ * video or a file downloads only on a tap, as in the chat.
  *
  * - Media and Files: the DM's rows (`useConversationAttachments`). A picture is
  *   drawn from this phone's own sealed file through `SealedImage`,
  *   never a bare image; a video by the chat's thumbnail when this phone holds one.
+ *   The media strip scrolls sideways: a column's photos load while the column is on screen
+ *   (`columnsOnScreen`), a few at a time, never all at once (`useProfileAttachment`,
+ *   `autoLoad`). The loads are the screen's (`ProfileMediaLoadsContext`): a tile remounted
+ *   by a new photo, a tab switch or a lock finds its load where it was.
  *   A tap opens the file as the chat does (`useProfileAttachment`: the held copy,
- *   else the chat's download, step 4): a photo or a video in the viewer, a file in
+ *   else the chat's download): a photo or a video in the viewer, a file in
  *   the chat's document opener. A locked history is drawn as locked, never as
  *   "nothing shared"; loading and a failure are their own states too.
  * - Groups: the groups both accounts are in (`useGroupsInCommon`).
@@ -20,12 +25,16 @@
  * `PrivacyShield`.
  */
 
-import React, { useState, type ReactNode } from "react";
+import React, { useEffect, useState, type ReactNode } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import type { ConversationAttachment } from "@/data/repositories/AttachmentRepository";
 import type { GroupInCommon } from "@/data/repositories/ParticipantRoomRepositories";
 import { PrivacyShield } from "@/features/touchReveal";
+import {
+  HistoryOpeningsContext,
+  useHistoryOpeningsOfList,
+} from "@/presentation/hooks/historyOpenings";
 import {
   useConversationAttachments,
   type ConversationAttachmentsResult,
@@ -35,6 +44,7 @@ import {
   type GroupsInCommonResult,
 } from "@/presentation/hooks/useGroupsInCommon";
 import { useLockSuppressed } from "@/shared/hooks/useLockSuppressed";
+import { useStorageReadyGate } from "@/shared/hooks/useStorageReadyGate";
 import { openDocument } from "@/ui/AttachmentFile/openDocument";
 import { UserAvatar } from "@/ui";
 import { IconSymbol, type IconSymbolName } from "@/ui/IconSymbol";
@@ -46,12 +56,14 @@ import { SealedImage } from "@/ui/SealedImage";
 import { useTheme } from "@/ui/theme";
 import {
   LOOKUP_FAILED_LABEL,
+  ProfileMediaLoadsContext,
   RELEASED_LINE,
   releasedTitle,
   useProfileAttachment,
 } from "../hooks/useProfileAttachment";
+import { ProfileMediaLoadStore } from "../hooks/profileMediaLoad";
 import { fileSizeLabel } from "./fileSizeLabel";
-import { mediaColumns } from "./mediaColumns";
+import { columnsOnScreen, mediaColumns } from "./mediaColumns";
 
 export type FriendTabKey = "media" | "files" | "groups";
 
@@ -118,33 +130,52 @@ export function FriendSharedTabs({
   // Whose chat a tap fetches in: the DM and this account. Without both there is no
   // row to open (no DM: the tabs read nothing).
   const owner = conversationId && myUserId ? { conversationId, userId: myUserId } : null;
+  // The account's history opening, heard once for every tile and row of the tabs.
+  const historyOpenings = useHistoryOpeningsOfList();
+  // The tiles' loads, for as long as the profile: what a tile tried outlives the tile.
+  const [mediaLoads] = useState(() => new ProfileMediaLoadStore());
+  // What tries a load again, heard here, where it is heard whatever tab or tile is mounted:
+  // the connection coming back, the history opening. The screen's listeners end with it.
+  const { readyEpoch } = useStorageReadyGate();
+  useEffect(() => {
+    if (readyEpoch > 0) mediaLoads.connectionRestored();
+  }, [readyEpoch, mediaLoads]);
+  useEffect(
+    () => historyOpenings.onOpened(() => mediaLoads.historyUnlocked()),
+    [historyOpenings, mediaLoads],
+  );
+  useEffect(() => () => mediaLoads.dispose(), [mediaLoads]);
 
   return (
-    <View style={styles.wrap}>
-      <ProfileTabs
-        tabs={tabs}
-        selected={shown}
-        onSelect={setTab}
-        accessibilityLabel={accessibilityLabel}
-        testID={testID}
-      />
-      <View style={styles.panel}>
-        {shown === "media" ? (
-          <AttachmentsPanel
-            result={media}
-            owner={owner}
-            empty="No photos or videos yet"
-            render="grid"
+    <HistoryOpeningsContext.Provider value={historyOpenings}>
+      <ProfileMediaLoadsContext.Provider value={mediaLoads}>
+        <View style={styles.wrap}>
+          <ProfileTabs
+            tabs={tabs}
+            selected={shown}
+            onSelect={setTab}
+            accessibilityLabel={accessibilityLabel}
+            testID={testID}
           />
-        ) : shown === "files" ? (
-          <AttachmentsPanel result={files} owner={owner} empty="No files yet" render="list" />
-        ) : extra ? (
-          extra.panel
-        ) : onOpenGroup ? (
-          <GroupsPanel result={groups} onOpenGroup={onOpenGroup} />
-        ) : null}
-      </View>
-    </View>
+          <View style={styles.panel}>
+            {shown === "media" ? (
+              <AttachmentsPanel
+                result={media}
+                owner={owner}
+                empty="No photos or videos yet"
+                render="grid"
+              />
+            ) : shown === "files" ? (
+              <AttachmentsPanel result={files} owner={owner} empty="No files yet" render="list" />
+            ) : extra ? (
+              extra.panel
+            ) : onOpenGroup ? (
+              <GroupsPanel result={groups} onOpenGroup={onOpenGroup} />
+            ) : null}
+          </View>
+        </View>
+      </ProfileMediaLoadsContext.Provider>
+    </HistoryOpeningsContext.Provider>
   );
 }
 
@@ -243,18 +274,35 @@ function MediaGrid({
   // height in the profile, however many there are. A column is a third of the panel.
   const columns = mediaColumns(items);
   const columnWidth = width / PREVIEW_ROWS;
+  // How far the strip is scrolled, kept as the columns on screen: their photos load; one
+  // scrolled away before its turn is withdrawn. Only a column coming or going re-renders.
+  const [left, setLeft] = useState(0);
+  const { first, end } = columnsOnScreen(left, width, columnWidth);
   return (
     <>
       <View onLayout={e => setWidth(e.nativeEvent.layout.width)}>
         {width > 0 ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.mediaStrip}>
-            {columns.map(column => (
-              <View key={column[0].attachment_id} style={{ width: columnWidth }}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.mediaStrip}
+            scrollEventThrottle={16}
+            onScroll={e => {
+              const x = e.nativeEvent.contentOffset.x;
+              const now = columnsOnScreen(x, width, columnWidth);
+              if (now.first !== first || now.end !== end) setLeft(x);
+            }}
+          >
+            {columns.map((column, index) => (
+              // By place, not by first photo: a new photo re-cuts every column, and keying by
+              // the first one remounted them all.
+              <View key={index} style={{ width: columnWidth }}>
                 {column.map(item => (
                   <MediaTile
                     key={item.attachment_id}
                     item={item}
                     owner={owner}
+                    onScreen={index >= first && index < end}
                     onOpen={(uri, mimeType) => setOpen({ uri, mimeType })}
                   />
                 ))}
@@ -277,20 +325,24 @@ function MediaGrid({
 function MediaTile({
   item,
   owner,
+  onScreen,
   onOpen,
 }: {
   item: ConversationAttachment;
   owner: TabOwner;
+  /** The tile's column has come on screen: its photo loads by itself. */
+  onScreen: boolean;
   onOpen: (uri: string, mimeType: string | null) => void;
 }) {
   const { theme } = useTheme();
+  const isImage = item.attachment_type === "IMAGE";
   const { file, busy, busyShown, thumbnail, open } = useProfileAttachment(
     item,
     owner.conversationId,
     owner.userId,
+    { autoLoad: isImage && onScreen },
   );
   const [broken, setBroken] = useState(false);
-  const isImage = item.attachment_type === "IMAGE";
   // The picture itself, or the chat's thumbnail of a video: one image, both sealed.
   const shown = !broken ? (isImage ? (file.kind === "held" ? file.uri : null) : thumbnail) : null;
   return (
