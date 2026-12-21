@@ -2335,12 +2335,41 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
     // device with that exact room open, which is nobody most of the time. The
     // row names its conversation; a server too old to say means this one.
     steps.wants_rpc_ms = Date.now() - wantsRpcStarted;
-    const wants = (openWants.wants ?? []).map(w => ({
+    const servedWants = (openWants.wants ?? []).map(w => ({
       conversationId: w.conversation_id ?? conversationId,
       keyId: w.key_id,
       requesterDeviceId: w.requester_device_id,
       requesterUserId: w.requester_user_id,
     }));
+    // ONLY THIS GROUP'S WANTS ARE ANSWERED HERE. The membership gate is this
+    // group's chain, so it decides only for this group and the rooms this device
+    // itself files under it; a want naming any other conversation is refused,
+    // counted and never named. A room not yet synced here waits for a later pass.
+    // MUTATION: not compared — another conversation's key is sealed to a member
+    //   of this group.
+    // Read only for a want naming another conversation than the one reconciled.
+    let wantsChainOwner: string | undefined;
+    const ownsWant = new Map<string, boolean>([[conversationId, true]]);
+    const wants: typeof servedWants = [];
+    let otherConversation = 0;
+    for (const want of servedWants) {
+      let owned = ownsWant.get(want.conversationId);
+      if (owned === undefined) {
+        wantsChainOwner ??= (await config.rooms.getParentGroupId(conversationId)) ?? conversationId;
+        owned =
+          want.conversationId === wantsChainOwner ||
+          (await config.rooms.getParentGroupId(want.conversationId)) === wantsChainOwner;
+        ownsWant.set(want.conversationId, owned);
+      }
+      if (owned) wants.push(want);
+      else otherConversation++;
+    }
+    if (otherConversation > 0) {
+      logger.warn("archiveCrypto.wants_other_conversation", {
+        conversationId,
+        refused: otherConversation,
+      });
+    }
 
     // A SESSION THE PEER CANNOT READ IS RETIRED BEFORE WE SEAL INTO IT AGAIN.
     //
