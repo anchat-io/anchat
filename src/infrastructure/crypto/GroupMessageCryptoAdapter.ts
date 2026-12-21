@@ -58,6 +58,7 @@ import { parseGroupStateChain } from "@/data/crypto/v2/groupStateWire";
 import { verifyGroupStateChain, type ChainVerdict } from "@/data/crypto/v2/groupState";
 import {
   noteUnreadable,
+  noteWrongGroup,
   refreshGroupState,
   type RefreshGroupStateResult,
 } from "@/core/use-cases/groupState/refreshGroupState";
@@ -3660,7 +3661,7 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
     );
     if (timing) timing.local_read_ms += Date.now() - keysStarted;
     const verifyStarted = Date.now();
-    const verdict = verifyGroupStateChain(links, id => held.get(id) ?? null, {
+    const verdict = verifyGroupStateChain(conversationId, links, id => held.get(id) ?? null, {
       signaturesVerified: links.length,
       self: { userId: config.selfUserId, accountPublicKey: config.selfAccountPublicKey },
       vanishProofHolds: config.vanishProofHolds,
@@ -3669,6 +3670,7 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
       timing.local_verify_ms += Date.now() - verifyStarted;
       timing.links = Math.max(timing.links, links.length);
     }
+    if (verdict.kind === "wrong-group") noteWrongGroup(conversationId, verdict.atSeq, "held");
     return verdict;
   }
 

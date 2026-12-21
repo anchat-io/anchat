@@ -300,8 +300,56 @@ describe("verifyGroupStateChain", () => {
 
   const second = signGroupStateLink(next({ members: WITH_MALLORY, authorUserId: "bob" }), BOB);
 
+  describe("a link signed for another group", () => {
+    it("refuses a whole chain of another group read as this one's", () => {
+      // MUTATION: the group not compared — another group's chain reads as verified.
+      expect(verifyGroupStateChain("conv-2", [...BASE, second], keyFor)).toEqual({
+        kind: "wrong-group",
+        atSeq: 0,
+      });
+      expect(verifyGroupStateChain("conv-1", [...BASE, second], keyFor).kind).toBe("verified");
+    });
+
+    it("refuses one link of another group on this group's own head", () => {
+      // MUTATION: only the genesis compared — a later link of another group is taken.
+      const stray = signGroupStateLink(
+        next({ conversationId: "conv-2", members: WITH_MALLORY, authorUserId: "bob" }),
+        BOB,
+      );
+      expect(verifyGroupStateChain("conv-1", [...BASE, stray], keyFor)).toEqual({
+        kind: "wrong-group",
+        atSeq: 3,
+      });
+    });
+
+    it("holds a stored link to it too, whose signature is not checked again", () => {
+      // MUTATION: compared only for links past `signaturesVerified` — a chain of
+      // another group this device already stored keeps reading as verified.
+      expect(
+        verifyGroupStateChain("conv-2", [...BASE, second], () => null, { signaturesVerified: 4 }),
+      ).toEqual({ kind: "wrong-group", atSeq: 0 });
+    });
+
+    it("names the group before anything else the link gets wrong", () => {
+      // A link of another group that also sits at the wrong position: the group is
+      // the finding, whatever else is wrong with it.
+      const detached = signGroupStateLink(
+        next({ conversationId: "conv-2", prevStateHash: new Uint8Array(32).fill(9) }),
+        ALICE,
+      );
+      expect(verifyGroupStateChain("conv-1", [...BASE, detached], keyFor)).toEqual({
+        kind: "wrong-group",
+        atSeq: 3,
+      });
+    });
+
+    it("throws for a caller that names no group", () => {
+      expect(() => verifyGroupStateChain("", BASE, keyFor)).toThrow(/group being read/);
+    });
+  });
+
   it("verifies a chain back to genesis and reports the head", () => {
-    const v = verifyGroupStateChain([...BASE, second], keyFor);
+    const v = verifyGroupStateChain("conv-1", [...BASE, second], keyFor);
     expect(v.kind).toBe("verified");
     if (v.kind !== "verified") return;
     expect(v.head).toEqual(groupStateHash(second));
@@ -310,7 +358,7 @@ describe("verifyGroupStateChain", () => {
   });
 
   it("reports an empty chain rather than treating it as verified", () => {
-    expect(verifyGroupStateChain([], keyFor)).toEqual({ kind: "empty" });
+    expect(verifyGroupStateChain("conv-1", [], keyFor)).toEqual({ kind: "empty" });
   });
 
   it("rejects a chain whose link does not extend the one before", () => {
@@ -319,7 +367,7 @@ describe("verifyGroupStateChain", () => {
       next({ prevStateHash: new Uint8Array(32).fill(0x77), authorUserId: "bob" }),
       BOB,
     );
-    expect(verifyGroupStateChain([...BASE, detached], keyFor)).toEqual({
+    expect(verifyGroupStateChain("conv-1", [...BASE, detached], keyFor)).toEqual({
       kind: "broken",
       atSeq: 3,
     });
@@ -330,14 +378,17 @@ describe("verifyGroupStateChain", () => {
       link({ prevStateHash: new Uint8Array(32).fill(1) }),
       ALICE,
     );
-    expect(verifyGroupStateChain([notGenesis], keyFor)).toEqual({ kind: "broken", atSeq: 0 });
+    expect(verifyGroupStateChain("conv-1", [notGenesis], keyFor)).toEqual({
+      kind: "broken",
+      atSeq: 0,
+    });
   });
 
   it("refuses a link signed by someone other than the key the chain records for its author", () => {
     // Genesis records alice under ALICE's key; MALLORY signing it as alice is
     // caught by the record, with nothing fetched.
     const impostor = signGroupStateLink(GENESIS, MALLORY);
-    expect(verifyGroupStateChain([impostor], () => null)).toEqual({
+    expect(verifyGroupStateChain("conv-1", [impostor], () => null)).toEqual({
       kind: "bad-signature",
       atSeq: 0,
     });
@@ -348,7 +399,7 @@ describe("verifyGroupStateChain", () => {
       ...BASE[1],
       members: [...BASE[1].members, member("mallory", MALLORY)],
     };
-    expect(verifyGroupStateChain([BASE[0], tampered], keyFor)).toEqual({
+    expect(verifyGroupStateChain("conv-1", [BASE[0], tampered], keyFor)).toEqual({
       kind: "bad-signature",
       atSeq: 1,
     });
@@ -365,7 +416,7 @@ describe("verifyGroupStateChain", () => {
       MALLORY,
     );
     expect(
-      verifyGroupStateChain([...BASE, selfAdmitted], id =>
+      verifyGroupStateChain("conv-1", [...BASE, selfAdmitted], id =>
         id === "mallory" ? MALLORY.publicKey : (keys[id] ?? null),
       ),
     ).toEqual({ kind: "author-not-yet-a-member", atSeq: 3, authorUserId: "mallory" });
@@ -374,13 +425,13 @@ describe("verifyGroupStateChain", () => {
   it("lets an existing admin admit a newcomer", () => {
     // The legitimate case the rule must not break: bob was an admin in the state
     // before, so bob may sign mallory in.
-    expect(verifyGroupStateChain([...BASE, second], keyFor).kind).toBe("verified");
+    expect(verifyGroupStateChain("conv-1", [...BASE, second], keyFor).kind).toBe("verified");
   });
 
   it("checks position before signature, so a valid link in the wrong place is caught", () => {
     // `second` is genuinely signed — just for position 3. Presented at position
     // 0 it must fail as broken, not pass because its signature is fine.
-    expect(verifyGroupStateChain([second], keyFor)).toEqual({ kind: "broken", atSeq: 0 });
+    expect(verifyGroupStateChain("conv-1", [second], keyFor)).toEqual({ kind: "broken", atSeq: 0 });
   });
 });
 
@@ -402,7 +453,7 @@ describe("signatures checked once, when a link arrives", () => {
       return keys[id] ?? null;
     };
     // A signature that would not verify, inside the prefix: proof it is not checked.
-    const v = verifyGroupStateChain([forged(BASE[0]), ...BASE.slice(1), second], keyFor, {
+    const v = verifyGroupStateChain("conv-1", [forged(BASE[0]), ...BASE.slice(1), second], keyFor, {
       signaturesVerified: 3,
     });
     expect(v.kind).toBe("verified");
@@ -410,7 +461,9 @@ describe("signatures checked once, when a link arrives", () => {
     // record — never to re-check a stored link's signature.
     expect(new Set(asked)).toEqual(new Set(["bob", "alice", "mallory"]));
     // The same chain with nothing taken as checked is refused at that link.
-    expect(verifyGroupStateChain([forged(BASE[0]), ...BASE.slice(1), second], keyFor)).toEqual({
+    expect(
+      verifyGroupStateChain("conv-1", [forged(BASE[0]), ...BASE.slice(1), second], keyFor),
+    ).toEqual({
       kind: "bad-signature",
       atSeq: 0,
     });
@@ -418,7 +471,7 @@ describe("signatures checked once, when a link arrives", () => {
 
   it("checks every link after the prefix", () => {
     expect(
-      verifyGroupStateChain([...BASE, forged(second)], id => keys[id] ?? null, {
+      verifyGroupStateChain("conv-1", [...BASE, forged(second)], id => keys[id] ?? null, {
         signaturesVerified: 3,
       }),
     ).toEqual({ kind: "bad-signature", atSeq: 3 });
@@ -430,7 +483,7 @@ describe("signatures checked once, when a link arrives", () => {
       BOB,
     );
     expect(
-      verifyGroupStateChain([...BASE, detached], () => null, { signaturesVerified: 4 }),
+      verifyGroupStateChain("conv-1", [...BASE, detached], () => null, { signaturesVerified: 4 }),
     ).toEqual({ kind: "broken", atSeq: 3 });
 
     const selfAdmitted = signGroupStateLink(
@@ -438,7 +491,9 @@ describe("signatures checked once, when a link arrives", () => {
       MALLORY,
     );
     expect(
-      verifyGroupStateChain([...BASE, selfAdmitted], () => null, { signaturesVerified: 4 }),
+      verifyGroupStateChain("conv-1", [...BASE, selfAdmitted], () => null, {
+        signaturesVerified: 4,
+      }),
     ).toEqual({ kind: "author-not-yet-a-member", atSeq: 3, authorUserId: "mallory" });
   });
 
@@ -450,17 +505,17 @@ describe("signatures checked once, when a link arrives", () => {
       members: [member("alice", ALICE, "OWNER"), member("alice", ALICE, "OWNER")],
     };
     const malformed = { kind: "malformed", atSeq: 0, reason: "duplicate-member" };
-    expect(verifyGroupStateChain([doubled], () => null, { signaturesVerified: 1 })).toEqual(
-      malformed,
-    );
+    expect(
+      verifyGroupStateChain("conv-1", [doubled], () => null, { signaturesVerified: 1 }),
+    ).toEqual(malformed);
     // The same name when its signature is still to be checked.
-    expect(verifyGroupStateChain([doubled], id => keys[id] ?? null)).toEqual(malformed);
+    expect(verifyGroupStateChain("conv-1", [doubled], id => keys[id] ?? null)).toEqual(malformed);
   });
 
   it("refuses a prefix longer than the chain", () => {
-    expect(() => verifyGroupStateChain([BASE[0]], () => null, { signaturesVerified: 2 })).toThrow(
-      /signaturesVerified/,
-    );
+    expect(() =>
+      verifyGroupStateChain("conv-1", [BASE[0]], () => null, { signaturesVerified: 2 }),
+    ).toThrow(/signaturesVerified/);
   });
 });
 
@@ -472,12 +527,12 @@ describe("a chain checked against the keys it carries", () => {
   const byBob = signGroupStateLink(next({ members: WITH_MALLORY, authorUserId: "bob" }), BOB);
 
   it("verifies with no key known at all — every author is checked against the record", () => {
-    expect(verifyGroupStateChain([...BASE, byBob], () => null).kind).toBe("verified");
+    expect(verifyGroupStateChain("conv-1", [...BASE, byBob], () => null).kind).toBe("verified");
   });
 
   it("refuses at the first link that lists someone under a key this device does not hold for them", () => {
     const keys: Record<string, Uint8Array> = { bob: MALLORY.publicKey };
-    expect(verifyGroupStateChain([...BASE, byBob], id => keys[id] ?? null)).toEqual({
+    expect(verifyGroupStateChain("conv-1", [...BASE, byBob], id => keys[id] ?? null)).toEqual({
       kind: "key-mismatch",
       atSeq: 1,
       userId: "bob",
@@ -486,7 +541,7 @@ describe("a chain checked against the keys it carries", () => {
 
   it("refuses a chain that lists this account under a key that is not its own", () => {
     expect(
-      verifyGroupStateChain([...BASE, byBob], () => null, {
+      verifyGroupStateChain("conv-1", [...BASE, byBob], () => null, {
         self: { userId: "mallory", accountPublicKey: BOB.publicKey },
       }),
     ).toEqual({ kind: "key-mismatch", atSeq: 3, userId: "mallory" });
@@ -500,8 +555,10 @@ describe("a chain checked against the keys it carries", () => {
         next({ members: [member("alice", ALICE, "OWNER")], authorUserId: "bob" }),
         signer,
       );
-    expect(verifyGroupStateChain([...BASE, departure(BOB)], () => null).kind).toBe("verified");
-    expect(verifyGroupStateChain([...BASE, departure(MALLORY)], () => null)).toEqual({
+    expect(verifyGroupStateChain("conv-1", [...BASE, departure(BOB)], () => null).kind).toBe(
+      "verified",
+    );
+    expect(verifyGroupStateChain("conv-1", [...BASE, departure(MALLORY)], () => null)).toEqual({
       kind: "bad-signature",
       atSeq: 3,
     });
@@ -515,7 +572,7 @@ describe("a chain checked against the keys it carries", () => {
       next({ members: [member("alice", ALICE, "OWNER"), member("bob", MALLORY, "ADMIN")] }),
       ALICE,
     );
-    expect(verifyGroupStateChain([...BASE, relisted], () => null)).toEqual({
+    expect(verifyGroupStateChain("conv-1", [...BASE, relisted], () => null)).toEqual({
       kind: "key-mismatch",
       atSeq: 3,
       userId: "bob",
@@ -524,7 +581,7 @@ describe("a chain checked against the keys it carries", () => {
 
   it("refuses a newcomer recorded under a key that is not the one this device holds for them", () => {
     const keys: Record<string, Uint8Array> = { mallory: ALICE.publicKey };
-    expect(verifyGroupStateChain([...BASE, byBob], id => keys[id] ?? null)).toEqual({
+    expect(verifyGroupStateChain("conv-1", [...BASE, byBob], id => keys[id] ?? null)).toEqual({
       kind: "key-mismatch",
       atSeq: 3,
       userId: "mallory",
@@ -546,10 +603,12 @@ describe("a chain checked against the keys it carries", () => {
         }),
         ALICE,
       );
-    expect(verifyGroupStateChain([...BASE, bobLeaves, bobBack(BOB)], () => null).kind).toBe(
-      "verified",
-    );
-    expect(verifyGroupStateChain([...BASE, bobLeaves, bobBack(MALLORY)], () => null)).toEqual({
+    expect(
+      verifyGroupStateChain("conv-1", [...BASE, bobLeaves, bobBack(BOB)], () => null).kind,
+    ).toBe("verified");
+    expect(
+      verifyGroupStateChain("conv-1", [...BASE, bobLeaves, bobBack(MALLORY)], () => null),
+    ).toEqual({
       kind: "key-mismatch",
       atSeq: 4,
       userId: "bob",
@@ -559,7 +618,9 @@ describe("a chain checked against the keys it carries", () => {
   it("holds a key this device holds against links already stored — equality, no signature", () => {
     const keys: Record<string, Uint8Array> = { mallory: ALICE.publicKey };
     expect(
-      verifyGroupStateChain([...BASE, byBob], id => keys[id] ?? null, { signaturesVerified: 4 }),
+      verifyGroupStateChain("conv-1", [...BASE, byBob], id => keys[id] ?? null, {
+        signaturesVerified: 4,
+      }),
     ).toEqual({ kind: "key-mismatch", atSeq: 3, userId: "mallory" });
   });
 });

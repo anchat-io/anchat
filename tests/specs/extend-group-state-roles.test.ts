@@ -158,7 +158,7 @@ describe("the roles a link carries", () => {
     expect(roles(link?.members)).toEqual({ admin: "OWNER", bob: "MEMBER" });
     expect(Buffer.from(link!.proof!).equals(Buffer.from(PROOF))).toBe(true);
     // The link verifies on a reader that judges the proof.
-    const verdict = verifyGroupStateChain([...CHAIN, link!], () => null, {
+    const verdict = verifyGroupStateChain("g-1", [...CHAIN, link!], () => null, {
       vanishProofHolds: deps().vanishProofHolds,
     });
     expect(verdict.kind).toBe("verified");

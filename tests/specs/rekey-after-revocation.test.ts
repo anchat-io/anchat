@@ -152,7 +152,11 @@ describe("a same-membership link", () => {
       ["me", ME.publicKey],
       ["bob", BOB.publicKey],
     ]);
-    const verdict = verifyGroupStateChain([...signedChain, next], id => keys.get(id) ?? null);
+    const verdict = verifyGroupStateChain(
+      "g-1",
+      [...signedChain, next],
+      id => keys.get(id) ?? null,
+    );
     expect(verdict.kind).toBe("verified");
     if (verdict.kind !== "verified") return;
     expect(toHex(verdict.head)).toBe(toHex(groupStateHash(next)));
@@ -371,6 +375,7 @@ describe("a departure's link", () => {
     ]);
     const { parseGroupStateLinkBlob } = jest.requireActual("@/data/crypto/v2/groupStateWire");
     const verdict = verifyGroupStateChain(
+      "g-1",
       [...signedChain, parseGroupStateLinkBlob(out.link.link_blob, out.link.author_sig)],
       id => keys.get(id) ?? null,
     );

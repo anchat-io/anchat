@@ -164,11 +164,16 @@ export async function recordOwnAdmissionLink(
   keyByUser.set(input.selfUserId, input.selfAccountPublicKey);
   // The held links' signatures were checked when they were stored; this link's
   // is checked here, with its position, linkage and the author's standing.
-  const verdict = verifyGroupStateChain(links, id => keyByUser.get(id) ?? null, {
-    signaturesVerified: heldLinks.length,
-    self: { userId: input.selfUserId, accountPublicKey: input.selfAccountPublicKey },
-    vanishProofHolds: deps.vanishProofHolds,
-  });
+  const verdict = verifyGroupStateChain(
+    input.conversationId,
+    links,
+    id => keyByUser.get(id) ?? null,
+    {
+      signaturesVerified: heldLinks.length,
+      self: { userId: input.selfUserId, accountPublicKey: input.selfAccountPublicKey },
+      vanishProofHolds: deps.vanishProofHolds,
+    },
+  );
   if (verdict.kind !== "verified" || !constantTimeEqual(verdict.head, groupStateHash(link))) {
     return { kind: "skipped", reason: "unverified" };
   }

@@ -118,6 +118,7 @@ describe("an acknowledged admission's link", () => {
     const rows = await repo.findChain(G);
     expect(rows.map(r => r.seq)).toEqual([0, 1, 2]);
     const verdict = verifyGroupStateChain(
+      G,
       rows.map(r => parseGroupStateLinkBlob(r.link_blob, r.author_sig)),
       id =>
         ({ [ME]: me.publicKey, [OTHER]: other.publicKey, [NEWCOMER]: newcomer.publicKey })[id] ??

@@ -277,11 +277,16 @@ export async function extendGroupState(
   );
   keyByUser.set(input.selfUserId, input.selfAccountPublicKey);
 
-  const verdict = verifyGroupStateChain(links, id => keyByUser.get(id) ?? null, {
-    signaturesVerified: links.length,
-    self: { userId: input.selfUserId, accountPublicKey: input.selfAccountPublicKey },
-    vanishProofHolds: deps.vanishProofHolds,
-  });
+  const verdict = verifyGroupStateChain(
+    input.conversationId,
+    links,
+    id => keyByUser.get(id) ?? null,
+    {
+      signaturesVerified: links.length,
+      self: { userId: input.selfUserId, accountPublicKey: input.selfAccountPublicKey },
+      vanishProofHolds: deps.vanishProofHolds,
+    },
+  );
   if (verdict.kind !== "verified") {
     // Nothing is signed on a chain this device refuses — a key that disagrees
     // with one it holds above all. Reported as a finding so it is visible,

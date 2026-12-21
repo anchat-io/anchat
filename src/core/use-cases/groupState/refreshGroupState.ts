@@ -207,12 +207,25 @@ export async function refreshGroupState(
   mark = Date.now();
   // Checked against the keys the chain records (3111); the keys this device
   // has for the authors, and its own, are the cross-check.
-  const verdict = verifyGroupStateChain(links, id => keyByUser.get(id) ?? null, {
-    signaturesVerified,
-    self: { userId: input.selfUserId, accountPublicKey: input.selfAccountPublicKey },
-    vanishProofHolds: deps.vanishProofHolds,
-  });
+  const verdict = verifyGroupStateChain(
+    input.conversationId,
+    links,
+    id => keyByUser.get(id) ?? null,
+    {
+      signaturesVerified,
+      self: { userId: input.selfUserId, accountPublicKey: input.selfAccountPublicKey },
+      vanishProofHolds: deps.vanishProofHolds,
+    },
+  );
   timing.verify_ms = Date.now() - mark;
+  if (verdict.kind === "wrong-group") {
+    // A position inside the byte-identical prefix is a link this device holds.
+    noteWrongGroup(
+      input.conversationId,
+      verdict.atSeq,
+      verdict.atSeq < signaturesVerified ? "held" : "served",
+    );
+  }
   if (verdict.kind !== "verified") return { timing, verdict, links, servedMembers };
 
   const storeAsked = Date.now();
@@ -317,6 +330,25 @@ export async function fetchServedChain(
       constantTimeEqual(parsedEnds.links[1].prevStateHash, groupStateHash(parsedEnds.links[0])));
   if (past.headSeq < headSeq || !extendsHead) return whole();
   return { links: [...held, ...past.links], members: past.members };
+}
+
+/** The chains of another group already named in the log, by group, position and where met. */
+const wrongGroupNoted = new Set<string>();
+
+/**
+ * Name a chain that is another group's, once per group, position and place: a
+ * drain meets it on every pass. The group it names is never written: this
+ * device has no business recording a group the server showed it.
+ */
+export function noteWrongGroup(
+  conversationId: string,
+  atSeq: number,
+  where: "served" | "held",
+): void {
+  const key = `${conversationId}|${atSeq}|${where}`;
+  if (wrongGroupNoted.has(key)) return;
+  wrongGroupNoted.add(key);
+  logger.error("groupState.chain_wrong_group", undefined, { conversationId, atSeq, where });
 }
 
 /** The unreadable chains already named in the log, by group, position and reason. */

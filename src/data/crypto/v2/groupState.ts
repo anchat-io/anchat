@@ -261,6 +261,11 @@ export type ChainVerdict =
     }
   /** No genesis link has been written for this group yet. */
   | { kind: "empty" }
+  /**
+   * A link signed for another group, at the position `atSeq` it was read at.
+   * The group it names is not carried, so it reaches no log.
+   */
+  | { kind: "wrong-group"; atSeq: number }
   /** A link does not extend the one before it — the chain the gateway served is not a chain. */
   | { kind: "broken"; atSeq: number }
   /** A link's signature does not verify against the account key its author published. */
@@ -342,11 +347,17 @@ export type ChainVerdict =
  * record stands, which is no weaker than what the device would otherwise have
  * done: fetched the key from the gateway.
  *
+ * EVERY LINK NAMES THE GROUP BEING READ. `conversationId` is the group the
+ * caller asked this chain under, never one read back from the links. A link
+ * signed for another group is refused, the stored ones included: it is not
+ * this group's history.
+ *
  * FAIL AT THE FIRST PROBLEM. A chain is only as good as its weakest link, and
  * continuing past a broken one to report "mostly fine" would describe a
  * history that does not exist.
  */
 export function verifyGroupStateChain(
+  conversationId: string,
   links: ReadonlyArray<SignedGroupStateLink>,
   accountKeyFor: (userId: string) => Uint8Array | null,
   opts: {
@@ -355,6 +366,9 @@ export function verifyGroupStateChain(
     self?: { userId: string; accountPublicKey: Uint8Array };
   } & PublicGroupRuleContext = {},
 ): ChainVerdict {
+  if (conversationId === "") {
+    throw new Error("verifyGroupStateChain: the group being read is required");
+  }
   if (links.length === 0) return { kind: "empty" };
   // SIGNATURES ARE CHECKED ONCE, WHEN A LINK ARRIVES — not on every read.
   //
@@ -388,10 +402,14 @@ export function verifyGroupStateChain(
 
   for (let i = 0; i < links.length; i++) {
     const link = links[i];
-    // Position and linkage first. A link that sits somewhere else in the chain
-    // carries a perfectly valid signature — it was genuinely signed, just for a
-    // different place — so checking the signature first would invite a caller
-    // to stop at "signature ok".
+    // THE GROUP BEFORE ANYTHING ELSE, for every link, a stored one included: a
+    // link signed for another group is not this group's, whatever else holds.
+    // MUTATION: the comparison removed — another group's chain reads as this one's.
+    if (link.conversationId !== conversationId) return { kind: "wrong-group", atSeq: i };
+    // Then position and linkage, before the signature. A link that sits
+    // somewhere else in the chain carries a perfectly valid signature — it was
+    // genuinely signed, just for a different place — so checking the signature
+    // first would invite a caller to stop at "signature ok".
     if (link.seq !== i || !constantTimeEqual(link.prevStateHash, expectedPrev)) {
       return { kind: "broken", atSeq: i };
     }

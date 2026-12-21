@@ -600,9 +600,9 @@ function build(): Vectors {
     );
   }
   {
-    // The request is about another group or author than the blob: nothing a
-    // member reads (members read the blob), but the gateway files the link
-    // under the request's group and author.
+    // The request names another author or time than the blob: nothing a member
+    // reads (a member reads the blob), but the gateway files the link under the
+    // request's author and time.
     refuse(
       "another caller sends it",
       1,
@@ -610,12 +610,14 @@ function build(): Vectors {
       "link_not_this_request",
       false,
     );
+    // Filed under another group than the blob names: a member reading that group
+    // refuses it too, as the gateway refuses to file it.
     refuse(
       "filed under another group",
       1,
       { ...honest1, conversation_id: "g-other" },
       "link_not_this_request",
-      false,
+      true,
     );
     refuse(
       "another time than the blob's",
@@ -684,7 +686,9 @@ describe("group state vectors", () => {
 
   it("make an honest chain every member accepts, through each of the seven changes", () => {
     const links = committed.links.map(readLink);
-    expect(verifyGroupStateChain(links, accountKeyFor, { vanishProofHolds }).kind).toBe("verified");
+    expect(verifyGroupStateChain(CONV, links, accountKeyFor, { vanishProofHolds }).kind).toBe(
+      "verified",
+    );
     expect(new Set(committed.links.map(l => l.change))).toEqual(
       new Set([
         "genesis",
@@ -702,7 +706,7 @@ describe("group state vectors", () => {
   it("refuse the succession on a device that cannot judge the proof", () => {
     // MUTATION: a succession accepted without the check — the server alone could crown an admin.
     const links = committed.links.map(readLink);
-    const verdict = verifyGroupStateChain(links, accountKeyFor);
+    const verdict = verifyGroupStateChain(CONV, links, accountKeyFor);
     expect(verdict).toMatchObject({ kind: "change-not-allowed", atSeq: links.length - 1 });
   });
 
@@ -738,15 +742,22 @@ describe("group state vectors", () => {
     "%s: refused by a member too",
     (_name, r) => {
       const prefix = committed.links.slice(0, r.prefix).map(readLink);
-      const verdict = verifyGroupStateChain([...prefix, readLink(r.candidate)], accountKeyFor, {
-        vanishProofHolds,
-      });
+      // Read as the group the candidate is filed under: for every case but one, the
+      // group its blob names.
+      const verdict = verifyGroupStateChain(
+        r.candidate.conversation_id,
+        [...prefix, readLink(r.candidate)],
+        accountKeyFor,
+        { vanishProofHolds },
+      );
       expect(verdict.kind).not.toBe("verified");
       // The rules refuse for the same reason on both sides, never by accident of another check.
       const kindOf: Record<string, string> = {
         change_not_allowed: "change-not-allowed",
         owner_count: "malformed",
         genesis_not_owner_alone: "malformed",
+        // Only the case a member refuses carries it: the link filed under another group.
+        link_not_this_request: "wrong-group",
       };
       if (kindOf[r.reason]) expect(verdict.kind).toBe(kindOf[r.reason]);
     },

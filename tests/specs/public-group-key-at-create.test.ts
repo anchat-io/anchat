@@ -118,6 +118,7 @@ async function handOvers(
 async function headOf(conversationId: string): Promise<string> {
   const rows = await groupState.findChain(conversationId);
   const verdict = verifyGroupStateChain(
+    conversationId,
     rows.map(r => parseGroupStateLinkBlob(r.link_blob, r.author_sig)),
     userId => (userId === ME ? identity.publicKey : null),
   );
@@ -192,6 +193,7 @@ describe("a public group's archive key", () => {
       identity,
     );
     const verdict = verifyGroupStateChain(
+      conversationId,
       [genesis, parseGroupStateLinkBlob(admission.row.link_blob, admission.row.author_sig)],
       userId => (userId === ME ? identity.publicKey : userId === FRIEND ? friendKey : null),
     );

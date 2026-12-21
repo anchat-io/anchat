@@ -247,7 +247,7 @@ describe("the verifier runs the rule on every link, the stored ones included", (
   ];
 
   it("refuses the link by name, at its position", () => {
-    expect(verifyGroupStateChain(chain, () => null)).toEqual({
+    expect(verifyGroupStateChain("g", chain, () => null)).toEqual({
       kind: "change-not-allowed",
       atSeq: 2,
       authorUserId: "m",
@@ -257,7 +257,7 @@ describe("the verifier runs the rule on every link, the stored ones included", (
   it("refuses it when its signature was checked when it was stored", () => {
     // MUTATION: the rules skipped under `signaturesVerified` — a link stored by an
     // earlier build, or written straight into the table, reads as verified.
-    expect(verifyGroupStateChain(chain, () => null, { signaturesVerified: 3 })).toMatchObject({
+    expect(verifyGroupStateChain("g", chain, () => null, { signaturesVerified: 3 })).toMatchObject({
       kind: "change-not-allowed",
       atSeq: 2,
     });
