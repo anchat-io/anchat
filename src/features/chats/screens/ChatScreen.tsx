@@ -96,7 +96,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAlert } from "@/shared/alert";
 import {
   humanizeError,
+  doorsNotReady,
   formatUserError,
+  isDoorsNotReady,
   humanizeSendMessageError,
   humanizeUploadError,
 } from "@/shared/errorMessages";
@@ -2255,6 +2257,10 @@ export default function ChatScreen() {
       await refreshConversation();
     } catch (error) {
       console.error("[ChatScreen] Error accepting request:", error);
+      // Said, as the requests screen says it: an accept that failed in silence left the request
+      // on screen with nothing to tell why.
+      if (isDoorsNotReady(error)) showAlert("Try again", formatUserError(doorsNotReady));
+      else showAlert("Error", "Failed to accept message request");
     }
   }, [effectiveConversationId, acceptDirectRequest, refreshConversation]);
 

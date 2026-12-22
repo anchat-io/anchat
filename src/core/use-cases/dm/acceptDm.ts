@@ -37,6 +37,16 @@ export async function acceptDm(
   input: { conversationId: string },
   deps: RelationDeps,
 ): Promise<void> {
+  // An accept hands a door from this device's pool: in the account's first seconds, an empty
+  // pool waits for the first doors on their way and the accept runs once more (`withFirstDoors`).
+  // MUTATION: run bare — an accept in the first seconds fails `DoorPoolEmptyError`.
+  await deps.doors.withFirstDoors(() => acceptWithinTx(input, deps));
+}
+
+async function acceptWithinTx(
+  input: { conversationId: string },
+  deps: RelationDeps,
+): Promise<void> {
   await deps.db.runInTransaction(async tx => {
     const peer = await peerOfConversation(tx, deps.doors, input.conversationId);
     const contact = peer ? await readContact(tx, peer) : null;

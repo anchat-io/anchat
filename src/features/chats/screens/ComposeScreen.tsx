@@ -43,7 +43,12 @@ import {
   foundIntroDoorOf,
   foundIntroTierOf,
 } from "@/infrastructure/delivery/foundDoors";
-import { contactTierUnknown, formatUserError } from "@/shared/errorMessages";
+import {
+  contactTierUnknown,
+  doorsNotReady,
+  formatUserError,
+  isDoorsNotReady,
+} from "@/shared/errorMessages";
 import { useAccountSuspension } from "@/presentation/hooks/useAccountSuspension";
 import { SUSPENDED_REQUEST_COMPOSE_TEXT } from "@/features/reports/suspensionText";
 
@@ -190,7 +195,9 @@ export default function ComposeScreen() {
       router.dismissTo("/(tabs)/friends");
     } catch (error) {
       const code = (error as Error & { code?: string })?.code;
-      if (code === DM_REQUEST_TIER_GATE) {
+      if (isDoorsNotReady(error)) {
+        showAlert("Try again", formatUserError(doorsNotReady));
+      } else if (code === DM_REQUEST_TIER_GATE) {
         setShowTierUpgrade(true);
       } else if (code === DM_REQUEST_TIER_UNKNOWN) {
         showAlert("Try again", formatUserError(contactTierUnknown));

@@ -1214,6 +1214,12 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
       "A scanned friend QR no longer works: its door answered closed (used, withdrawn or expired), so no request was sent",
     where: "useFriendInviteAccept (checkFriendQr closed)",
   },
+  "FRD-019": {
+    summary:
+      "A request, accept or unblock asked while the account had just opened: no door of this device was ready within the wait (DOORS_NOT_READY); nothing was sent; retryable",
+    where:
+      "useFriendInviteAccept, ComposeScreen, MessageRequestsScreen, ChatScreen (accept), BlockedUsersScreen, useBlockUser, useCallBlock",
+  },
   "FRD-017": {
     summary:
       "A request was not queued: the found account's tier or this account's own is not known, so the contact rule cannot be judged (requestDm DM_REQUEST_TIER_UNKNOWN); retryable",
@@ -3351,8 +3357,26 @@ export function friendQrRequestRefusal(code: string): FriendlyError {
       return { message: "You blocked this user. Unblock them to add them.", code: "BLK-003" };
     case "DM_REQUEST_DOOR_MALFORMED":
       return friendCodeMalformed;
+    case "DOORS_NOT_READY":
+      return doorsNotReady;
   }
   return friendQrRequestNotQueued;
+}
+
+/**
+ * A request, accept or unblock asked in the first seconds after the account opened, before
+ * this phone's first doors were ready (`DOORS_NOT_READY`): nothing was written or sent. It names
+ * no mechanism and no person.
+ */
+export const doorsNotReady: FriendlyError = {
+  message: "AnChat is still getting ready. Try again in a moment.",
+  code: "FRD-019",
+  retryable: true,
+};
+
+/** Whether `err` is the refusal `doorsNotReady` speaks for (`DOORS_NOT_READY`). */
+export function isDoorsNotReady(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === "DOORS_NOT_READY";
 }
 
 /** The request could not be written on this phone: nothing was queued. */

@@ -22,9 +22,12 @@ import {
 import { acceptDm } from "@/core/use-cases/dm/acceptDm";
 import { closeDm } from "@/core/use-cases/dm/closeDm";
 import { blockPerson, unblockAndReach, unblockPerson } from "@/core/use-cases/blocks/blockPerson";
+import { blockCalls, unblockCalls } from "@/core/use-cases/blocks/blockCalls";
 import type { ReachOutcome } from "@/infrastructure/delivery/doorKeeper";
 import { unblockText } from "@/presentation/utils/unblockText";
 import {
+  DOORS_NOT_READY,
+  DoorPoolEmptyError,
   POOL_MINT_COUNT,
   readContact,
   type HandedDoor,
@@ -171,6 +174,207 @@ describe("request and accept", () => {
       B.deps,
     );
     expect(back).toEqual({ conversationId: first.conversationId, outcome: "accepted" });
+  });
+});
+
+describe("the account's first seconds: no door of its own yet", () => {
+  /**
+   * A party whose pool fills are held while `hold()` is on, until `release()`; `due` is when the
+   * fill's schedule says the next fill runs (null: none coming).
+   */
+  function opening(name: string) {
+    let held: Promise<void> | null = null;
+    let release: () => void = () => undefined;
+    const due: { ms: number | null } = { ms: null };
+    const P = makeParty(name, {
+      mintHeld: () => held ?? Promise.resolve(),
+      gate: { fillDueInMs: () => due.ms },
+    });
+    const hold = () => {
+      held = new Promise<void>(r => {
+        release = r;
+      });
+    };
+    hold();
+    const gate = jest.spyOn(P.doors, "doorReady");
+    return { P, due, hold, gate, release: () => release() };
+  }
+  const tick = () => new Promise(r => setImmediate(r));
+  /** C, a friend of A's, blocked by C; its account opened again with an empty pool. */
+  async function friendBlockedThenReopened() {
+    const C = opening("carol");
+    C.release();
+    await goLive(C.P);
+    const { conversationId } = await requestDm(
+      { peerUserId: C.P.userId, door: { via: "intro", door: introOf(C.P), peerTier: "FREE" } },
+      A.deps,
+    );
+    await deliver(A, C.P);
+    await acceptDm({ conversationId }, C.P.deps);
+    await deliver(C.P, A);
+    await blockPerson(
+      { blockedUserId: A.userId },
+      {
+        ...C.P.deps,
+        now: () => C.P.clock.now,
+        senderKeys: { markRotationOwed: async () => undefined },
+        endCallsOnBlock: async () => undefined,
+      },
+    );
+    C.P.db.raw.prepare(`DELETE FROM account_records_local WHERE kind = 'door-pool'`).run();
+    C.hold();
+    return C;
+  }
+
+  it("a request asked while the first doors are minting waits for them and is sent", async () => {
+    const C = opening("carol");
+    const filling = C.P.doors.ensurePool();
+    await tick();
+    const asked = requestDm(
+      { peerUserId: B.userId, door: { via: "intro", door: introOf(B), peerTier: "FREE" } },
+      C.P.deps,
+    );
+    await tick();
+    C.release();
+    await filling;
+    // MUTATION: run bare — the request takes from the empty pool, DoorPoolEmptyError.
+    const { conversationId } = await asked;
+    expect(contactState(C.P, B.userId)).toEqual({
+      state: "requested_out",
+      conversation_id: conversationId,
+    });
+  });
+
+  it("a request with an empty pool and no fill coming fails as before, and nothing is written or asked", async () => {
+    const C = opening("carol");
+    // MUTATION: `DOORS_NOT_READY` — "still getting ready" for a pool the door pass refills.
+    await expect(
+      requestDm(
+        { peerUserId: B.userId, door: { via: "intro", door: introOf(B), peerTier: "FREE" } },
+        C.P.deps,
+      ),
+    ).rejects.toBeInstanceOf(DoorPoolEmptyError);
+    // MUTATION: the gate fills the pool itself — a mint caused by the person's tap.
+    expect(C.P.rpcCalls.n).toBe(0);
+    expect(C.gate).not.toHaveBeenCalled();
+    expect(C.P.queued).toEqual([]);
+    expect(contactState(C.P, B.userId)).toBeUndefined();
+  });
+
+  it("a request whose pool holds a door runs once, with no gate", async () => {
+    const C = opening("carol");
+    C.release();
+    await C.P.doors.ensurePool();
+    // MUTATION: the gate in front of the act — every request reads the pool first.
+    await requestDm(
+      { peerUserId: B.userId, door: { via: "intro", door: introOf(B), peerTier: "FREE" } },
+      C.P.deps,
+    );
+    expect(C.gate).not.toHaveBeenCalled();
+    expect(contactState(C.P, B.userId)?.state).toBe("requested_out");
+  });
+
+  it("a request whose first doors stopped coming is not ready, with nothing written", async () => {
+    const C = opening("carol");
+    // The fill failed and is tried again past the first retry step: not waited for.
+    C.due.ms = 60_000;
+    await expect(
+      requestDm(
+        { peerUserId: B.userId, door: { via: "intro", door: introOf(B), peerTier: "FREE" } },
+        C.P.deps,
+      ),
+    ).rejects.toEqual(expect.objectContaining({ code: DOORS_NOT_READY }));
+    expect(C.P.rpcCalls.n).toBe(0);
+    expect(C.P.queued).toEqual([]);
+  });
+
+  it("an accept asked while the first doors are minting waits for them and is sent", async () => {
+    const C = opening("carol");
+    C.release();
+    await goLive(C.P);
+    const { conversationId } = await requestDm(
+      { peerUserId: C.P.userId, door: { via: "intro", door: introOf(C.P), peerTier: "FREE" } },
+      A.deps,
+    );
+    await deliver(A, C.P);
+    // The account opened again: its pool empty, a fill about to run.
+    C.P.db.raw.prepare(`DELETE FROM account_records_local WHERE kind = 'door-pool'`).run();
+    C.hold();
+    C.due.ms = 0;
+    const accepted = acceptDm({ conversationId }, C.P.deps);
+    await tick();
+    const filling = C.P.doors.ensurePool();
+    C.due.ms = null;
+    C.release();
+    await filling;
+    // MUTATION: run bare — the accept's hand-over meets the empty pool and rolls back.
+    await accepted;
+    expect(contactState(C.P, A.userId)?.state).toBe("active");
+  });
+
+  it("an unblock asked while the first doors are minting waits for them, hands a door and stands", async () => {
+    const C = await friendBlockedThenReopened();
+    C.due.ms = 0;
+    const unblocked = unblockPerson(
+      { blockedUserId: A.userId },
+      { ...C.P.deps, now: () => C.P.clock.now },
+    );
+    await tick();
+    const filling = C.P.doors.ensurePool();
+    C.due.ms = null;
+    C.release();
+    await filling;
+    // MUTATION: run bare — the hand-over meets the empty pool and the unblock rolls back.
+    expect(await unblocked).toBe("handed-over");
+    const block = C.P.db.raw
+      .prepare(`SELECT body FROM account_records_local WHERE kind = 'block' AND key = ?`)
+      .get(A.userId) as { body: string };
+    expect(JSON.parse(block.body)).toEqual({ blocked: false });
+  });
+
+  it("an unblock that hands no door stands at once while the pool is empty and a fill is out", async () => {
+    const C = opening("carol");
+    const filling = C.P.doors.ensurePool();
+    await tick();
+    // Not blocked at all.
+    // MUTATION: the gate in front of the transaction — the unblock waits for the mint.
+    await expect(
+      unblockPerson({ blockedUserId: B.userId }, { ...C.P.deps, now: () => C.P.clock.now }),
+    ).resolves.toBe("not-blocked");
+    // Blocked, never a contact: unblocked with no door handed.
+    await blockPerson(
+      { blockedUserId: B.userId },
+      {
+        ...C.P.deps,
+        now: () => C.P.clock.now,
+        senderKeys: { markRotationOwed: async () => undefined },
+        endCallsOnBlock: async () => undefined,
+      },
+    );
+    await expect(
+      unblockPerson({ blockedUserId: B.userId }, { ...C.P.deps, now: () => C.P.clock.now }),
+    ).resolves.toBe("unblocked");
+    expect(C.gate).not.toHaveBeenCalled();
+    C.release();
+    await filling;
+  });
+
+  it("calls of a person who is not a contact are unblocked at once while a fill is out", async () => {
+    const C = opening("carol");
+    const filling = C.P.doors.ensurePool();
+    await tick();
+    const deps = { ...C.P.deps, now: () => C.P.clock.now };
+    await blockCalls(
+      { blockedUserId: B.userId },
+      { ...deps, endCallsOnBlock: async () => undefined },
+    );
+    // MUTATION: the gate in front of the transaction — the unblock waits for the mint.
+    await expect(unblockCalls({ blockedUserId: B.userId }, deps)).resolves.toEqual({
+      written: true,
+    });
+    expect(C.gate).not.toHaveBeenCalled();
+    C.release();
+    await filling;
   });
 });
 

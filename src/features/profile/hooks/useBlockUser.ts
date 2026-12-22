@@ -6,6 +6,7 @@
 
 import { useCallback } from "react";
 import { showAlert } from "@/shared/alert";
+import { doorsNotReady, formatUserError, isDoorsNotReady } from "@/shared/errorMessages";
 import type { UnblockResult } from "@/core/use-cases/blocks/blockPerson";
 import { unblockText } from "@/presentation/utils/unblockText";
 
@@ -36,7 +37,8 @@ export function useBlockUser(
         showAlert("Unblocked", unblockText(result, name));
       } catch (error) {
         console.error("[useBlockUser] Error unblocking user:", error);
-        showAlert("Error", "Failed to unblock user");
+        if (isDoorsNotReady(error)) showAlert("Try again", formatUserError(doorsNotReady));
+        else showAlert("Error", "Failed to unblock user");
       }
     } else {
       // Block with confirmation

@@ -16,6 +16,9 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "fs";
 import { join } from "path";
+import { DomainError } from "@/core/use-cases/messages";
+import { DOORS_NOT_READY } from "@/infrastructure/delivery/doorKeeper";
+import { doorsNotReady, friendQrRequestRefusal, isDoorsNotReady } from "@/shared/errorMessages";
 
 const ROOT = join(__dirname, "..", "..");
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
@@ -91,6 +94,59 @@ describe("scanning a code (useFriendInviteAccept, the confirm screen)", () => {
     expect(hook).toMatch(/infra\.emitter\.on\("contacts_changed", look\)/);
     // The relation AND whether this phone holds its chat (`readRelationHere`).
     expect(hook).toContain("await readRelationHere(infra.relations.relation, followed.peer)");
+  });
+
+  it("reads or sends nothing until the account is ready, waiting only while it is coming", () => {
+    const hook = read(ACCEPT_HOOK);
+    const until = hook.indexOf("const until = Date.now() + DOOR_READY_WAIT_MS;");
+    const wired = hook.indexOf("await infra.whenRelationsComing(until)");
+    const ready = hook.indexOf("await infra.relations.doors.doorReady(until);");
+    const check = hook.indexOf("await infra.relations.friendQr.check(qr)");
+    // MUTATION: the code checked before the gate — its door is read while nothing can answer.
+    // MUTATION: two deadlines — 15 s for the relations, then 15 s more for the doors.
+    expect(until).toBeGreaterThan(0);
+    expect(wired).toBeGreaterThan(until);
+    expect(ready).toBeGreaterThan(wired);
+    expect(check).toBeGreaterThan(ready);
+    // Not coming, or not built in time: the notice, and nothing after it.
+    expect(hook).toMatch(
+      /if \(!\(await infra\.whenRelationsComing\(until\)\)\) \{[\s\S]{0,120}?setState\(\{ phase: "refused", error: doorsNotReady \}\);\s*return;/,
+    );
+    // What "coming" is: the serving run begun, or the start's socket (`StartSocket`, its states
+    // held in relations-coming.test.ts), which sees every change of state.
+    const root = read("src/infrastructure/CompositionRoot.ts");
+    // MUTATION: the socket's state not asked through the start — offline, a scan spins.
+    expect(root).toMatch(
+      /const relationsComing = \(\): boolean =>\s*servingBegun \|\| startSocket\.comingWith\(rpc\.getConnectionState\(\)\);/,
+    );
+    expect(root).toMatch(/rpc\.onStateChange\(state => \{\s*startSocket\.seen\(state\);/);
+    expect(root).toMatch(/startSocket\.begin\(rpc\.getConnectionState\(\)\);/);
+  });
+
+  it("a gate that is not ready shows the notice: one text for request, accept and unblock", () => {
+    // MUTATION: DOORS_NOT_READY left to the default — "Couldn't save your request" (FRD-009).
+    expect(friendQrRequestRefusal("DOORS_NOT_READY")).toBe(doorsNotReady);
+    expect(doorsNotReady).toEqual({
+      message: "AnChat is still getting ready. Try again in a moment.",
+      code: "FRD-019",
+      retryable: true,
+    });
+    expect(isDoorsNotReady(new DomainError(DOORS_NOT_READY))).toBe(true);
+    expect(isDoorsNotReady(new DomainError("DM_ALREADY_CONTACT"))).toBe(false);
+    for (const path of [
+      "src/features/chats/screens/ComposeScreen.tsx",
+      "src/features/chats/screens/MessageRequestsScreen.tsx",
+      "src/features/chats/screens/ChatScreen.tsx",
+      "src/features/settings/screens/BlockedUsersScreen.tsx",
+      "src/features/profile/hooks/useBlockUser.ts",
+      "src/features/profile/hooks/useCallBlock.ts",
+    ]) {
+      // MUTATION: one screen left without it — the refusal falls to its generic error.
+      expect([path, read(path)]).toEqual([
+        path,
+        expect.stringContaining('showAlert("Try again", formatUserError(doorsNotReady))'),
+      ]);
+    }
   });
 
   it("checks the code's fingerprint first: a mismatch sends nothing, a match verifies", () => {

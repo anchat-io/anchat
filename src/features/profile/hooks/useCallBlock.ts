@@ -13,6 +13,8 @@ import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
 import { blockCallsFromUser, unblockCallsFromUser } from "@/core/use-cases/blocks";
 import { endCallsOnBlock } from "@/calling/endCallsOnBlock";
+import { showAlert } from "@/shared/alert";
+import { doorsNotReady, formatUserError, isDoorsNotReady } from "@/shared/errorMessages";
 
 interface UseCallBlockReturn {
   isCallBlocked: boolean;
@@ -60,6 +62,8 @@ export function useCallBlock(selfId: string | null, peerId: string): UseCallBloc
     } catch (e) {
       setIsCallBlocked(!next); // revert on failure
       console.warn("[useCallBlock] toggle failed:", e);
+      // The account had just opened and its first doors were not ready: said, nothing was sent.
+      if (isDoorsNotReady(e)) showAlert("Try again", formatUserError(doorsNotReady));
     } finally {
       setBusy(false);
     }

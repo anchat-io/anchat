@@ -27,7 +27,7 @@ const MINUTE_MS = 60_000;
 export interface BlockCallsDeps {
   db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> };
   records: Pick<AccountRecords, "put">;
-  doors: Pick<DoorKeeper, "queueRingFlagsFor" | "queueHandover">;
+  doors: Pick<DoorKeeper, "queueRingFlagsFor" | "queueHandover" | "withFirstDoors">;
   selfUserId: string;
   /** The clock the doors are judged by. */
   now(): number;
@@ -99,14 +99,19 @@ export async function unblockCalls(
   deps: Omit<BlockCallsDeps, "endCallsOnBlock">,
 ): Promise<{ written: boolean }> {
   const peer = input.blockedUserId;
-  const written = await deps.db.runInTransaction(async tx => {
-    if (!(await callBlockedByRecord(tx, peer))) return false;
-    await deps.records.put("call-block", peer, { deleted: true }, tx);
-    // MUTATION: every open door raised whatever the relation — an ex-contact or a
-    // co-member rings again for the rest of the doors' week.
-    const contact = await readContact(tx, peer);
-    if (contact?.state === "active") await deps.doors.queueHandover(tx, peer, contact);
-    return true;
-  });
+  // An active contact is handed a door from this device's pool: in the account's first seconds
+  // an empty pool waits for the first doors on their way (`withFirstDoors`).
+  // MUTATION: run bare — an unblock in the first seconds rolls back on the empty pool.
+  const written = await deps.doors.withFirstDoors(() =>
+    deps.db.runInTransaction(async tx => {
+      if (!(await callBlockedByRecord(tx, peer))) return false;
+      await deps.records.put("call-block", peer, { deleted: true }, tx);
+      // MUTATION: every open door raised whatever the relation — an ex-contact or a
+      // co-member rings again for the rest of the doors' week.
+      const contact = await readContact(tx, peer);
+      if (contact?.state === "active") await deps.doors.queueHandover(tx, peer, contact);
+      return true;
+    }),
+  );
   return { written };
 }

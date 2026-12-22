@@ -154,6 +154,17 @@ export async function requestDm(
 ): Promise<RequestDmResult> {
   if (input.peerUserId === deps.selfUserId) throw new DomainError("CANNOT_REQUEST_SELF");
   if (!isHandedDoor(input.door.door)) throw new DomainError("DM_REQUEST_DOOR_MALFORMED");
+  // A request hands a reply door from this device's pool. In the account's first seconds its
+  // first doors may still be on their way: a take that finds the pool empty then waits for
+  // them, outside the transaction, and the request runs once more (`withFirstDoors`).
+  // MUTATION: run bare — a request in the first seconds fails `DoorPoolEmptyError`.
+  return deps.doors.withFirstDoors(() => requestInTransaction(input, deps));
+}
+
+async function requestInTransaction(
+  input: Parameters<typeof requestDm>[0],
+  deps: RequestDmDeps,
+): Promise<RequestDmResult> {
   return deps.db.runInTransaction(async tx => {
     if (await deps.isBlocked(tx, input.peerUserId)) throw new DomainError("BLOCKED_BY_YOU");
     let held = await readContact(tx, input.peerUserId);

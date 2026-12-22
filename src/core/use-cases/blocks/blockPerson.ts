@@ -176,26 +176,32 @@ export async function unblockPerson(
   deps: Omit<BlockPersonDeps, "endCallsOnBlock" | "senderKeys">,
 ): Promise<UnblockOutcome> {
   const peer = input.blockedUserId;
-  return deps.db.runInTransaction(async tx => {
-    if (!(await isPersonBlocked(tx, peer))) return "not-blocked" as const;
-    await deps.records.put("block", peer, { blocked: false }, tx);
-    tx.emit(`blocked_changed:${deps.selfUserId}`);
-    tx.emit(`blocked_changed:${peer}`);
-    const contact = await readContact(tx, peer);
-    if (!contact || contact.state !== "active") return "unblocked" as const;
-    const nowMin = Math.floor(deps.now() / 60_000);
-    const openFromPeer = contact.doors_from_peer.some(
-      d => d.closed_at === undefined && d.expires_min > nowMin,
-    );
-    // A closed intro door is no way in (DoorKeeper's `askingDoor` hands it out no more).
-    const introAlive =
-      !!contact.peer_intro &&
-      contact.peer_intro.closed_at === undefined &&
-      contact.peer_intro.expires_min > nowMin;
-    if (!openFromPeer && !introAlive) return "needs-lookup" as const;
-    // The scheduler deposits it through their door, or — none open — through
-    // their intro door as a handshake whose reply door is the door handed here.
-    await deps.doors.queueHandover(tx, peer, contact);
-    return "handed-over" as const;
-  });
+  // An unblock that hands the person a door takes it from this device's pool: in the account's
+  // first seconds an empty pool waits for the first doors on their way (`withFirstDoors`). One
+  // that hands none never waits.
+  // MUTATION: run bare — an unblock in the first seconds rolls back on the empty pool.
+  return deps.doors.withFirstDoors(() =>
+    deps.db.runInTransaction(async tx => {
+      if (!(await isPersonBlocked(tx, peer))) return "not-blocked" as const;
+      await deps.records.put("block", peer, { blocked: false }, tx);
+      tx.emit(`blocked_changed:${deps.selfUserId}`);
+      tx.emit(`blocked_changed:${peer}`);
+      const contact = await readContact(tx, peer);
+      if (!contact || contact.state !== "active") return "unblocked" as const;
+      const nowMin = Math.floor(deps.now() / 60_000);
+      const openFromPeer = contact.doors_from_peer.some(
+        d => d.closed_at === undefined && d.expires_min > nowMin,
+      );
+      // A closed intro door is no way in (DoorKeeper's `askingDoor` hands it out no more).
+      const introAlive =
+        !!contact.peer_intro &&
+        contact.peer_intro.closed_at === undefined &&
+        contact.peer_intro.expires_min > nowMin;
+      if (!openFromPeer && !introAlive) return "needs-lookup" as const;
+      // The scheduler deposits it through their door, or — none open — through
+      // their intro door as a handshake whose reply door is the door handed here.
+      await deps.doors.queueHandover(tx, peer, contact);
+      return "handed-over" as const;
+    }),
+  );
 }

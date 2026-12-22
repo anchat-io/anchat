@@ -9,7 +9,7 @@
  * `RelationsNotWiredError` by name — never a silent no-op.
  */
 import type { DoorLiveness } from "./contactLiveness";
-import type { DoorKeeper, ReachOutcome } from "./doorKeeper";
+import type { DoorKeeper, IntroDoorFinder, ReachOutcome } from "./doorKeeper";
 import type { PresenceByDoor } from "./presenceByDoor";
 import type { DoorProfiles } from "./doorProfile";
 import type { IncomingRequestDeps } from "@/core/use-cases/dm/requestDm";
@@ -59,6 +59,22 @@ export interface FriendQrVerification {
   check(qr: FriendQr): Promise<FriendQrCheck>;
   /** Record the contact as verified (`verifyPeer`); false when this account's identity is not here. */
   markVerified(peerUserId: string): Promise<boolean>;
+}
+
+/**
+ * A reach of a friend the person asked for (an unblock, a search or a scan of them): it hands
+ * a door from this device's pool, so it waits at the person's gate first (`doorReady`), as a
+ * request does. Not ready: `DOORS_NOT_READY`, and nothing is read or sent; the callers end it as
+ * the reach's other failures ("retry later", "lookup failed").
+ */
+export async function reachWhenReady(
+  keeper: Pick<DoorKeeper, "doorReady" | "reachNow">,
+  peerUserId: string,
+  finder: IntroDoorFinder | null,
+): Promise<ReachOutcome> {
+  // MUTATION: no gate — the reach takes from an empty pool in the account's first seconds.
+  await keeper.doorReady();
+  return keeper.reachNow(peerUserId, finder);
 }
 
 export class RelationsNotWiredError extends Error {

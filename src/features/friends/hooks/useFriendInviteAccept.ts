@@ -55,6 +55,7 @@ import { DM_ACTIVE_NOT_HELD, DM_ALREADY_CONTACT } from "@/core/use-cases/dm/requ
 import { DM_REQUEST_OP, readRelationHere } from "@/core/use-cases/dm/dmRelation";
 import { requestByFriendQr, type FriendQr } from "@/core/use-cases/friends/friendQr";
 import {
+  doorsNotReady,
   friendQrDeclined,
   friendQrFingerprintMismatch,
   friendQrNoLongerWorks,
@@ -65,6 +66,7 @@ import {
 } from "@/shared/errorMessages";
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
 import { logger } from "@/infrastructure/logger";
+import { DOOR_READY_WAIT_MS } from "@/config/deliveryTiming";
 
 /** Whether this phone vouches for the friend's identity. */
 export type FriendCodeVerification = "verified" | "unverified";
@@ -250,6 +252,19 @@ export function useFriendInviteAccept(): {
       busy.current = true;
       setState({ phase: "sending" });
       try {
+        // Nothing is read or sent until this phone's account is ready to answer: its relations
+        // built, then its first doors landed when they are on their way. Waited for only while
+        // they are coming, under one deadline for both; with no connection, or nothing coming,
+        // the person is told at once, and nothing left.
+        // MUTATION: the code checked first — its door is read before the account can answer.
+        // MUTATION: the relations waited for offline — a scan with no connection spins 15 s.
+        const until = Date.now() + DOOR_READY_WAIT_MS;
+        if (!(await infra.whenRelationsComing(until))) {
+          logger.info("friend_qr.scan_result", { outcome: "not-ready" });
+          setState({ phase: "refused", error: doorsNotReady });
+          return;
+        }
+        await infra.relations.doors.doorReady(until);
         // The in-person verification: the identity the code's door
         // proves, against the fingerprint the code shows. A mismatch sends
         // nothing; a check that could not run lets the request go, unverified.

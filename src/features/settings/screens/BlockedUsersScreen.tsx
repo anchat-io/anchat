@@ -7,6 +7,7 @@ import { unblockText } from "@/presentation/utils/unblockText";
 import React, { useMemo, useEffect, useState } from "react";
 import { View, Text, FlatList, TouchableOpacity, StyleSheet } from "react-native";
 import { showAlert } from "@/shared/alert";
+import { doorsNotReady, formatUserError, isDoorsNotReady } from "@/shared/errorMessages";
 import { Stack } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
@@ -102,7 +103,8 @@ export default function BlockedUsersScreen() {
             showAlert("Unblocked", unblockText(result, name));
           } catch (error) {
             console.error("[BlockedUsers] Error unblocking user:", error);
-            showAlert("Error", "Failed to unblock user");
+            if (isDoorsNotReady(error)) showAlert("Try again", formatUserError(doorsNotReady));
+            else showAlert("Error", "Failed to unblock user");
           }
         },
       },

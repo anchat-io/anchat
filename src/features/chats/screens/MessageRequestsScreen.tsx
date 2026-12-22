@@ -14,7 +14,13 @@ import { dismissNtfyTypeNotifications } from "anchat-ntfy";
 import { PullToRefresh } from "@/ui/PullToRefresh";
 import { Spinner } from "@/ui/motion";
 import { showAlert } from "@/shared/alert";
-import { formatUserError, humanizeError, humanizePrivateGroupError } from "@/shared/errorMessages";
+import {
+  doorsNotReady,
+  formatUserError,
+  humanizeError,
+  humanizePrivateGroupError,
+  isDoorsNotReady,
+} from "@/shared/errorMessages";
 import { Stack, useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
@@ -215,7 +221,8 @@ export default function MessageRequestsScreen() {
         // Replace current screen with conversation so back goes to Chats
         router.replace(`/chat/${conversationId}` as any);
       } catch (error) {
-        showAlert("Error", "Failed to accept message request");
+        if (isDoorsNotReady(error)) showAlert("Try again", formatUserError(doorsNotReady));
+        else showAlert("Error", "Failed to accept message request");
       }
     },
     [acceptDirectRequest, router],

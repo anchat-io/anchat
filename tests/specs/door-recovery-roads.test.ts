@@ -11,6 +11,8 @@
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 import { addW1Tables, RecordListDouble, RecordsDouble } from "../helpers/w1Relations";
 import {
+  DOORS_CHANGED,
+  DOORS_NOT_READY,
   DOORLESS_LOOKUP_EVERY_MS,
   DOORLESS_LOOKUPS_PER_PASS,
   DOORLESS_TOKEN_RESERVE,
@@ -19,6 +21,7 @@ import {
   statedDoors,
   type ContactBody,
   type IntroDoorFinder,
+  type ReachOutcome,
 } from "@/infrastructure/delivery/doorKeeper";
 import {
   FoundAccountKeyMismatchError,
@@ -32,7 +35,10 @@ import {
 import type { OutboxOpInput } from "@/infrastructure/sync/types";
 import { mergeRecord, type PoolDoor as PoolDoorBody } from "@/data/crypto/v2/accountRecord";
 import { projectRecord } from "@/infrastructure/records/recordProjections";
-import { DOORS_CHANGED } from "@/infrastructure/delivery/doorKeeper";
+import { reachWhenReady } from "@/infrastructure/delivery/relationsRuntime";
+import { DomainError } from "@/core/use-cases/messages";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const BOB = "22222222-2222-4222-8222-222222222222";
@@ -656,3 +662,53 @@ async function readContactLike(kind: string): Promise<unknown> {
     .get(kind) as { body: string };
   return JSON.parse(row.body);
 }
+
+describe("a reach the person asked for waits at the same gate as a request", () => {
+  const notReadyKeeper = (calls: string[]) => ({
+    doorReady: async () => {
+      calls.push("doorReady");
+      throw new DomainError(DOORS_NOT_READY);
+    },
+    reachNow: async (): Promise<ReachOutcome> => {
+      calls.push("reachNow");
+      return "reached";
+    },
+  });
+
+  it("not ready: the reach ends DOORS_NOT_READY and nothing is reached", async () => {
+    const calls: string[] = [];
+    // MUTATION: no gate — the reach takes from an empty pool in the account's first seconds.
+    await expect(reachWhenReady(notReadyKeeper(calls), "bob", null)).rejects.toEqual(
+      expect.objectContaining({ code: DOORS_NOT_READY }),
+    );
+    expect(calls).toEqual(["doorReady"]);
+  });
+
+  it("ready: the reach goes on after the gate", async () => {
+    const calls: string[] = [];
+    const keeper = {
+      doorReady: async () => void calls.push("doorReady"),
+      reachNow: async (): Promise<ReachOutcome> => {
+        calls.push("reachNow");
+        return "handed-over";
+      },
+    };
+    expect(await reachWhenReady(keeper, "bob", null)).toBe("handed-over");
+    expect(calls).toEqual(["doorReady", "reachNow"]);
+  });
+
+  it("the unblock's reach and the reconnect both go through it", () => {
+    const root = readFileSync(
+      join(__dirname, "..", "..", "src/infrastructure/CompositionRoot.ts"),
+      "utf8",
+    );
+    // MUTATION: `keeper.reachNow(` called straight from either site.
+    expect(root).toContain(
+      "reach: peerUserId => reachWhenReady(keeper, peerUserId, findIntroDoorNow)",
+    );
+    expect(root).toContain(
+      "reconnect: peerUserId => reachWhenReady(keeper, peerUserId, findIntroDoorNow)",
+    );
+    expect(root).not.toMatch(/keeper\.reachNow\(/);
+  });
+});
