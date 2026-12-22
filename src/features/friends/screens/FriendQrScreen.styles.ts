@@ -33,21 +33,12 @@ export const createStyles = (theme: Theme) =>
       borderRadius: 16,
       marginBottom: 16,
     },
+    // Sized by the screen to the code's card (`qrSizeFor` and the card's padding).
     qrPlaceholder: {
-      width: 242,
-      height: 242,
       alignItems: "center",
       justifyContent: "center",
       alignSelf: "center",
       marginBottom: 16,
-    },
-    countdown: {
-      fontSize: 17,
-      fontWeight: "600",
-      textAlign: "center",
-      color: theme.colors.text,
-      marginBottom: 8,
-      fontVariant: ["tabular-nums"],
     },
     hint: {
       fontSize: 13,

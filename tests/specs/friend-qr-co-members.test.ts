@@ -6,7 +6,7 @@
  * Two former co-members, each holding the other's pair doors
  * in a `co_member` record. The scanner's request went through the newest open
  * door it held for the peer, a PAIR door (a contact door, 7 days against the QR
- * door's 24 hours), sealed as the first contact a request is (`0x05`); the phone
+ * door's ten minutes), sealed as the first contact a request is (`0x05`); the phone
  * that showed the code dropped it and its profile grant unopened,
  * `DEPOSIT_KIND_MISPLACED` (a handshake comes through an intro or QR door only,
  * `requireDoorPlacement`), and the scanner waited for an accept that never came.
@@ -140,10 +140,16 @@ describe("a friend QR between co-members", () => {
     await deliver(A, B);
     // The phone that showed the code accepted at once, by its secret.
     expect(contactState(B, A.userId)).toEqual({ state: "active", conversation_id: conversationId });
-    expect(await B.doors.qrUse(qr.door_id)).toEqual({ peerUserId: A.userId, conversationId });
+    expect(await B.doors.qrUse([qr.door_id])).toMatchObject({
+      peerUserId: A.userId,
+      conversationId,
+    });
     await deliver(B, A);
     // The scanner's screen follows this relation: active is its result.
-    expect(await readRelationHere(A.deps, B.userId)).toMatchObject({ state: "active", conversationId });
+    expect(await readRelationHere(A.deps, B.userId)).toMatchObject({
+      state: "active",
+      conversationId,
+    });
     for (const [p, peer] of [
       [A, B],
       [B, A],
@@ -183,7 +189,7 @@ describe("pair doors adopted while the request waits never push out the code's d
     const qr = door("q", 24 * 60);
     const pairs = [door("1", 7 * 1440), door("2", 6 * 1440), door("3", 5 * 1440)];
     const kept = mergeDoorsFromPeer([qr], pairs, now, qr.door_id).map(d => d.door_id);
-    // MUTATION: the QR door counted among the newest two — it lives 24 h against a
+    // MUTATION: the QR door counted among the newest two — it lives ten minutes against a
     // pair door's 7 days, is let go, and the request has no door left to go through.
     expect(kept).toContain(qr.door_id);
     expect(kept.filter(id => id !== qr.door_id)).toEqual([pairs[0].door_id, pairs[1].door_id]);

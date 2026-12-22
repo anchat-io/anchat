@@ -2,15 +2,22 @@
  * Add a friend in person with a QR code.
  *
  * Two halves of one meeting. "Show my code" draws a friend QR — a door of this
- * device with a secret, good for one use or 24 hours — and shows it with the time
- * it has left; "Scan a code" opens the camera. A scan does not add anyone by
+ * device with a secret, good for one use or ten minutes, replaced by itself while
+ * the person is with it — with no clock; "Scan a code" opens the camera. A scan does not add anyone by
  * itself: it opens the confirm screen (`/friend?…`), the same one a link opened
  * from outside the app lands on, so there is ONE way a code becomes a request.
  *
  * When the code on show is used, this screen closes into the result the scanner
- * gets ("You are now friends with …", useFriendInviteCode). A code the screen
- * stops showing — a new one asked for, the tab changed, the screen closed — is
- * withdrawn at once.
+ * gets ("You are now friends with …", useFriendInviteCode). The code is the open
+ * screen's: "Scan a code" and back shows the same code (the other phone may be
+ * sending its scan meanwhile), and it is withdrawn at once when a new one is asked
+ * for or the screen is closed.
+ *
+ * DRAWN TO BE READ. The code is as wide as the screen allows, up to `QR_MAX_DP` (`friendQrSize.ts`), at
+ * error correction M (glare on a screen takes out patches, which M recovers and L
+ * does not), black on white with a quiet zone of the card's padding. While it is on
+ * show the screen stays on and at full brightness for a while after each touch
+ * (`useCodeOnScreen`).
  *
  * The camera is the safety-number scanner (one component, one permission prompt,
  * the permissions module's status); this screen only says what the scan is for and
@@ -18,7 +25,7 @@
  */
 
 import React, { useCallback, useMemo, useState } from "react";
-import { ScrollView, Text, TouchableOpacity, View } from "react-native";
+import { ScrollView, Text, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Spinner } from "@/ui/motion";
 import { Stack } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -36,9 +43,13 @@ import { deviceLinkProblem, formatUserError, friendCodeMalformed } from "@/share
 import { isLinkQrText } from "@/data/crypto/v2/deviceLink";
 import { usePeerTrust } from "@/presentation/hooks/usePeerTrust";
 import { useFriendInviteCode } from "../hooks/useFriendInviteCode";
+import { useCodeOnScreen } from "@/shared/hooks/useCodeOnScreen";
+import { screenLight } from "@/shared/hooks/screenLight";
+import { logger } from "@/infrastructure/logger";
 import { exitToTabs } from "@/shared/navigation/exitToTabs";
 import { FriendAddedResult } from "../components/FriendAddedResult";
 import { createStyles } from "./FriendQrScreen.styles";
+import { qrSizeFor } from "./friendQrSize";
 
 const HEADER_CLEARANCE = 72;
 
@@ -55,16 +66,6 @@ const isOurs = (text: string): boolean => {
   return parsed.kind === "qr" || parsed.field !== "link";
 };
 
-const two = (n: number) => `${n < 10 ? "0" : ""}${n}`;
-
-/** The time a code has left, up to its 24 hours: `h:mm:ss`. */
-function clock(ms: number): string {
-  const total = Math.max(0, Math.ceil(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  return `${h}:${two(m)}:${two(total % 60)}`;
-}
-
 type Tab = "show" | "scan";
 
 export default function FriendQrScreen() {
@@ -72,12 +73,32 @@ export default function FriendQrScreen() {
   const insets = useSafeAreaInsets();
   const router = useGuardedRouter();
   const styles = useMemo(() => createStyles(theme), [theme]);
+  const qrSize = qrSizeFor(useWindowDimensions().width);
   const { userId } = useAuthUser();
   const serving = useDeviceServing(userId ?? undefined);
   const [tab, setTab] = useState<Tab>("show");
-  // The code is asked for only while it is on show: a code made for a screen
-  // nobody is looking at is one more live code.
-  const { state, used, refresh } = useFriendInviteCode(serving && tab === "show");
+  // The code is minted only for the screen showing it: a code made for a screen nobody is
+  // looking at is one more live code. One already shown stays the screen's while "Scan a code"
+  // is open, and is shown again on return.
+  const {
+    state,
+    used,
+    refresh,
+    showAgain,
+    touched: codeTouched,
+  } = useFriendInviteCode(serving && tab === "show");
+  // The screen held on and bright only while the code is there to be read.
+  // MUTATION: held whatever the phase — a failed or expired screen keeps the phone lit.
+  const lightTouched = useCodeOnScreen(
+    !used && tab === "show" && state.phase === "ready",
+    "friend-code",
+    screenLight,
+  );
+  // A touch holds the light and earns the code on show its successor: two bounds on one signal.
+  const touched = useCallback(() => {
+    lightTouched();
+    codeTouched();
+  }, [lightTouched, codeTouched]);
   // The result's verification line, as `main` showed it on the showing phone: the
   // scanner's fingerprint is judged and recorded by this device when it applies
   // the request, a moment after the commit that turned this screen, so the
@@ -108,6 +129,7 @@ export default function FriendQrScreen() {
         return;
       }
       const parsed = parseFriendQr(text);
+      if (parsed.kind === "qr") logger.info("friend_qr.scanned_in_app", {});
       if (parsed.kind !== "qr") {
         setTab("show");
         showAlert("Not a friend code", formatUserError(friendCodeMalformed));
@@ -150,7 +172,7 @@ export default function FriendQrScreen() {
   }
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} onTouchStart={touched}>
       <Stack.Screen options={{ headerShown: false }} />
       <InnerGlassHeader title="Add friend with QR" onBackPress={goBack} />
       <ScrollView
@@ -176,17 +198,18 @@ export default function FriendQrScreen() {
 
         <Text style={styles.intro}>
           Stand next to your friend. They scan this code and you become friends at once. The code
-          works once, for 24 hours, and stops working when you leave this screen.
+          works once, changes by itself every few minutes, and stops working when you leave this
+          screen.
         </Text>
 
         {state.phase === "loading" && (
-          <View style={styles.qrPlaceholder}>
+          <View style={[styles.qrPlaceholder, { width: qrSize + 32, height: qrSize + 32 }]}>
             <Spinner size={20} tone="brand" />
           </View>
         )}
 
         {state.phase === "waiting_for_delivery" && (
-          <View style={styles.qrPlaceholder}>
+          <View style={[styles.qrPlaceholder, { width: qrSize + 32, height: qrSize + 32 }]}>
             <Spinner size={20} tone="brand" />
             <Text style={styles.hint}>Getting this phone ready to make a code…</Text>
           </View>
@@ -195,9 +218,14 @@ export default function FriendQrScreen() {
         {state.phase === "ready" && (
           <>
             <View style={styles.qrCard}>
-              <QRCode value={state.uri} size={210} color="#000000" backgroundColor="#FFFFFF" />
+              <QRCode
+                value={state.uri}
+                size={qrSize}
+                ecl="M"
+                color="#000000"
+                backgroundColor="#FFFFFF"
+              />
             </View>
-            <Text style={styles.countdown}>Valid for {clock(state.remainingMs)}</Text>
             <Text style={styles.hint}>
               Show this code only to someone next to you. Anyone who scans it can add you as a
               friend, whatever their plan.
@@ -205,11 +233,13 @@ export default function FriendQrScreen() {
           </>
         )}
 
-        {state.phase === "expired" && (
+        {state.phase === "resting" && (
           <>
-            <Text style={styles.message}>This code has expired.</Text>
-            <TouchableOpacity style={styles.button} onPress={refresh}>
-              <Text style={styles.buttonText}>Show a new code</Text>
+            <Text style={styles.message}>
+              Your code is hidden because this screen was not used for a while.
+            </Text>
+            <TouchableOpacity style={styles.button} onPress={showAgain}>
+              <Text style={styles.buttonText}>Show my code</Text>
             </TouchableOpacity>
           </>
         )}

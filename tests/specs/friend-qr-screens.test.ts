@@ -3,7 +3,7 @@
  * server-registered friend code they replace is gone whole — no dual path:
  *
  *   show   useFriendInviteCode mints a QR door (`relations.doors.mintQrDoor()`),
- *          shows `friendQrUrl(...)` counting down from the QR's own 24 hours,
+ *          shows `friendQrUrl(...)` for the QR's own ten minutes, renewed before they end,
  *          withdraws a code it stops showing (`withdrawQr`), and learns the code
  *          was used from the records (`contacts_changed` → `qrUse`);
  *   scan   useFriendInviteAccept turns a parsed code (`parseFriendQr` /
@@ -38,19 +38,23 @@ function sources(dir: string): string[] {
 describe("showing a code (useFriendInviteCode)", () => {
   const hook = read(CODE_HOOK);
 
-  it("mints a QR door and shows its link, counted down from the QR's own validity", () => {
+  it("mints a QR door and shows its link, looked at on the QR's own end", () => {
     // MUTATION: a code drawn any other way (a server-registered invite) is the old flow back.
-    expect(hook).toContain("await doors.mintQrDoor()");
+    expect(read("src/core/use-cases/friends/friendCodeOnShow.ts")).toContain(
+      "await account.doors.mintQrDoor()",
+    );
     expect(hook).toMatch(/friendQrUrl\(\s*\{\s*userId: selfUserId,\s*deviceId: doors\.deviceId,/);
-    expect(hook).toContain("const endsAt = qr.valid_until_min * 60_000;");
+    expect(hook).toContain("const left = codeLeftOrFailure(qr, serverNowMs);");
   });
 
-  it("withdraws a code it stops showing: closed while minting, expired, replaced or closed", () => {
-    // MUTATION: no withdrawal on close → a code nobody looks at stays live for 24 hours.
-    expect(hook).toContain('withdraw(infra, qr.door_id, "closed_while_minting")');
-    expect(hook).toContain('withdraw(infra, qr.door_id, "expired")');
-    expect(hook).toContain('withdraw(infra, shown.door_id, "no_longer_shown")');
-    expect(hook).toContain("infra.relations.doors.withdrawQr(doorId)");
+  it("withdraws the screen's codes when the screen ends them: left, replaced or used (the holder's own spec)", () => {
+    // MUTATION: no withdrawal on close → a code nobody looks at stays live until it runs out.
+    expect(hook).toContain("void holder.leave(codeAccountFor);");
+    expect(hook).toContain("void holder.used(account, use.doorId);");
+    expect(hook).toContain("await holder.newCode(account)");
+    expect(read("src/core/use-cases/friends/friendCodeOnShow.ts")).toContain(
+      "await account.doors.withdrawQr(doorIds);",
+    );
   });
 
   it("waits for the delivery plane by its fact before minting, in a named state", () => {
@@ -72,7 +76,7 @@ describe("showing a code (useFriendInviteCode)", () => {
   it("learns the code was used from the records, not from a server event", () => {
     // MUTATION: listening to anything else never turns the screen into the result.
     expect(hook).toMatch(
-      /infra\.emitter\.on\("contacts_changed", \(\) => \{[\s\S]*?\.qrUse\(doorId\)/,
+      /infra\.emitter\.on\("contacts_changed", \(\) => \{[\s\S]*?\.qrUse\(doorIds\)/,
     );
   });
 });

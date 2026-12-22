@@ -78,9 +78,9 @@ const bobSelf = () => ({
 async function applyOnB(
   body: Record<string, unknown>,
   pinned: { account_public_key: string; root_hash: string } | null,
-  opts: { roster?: boolean; self?: boolean; thenThrow?: boolean } = {},
+  opts: { roster?: boolean; self?: boolean; thenThrow?: boolean; rosterCurrent?: boolean } = {},
 ) {
-  const { roster = true, self = true, thenThrow = false } = opts;
+  const { roster = true, self = true, thenThrow = false, rosterCurrent = true } = opts;
   if (pinned) {
     B.db.raw
       .prepare(
@@ -120,6 +120,7 @@ async function applyOnB(
           sender: { userId: A.userId, deviceId: A.deviceId },
           depositedMin: Math.floor(B.clock.now / 60_000),
           mailboxSeq: 1,
+          ...(rosterCurrent ? { replyRosterCurrent: true } : {}),
         } as never,
         tx as never,
         deps,
@@ -218,6 +219,23 @@ describe("the phone that showed the code verifies the scanner", () => {
     },
   );
 
+  it("records nothing, and says so by name, when the reply door's chain was not judged current", async () => {
+    await scan(fpOf(aliceKey, A.userId));
+    const { outcome, verified } = await applyOnB(
+      requestBody() as unknown as Record<string, unknown>,
+      alicePinned,
+      { rosterCurrent: false },
+    );
+    // The friendship still stands, unverified.
+    expect(outcome).toBe("auto-accepted");
+    // MUTATION: not asked — a scanner is recorded verified over a stale or refused chain.
+    expect(verified).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith("friend_qr.verify_unavailable", {
+      side: "shown",
+      reason: "roster-not-current",
+    });
+  });
+
   it("records nothing, and says so by name, when the identity pinned is another", async () => {
     await scan(fpOf(aliceKey, A.userId));
     const { outcome, verified } = await applyOnB(
@@ -315,7 +333,7 @@ describe("calls between friends made by QR work both ways", () => {
     })();
     // The scan reaches B unaccepted: a plain request through the code's door.
     await B.db.runInTransaction(async tx => {
-      await B.doors.takeQrBySecret(tx as never, requestBody().friend_secret!);
+      await B.doors.takeQrBySecret(tx as never, requestBody().friend_secret!, 0);
     });
     await deliver(A, B);
     await acceptDm({ conversationId }, B.deps);

@@ -39,6 +39,10 @@
  * fingerprint goes in the sealed request only after a match, so the phone that
  * showed the code can verify this one in turn.
  *
+ * A code whose door answered closed (used, withdrawn or out of time) is said at once and
+ * nothing is queued, unless it is a friend's already made (the result itself) or the request
+ * this phone already sent through it (followed as it goes).
+ *
  * A request refused on this phone (`requestDm`'s DomainError: the code is this
  * account's own, a contact's already, someone this account blocked) is told by
  * its name; a failed local write is "not queued".
@@ -53,6 +57,7 @@ import { requestByFriendQr, type FriendQr } from "@/core/use-cases/friends/frien
 import {
   friendQrDeclined,
   friendQrFingerprintMismatch,
+  friendQrNoLongerWorks,
   friendQrNotDelivered,
   friendQrRequestNotQueued,
   friendQrRequestRefusal,
@@ -256,6 +261,38 @@ export function useFriendInviteAccept(): {
         if (check.kind === "fingerprint-mismatch") {
           setState({ phase: "refused", error: friendQrFingerprintMismatch });
           return;
+        }
+        if (check.kind === "closed") {
+          const rel = await readRelationHere(infra.relations.relation, qr.userId).catch(
+            (readErr: unknown) => {
+              logger.error("friend_qr.relation_read_failed", readErr);
+              return null;
+            },
+          );
+          if (rel?.state === "active" && rel.conversationHeld) {
+            // A friend's code, used already: the friendship is the result, and the scan is the
+            // way back to a friend gone silent, as for any friend's code.
+            void infra.relations.reconnect(qr.userId).then(
+              outcome => logger.info("friend_qr.reconnect", { outcome }),
+              (e: unknown) => logger.error("friend_qr.reconnect_failed", e),
+            );
+            logger.info("friend_qr.scan_result", { outcome: "already-friends" });
+            setState({
+              phase: "done",
+              friendUserId: qr.userId,
+              conversationId: rel.conversationId,
+              alreadyFriends: true,
+            });
+            return;
+          }
+          // The request this phone sent through the code is on its way (its use closed the
+          // door): the request below follows it. Anything else is a dead code: nothing is sent.
+          // MUTATION: queued anyway — a request through a closed door, refused minutes later.
+          if (rel?.state !== "requested_out") {
+            logger.info("friend_qr.scan_result", { outcome: "code-closed" });
+            setState({ phase: "refused", error: friendQrNoLongerWorks });
+            return;
+          }
         }
         // Sent only after a match: a scan that could not compare vouches for no
         // one, and the phone that showed the code verifies nothing from it.

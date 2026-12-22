@@ -528,8 +528,9 @@ function liveOwnDoors<T extends { issued_by_device?: string; closed_at?: number 
 
 /**
  * A friend QR's door: a door of its own kind, minted one at a time, never
- * handed as a contact door. Valid 24 h or until its first use, whichever comes
- * first; revoked on either. The secret proves the scanner read THIS code.
+ * handed as a contact door. Valid `QR_LIFE_MIN` minutes or until its first use,
+ * whichever comes first. The secret proves the scanner read THIS code.
+ * `valid_until_min` is the server's minute the door runs out at (its `expires_min`).
  */
 export interface QrDoor extends HandedDoor {
   kind: "qr";
@@ -538,8 +539,18 @@ export interface QrDoor extends HandedDoor {
   valid_until_min: number;
 }
 
-/** A QR is good for 24 hours. */
-export const QR_VALID_MIN = 24 * 60;
+/**
+ * A QR door lives ten minutes on the server (`QRDoorTTLSeconds`). Mirrored here for one check
+ * alone: a minted QR door that runs out later than this (and a minute of rounding) is a server and
+ * a build that disagree on the life, refused by name at once rather than lived with.
+ */
+export const QR_LIFE_MIN = 10;
+
+/**
+ * A run-out code stays in the pool this long, unseen and never shown again: a scan the server took
+ * while the code was live is still accepted when this phone reads it later (`takeQrBySecret`).
+ */
+export const QR_KEPT_AFTER_END_MIN = 24 * 60;
 
 export interface DoorPoolBody {
   doors: PoolDoor[];
@@ -641,6 +652,8 @@ export interface DoorSource {
   markClosed(peerUserId: string, doorId: string, tx: Tx): Promise<void>;
   /** A hand-over from the peer can still bring a door (the transport's `awaitsHandover`). */
   awaitsHandover(peerUserId: string): Promise<boolean>;
+  /** Our request asked through a code we scanned can no longer go (the transport's `requestDoorGone`). */
+  requestDoorGone(peerUserId: string): Promise<boolean>;
   /**
    * The doors of ours the peer has NAMED as held and that still open (`statedDoors`), read
    * through the write connection: what a hand-over's seal judges whether the peer can read our
@@ -1039,7 +1052,10 @@ export const POOL_PENDING_CAP = 16;
  * record that already holds more.
  */
 export const POOL_MAX_DOORS = POOL_PENDING_CAP - 1 + POOL_MINT_COUNT;
-/** QR doors a device holds at once; a new one past it revokes the oldest. */
+/**
+ * QR codes a device holds at once, run-out ones kept for a late read included; a new one past it
+ * drops the oldest first.
+ */
 export const QR_MAX_HELD = 4;
 /** A contact keeps the newest two open doors per peer. */
 export const DOORS_KEPT_PER_PEER = 2;
@@ -1093,6 +1109,26 @@ export class ContactRecordMalformedError extends Error {
   ) {
     super(`record-malformed: ${kind}:${key} ${detail}`);
     this.name = "ContactRecordMalformedError";
+  }
+}
+
+/** The server minted a QR door that outlives a code's life: this build and that server disagree. */
+export class QrDoorLifeMismatchError extends Error {
+  constructor(minutesLeft: number) {
+    super(`qr-door-life-mismatch: minted with ${minutesLeft} minutes, a code lives ${QR_LIFE_MIN}`);
+    this.name = "QrDoorLifeMismatchError";
+  }
+}
+
+/**
+ * The server's time is not measured yet this launch: a friend code, which lives minutes, is not
+ * made on the device clock's word. Nothing was minted.
+ */
+export class QrServerTimeUnknownError extends Error {
+  readonly retryable = true;
+  constructor() {
+    super("qr-server-time-unknown: the server's time is not measured yet");
+    this.name = "QrServerTimeUnknownError";
   }
 }
 
@@ -1670,7 +1706,7 @@ export function gainsOpenDoor(
  * before the doors it replaces: ranked by expiry, the replacement was dropped on arrival while
  * the dead doors of the peer's removed device stayed.
  * `asking`: the friend QR door our unanswered request goes through (`scannedQrOf`) — kept, and
- * not counted among the two: it lives 24 hours against a pair door's 7 days, so a co-member's
+ * not counted among the two: it lives minutes against a pair door's 7 days, so a co-member's
  * pair doors adopted while the request waits would otherwise push out the one door it may go
  * through.
  * MUTATION: the incoming door ranked by expiry — a replacement that expires sooner than the doors
@@ -1835,6 +1871,11 @@ export interface DoorKeeperDeps {
    * would otherwise refuse every genuine door.
    */
   serverNowMs: () => number;
+  /**
+   * Whether the server's time was measured this launch (`ServerClock.measured`). Before it was,
+   * `serverNowMs` is the device clock itself: a friend code's minutes are never judged on it.
+   */
+  serverTimeMeasured: () => boolean;
 }
 
 export const DM_CONTROL_OP = "dm.control" as const;
@@ -1962,6 +2003,14 @@ export class DoorKeeper implements DoorSource {
 
   private nowMin(): number {
     return Math.floor(this.now() / 60_000);
+  }
+
+  /**
+   * The server's minute as this device reads it: what a friend code's ten minutes are judged by.
+   * A phone clock a few minutes off would otherwise show a dead code or refuse a live one.
+   */
+  private serverMin(): number {
+    return Math.floor(this.deps.serverNowMs() / 60_000);
   }
 
   /**
@@ -2103,9 +2152,11 @@ export class DoorKeeper implements DoorSource {
    */
   private askingDoor(contact: ContactBody, nowMin: number, asOfRequest = false): HeldDoor | null {
     if ((contact.state === "requested_out" || asOfRequest) && contact.scanned_qr !== undefined) {
-      const qr = openDoors(contact.doors_from_peer, nowMin).find(
-        d => d.door_id === contact.scanned_qr,
-      );
+      // A scanned code's door lives minutes: judged on the server's clock, and not at all
+      // before it is measured — the server answers the deposit itself (DOOR_CLOSED when dead).
+      // MUTATION: the device clock — a phone ahead sends nothing through a live code.
+      const at = this.deps.serverTimeMeasured() ? this.serverMin() : 0;
+      const qr = openDoors(contact.doors_from_peer, at).find(d => d.door_id === contact.scanned_qr);
       if (!qr) return null;
       const reply = this.newestHandedDoorToken(contact);
       if (!reply) return null;
@@ -2381,6 +2432,27 @@ export class DoorKeeper implements DoorSource {
     const contact = await readContact(this.freshReader, peerUserId);
     if (!contact || !HANDOVER_STATES.has(contact.state)) return false;
     return !(await blockedByRecord(this.freshReader, peerUserId));
+  }
+
+  /**
+   * Whether our request to `peerUserId`, asked through a friend code we scanned, can no longer
+   * reach them: still waiting (`requested_out`) and that code's door closed or run out on the
+   * server's clock. Nothing can bring another door: the showing phone never got the request, and a
+   * scanned request is never asked again elsewhere. Read through the write connection, as
+   * `awaitsHandover`.
+   */
+  async requestDoorGone(peerUserId: string): Promise<boolean> {
+    const contact = await readContact(this.freshReader, peerUserId);
+    if (!contact || contact.state !== "requested_out" || contact.scanned_qr === undefined) {
+      return false;
+    }
+    // Unmeasured, the code's minutes cannot be told: only its expiry is set aside, never the
+    // server's own word that the door is closed.
+    // MUTATION: judged unmeasured — a phone clock ahead refuses a live scan as gone.
+    // MUTATION: "not gone" whatever closed it — a dead scanned request waits a month.
+    const at = this.deps.serverTimeMeasured() ? this.serverMin() : 0;
+    const scanned = contact.scanned_qr;
+    return !openDoors(contact.doors_from_peer, at).some(d => d.door_id === scanned);
   }
 
   /** `DoorSource.statedDoorsFor`: the stated doors, read through the write connection. */
@@ -4150,21 +4222,40 @@ export class DoorKeeper implements DoorSource {
    * door and the secret; nothing else of it leaves this device.
    */
   async mintQrDoor(): Promise<QrDoor> {
+    // Before the mint: an unmeasured clock spends no code and revokes nothing.
+    // MUTATION: judged on the device clock — a phone clock off refuses or keeps a code wrongly.
+    if (!this.deps.serverTimeMeasured()) throw new QrServerTimeUnknownError();
     const res = await this.deps.rpc.invoke<{ doors?: unknown }>("door.mint", {
       kind: "qr",
       count: 1,
     });
     const [door] = this.readMinted(res, 1);
+    const serverMin = this.serverMin();
+    if (door.expires_min > serverMin + QR_LIFE_MIN + 1) {
+      // MUTATION: kept — a code that lives a day on a server this build was not written for.
+      await this.deps.db.runInTransaction(async tx => {
+        await projectMintedDoors(tx, [door], "qr", this.deps.deviceId);
+        await projectClosedDoors(tx, [door.door_id]);
+        await this.deps.outbox.enqueue(tx, {
+          op: DOOR_REVOKE_OP,
+          idempotency_key: newEventId(),
+          payload: { door_ids: [door.door_id] },
+        });
+      });
+      throw new QrDoorLifeMismatchError(door.expires_min - serverMin);
+    }
     const qr: QrDoor = {
       ...door,
       kind: "qr",
       secret: toHex(randomBytes(16)),
-      valid_until_min: this.nowMin() + QR_VALID_MIN,
+      // The server's word on the code's end, never this device's clock plus a constant.
+      // MUTATION: the device clock plus a life — a phone clock off shows dead codes or kills live ones.
+      valid_until_min: door.expires_min,
     };
     await this.deps.db.runInTransaction(async tx => {
       let pool = await readPoolBody(tx, this.deps.deviceId);
-      // At most QR_MAX_HELD codes at once: the oldest past it is revoked, so the
-      // pool record keeps its size (a code shown and never closed stays 24 h).
+      // At most QR_MAX_HELD codes at once: the oldest past it goes first, so the pool record
+      // keeps its size (a run-out code kept for a late read goes before a live one).
       const over = pool.qr.length + 1 - QR_MAX_HELD;
       if (over > 0) {
         const oldest = [...pool.qr]
@@ -4186,31 +4277,42 @@ export class DoorKeeper implements DoorSource {
   }
 
   /**
-   * The QR whose secret a request carries, taken inside the applying
-   * transaction: one-shot — it leaves the pool and its door is revoked in the
-   * same commit. Null when no live QR of THIS device has that secret (another
-   * device of ours showed it, it expired, or it was used).
+   * The QR whose secret a request carries, taken inside the applying transaction: one-shot — it
+   * leaves the pool (and its door is revoked if still live) in the same commit. It counts when the
+   * server took the deposit while the code was live (`depositedMin`, the server's own stamp on
+   * it), however late this phone reads it: a scan in time, read with the phone in a pocket, still
+   * makes friends. Null when no QR of THIS device has that secret, or the deposit came after its
+   * end (another device of ours showed it, it was used, ended by the person, or dropped).
    */
-  async takeQrBySecret(tx: Tx, secret: string): Promise<QrDoor | null> {
+  async takeQrBySecret(tx: Tx, secret: string, depositedMin: number): Promise<QrDoor | null> {
     const pool = await readPoolBody(tx, this.deps.deviceId);
-    const nowMin = this.nowMin();
-    const hit = pool.qr.find(q => q.secret === secret && q.valid_until_min > nowMin);
+    // MUTATION: judged by the clock at apply — a scan in time read late is a request card.
+    const hit = pool.qr.find(q => q.secret === secret && q.valid_until_min > depositedMin);
     if (!hit) return null;
     await this.closeQrDoors(tx, pool, [hit.door_id]);
     return hit;
   }
 
   /**
-   * The relation a friend QR of ours made, once its scan was accepted
-   * here: the peer and the conversation, or null while the code is unused.
-   * Read through the write connection: the caller asks right after
-   * `contacts_changed`, and the read connection may still answer from before
-   * that commit.
+   * The relation a friend QR of ours made, once its scan was accepted here: the peer and the
+   * conversation, or null while none of `doorIds` (the codes a screen showed) is used.
+   * Read through the write connection: the caller asks right after `contacts_changed`, and the
+   * read connection may still answer from before that commit.
    */
-  async qrUse(doorId: string): Promise<{ peerUserId: string; conversationId: string } | null> {
+  async qrUse(
+    doorIds: readonly string[],
+  ): Promise<{ peerUserId: string; conversationId: string; doorId: string } | null> {
     const held = await this.deps.db.runInTransaction(tx => this.listContacts(["active"], tx));
-    const hit = held.find(h => h.contact.via_qr === doorId);
-    return hit ? { peerUserId: hit.peerUserId, conversationId: hit.contact.conversation_id } : null;
+    const hit = held.find(
+      h => h.contact.via_qr !== undefined && doorIds.includes(h.contact.via_qr),
+    );
+    return hit && hit.contact.via_qr !== undefined
+      ? {
+          peerUserId: hit.peerUserId,
+          conversationId: hit.contact.conversation_id,
+          doorId: hit.contact.via_qr,
+        }
+      : null;
   }
 
   /**
@@ -4230,25 +4332,53 @@ export class DoorKeeper implements DoorSource {
     );
   }
 
-  /** A QR screen closed before its code was used: the code is revoked at once. */
-  async withdrawQr(doorId: string): Promise<void> {
+  /**
+   * The friend QR `doorId` while it can still be used: in this device's pool and not yet run out
+   * on the server's clock. Null once it was used, withdrawn or ran out (another device's code is
+   * never here). What a QR screen asks before it shows a code again after a reload.
+   */
+  async heldQr(doorId: string): Promise<QrDoor | null> {
+    const pool = await this.deps.db.runInTransaction(tx => readPoolBody(tx, this.deps.deviceId));
+    // MUTATION: the device clock — a phone ahead hides live codes, one behind shows dead ones.
+    const serverMin = this.serverMin();
+    return pool.qr.find(q => q.door_id === doorId && q.valid_until_min > serverMin) ?? null;
+  }
+
+  /**
+   * The screen showing these codes ended them (left, or a new code asked for): out of the pool at
+   * once, a later request through them is an ordinary one. A door still live is revoked; one that
+   * ran out the server ended itself.
+   */
+  async withdrawQr(doorIds: string | readonly string[]): Promise<void> {
+    const ids = typeof doorIds === "string" ? [doorIds] : [...doorIds];
     await this.deps.db.runInTransaction(async tx => {
       const pool = await readPoolBody(tx, this.deps.deviceId);
-      if (pool.qr.some(q => q.door_id === doorId)) await this.closeQrDoors(tx, pool, [doorId]);
+      const held = ids.filter(id => pool.qr.some(q => q.door_id === id));
+      if (held.length > 0) await this.closeQrDoors(tx, pool, held);
     });
   }
 
-  /** Every QR past its 24 hours, revoked and out of the pool (run with the pool pass). */
+  /**
+   * Every QR kept past its end for `QR_KEPT_AFTER_END_MIN`, out of the pool (run with the pool
+   * pass). No `door.revoke`: the server ended the door itself, and a revoke would tell it this
+   * phone was awake then.
+   */
   async expireQrDoors(): Promise<{ expired: number }> {
     return this.deps.db.runInTransaction(async tx => {
       const pool = await readPoolBody(tx, this.deps.deviceId);
-      const nowMin = this.nowMin();
-      const dead = pool.qr.filter(q => q.valid_until_min <= nowMin).map(q => q.door_id);
+      const serverMin = this.serverMin();
+      const dead = pool.qr
+        .filter(q => q.valid_until_min + QR_KEPT_AFTER_END_MIN <= serverMin)
+        .map(q => q.door_id);
       if (dead.length > 0) await this.closeQrDoors(tx, pool, dead);
       return { expired: dead.length };
     });
   }
 
+  /**
+   * `doorIds` out of the pool, projected closed; a `door.revoke` for those still live on the
+   * server's clock alone.
+   */
   private async closeQrDoors(
     tx: Tx,
     pool: { doors: PoolDoor[]; qr: QrDoor[] },
@@ -4261,10 +4391,16 @@ export class DoorKeeper implements DoorSource {
       tx,
     );
     await projectClosedDoors(tx, doorIds);
+    const serverMin = this.serverMin();
+    // MUTATION: a run-out code revoked too — one more call to the server, timed to this phone.
+    const live = pool.qr
+      .filter(q => doorIds.includes(q.door_id) && q.valid_until_min > serverMin)
+      .map(q => q.door_id);
+    if (live.length === 0) return;
     await this.deps.outbox.enqueue(tx, {
       op: DOOR_REVOKE_OP,
       idempotency_key: newEventId(),
-      payload: { door_ids: doorIds },
+      payload: { door_ids: live },
     });
   }
 

@@ -1209,6 +1209,11 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
       "The request a friend QR made could not be delivered: every device of the person who showed the code refused it (the dm.request row refused for good)",
     where: "useFriendInviteAccept (the request row FAILED, terminal)",
   },
+  "FRD-018": {
+    summary:
+      "A scanned friend QR no longer works: its door answered closed (used, withdrawn or expired), so no request was sent",
+    where: "useFriendInviteAccept (checkFriendQr closed)",
+  },
   "FRD-017": {
     summary:
       "A request was not queued: the found account's tier or this account's own is not known, so the contact rule cannot be judged (requestDm DM_REQUEST_TIER_UNKNOWN); retryable",
@@ -3372,6 +3377,15 @@ export const friendQrNotDelivered: FriendlyError = {
   message:
     "Your request couldn't reach their phone. Ask them to show a new code and scan it again.",
   code: "FRD-016",
+};
+
+/**
+ * The scanned code's door answered closed: the code was used, withdrawn or ran out. Nothing is
+ * sent through it; the person who showed it can show a new one.
+ */
+export const friendQrNoLongerWorks: FriendlyError = {
+  message: "This code no longer works. Ask your friend to show their code again, then scan it.",
+  code: "FRD-018",
 };
 
 /**

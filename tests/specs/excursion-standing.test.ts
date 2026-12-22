@@ -229,6 +229,8 @@ describe("who hears the raw AppState, and who the standing (sources)", () => {
     "features/auth/services/WalletAuthService.ts",
     "features/auth/stepUp/useStepUpLockout.ts",
     "features/chats/components/ComposerLift.tsx",
+    // A friend code is made only while the app is truly in front, never behind a system sheet.
+    "features/friends/hooks/useFriendInviteCode.ts",
     "features/permissions/usePermSetupGate.ts",
     "features/screenshotBlock/ScreenCaptureBridge.ts",
     "features/settings/hooks/usePendingPurgeRetry.ts",
@@ -245,6 +247,8 @@ describe("who hears the raw AppState, and who the standing (sources)", () => {
     "providers/deviceStopEraser.ts",
     "services/PushNotificationService.ts",
     "shared/hooks/useAppLifecycle.ts",
+    // The code's screen light is given back on every inactive edge, a picker's included.
+    "shared/hooks/useCodeOnScreen.ts",
     "shared/hooks/useKeyboardHeight.ts",
     "shared/hooks/useSyncOnReconnect.ts",
   ];

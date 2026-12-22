@@ -2,27 +2,48 @@
  * The friend QR the showing screen draws.
  *
  * The code is a QR DOOR of this device (`relations.doors.mintQrDoor()`): a door
- * of its own kind with a secret, recorded in this device's pool, good for 24
- * hours or one use, whichever comes first. The screen shows its link
- * (`friendQrUrl`) with the time it has left, read from the QR's own validity.
+ * of its own kind with a secret, recorded in this device's pool, good for ten
+ * minutes on the server or one use, whichever comes first. The screen shows its
+ * link (`friendQrUrl`); no clock: the code renews itself.
  *
- * WHEN THE CODE IS USED: the scanner's request reaches this device, which holds
- * the secret, accepts it at once and revokes the door in the same commit; the
- * contact record names the QR it came through (`via_qr`). The records' change
- * (`contacts_changed`) wakes this hook, which asks the DoorKeeper whether a
- * relation now names the code on show (`qrUse`), and the screen turns into the
- * result.
+ * RENEWAL. Every second, on the server's clock as this phone reads it, the code on
+ * show is looked at (`look`). With `QR_RENEW_LEFT_MS` or less left:
+ *   - the person was with it (a touch while it was shown, or the app coming back to
+ *     the front) → the next code is minted and takes its place in one render, the
+ *     screen never leaving `ready`; the old one is left to run out;
+ *   - nobody touched it → it is taken off and the screen rests ("Show my code");
+ *   - the mint fails → the code stays, tried again every `QR_RENEW_RETRY_MS` (or after
+ *     the server's `retry_after`), and is taken off with `QR_SHOW_FLOOR_MS` left.
+ * Nothing is minted or withdrawn while the app is not in front: the codes run out by
+ * themselves, and the moment the phone was put away is told to nobody.
  *
- * WHEN IT IS NOT: a code the screen stops showing — it closed, the person asked
- * for a new one, the 24 hours ran out — is withdrawn at once (`withdrawQr`:
- * out of the pool, its door revoked). A withdrawal that does not land is logged
- * by name; the pool pass revokes the code at its 24 hours whatever happens here.
+ * WHEN A CODE IS USED: the scanner's request reaches this device, which holds the
+ * secret, accepts it at once and revokes the door in the same commit; the contact
+ * record names the QR it came through (`via_qr`). The records' change
+ * (`contacts_changed`) wakes this hook, which asks whether a relation now names any
+ * code this screen showed (`qrUse`), and the screen turns into the result.
+ *
+ * The codes belong to the open screen (`FriendCodeOnShow`), not to one run of the
+ * effect that draws them: a re-run shows the same code again while it has more than
+ * `QR_RENEW_LEFT_MS` left. They are withdrawn when the screen is left, when the
+ * person asks for a new one, and when one of them is used.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AppState } from "react-native";
 import Constants from "expo-constants";
 
 import { friendQrUrl } from "@/core/use-cases/friends/friendQr";
+import {
+  FriendCodeOnShow,
+  codeLeftOrFailure,
+  lookAtCode,
+  untilActive,
+  QR_RENEW_LEFT_MS,
+  QR_RENEW_RETRY_MS,
+  type CodeAccount,
+} from "@/core/use-cases/friends/friendCodeOnShow";
+import { codeAccountFor } from "./friendCodeAccount";
 import type { QrDoor } from "@/infrastructure/delivery/doorKeeper";
 import {
   friendQrNoOwnIdentity,
@@ -30,8 +51,8 @@ import {
   type FriendlyError,
 } from "@/shared/errorMessages";
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
-import type { LocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { logger } from "@/infrastructure/logger";
+import { RpcError } from "@/infrastructure/sync/types";
 
 export type FriendInviteCodeState =
   | { phase: "loading" }
@@ -42,9 +63,9 @@ export type FriendInviteCodeState =
    * failed `friend_qr.mint_failed` with `RelationsNotWiredError`).
    */
   | { phase: "waiting_for_delivery" }
-  | { phase: "ready"; uri: string; remainingMs: number }
-  /** The 24 hours ran out: the code is withdrawn. */
-  | { phase: "expired" }
+  | { phase: "ready"; uri: string }
+  /** The code was taken off untouched: "Show my code" mints the next. */
+  | { phase: "resting" }
   | { phase: "failed"; error: FriendlyError };
 
 /** The code on show was used: the friend it made and their chat. */
@@ -64,40 +85,91 @@ function ownScheme(): string {
 
 const TICK_MS = 1000;
 
-function withdraw(infra: LocalFirstInfra, doorId: string, why: string): void {
-  infra.relations.doors.withdrawQr(doorId).catch((err: unknown) => {
-    logger.error("friend_qr.withdraw_failed", err, { why });
-  });
+/** React Native's app state, as the friend code's rules read it. */
+const appStatePort = {
+  current: () => AppState.currentState,
+  onChange: (listener: (state: string) => void) => {
+    const sub = AppState.addEventListener("change", listener);
+    return () => sub.remove();
+  },
+};
+
+/** What a press asked for: a new code (the screen's withdrawn first) or the next after a rest. */
+type Ask = { n: number; kind: "new" | "show" };
+
+/** When a failed mint may be tried again: the server's `retry_after`, else `QR_RENEW_RETRY_MS`. */
+function retryAtAfter(err: unknown, nowMs: number): number {
+  const after =
+    err instanceof RpcError && err.code === "RATE_LIMITED"
+      ? Number(err.details?.retry_after)
+      : Number.NaN;
+  return nowMs + (Number.isFinite(after) && after > 0 ? after * 1000 : QR_RENEW_RETRY_MS);
 }
 
 export function useFriendInviteCode(enabled: boolean): {
   state: FriendInviteCodeState;
   used: FriendInviteUsed | null;
+  /** "Show a new code": the screen's codes end, a new one is minted. */
   refresh: () => void;
+  /** "Show my code" after a rest: the next code is minted. */
+  showAgain: () => void;
+  /** The person touched the screen: the code on show earns its successor. */
+  touched: () => void;
 } {
   const infra = useInfra();
   const [state, setState] = useState<FriendInviteCodeState>({ phase: "loading" });
   const [used, setUsed] = useState<FriendInviteUsed | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  // The door id of the code on show, while it is on show and unused.
-  const current = useRef<string | null>(null);
+  const [ask, setAsk] = useState<Ask>({ n: 0, kind: "show" });
+  // The screen's codes, for as long as the screen is open.
+  const holderRef = useRef<FriendCodeOnShow<QrDoor> | null>(null);
+  holderRef.current ??= new FriendCodeOnShow<QrDoor>();
+  const holder = holderRef.current;
+  // The press the code on show answers.
+  const shownFor = useRef(0);
+  // Whether the person was with the code on show (a touch, or the app back in front).
+  const withIt = useRef(false);
+  // The look of the code on show, run at once when the app comes back to the front.
+  const lookNow = useRef<(() => void) | null>(null);
+  const accountRef = useRef<CodeAccount<QrDoor> | null>(null);
 
-  // A records change: does a relation now name the code on show?
+  // The screen's real end (closed, back, a fresh React root): its codes are withdrawn through
+  // their own account. Mounted again with the same holder, the screen shows codes again.
+  // MUTATION: withdrawn in the drawing effect's cleanup instead — every reload ends the code a
+  //   scan may already be on its way to.
+  useEffect(() => {
+    holder.open();
+    return () => {
+      void holder.leave(codeAccountFor);
+    };
+  }, [holder]);
+
+  // A records change: does a relation now name any code this screen showed?
   useEffect(() => {
     if (!infra) return;
     return infra.emitter.on("contacts_changed", () => {
-      const doorId = current.current;
-      if (!doorId) return;
+      const doorIds = holder.doorIds();
+      if (doorIds.length === 0) return;
       infra.relations.doors
-        .qrUse(doorId)
+        .qrUse(doorIds)
         .then(use => {
-          if (!use || current.current !== doorId) return;
-          current.current = null;
+          if (!use) return;
+          const account = accountRef.current;
+          if (account) void holder.used(account, use.doorId);
           setUsed({ friendUserId: use.peerUserId, conversationId: use.conversationId });
         })
         .catch((err: unknown) => logger.error("friend_qr.use_read_failed", err));
     });
-  }, [infra]);
+  }, [infra, holder]);
+
+  // Back in front: the person is here, and the code is looked at now, not at the next tick.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", s => {
+      if (s !== "active") return;
+      withIt.current = true;
+      lookNow.current?.();
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     if (!enabled || !infra || used) {
@@ -106,7 +178,6 @@ export function useFriendInviteCode(enabled: boolean): {
     }
     let cancelled = false;
     let tick: ReturnType<typeof setInterval> | null = null;
-    let shown: QrDoor | null = null;
     setState({ phase: "loading" });
     void (async () => {
       const selfUserId = infra.selfUserId();
@@ -131,57 +202,142 @@ export function useFriendInviteCode(enabled: boolean): {
         if (!cancelled) setState({ phase: "failed", error: friendQrNoOwnIdentity });
         return;
       }
-      const qr = await doors.mintQrDoor();
-      if (cancelled) {
-        // The screen moved on while the door was being minted: nobody will see it.
-        withdraw(infra, qr.door_id, "closed_while_minting");
-        return;
-      }
-      shown = qr;
-      current.current = qr.door_id;
-      const uri = friendQrUrl(
-        {
-          userId: selfUserId,
-          deviceId: doors.deviceId,
-          door: { door_id: qr.door_id, token: qr.token, expires_min: qr.expires_min },
-          secret: qr.secret,
-          fingerprint,
-        },
-        ownScheme(),
-      );
-      const endsAt = qr.valid_until_min * 60_000;
-      const show = () => {
-        const remainingMs = endsAt - Date.now();
-        if (remainingMs > 0) {
-          setState({ phase: "ready", uri, remainingMs });
-          return;
-        }
+      const serverNowMs = () => infra.serverClock.nowMs();
+      const account: CodeAccount<QrDoor> = { accountId: selfUserId, doors, serverNowMs };
+      accountRef.current = account;
+      // "Show a new code" ends the screen's codes; "Show my code" and every other run show the
+      // screen's code again, or the next one.
+      const fresh = ask.n !== shownFor.current && ask.kind === "new";
+      shownFor.current = ask.n;
+      // Never in the background: the screen waits for the app to come back to the front.
+      // MUTATION: minted in the background — a code made in a pocket, its mint telling the server.
+      await untilActive(appStatePort);
+      if (cancelled) return;
+      const shown = fresh ? await holder.newCode(account) : await holder.show(account);
+      // Left meanwhile (the holder withdrew it), or this run was replaced: the next run shows it.
+      if (!shown || cancelled) return;
+      const uriOf = (qr: QrDoor) =>
+        friendQrUrl(
+          {
+            userId: selfUserId,
+            deviceId: doors.deviceId,
+            door: { door_id: qr.door_id, token: qr.token, expires_min: qr.expires_min },
+            secret: qr.secret,
+            fingerprint,
+          },
+          ownScheme(),
+        );
+      let qr = shown.code;
+      // A new code is not earned by opening the screen: only by the person while it shows.
+      withIt.current = false;
+      let renewing = false;
+      // The code is off the screen while a renewal is on its way (a spinner in its place).
+      let hidden = false;
+      let retryAt = 0;
+      let lastError: unknown = null;
+      setState({ phase: "ready", uri: uriOf(qr) });
+      // Taken down (rested, failed): a renewal that lands after it is not drawn.
+      let down = false;
+      const stop = () => {
+        down = true;
         if (tick) clearInterval(tick);
         tick = null;
-        current.current = null;
-        shown = null;
-        withdraw(infra, qr.door_id, "expired");
-        setState({ phase: "expired" });
+        lookNow.current = null;
       };
-      show();
-      tick = setInterval(show, TICK_MS);
+      const renew = (hide: boolean) => {
+        renewing = true;
+        hidden = hide;
+        if (hide) setState({ phase: "loading" });
+        holder
+          .renew(account)
+          .then(next => {
+            renewing = false;
+            hidden = false;
+            if (!next || cancelled || down) return;
+            qr = next.code;
+            withIt.current = false;
+            lastError = null;
+            setState({ phase: "ready", uri: uriOf(qr) });
+          })
+          .catch((err: unknown) => {
+            renewing = false;
+            hidden = false;
+            lastError = err;
+            retryAt = retryAtAfter(err, Date.now());
+            logger.warn("friend_qr.renew_failed", { error: String(err) });
+            if (cancelled) return;
+            // Hidden for a fresh code (back in front) and none came: said, with "Try again".
+            if (hide) {
+              stop();
+              setState({ phase: "failed", error: humanizeFriendQrMintError(err) });
+            }
+          });
+      };
+      const takeDown = (failure: unknown) => {
+        stop();
+        void holder.rest();
+        setState({ phase: "failed", error: humanizeFriendQrMintError(failure) });
+      };
+      const look = () => {
+        if (cancelled) return;
+        const left = codeLeftOrFailure(qr, serverNowMs);
+        // No time to judge by: the code never stays on show unjudged.
+        // MUTATION: the throw left to the timer — a code stays on show, never renewed or taken down.
+        if ("failure" in left) {
+          takeDown(left.failure);
+          return;
+        }
+        const next = lookAtCode({
+          leftMs: left.leftMs,
+          withIt: withIt.current,
+          active: AppState.currentState === "active",
+          renewing,
+          hidden,
+          retryAtMs: retryAt,
+          nowMs: Date.now(),
+          failing: lastError !== null,
+        });
+        if (next === "keep") return;
+        if (next === "renew") {
+          // In place: the screen stays `ready`, so the light's time is not restarted.
+          // MUTATION: `loading` during the mint — the screen blinks and the light restarts.
+          renew(false);
+          return;
+        }
+        stop();
+        void holder.rest();
+        setState(
+          next === "fail"
+            ? { phase: "failed", error: humanizeFriendQrMintError(lastError) }
+            : { phase: "resting" },
+        );
+      };
+      // Back in front with the code near its end: it is not drawn again; a new one is.
+      lookNow.current = () => {
+        if (cancelled || renewing) return;
+        const left = codeLeftOrFailure(qr, serverNowMs);
+        if ("failure" in left) takeDown(left.failure);
+        else if (left.leftMs <= QR_RENEW_LEFT_MS) renew(true);
+      };
+      tick = setInterval(look, TICK_MS);
     })().catch((err: unknown) => {
       if (cancelled) return;
       logger.error("friend_qr.mint_failed", err);
       setState({ phase: "failed", error: humanizeFriendQrMintError(err) });
     });
+    // The codes stay the screen's: a re-run shows the code again, and only the screen's end, a
+    // new code or a use withdraw them.
     return () => {
       cancelled = true;
       if (tick) clearInterval(tick);
-      // The code stops being shown (closed, replaced, or used — a used code has
-      // already left the pool, and its withdrawal finds nothing to do).
-      if (shown && current.current === shown.door_id) {
-        current.current = null;
-        withdraw(infra, shown.door_id, "no_longer_shown");
-      }
+      lookNow.current = null;
     };
-  }, [enabled, infra, attempt, used]);
+  }, [enabled, infra, ask, used, holder]);
 
-  const refresh = useCallback(() => setAttempt(n => n + 1), []);
-  return { state, used, refresh };
+  const refresh = useCallback(() => setAsk(a => ({ n: a.n + 1, kind: "new" })), []);
+  const showAgain = useCallback(() => setAsk(a => ({ n: a.n + 1, kind: "show" })), []);
+  const touched = useCallback(() => {
+    withIt.current = true;
+  }, []);
+  return { state, used, refresh, showAgain, touched };
 }
