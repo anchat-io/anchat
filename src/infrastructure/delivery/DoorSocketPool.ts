@@ -69,6 +69,7 @@
  * a dead door and failed `unopened`, for ever.
  */
 
+import type { PlaneCountSink } from "./planeCount";
 import { DOOR_SOCKETS, GROUP_FANOUT } from "@/config/deliveryTiming";
 import { logger } from "@/infrastructure/logger";
 import { RpcError, type RpcErrorInfo } from "@/infrastructure/sync/types";
@@ -152,6 +153,8 @@ export interface DoorSocketPoolDeps {
   config?: Partial<DoorSocketConfig>;
   /** The group fan-out lane's bounds (`GROUP_FANOUT`), any of them set for a test. */
   groupConfig?: Partial<GroupConfig>;
+  /** What this phone asks of its address, counted (`planeCount.ts`); measurement only. */
+  count?: PlaneCountSink;
 }
 
 type Lane = "normal" | "group";
@@ -417,6 +420,24 @@ export class DoorSocketPool implements DoorPool {
   }
 
   private async request(
+    door: HeldDoor,
+    vouched: boolean,
+    op: DoorOp,
+    payload: Record<string, unknown>,
+    ask: DoorAsk,
+  ): Promise<unknown> {
+    const count = this.deps.count;
+    if (!count) return this.requestOnce(door, vouched, op, payload, ask);
+    count.door(op, this.raised.has(door.token) ? "interactive" : ask.cls);
+    try {
+      return await this.requestOnce(door, vouched, op, payload, ask);
+    } catch (err) {
+      count.failed(err);
+      throw err;
+    }
+  }
+
+  private async requestOnce(
     door: HeldDoor,
     vouched: boolean,
     op: DoorOp,

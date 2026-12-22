@@ -67,6 +67,8 @@ import type {
 } from "./types";
 import { initTimingFields, type MigrationTiming } from "./initTiming";
 import { RETIRED_LOCAL_FIRST, RETIRED_LOCAL_LAST, stoppedOnRetiredChain } from "./retiredChain";
+import { STARTUP_WRITER_ORIGINS } from "./labelledDb";
+import { startupMeasuring } from "@/infrastructure/startup/startupMark";
 
 const LAYOUT_BEHIND_BASELINE_MESSAGE =
   "this account's database stopped on a schema older than this version reads, and nothing brings it forward; remove the account and add it again";
@@ -225,12 +227,14 @@ export const UNLABELLED_HOLD_LOG_MS = 150;
  * Origins that are the background, not a person waiting (`TxOptions.origin`). `glog-tokens` is
  * the group log's token wallet (its refill held the lane unlabelled).
  */
-const BACKGROUND_ORIGINS: ReadonlySet<string> = new Set([
+export const BACKGROUND_ORIGINS: ReadonlySet<string> = new Set([
   "sync",
   "outbox",
   "glog-tokens",
   // `reconcilePurgedUsers`: the replay of the vanished users' tombstones.
   "purge-replay",
+  // The start-up writers (`labelledDb`): named so a start's turns read by whose they are.
+  ...STARTUP_WRITER_ORIGINS,
 ]);
 
 /** How a turn with no origin is counted in another turn's `behind`. */
@@ -275,7 +279,73 @@ interface LaneBurst {
   names: Map<string, number>;
 }
 
+/** How many turn names a `db.lane_summary` line carries, the longest held first. */
+const LANE_SUMMARY_TOP = 15;
+
+/** A window of the lane, from `summaryBegin`: per turn name, its turns and the time it held. */
+interface LaneSummary {
+  startedAt: number;
+  names: Map<string, { turns: number; held_ms: number; max_held_ms: number }>;
+}
+
 class WriteLane {
+  /** Where the connection's time goes, while a window is open (`summaryBegin`). */
+  private summary: LaneSummary | null = null;
+
+  /** Open a window: every turn released from now on is counted by its name. */
+  summaryBegin(): void {
+    this.summary = { startedAt: performance.now(), names: new Map() };
+  }
+
+  /**
+   * One `db.lane_summary` line for the window open now, `label` naming the moment: per turn name
+   * (an origin or a statement's head, never an argument) its turns and time held, the 15 that
+   * held longest, and the totals. `close`: the window ends; else it goes on counting.
+   */
+  summaryEnd(label: string, close: boolean): void {
+    const summary = this.summary;
+    if (!summary) return;
+    if (close) this.summary = null;
+    let turns = 0;
+    let held = 0;
+    for (const n of summary.names.values()) {
+      turns += n.turns;
+      held += n.held_ms;
+    }
+    const top = [...summary.names.entries()]
+      .sort((a, b) => b[1].held_ms - a[1].held_ms)
+      .slice(0, LANE_SUMMARY_TOP)
+      .map(([name, n]) => ({
+        name,
+        turns: n.turns,
+        held_ms: ms(n.held_ms),
+        max_held_ms: ms(n.max_held_ms),
+      }));
+    logger.info("db.lane_summary", {
+      label,
+      window_ms: ms(performance.now() - summary.startedAt),
+      turns,
+      held_ms: ms(held),
+      top,
+    });
+  }
+
+  /** A turn ended: counted in the open window. */
+  private countInSummary(turn: LaneTurn): void {
+    const summary = this.summary;
+    if (!summary) return;
+    const heldMs = performance.now() - turn.grantedAtMs;
+    const name =
+      summary.names.has(turn.name) || summary.names.size < LANE_BURST_NAMES_MAX
+        ? turn.name
+        : "other";
+    const n = summary.names.get(name) ?? { turns: 0, held_ms: 0, max_held_ms: 0 };
+    n.turns += 1;
+    n.held_ms += heldMs;
+    if (heldMs > n.max_held_ms) n.max_held_ms = heldMs;
+    summary.names.set(name, n);
+  }
+
   /**
    * The turns running now: none between turns, one write, or a group of reads granted
    * together (`next`). Never a write beside anything else.
@@ -437,6 +507,7 @@ class WriteLane {
     this.holders.delete(turn);
     jsLongTask.turnEnded(turn);
     this.countInBurst(turn);
+    this.countInSummary(turn);
     // Counted before the next grant, so the next waiter's `behind` includes it.
     const key = turn.measure.origin ?? UNLABELLED;
     this.released.set(key, (this.released.get(key) ?? 0) + 1);
@@ -552,6 +623,7 @@ class WriteLane {
     this.holders.delete(turn);
     jsLongTask.turnEnded(turn);
     this.countInBurst(turn);
+    this.countInSummary(turn);
     // Every waiter failed with it: a lane no other member of its group holds is idle again.
     if (this.holders.size === 0) this.drained();
     for (const w of waiting) {
@@ -1979,6 +2051,21 @@ export class LocalDb {
   // ---------------------------------------------------------------------------
 
   /**
+   * Where the write connection's time goes from now (`db.lane_summary`): measurement only, no
+   * order changes. Names and counts, never an argument. A development build's alone
+   * (`startupMeasuring`): a release build opens no window and counts nothing.
+   */
+  summaryBegin(): void {
+    if (!startupMeasuring()) return;
+    this.lane?.summaryBegin();
+  }
+
+  /** One `db.lane_summary` line for the window open now; `close` ends it. */
+  summaryEnd(label: string, close = false): void {
+    this.lane?.summaryEnd(label, close);
+  }
+
+  /**
    * Run `fn` inside a SQL transaction.
    *
    * Inside fn:
@@ -2024,11 +2111,28 @@ export class LocalDb {
     const queuedEvents: Array<{ topic: string; payload?: ChangePayload }> = [];
     // An unlabelled transaction is named by its first statements when it holds the lane long: heads only, never an argument.
     const unlabelled = (opts?.origin ?? null) === null;
+    // A development build measures every transaction (`db.tx_held`); a release build wraps no
+    // statement, reads no clock per statement and names only an unlabelled one, as before.
+    const measuring = startupMeasuring();
     const heads: string[] = [];
     let statements = 0;
+    // The time the transaction's statements ran on the connection: the rest of its hold it held
+    // the connection while waiting on something else (`db.tx_held`'s `idle_ms`).
+    let stmtMs = 0;
+    // MUTATION: wrapped in every build — every statement of a release build pays an extra hop.
+    const timed = measuring
+      ? async <R>(work: Promise<R>): Promise<R> => {
+          const at = performance.now();
+          try {
+            return await work;
+          } finally {
+            stmtMs += performance.now() - at;
+          }
+        }
+      : null;
     const note = (sql: string) => {
       statements++;
-      if (unlabelled && heads.length < 3) heads.push(sqlHead(sql));
+      if ((unlabelled || measuring) && heads.length < 3) heads.push(sqlHead(sql));
       // An unlabelled transaction is named by its first statement (`db.lane_burst`, `js.long_task`).
       if (unlabelled && statements === 1) {
         lease.name = sqlHead(sql);
@@ -2043,17 +2147,20 @@ export class LocalDb {
       get: async <T2 = Record<string, unknown>>(sql: string, args: readonly SqlArg[] = []) => {
         lease.live();
         note(sql);
-        return (await handle.getFirstAsync<T2>(sql, args as SqlArg[])) ?? null;
+        const work = handle.getFirstAsync<T2>(sql, args as SqlArg[]);
+        return (await (timed ? timed(work) : work)) ?? null;
       },
       getAll: async <T2 = Record<string, unknown>>(sql: string, args: readonly SqlArg[] = []) => {
         lease.live();
         note(sql);
-        return handle.getAllAsync<T2>(sql, args as SqlArg[]);
+        const work = handle.getAllAsync<T2>(sql, args as SqlArg[]);
+        return timed ? timed(work) : work;
       },
       execute: async (sql: string, args: readonly SqlArg[] = []) => {
         lease.live();
         note(sql);
-        const r = await handle.runAsync(sql, args as SqlArg[]);
+        const work = handle.runAsync(sql, args as SqlArg[]);
+        const r = await (timed ? timed(work) : work);
         return {
           rowsAffected: r.changes,
           insertId: typeof r.lastInsertRowId === "number" ? r.lastInsertRowId : undefined,
@@ -2071,7 +2178,8 @@ export class LocalDb {
       // mid-transaction, and a lane that gives up on this turn owes a ROLLBACK.
       lease.transactionOpen = true;
       try {
-        await handle.runAsync("BEGIN");
+        const begin = handle.runAsync("BEGIN");
+        await (timed ? timed(begin) : begin);
       } catch (err) {
         // An ANSWERED refusal: this BEGIN started nothing, so there is nothing
         // of ours to roll back — and the ROLLBACK below would end a transaction
@@ -2090,7 +2198,8 @@ export class LocalDb {
           await recordErasureCheckpointOwed(tx, new Date().toISOString());
         }
         lease.live();
-        await handle.runAsync("COMMIT");
+        const commit = handle.runAsync("COMMIT");
+        await (timed ? timed(commit) : commit);
         lease.transactionOpen = false;
         committed = true;
         return result;
@@ -2135,12 +2244,26 @@ export class LocalDb {
       this.writesCompleted++;
       lane.release(lease);
       const heldMs = performance.now() - heldFrom;
-      if (unlabelled && heldMs >= UNLABELLED_HOLD_LOG_MS) {
-        logger.info("db.unlabelled_tx_held", {
-          hold_ms: ms(heldMs),
-          statements,
-          first: heads,
-        });
+      // A development build: every transaction that held the connection long, labelled or not,
+      // with how much of the hold its statements ran and how much it held the connection waiting
+      // on something else. A release build: the unlabelled one only, as before.
+      if (heldMs >= UNLABELLED_HOLD_LOG_MS) {
+        if (measuring) {
+          logger.info("db.tx_held", {
+            origin: opts?.origin ?? null,
+            first: heads,
+            statements,
+            hold_ms: ms(heldMs),
+            stmt_ms: ms(stmtMs),
+            idle_ms: ms(Math.max(0, heldMs - stmtMs)),
+          });
+        } else if (unlabelled) {
+          logger.info("db.unlabelled_tx_held", {
+            hold_ms: ms(heldMs),
+            statements,
+            first: heads,
+          });
+        }
       }
     }
   }

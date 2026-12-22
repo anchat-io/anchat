@@ -32,8 +32,12 @@ import { DatabaseSync } from "node:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as ts from "typescript";
-import { LocalDb } from "@/infrastructure/db/LocalDb";
-import { ChangeEmitter } from "@/infrastructure/db/changeEmitter";
+import { BACKGROUND_ORIGINS, LocalDb } from "@/infrastructure/db/LocalDb";
+import { labelledDb } from "@/infrastructure/db/labelledDb";
+import { startupMark } from "@/infrastructure/startup/startupMark";
+import { MAILBOX_ORIGIN } from "@/infrastructure/delivery/mailboxCatchUp";
+import { logger } from "@/infrastructure/logger";
+import { ChangeEmitter, SYNC_APPLY_ORIGIN } from "@/infrastructure/db/changeEmitter";
 import { ConversationParticipantRepository } from "@/data/repositories/ParticipantRoomRepositories";
 import { MessageRepository } from "@/data/repositories/MessageRepository";
 import { makeLocalDb, nodeSqliteAdapter } from "../helpers/localDb";
@@ -492,5 +496,129 @@ describe("no transaction callback calls the database handle", () => {
     };
     walkDir(SRC);
     expect(findings).toEqual([]);
+  });
+});
+
+describe("the start-up writers are named on the lane", () => {
+  const root = fs.readFileSync(
+    path.join(__dirname, "..", "..", "src", "infrastructure", "CompositionRoot.ts"),
+    "utf8",
+  );
+  const labels = [...root.matchAll(/labelledDb\([A-Za-z]+, "([a-z-]+)"\)/g)].map(m => m[1]);
+
+  it("every label the composition root gives is a background origin, and none is the mailbox's or the sync's", () => {
+    expect(new Set(labels)).toEqual(
+      new Set(["records", "doors", "profiles", "glog", "retries", "prekeys", "tokens"]),
+    );
+    for (const label of labels) {
+      // MUTATION: a label left out of BACKGROUND_ORIGINS — its turns are measured as a person's.
+      expect([label, BACKGROUND_ORIGINS.has(label)]).toEqual([label, true]);
+      // A label is the second argument of every change handler: the mailbox's and the sync's
+      // own changes are told apart by theirs.
+      expect(label).not.toBe(MAILBOX_ORIGIN);
+      expect(label).not.toBe(SYNC_APPLY_ORIGIN);
+    }
+  });
+
+  it("a labelled handle names its transactions, keeps an origin given, and forwards the rest", async () => {
+    const f = await open();
+    const seen: Array<string | null> = [];
+    const spy = jest.spyOn(f.db, "runInTransaction");
+    const doors = labelledDb(f.db, "doors");
+    await doors.runInTransaction(async tx => {
+      await tx.execute(`INSERT INTO lane_probe (id, note) VALUES ('L', 'labelled')`);
+    });
+    await doors.runInTransaction(async () => undefined, { origin: "mailbox" });
+    for (const call of spy.mock.calls) seen.push(call[1]?.origin ?? null);
+    // MUTATION: the origin overwritten — the mailbox's own changes told as the doors'.
+    expect(seen).toEqual(["doors", "mailbox"]);
+    expect(await doors.getFresh<{ id: string }>(`SELECT id FROM lane_probe`)).toEqual({ id: "L" });
+    // MUTATION: bound on every access — every statement through the handle allocates a closure.
+    expect(doors.getFresh).toBe(doors.getFresh);
+  });
+
+  it("where the write connection's time goes: per turn name, never an argument", async () => {
+    const f = await open();
+    const info = jest.spyOn(logger, "info").mockImplementation(() => undefined);
+    f.db.summaryBegin();
+    await f.db.runInTransaction(
+      async tx => {
+        await tx.execute(`INSERT INTO lane_probe (id, note) VALUES (?, ?)`, ["S", "secret-note"]);
+      },
+      { origin: "doors" },
+    );
+    f.db.summaryEnd("pull_at_tip", true);
+    const lines = info.mock.calls.filter(([m]) => m === "db.lane_summary");
+    expect(lines).toHaveLength(1);
+    const line = lines[0][1] as { label: string; turns: number; top: Array<{ name: string }> };
+    expect(line.label).toBe("pull_at_tip");
+    expect(line.top.map(t => t.name)).toContain("doors");
+    expect(JSON.stringify(line)).not.toContain("secret-note");
+    // Closed: nothing more is said.
+    f.db.summaryEnd("later");
+    expect(info.mock.calls.filter(([m]) => m === "db.lane_summary")).toHaveLength(1);
+  });
+});
+
+describe("the start-up measurement costs a release build nothing", () => {
+  const g = globalThis as unknown as { __DEV__: boolean };
+  afterEach(() => {
+    g.__DEV__ = true;
+    jest.restoreAllMocks();
+  });
+
+  /** The clock reads one transaction of `n` statements makes. */
+  async function clockReads(f: Fixture, n: number): Promise<number> {
+    const now = jest.spyOn(performance, "now");
+    const before = now.mock.calls.length;
+    await f.db.runInTransaction(
+      async tx => {
+        for (let i = 0; i < n; i++) await tx.get(`SELECT COUNT(*) AS n FROM lane_probe`);
+      },
+      { origin: "doors" },
+    );
+    const reads = now.mock.calls.length - before;
+    now.mockRestore();
+    return reads;
+  }
+
+  it("a release build wraps no statement: a transaction's clock reads do not grow with its statements", async () => {
+    const f = await open();
+    g.__DEV__ = false;
+    const one = await clockReads(f, 1);
+    const six = await clockReads(f, 6);
+    // MUTATION: wrapped in every build — every statement of a release build pays an extra hop.
+    expect(six).toBe(one);
+    // A development build times each statement.
+    g.__DEV__ = true;
+    expect(await clockReads(f, 6)).toBeGreaterThan(await clockReads(f, 1));
+  });
+
+  it("a release build opens no window, counts no turn and says no start-up mark", async () => {
+    const f = await open();
+    g.__DEV__ = false;
+    const info = jest.spyOn(logger, "info").mockImplementation(() => undefined);
+    f.db.summaryBegin();
+    await f.db.runInTransaction(async tx => {
+      await tx.execute(`INSERT INTO lane_probe (id, note) VALUES ('R', 'release')`);
+    });
+    f.db.summaryEnd("first_pull_ended", true);
+    startupMark("live");
+    const said = info.mock.calls.map(([m]) => m);
+    expect(said).not.toContain("db.lane_summary");
+    // MUTATION: said in every build — a release build logs a line at every step of its start.
+    expect(said).not.toContain("startup.mark");
+  });
+
+  it("the composition root counts the address's calls in a development build only", () => {
+    const root = fs.readFileSync(
+      path.join(__dirname, "..", "..", "src", "infrastructure", "CompositionRoot.ts"),
+      "utf8",
+    );
+    // MUTATION: counted in every build — every door and group-log call of a release build counted.
+    expect(root).toMatch(
+      /const planeCount = startupMeasuring\(\) \? new PlaneCount\(\) : undefined;/,
+    );
+    expect(root).not.toMatch(/new PlaneCount\(\);/);
   });
 });
