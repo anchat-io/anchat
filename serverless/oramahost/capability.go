@@ -35,8 +35,10 @@ const DoorResourcePrefix = "d1."
 const DoorTTLSeconds = 604800
 
 // QRDoorTTLSeconds is a QR door's life: a friend QR is a
-// one-shot door, valid a day, revoked by its device on first use.
-const QRDoorTTLSeconds = 86400
+// one-shot door, valid ten minutes, revoked by its device on first use. The
+// showing phone puts a new code on screen while the old one still has half its
+// life, so a code read off a screen always has minutes to reach the server.
+const QRDoorTTLSeconds = 600
 
 // CapabilityGrant is what a capability grants the socket opened with it, as
 // get_caller_capability states it (core serverless CapabilityGrant). ExpiresAt

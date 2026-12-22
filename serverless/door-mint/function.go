@@ -11,7 +11,7 @@
 //
 // The caller is a finished account whose device stands; the batch is what the
 // router mints (32/64/96/128 contact doors, padded so the size says nothing
-// more; one intro door; one QR door, a day's life, for a friend QR) and is charged to the account's daily budget
+// more; one intro door; one QR door, ten minutes' life, for a friend QR) and is charged to the account's budget
 // (oramahost/mailboxbudget.go). The answer hands each door's token back to the
 // device that asked: the token passes through, never stored and never logged.
 //

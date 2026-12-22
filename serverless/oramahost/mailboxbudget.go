@@ -35,8 +35,12 @@ const (
 	ContactDoorBatchesPerDay = 64
 	// IntroDoorsPerDay: intro doors an account may mint in a day.
 	IntroDoorsPerDay = 2
-	// QRDoorsPerDay: friend-QR doors an account may mint in a day.
-	QRDoorsPerDay = 24
+	// QRDoorsPerHour / QRDoorsPerDay: friend-QR doors an account may mint. A code
+	// lives ten minutes and an open, attended code screen puts up a new one about
+	// every five (~13 an hour); the hour holds that and the friends made in it,
+	// the day four such hours. Live at once: at most an hour's, each for ten minutes.
+	QRDoorsPerHour = 30
+	QRDoorsPerDay  = 120
 	// DepositsPerDoorPerHour / DepositsPerDoorPerDay: what one door takes.
 	DepositsPerDoorPerHour = 600
 	DepositsPerDoorPerDay  = 2400
@@ -67,7 +71,7 @@ const (
 	// SharedDoorsStoredMax bounds what the doors no contact holds alone (intro and friend-QR)
 	// keep stored in ONE mailbox at once, TOGETHER (server migration 0270):
 	// each such door is one door for everyone who holds it, and an account holds many at once
-	// (IntroDoorsPerDay and QRDoorsPerDay mints, each living days), so door by door they could
+	// (IntroDoorsPerDay mints living days, QRDoorsPerDay living minutes), so door by door they could
 	// take most of MailboxStoredMax and shut the mailbox to the account's contacts on an absent
 	// device. Together they keep what one door may: strangers can never take more than 4,096 of
 	// a mailbox's 100,000 from its contacts. What it does not change: a flood of strangers with
@@ -299,7 +303,7 @@ func AckDoorMintBudgetSpent(userID, kind string, count int) bool {
 			IntroDoorsPerDay, IntroDoorsPerDay)
 	case "qr":
 		retryAfter, allowed, err = spendUnits(DoorQRBudgetKey(userID), count,
-			QRDoorsPerDay, QRDoorsPerDay)
+			QRDoorsPerHour, QRDoorsPerDay)
 	default:
 		err = fmt.Errorf("no door kind %q", kind)
 	}

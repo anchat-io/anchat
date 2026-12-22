@@ -172,7 +172,7 @@ func handleDoorOp(f inboundFrame) {
 // every deposit through them is DOOR_CLOSED: nothing half-made matters.
 
 // The sizes of a batch: contact doors in batches padded to 32 (design S4), an
-// intro door one at a time, a QR door one at a time and for a day (a one-shot door for a friend QR, never part of the contact pool).
+// intro door one at a time, a QR door one at a time and for ten minutes (a one-shot door for a friend QR, never part of the contact pool).
 var contactDoorCounts = map[int]bool{32: true, 64: true, 96: true, 128: true}
 
 // reasonQRDoorCount: a QR door is minted one at a time; any other count for

@@ -366,3 +366,45 @@ func TestMailboxAccountPurgeOps_queuesTheReleasedClaimsAfterTheRelease(t *testin
 		t.Fatalf("released, then queued; release %d queue %d", release, queue)
 	}
 }
+
+// A friend code lives ten minutes and the screen showing it renews it: the
+// budget binds by the hour (30) and by the day (120), never the day's figure alone.
+func TestDoorMintBudget_qrBindsByTheHourAndTheDay(t *testing.T) {
+	if QRDoorsPerHour != 30 || QRDoorsPerDay != 120 {
+		t.Fatalf("the friend-code budget: %d an hour, %d a day", QRDoorsPerHour, QRDoorsPerDay)
+	}
+	ResetHost()
+	Host.ClockMs = time.Date(2026, 11, 8, 12, 34, 56, 0, time.UTC).UnixMilli()
+	Host.TxResults = []string{`{"committed":true,"results":[{"rows_affected":0},{"rows_affected":1}]}`}
+	captureAck(t, func() {
+		if !AckDoorMintBudgetSpent("user-1", "qr", 1) {
+			t.Fatal("within budget")
+		}
+	})
+	ops := CommitWith(t, "WITH RECURSIVE unit")
+	// MUTATION: the day's limit passed as the hour's — 120 codes in one hour.
+	if ops[1].Args[1] != "doorqr:user-1" || ops[1].Args[6] != float64(QRDoorsPerHour) ||
+		ops[1].Args[10] != float64(QRDoorsPerDay) {
+		t.Fatalf("one unit of the friend-code budget, the hour's and the day's limits: %v", ops[1].Args)
+	}
+
+	// The hour full (its oldest stamp 50 minutes ago): refused, waiting for that stamp to leave
+	// the hour, not the day.
+	ResetHost()
+	Host.ClockMs = time.Date(2026, 11, 8, 12, 34, 56, 0, time.UTC).UnixMilli()
+	now := Host.ClockMs / 60000 * 60000
+	Host.TxResults = []string{`{"committed":true,"results":[{"rows_affected":0},{"rows_affected":0}]}`}
+	rows := make([]string, 0, QRDoorsPerHour)
+	for i := 0; i < QRDoorsPerHour; i++ {
+		rows = append(rows, `{"looked_up_at":`+jsonInt(now-50*60000+int64(i)*60000)+`}`)
+	}
+	Host.QueryResults = []string{`{"rows":[` + strings.Join(rows, ",") + `]}`}
+	out := captureAck(t, func() {
+		if AckDoorMintBudgetSpent("user-1", "qr", 1) {
+			t.Fatal("over the hour's budget")
+		}
+	})
+	if !strings.Contains(out, `"code":"RATE_LIMITED"`) || !strings.Contains(out, `"retry_after":600`) {
+		t.Fatalf("refused by name with the wait until the oldest stamp leaves the hour: %s", out)
+	}
+}

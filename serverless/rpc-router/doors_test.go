@@ -337,14 +337,14 @@ func TestCredentialSocket_aDoorReadIsRefused(t *testing.T) {
 	}
 }
 
-// A friend QR's door — one door, a day's life, never a pool batch;
+// A friend QR's door — one door, ten minutes' life, never a pool batch;
 // any other count for a QR door refused by its own name.
-func TestDoorMint_aQRDoorIsOneDoorForADay(t *testing.T) {
+func TestDoorMint_aQRDoorIsOneDoorForTenMinutes(t *testing.T) {
 	resetSocket()
 	handleRPC(inboundFrame{Kind: "rpc", ID: "q1", Op: "door.mint", Payload: []byte(`{"kind":"qr","count":1}`)})
-	// MUTATION: a QR door minted for 7 days — a QR shown once stays a door for a week.
-	if len(oh.Host.CapabilityMints) != 1 || oh.Host.CapabilityMints[0].TTLSeconds != oh.QRDoorTTLSeconds {
-		t.Fatalf("one capability for a day: %+v", oh.Host.CapabilityMints)
+	// MUTATION: a QR door minted for a day — a code photographed stays a door for a day.
+	if len(oh.Host.CapabilityMints) != 1 || oh.Host.CapabilityMints[0].TTLSeconds != 600 {
+		t.Fatalf("one capability for ten minutes: %+v", oh.Host.CapabilityMints)
 	}
 	if len(oh.Host.AsyncInvokes) != 1 || oh.Host.AsyncInvokes[0].Name != "door-mint" {
 		t.Fatalf("door-mint records it: %+v", oh.Host.AsyncInvokes)
