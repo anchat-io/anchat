@@ -355,6 +355,9 @@ func handleCallCapMint(f inboundFrame, payload []byte) {
 	}
 	out := oh.FunctionInvoke(opToHandlerName(opCallCapMint), payload)
 	if out == nil {
+		if answeredGatewayRefusal(f, "budget") {
+			return
+		}
 		sendError(f.ID, "INVOKE_FAILED", "function_invoke failed for op="+f.Op, true)
 		return
 	}

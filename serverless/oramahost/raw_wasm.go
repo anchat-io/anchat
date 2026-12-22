@@ -104,6 +104,9 @@ func rawFunctionInvoke(namePtr *byte, nameLen uint32, payloadPtr *byte, payloadL
 //go:wasmimport orama function_invoke_async
 func rawFunctionInvokeAsync(namePtr *byte, nameLen uint32, payloadPtr *byte, payloadLen uint32) uint32
 
+//go:wasmimport orama function_invoke_last_error
+func rawFunctionInvokeLastError() uint64
+
 //go:wasmimport orama turn_credentials
 func rawTurnCredentials() uint64
 

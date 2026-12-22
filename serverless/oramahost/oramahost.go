@@ -721,6 +721,42 @@ func FunctionInvokeAsync(name string, payload []byte) bool {
 	) == 1
 }
 
+// InvokeFailure is why the invocation's last FunctionInvoke or
+// FunctionInvokeAsync failed, as the gateway's function_invoke_last_error
+// names it. Code is one of the host's: AUTH_FORBIDDEN, NOT_FOUND,
+// RATE_LIMITED, UNAVAILABLE, DEADLINE_EXCEEDED, INVALID_ARGUMENT, INTERNAL.
+// RetryAfter is whole seconds, for RATE_LIMITED, 0 when the host named none.
+// Scope is the limiter's scope when the host names it as a field, "" when it
+// does not. The host's error text is not kept: it is the host's to log, and
+// nothing a function decides may rest on its wording.
+type InvokeFailure struct {
+	Code       string
+	RetryAfter int
+	Scope      string
+}
+
+// LastInvokeFailure reads why the last nested invoke of this invocation
+// failed; false when it failed nothing (it succeeded, none was made, or the
+// host's answer is unreadable). The slot is the invocation's own, so it never
+// names another invocation's call. Every gateway this namespace runs on
+// exports it; one that has not decided admission before "accepted" simply
+// never reports a refusal of an async call here.
+func LastInvokeFailure() (InvokeFailure, bool) {
+	packed := rawFunctionInvokeLastError()
+	if packed == 0 {
+		return InvokeFailure{}, false
+	}
+	var raw struct {
+		Code       string `json:"code"`
+		RetryAfter int    `json:"retry_after"`
+		Scope      string `json:"scope"`
+	}
+	if err := json.Unmarshal([]byte(readGuestBuffer(packed)), &raw); err != nil || raw.Code == "" {
+		return InvokeFailure{}, false
+	}
+	return InvokeFailure{Code: raw.Code, RetryAfter: raw.RetryAfter, Scope: raw.Scope}, true
+}
+
 // =============================================================================
 // WebSocket helpers — persistent functions only
 // =============================================================================

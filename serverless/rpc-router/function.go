@@ -837,12 +837,23 @@ func dispatch(f inboundFrame, payload []byte) {
 			if oh.FunctionInvokeAsync(handler, withID) {
 				return
 			}
-			// dispatch rejected (backpressure) — fall through to sync.
+			// Not accepted. The gateway's rate limit is answered by name, and
+			// the call is not made again here: a synchronous second try would be
+			// charged to the same limit and refused the same way. Anything else
+			// (backpressure) falls through to the synchronous call, as before.
+			// MUTATION: fall through on a rate limit — a second charge, and the
+			// client reads INVOKE_FAILED where the gateway named a wait.
+			if answeredGatewayRefusal(f, "dispatch") {
+				return
+			}
 		}
 	}
 
 	out := oh.FunctionInvoke(handler, payload)
 	if out == nil {
+		if answeredGatewayRefusal(f, "invoke") {
+			return
+		}
 		// Host returned 0 — function not found, unauthorized, or runtime
 		// failure. Surface as retriable so the client may fall back to the
 		// HTTP transport on next attempt.
@@ -893,6 +904,75 @@ func dispatch(f inboundFrame, payload []byte) {
 		details = env.Error.Details
 	}
 	sendErrorDetails(f.ID, code, msg, retriable, details)
+}
+
+// gatewayRateLimitReason names, in `details.reason`, a request the gateway's
+// own rate limit refused before any function ran: nothing landed, and the
+// same request may be sent again after `details.retry_after` seconds. A
+// function's own budget answers with its own reason, never this one.
+const gatewayRateLimitReason = "gateway_rate_limit"
+
+// answeredGatewayRefusal answers f by name when the invoke just made was
+// refused by the gateway's rate limit, and says whether it did. Any other
+// failure is left to the caller, as it was.
+//
+// The answer is a public call's refusal, as the gateway's HTTP route gives it:
+// the code, whole seconds to wait (at least one: the outbox's rule for every
+// named wait), and the limiter's scope when the host names it as a field. It
+// names no door, no capability and no other caller.
+func answeredGatewayRefusal(f inboundFrame, step string) bool {
+	failure, ok := oh.LastInvokeFailure()
+	// MUTATION: any failure named a rate limit — a missing function or a refused
+	// caller read as a wait, and retried for ever.
+	if !ok || failure.Code != "RATE_LIMITED" {
+		return false
+	}
+	retryAfter := failure.RetryAfter
+	if retryAfter < 1 {
+		retryAfter = 1
+	}
+	details := map[string]interface{}{
+		"reason":      gatewayRateLimitReason,
+		"retry_after": retryAfter,
+	}
+	if limiterScope(failure.Scope) {
+		details["scope"] = failure.Scope
+	}
+	raw, err := json.Marshal(details)
+	if err != nil {
+		return false
+	}
+	oh.LogInfo("rpc-router: rate limited step:" + step + " op=" + loggedOp(f.Op))
+	sendErrorDetails(f.ID, "RATE_LIMITED", gatewayRateLimitReason, true, raw)
+	return true
+}
+
+// limiterScope: a scope fit to hand on is a limiter's tier name (`per_ip`,
+// `per_function`…), nothing longer and nothing else: never a key it counts.
+func limiterScope(s string) bool {
+	if s == "" || len(s) > 40 {
+		return false
+	}
+	for _, c := range s {
+		if (c < 'a' || c > 'z') && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// loggedOp is the client's op as a log line may carry it: an op name, or a
+// placeholder for anything that is not one.
+func loggedOp(op string) string {
+	if op == "" || len(op) > 64 {
+		return "(unnamed)"
+	}
+	for _, c := range op {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '-' && c != '_' {
+			return "(unnamed)"
+		}
+	}
+	return op
 }
 
 // handleResume answers a resume frame WITHOUT replaying anything.

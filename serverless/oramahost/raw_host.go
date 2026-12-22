@@ -258,6 +258,12 @@ type HostMock struct {
 	// accepted unless RejectAsyncInvokes (the host's backpressure).
 	AsyncInvokes       []InvokeCall
 	RejectAsyncInvokes bool
+	// InvokeFailures: what function_invoke_last_error reads after each
+	// function_invoke or function_invoke_async, in order, as the host's JSON
+	// ({"error","code","retry_after"}); "" (or an exhausted queue) is a call
+	// that failed nothing. Each invoke replaces the last, as the host's slot does.
+	InvokeFailures   []string
+	lastInvokeFailed string
 	// DeviceAdmissions: every approve_device / deny_device / revoke_device the function made,
 	// in order. Each succeeds unless RejectDeviceAdmissions (the gateway
 	// answered 0: not the account's device, revoked, or a policy other than
@@ -732,16 +738,20 @@ func rawSetHTTPResponse(status uint32, _ *byte, _ uint32, bp *byte, bl uint32) u
 
 func rawFunctionInvoke(np *byte, nl uint32, pp *byte, pl uint32) uint64 {
 	Host.Invokes = append(Host.Invokes, InvokeCall{readArg(np, nl), readArg(pp, pl)})
+	Host.lastInvokeFailed = next(&Host.InvokeFailures)
 	return packHost(next(&Host.InvokeResults))
 }
 
 func rawFunctionInvokeAsync(np *byte, nl uint32, pp *byte, pl uint32) uint32 {
 	Host.AsyncInvokes = append(Host.AsyncInvokes, InvokeCall{readArg(np, nl), readArg(pp, pl)})
+	Host.lastInvokeFailed = next(&Host.InvokeFailures)
 	if Host.RejectAsyncInvokes {
 		return 0
 	}
 	return 1
 }
+
+func rawFunctionInvokeLastError() uint64 { return packHost(Host.lastInvokeFailed) }
 
 func rawTurnCredentials() uint64 { return packHost(next(&Host.HTTPResults)) }
 
