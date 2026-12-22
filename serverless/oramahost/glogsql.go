@@ -282,6 +282,10 @@ const glogBoxPutSQL = `INSERT INTO group_log_boxes (log_id, set_gen, box_id, blo
  SELECT ?, ?, ?, ?, ?, ? WHERE ` + glogLandedSQL + `
  ON CONFLICT(log_id, box_id) DO NOTHING`
 
+// glogChangeMarkSQL reads the log row's commit mark, the FIRST statement of a
+// read's own batch (glogChangeMarkOf). Args: log_id.
+const glogChangeMarkSQL = `SELECT commit_mark FROM group_logs WHERE log_id = ?`
+
 // glogBoxIndexSQL: a page of the index, after an id. Args: log_id, after, limit.
 const glogBoxIndexSQL = `SELECT box_id, set_gen, size AS bytes FROM group_log_boxes WHERE log_id = ? AND box_id > ?
  ORDER BY box_id LIMIT ?`

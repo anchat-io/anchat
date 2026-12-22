@@ -83,6 +83,29 @@ func glogReadLog(fn, logID, consistency string) (*glogLogRow, bool) {
 	return &logs[0], true
 }
 
+// glogMarkRow is a row of glogChangeMarkSQL.
+type glogMarkRow struct {
+	CommitMark string `json:"commit_mark"`
+}
+
+// glogChangeMarkOf is what group-log-read, -slot-index and -box-index answer as
+// `change_mark`: a digest of the log row's commit mark, which every commit on
+// the log (an append, the create, a slot put, a box put) sets anew and nothing
+// else touches. It moves exactly when one of the things these three answers
+// show moves; it names no writer, and the raw mark (the guard of the commit's
+// own statements) is never served. Its statement is the first of the batch
+// that reads the rows answered with: each call is routed on its own, so a mark
+// read in another call could come from another node. Read before the rows, a
+// write landing meanwhile can only leave the mark older than the rows: the
+// reader looks once more than needed, never less. A row with no mark answers
+// none (ok=false).
+func glogChangeMarkOf(logID []byte, rows []glogMarkRow) (string, bool) {
+	if len(rows) != 1 || rows[0].CommitMark == "" {
+		return "", false
+	}
+	return glogHex(glogH(glogCat([]byte(GlogChangeMarkLabel), logID, []byte(rows[0].CommitMark)))), true
+}
+
 // glogLogStands answers GLOG_UNKNOWN, or GLOG_GONE {state, final, owner_chain}
 // for a log that ended: every read of a gone log carries its final entry (a
 // delete's, or a move's, whose sealed half names the new log), so a member
@@ -170,12 +193,16 @@ func GlogRead(p GlogPrimitives, req GlogReadRequest) {
 	if from < log.OldestRev {
 		from = log.OldestRev
 	}
+	var marks []glogMarkRow
 	var genesis, page, kept []glogEntryRow
+	// MUTATION: the mark read after the rows — a write landing between them leaves a mark
+	// newer than the rows answered, and the reader skips what it never saw.
 	ops := []DBOp{
+		Query(glogChangeMarkSQL, req.LogID),
 		Query(glogGenesisRowSQL, req.LogID),
 		Query(glogPageSQL, req.LogID, from, req.LogID, GlogPageBytes, GlogPageMaxEntries),
 	}
-	dests := []interface{}{&genesis, &page}
+	dests := []interface{}{&marks, &genesis, &page}
 	if req.WantKept {
 		ops = append(ops, Query(glogKeptPageSQL, req.LogID, req.KeptFromRev, req.LogID, GlogPageBytes, GlogPageMaxEntries))
 		dests = append(dests, &kept)
@@ -200,6 +227,9 @@ func GlogRead(p GlogPrimitives, req GlogReadRequest) {
 	out := map[string]interface{}{
 		"state": log.State, "genesis": genesis[0].keptAnswer(), "tail_rev": log.TailRev, "tail_hash": log.TailHash,
 		"oldest_rev": log.OldestRev, "set_gen": log.SetGen, "entries": entries, "more": last < log.TailRev,
+	}
+	if mark, ok := glogChangeMarkOf(logID, marks); ok {
+		out["change_mark"] = mark
 	}
 	if req.WantKept {
 		keptOut := make([]map[string]interface{}, len(kept))
@@ -255,18 +285,24 @@ func GlogSlotIndex(p GlogPrimitives, req GlogSlotIndexRequest) {
 	if !ok {
 		return
 	}
+	var marks []glogMarkRow
 	var cur, prev []glogSlotIndexRow
 	if err := DBQueryBatchIntoConsistency([]DBOp{
+		Query(glogChangeMarkSQL, req.LogID),
 		Query(glogSlotIndexSQL, req.LogID),
 		Query(glogSlotPrevIndexSQL, req.LogID),
-	}, []interface{}{&cur, &prev}, "none"); err != nil {
+	}, []interface{}{&marks, &cur, &prev}, "none"); err != nil {
 		AckDBError(fn+": step:index", err)
 		return
 	}
 	// Both generations in one list, each row naming its own (the client's
 	// GlogSlotIndexAnswer).
 	slots := append(append([]glogSlotIndexRow{}, cur...), prev...)
-	AckOk(map[string]interface{}{"set_gen": log.SetGen, "slots": slots})
+	out := map[string]interface{}{"set_gen": log.SetGen, "slots": slots}
+	if mark, ok := glogChangeMarkOf(logID, marks); ok {
+		out["change_mark"] = mark
+	}
+	AckOk(out)
 }
 
 // --- group-log-slot-get ----------------------------------------------------------
@@ -352,7 +388,8 @@ type glogBoxIndexRow struct {
 // size) after an id, both generations.
 func GlogBoxIndex(p GlogPrimitives, req GlogBoxIndexRequest) {
 	const fn = "group-log-box-index"
-	if _, ok := GlogHex32(req.LogID); !ok {
+	logID, ok := GlogHex32(req.LogID)
+	if !ok {
 		AckReason("VALIDATION_FAILED", "log_id", false, nil)
 		return
 	}
@@ -366,9 +403,12 @@ func GlogBoxIndex(p GlogPrimitives, req GlogBoxIndexRequest) {
 	if !ok {
 		return
 	}
+	var marks []glogMarkRow
 	var rows []glogBoxIndexRow
-	if err := DBQueryBatchIntoConsistency([]DBOp{Query(glogBoxIndexSQL, req.LogID, req.AfterBoxID, GlogBoxIndexPage+1)},
-		[]interface{}{&rows}, "none"); err != nil {
+	if err := DBQueryBatchIntoConsistency([]DBOp{
+		Query(glogChangeMarkSQL, req.LogID),
+		Query(glogBoxIndexSQL, req.LogID, req.AfterBoxID, GlogBoxIndexPage+1),
+	}, []interface{}{&marks, &rows}, "none"); err != nil {
 		AckDBError(fn+": step:index", err)
 		return
 	}
@@ -379,7 +419,11 @@ func GlogBoxIndex(p GlogPrimitives, req GlogBoxIndexRequest) {
 	if rows == nil {
 		rows = []glogBoxIndexRow{}
 	}
-	AckOk(map[string]interface{}{"set_gen": log.SetGen, "boxes": rows, "more": more})
+	out := map[string]interface{}{"set_gen": log.SetGen, "boxes": rows, "more": more}
+	if mark, ok := glogChangeMarkOf(logID, marks); ok {
+		out["change_mark"] = mark
+	}
+	AckOk(out)
 }
 
 // --- group-log-box-get -----------------------------------------------------------

@@ -461,7 +461,7 @@ func TestGlogReadMain(t *testing.T) {
 	glogHost()
 	Host.TxResults = []string{TxAuto}
 	Host.BatchResults = []string{BatchOf([]map[string]interface{}{f.logRow()}),
-		BatchOf([]map[string]interface{}{genesis}, []map[string]interface{}{entry})}
+		BatchOf(glogMarkRows("m1"), []map[string]interface{}{genesis}, []map[string]interface{}{entry})}
 	ans := run(t, func() { glogRunRead(GlogFakeCrypto{}) }, body)
 	r := result(ans)
 	entries, _ := r["entries"].([]interface{})
@@ -477,14 +477,14 @@ func TestGlogReadMain(t *testing.T) {
 		t.Fatalf("the read token is spent before the read: %v", spend)
 	}
 	page := glogTx(t, 2)
-	if page[1].Args[1] != float64(5) || page[1].Args[3] != float64(GlogPageBytes) {
+	if page[2].Args[1] != float64(5) || page[2].Args[3] != float64(GlogPageBytes) {
 		t.Fatalf("the page from rev 5, bounded: %v", page[1].Args)
 	}
 	// The kept clears, on request: a page and whether more follow.
 	glogHost()
 	Host.TxResults = []string{TxAuto}
 	Host.BatchResults = []string{BatchOf([]map[string]interface{}{f.logRow()}),
-		BatchOf([]map[string]interface{}{genesis}, []map[string]interface{}{entry}, []map[string]interface{}{genesis}),
+		BatchOf(glogMarkRows("m1"), []map[string]interface{}{genesis}, []map[string]interface{}{entry}, []map[string]interface{}{genesis}),
 		BatchOf([]map[string]interface{}{{"more": 1}})}
 	ans = run(t, func() { glogRunRead(GlogFakeCrypto{}) }, glogBody(map[string]interface{}{"log_id": f.logHex(), "since_rev": 5, "want_kept": true, "read_token": "h0"}))
 	if kept, _ := result(ans)["kept"].([]interface{}); len(kept) != 1 || result(ans)["kept_more"] != true || result(ans)["kept_next"] != float64(1) {
@@ -543,7 +543,7 @@ func TestGlogReadMain(t *testing.T) {
 	glogHost()
 	asked := []string{}
 	Host.BatchResults = []string{BatchOf([]map[string]interface{}{f.logRow()}), glogOwnerRows(false, 0, 0),
-		BatchOf([]map[string]interface{}{genesis}, []map[string]interface{}{entry})}
+		BatchOf(glogMarkRows("m1"), []map[string]interface{}{genesis}, []map[string]interface{}{entry})}
 	Host.TxResults = []string{TxAuto}
 	ans = run(t, func() { glogRunRead(GlogFakeCrypto{Asked: &asked}) }, glogBody(map[string]interface{}{"log_id": f.logHex(), "since_rev": 5, "owner_call": oc}))
 	if result(ans) == nil || len(asked) != 0 {
@@ -556,7 +556,7 @@ func TestGlogSlotAndBoxReads(t *testing.T) {
 	glogHost()
 	Host.TxResults = []string{TxAuto}
 	Host.BatchResults = []string{BatchOf([]map[string]interface{}{f.logRow()}),
-		BatchOf([]map[string]interface{}{{"token_pub": "a", "set_gen": 2, "put_count": 1, "blob_hash": "b", "receipt": "r"}},
+		BatchOf(glogMarkRows("m1"), []map[string]interface{}{{"token_pub": "a", "set_gen": 2, "put_count": 1, "blob_hash": "b", "receipt": "r"}},
 			[]map[string]interface{}{{"token_pub": "c", "set_gen": 1, "put_count": 4, "blob_hash": "d", "receipt": "q"}})}
 	ans := run(t, func() { glogRunSlotIndex(GlogFakeCrypto{}) }, glogBody(map[string]interface{}{"log_id": f.logHex(), "read_token": "h0"}))
 	if slots, _ := result(ans)["slots"].([]interface{}); len(slots) != 2 || result(ans)["set_gen"] != float64(2) {
@@ -572,7 +572,7 @@ func TestGlogSlotAndBoxReads(t *testing.T) {
 	}
 	glogHost()
 	Host.TxResults = []string{TxAuto}
-	Host.BatchResults = []string{BatchOf([]map[string]interface{}{f.logRow()}), BatchOf([]map[string]interface{}{{"box_id": "x", "set_gen": 2, "bytes": 561}})}
+	Host.BatchResults = []string{BatchOf([]map[string]interface{}{f.logRow()}), BatchOf(glogMarkRows("m1"), []map[string]interface{}{{"box_id": "x", "set_gen": 2, "bytes": 561}})}
 	ans = run(t, func() { glogRunBoxIndex(GlogFakeCrypto{}) }, glogBody(map[string]interface{}{"log_id": f.logHex(), "read_token": "h0"}))
 	boxes, _ := result(ans)["boxes"].([]interface{})
 	if len(boxes) != 1 || boxes[0].(map[string]interface{})["bytes"] != float64(561) || result(ans)["more"] != false {
@@ -861,7 +861,7 @@ func TestGlog_opsVector(t *testing.T) {
 		{"slot", glogSlotSQL}, {"slot_head", glogSlotHeadSQL}, {"slot_put", glogSlotPutSQL},
 		{"slot_index", glogSlotIndexSQL}, {"slot_prev_index", glogSlotPrevIndexSQL}, {"slot_get", glogSlotGetSQL},
 		{"box_held", glogBoxHeldSQL}, {"boxes_count", glogBoxesCountSQL}, {"box_head", glogBoxHeadSQL}, {"box_put", glogBoxPutSQL},
-		{"box_index", glogBoxIndexSQL}, {"box_get", glogBoxGetSQL},
+		{"box_index", glogBoxIndexSQL}, {"box_get", glogBoxGetSQL}, {"change_mark", glogChangeMarkSQL},
 		{"spend_read", glogSpendReadSQL}, {"genesis_row", glogGenesisRowSQL}, {"page", glogPageSQL}, {"kept_page", glogKeptPageSQL}, {"kept_more", glogKeptMoreSQL},
 		{"final_entry", glogFinalEntrySQL}, {"owner_chain", glogOwnerChainSQL}, {"final_strip_chain", glogFinalStripChainSQL},
 		{"index_pin", glogIndexPinSQL}, {"index_facts", glogIndexFactsSQL}, {"index_pin_insert", glogIndexPinInsertSQL},

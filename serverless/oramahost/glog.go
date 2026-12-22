@@ -69,6 +69,7 @@ const (
 	GlogIndexReadLabel    = "anchat-glog-index-read-v1"
 	GlogIndexClaimLabel   = "anchat-glog-index-claim-v1"
 	GlogIndexPruneLabel   = "anchat-glog-index-prune-v1"
+	GlogChangeMarkLabel   = "anchat-glog-change-mark-v1"
 )
 
 // The function names an owner-key call signs: exactly the functions.

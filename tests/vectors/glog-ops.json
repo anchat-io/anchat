@@ -215,6 +215,11 @@
     "sql": "SELECT box_id, set_gen, blob FROM group_log_boxes WHERE log_id = ? AND box_id IN (SELECT value FROM json_each(?))"
   },
   {
+    "name": "change_mark",
+    "kind": "sql",
+    "sql": "SELECT commit_mark FROM group_logs WHERE log_id = ?"
+  },
+  {
     "name": "spend_read",
     "kind": "sql",
     "sql": "INSERT INTO group_log_spent (token_hash, day) VALUES (?, ?) ON CONFLICT(token_hash) DO NOTHING"
