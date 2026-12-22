@@ -130,6 +130,9 @@ describe("a sender's group copy waiting for a door", () => {
             slots: [],
             keysRevoked: [],
             refused: [],
+            settled: true,
+            indexMarks: { marks: [], slotIndexRead: false, boxIndexRead: false },
+            epoch: 0,
           }
         : passOf(conv, opts),
     );

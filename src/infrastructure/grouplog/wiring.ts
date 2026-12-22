@@ -36,6 +36,7 @@ import type { RuleContext } from "@/data/crypto/v2/groupRules";
 import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
 import { isInterruption } from "@/infrastructure/sync/suspension";
+import { startupMark } from "@/infrastructure/startup/startupMark";
 import type { AfterCommit } from "@/infrastructure/delivery/deliveryPorts";
 import type { GlogWayBackStore } from "@/data/crypto/v2/secretStore";
 import type { SenderKeyRepository } from "@/data/repositories/SenderKeyRepository";
@@ -667,6 +668,9 @@ export const SIBLING_POLL_FIRST_MS = 5_000;
 export const SIBLING_POLL_MAX_MS = 5 * 60_000;
 export const SIBLING_POLL_WINDOW_MS = 30 * 60_000;
 
+/** What one group's log read answered (`GroupLogRuntime.dailyRead`). */
+type DailyRead = Awaited<ReturnType<GroupLogRuntime["dailyRead"]>>;
+
 export class GroupLogDuties {
   private dailyTimer: unknown = null;
   private prefetchTimer: unknown = null;
@@ -682,11 +686,81 @@ export class GroupLogDuties {
 
   constructor(private readonly deps: GroupLogDutiesDeps) {}
 
-  /** The first pass at once (a device's first act on its return is to read the log). */
+  /**
+   * The start: every group this device knows it is behind on read at once (its listed senders'
+   * messages wait for that read), then the start's pass over every live group (`daily`).
+   * Nothing of it is skipped by time and nothing rests between groups: each read goes as soon
+   * as the one before it was answered, and a server that says "slow down" is waited out by the
+   * group it limited alone.
+   * MUTATION: the behind groups read in the pass's order — a group whose notice was cut off
+   *   holds its messages until every group before it was read.
+   */
   start(): void {
-    this.deps.run("glog.daily", () => this.daily());
+    this.deps.run("glog.daily", async () => {
+      const read = await this.readBehind().catch((err: unknown) => {
+        // The list of the groups known to be behind could not be read: the pass below reads
+        // every live group all the same and arms the next day's. Said by name.
+        // MUTATION: thrown — no group is read at this start and no daily pass is ever armed.
+        logger.warn("glog.read_behind_failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return new Map<string, DailyRead>();
+      });
+      startupMark("glog_read_behind");
+      await this.daily("start", read);
+      startupMark("glog_checked");
+    });
     this.deps.run("glog.prefetch", () => this.prefetch());
     this.deps.run("glog.sibling_handover", () => this.handOverToNewSiblings("start"));
+  }
+
+  /**
+   * Every live group this device knows it is behind on (`GroupLogStore.behindConversations`),
+   * its log read now, in id order. Answers what each read answered, so the pass that follows
+   * does not read those groups again.
+   */
+  private async readBehind(): Promise<Map<string, DailyRead>> {
+    const read = new Map<string, DailyRead>();
+    const behind = await this.deps.db.runInTransaction(tx =>
+      this.deps.store.behindConversations(tx),
+    );
+    for (const conv of behind) {
+      if (this.stopped) break;
+      const got = await this.readGroup(conv, "start");
+      if (got !== null) read.set(conv, got);
+      logger.info("glog.read_behind", {
+        conversation_id: conv,
+        outcome: got === null ? "failed" : typeof got === "string" ? got : "read",
+      });
+    }
+    return read;
+  }
+
+  /** One group's log read (`GroupLogRuntime.dailyRead`); a failure said by name, null. */
+  private async readGroup(conv: string, cause: string): Promise<DailyRead | null> {
+    try {
+      const got = await this.deps.stack.runtime.dailyRead(conv, cause);
+      // A group whose own create is still queued has no log to read yet — an
+      // expected state, said by its own name at info, never the WARN below.
+      if (got === "not-ready") logger.info("glog.daily_group_not_ready", { conversation_id: conv });
+      return got;
+    } catch (err) {
+      this.groupFailed(conv, err);
+      return null;
+    }
+  }
+
+  /** One group's failure is said by name; the others are read all the same. */
+  private groupFailed(conv: string, err: unknown): void {
+    // A read the app's suspension cut off is said at info: the next pass reads it.
+    if (isInterruption(err)) {
+      logger.info("glog.daily_group_failed", { conversation_id: conv, interrupted: true });
+      return;
+    }
+    logger.warn("glog.daily_group_failed", {
+      conversation_id: conv,
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 
   stop(): void {
@@ -754,31 +828,41 @@ export class GroupLogDuties {
     return true;
   }
 
-  /** Every live group's log, slots, boxes and due draws; the index; the way back; the sweep. */
-  async daily(): Promise<void> {
+  /**
+   * Every live group's log, then every group's slots, boxes and due draws; the index; the way
+   * back; the sweep. `read`: the groups already read by this pass's caller (`readBehind`).
+   *
+   * Every log is read before the slots and boxes of any: what members, removals and keys a
+   * group holds is in before the heavier half begins. `start`: a group's slots and boxes are
+   * looked at only where something may be new (`GroupLogRuntime.dailyLook`); `daily` (the
+   * once-a-day pass of an app that stays running) looks at every group's.
+   * MUTATION: one group read and looked at before the next is read — the last group's removal
+   *   waits behind every other group's slots and boxes.
+   */
+  async daily(
+    cause: "start" | "daily" = "daily",
+    read: Map<string, DailyRead> = new Map(),
+  ): Promise<void> {
     try {
       const convs = await this.deps.db.runInTransaction(tx =>
         this.deps.store.liveConversations(tx),
       );
       for (const conv of convs) {
         if (this.stopped) return;
+        if (read.has(conv)) continue;
+        const got = await this.readGroup(conv, cause);
+        if (got !== null) read.set(conv, got);
+      }
+      for (const conv of convs) {
+        if (this.stopped) return;
+        const got = read.get(conv);
+        // Not read (a failure said above), not ready, ended, or waiting for the server's time
+        // (whose wait runs the look after its read).
+        if (got === undefined || typeof got === "string") continue;
         try {
-          // A group whose own create is still queued has no log to read yet — an
-          // expected state, said by its own name at info, never the WARN below.
-          if ((await this.deps.stack.runtime.daily(conv)) === "not-ready") {
-            logger.info("glog.daily_group_not_ready", { conversation_id: conv });
-          }
+          await this.deps.stack.runtime.dailyLook(conv, got, cause);
         } catch (err) {
-          // A read the app's suspension cut off is said at info: the next pass reads it.
-          if (isInterruption(err)) {
-            logger.info("glog.daily_group_failed", { conversation_id: conv, interrupted: true });
-            continue;
-          }
-          // One group's failure is said by name; the others are read all the same.
-          logger.warn("glog.daily_group_failed", {
-            conversation_id: conv,
-            error: err instanceof Error ? err.message : String(err),
-          });
+          this.groupFailed(conv, err);
         }
       }
       for (const [step, work] of [
@@ -816,7 +900,7 @@ export class GroupLogDuties {
       if (!this.stopped) {
         const at = nextDailyReadAt(this.deps.nowMs(), this.deps.random);
         this.dailyTimer = this.deps.setTimer(
-          () => this.deps.run("glog.daily", () => this.daily()),
+          () => this.deps.run("glog.daily", () => this.daily("daily")),
           Math.max(0, at - this.deps.nowMs()),
         );
       }

@@ -256,8 +256,8 @@ describe("the wiring", () => {
   });
 
   it("the daily pass asks the same question of the device's own rows", () => {
-    expect(flat("infrastructure/grouplog/GroupLogRuntime.ts")).toContain(
-      'await this.reachNow(conv, "daily", await this.slotStaleForDaily(conv));',
-    );
+    const runtime = flat("infrastructure/grouplog/GroupLogRuntime.ts");
+    expect(runtime).toContain("const stale = await this.slotStaleForDaily(conv);");
+    expect(runtime).toContain('await this.reachNow(conv, "daily", stale);');
   });
 });

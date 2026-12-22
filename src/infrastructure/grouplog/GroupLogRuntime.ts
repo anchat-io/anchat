@@ -59,7 +59,7 @@ import {
 import type { GroupLogApplier, GroupLogApplyReport } from "./GroupLogApplier";
 import { recordFromSecret } from "./GroupLogBuilder";
 import type { GroupLogMemberKeys } from "./GroupLogMemberKeys";
-import type { GroupLogReach } from "./GroupLogReach";
+import type { GroupLogReach, ReachReport } from "./GroupLogReach";
 import type { GroupLogReader } from "./GroupLogReader";
 import {
   adminRotationOwed,
@@ -309,6 +309,32 @@ interface SiblingFollow extends SiblingSecret, SiblingFollowKept {
 interface FollowUp {
   timer: unknown;
   attempt: number;
+}
+
+/** A group's log read to its tail, and the change mark of its last answer (`catchUpMarked`). */
+interface MarkedRead {
+  reports: GroupLogApplyReport[];
+  changeMark: Uint8Array | null;
+}
+
+/**
+ * One run of `readOnce`: the reads' reports, and how its last read again ended when it failed
+ * (after a first read that landed). That read again is the joiners' own read: they get its
+ * failure; the runner gets the reports.
+ */
+interface ReadRun extends MarkedRead {
+  againFailed: { err: unknown } | null;
+}
+
+/**
+ * The version of what a reach pass reads and judges. A kept mark is stored behind it
+ * (`lookMark`): a build that changes the pass raises it, and every group is looked at once.
+ */
+export const REACH_LOOK_VERSION = 1;
+
+/** What a settled look keeps, and a start compares the log read's mark against. */
+export function lookMark(mark: Uint8Array): string {
+  return `${REACH_LOOK_VERSION}:${hexOf(mark)}`;
 }
 
 /** A group's work waiting out the server's rate limit (`waitOutRateLimit`): what runs, and when. */
@@ -1408,12 +1434,89 @@ export class GroupLogRuntime implements GroupLogControlHandler {
    * (`waitOutRateLimit`) and is run again then. Any other failure is thrown as it came.
    */
   private async readOrWait(conv: string, cause: string): Promise<GroupLogApplyReport[] | null> {
+    return (await this.readOrWaitMarked(conv, cause))?.reports ?? null;
+  }
+
+  /** The log reads running, by group (`readOnce`), and the groups asked again meanwhile. */
+  private readonly readRuns = new Map<string, Promise<ReadRun>>();
+  private readonly readRerun = new Set<string>();
+
+  /**
+   * `readOrWait`, with the change mark of the read's last answer (`catchUpMarked`).
+   *
+   * ONE READ OF A GROUP'S LOG AT A TIME, plus one more. A read asked while one runs joins it: the
+   * running read reads once more when it ends (a page committed meanwhile, a notice that
+   * arrived), and the joiner is answered when that read ended, with no reports of its own: the
+   * reports are the running read's caller's to act on, once. So the notices, the parked keys and
+   * the start of one page never send a burst of reads of one log.
+   * MUTATION: no single flight — a page of five notices of one group reads its log five times.
+   */
+  private async readOrWaitMarked(conv: string, cause: string): Promise<MarkedRead | null> {
+    const running = this.readRuns.get(conv);
+    let read: Promise<ReadRun>;
+    let joined = false;
+    if (running) {
+      this.readRerun.add(conv);
+      read = running;
+      joined = true;
+    } else {
+      read = this.readOnce(conv, cause).finally(() => {
+        this.readRuns.delete(conv);
+        this.readRerun.delete(conv);
+      });
+      this.readRuns.set(conv, read);
+    }
+    let got: ReadRun;
     try {
-      return await this.deps.reader.catchUp(conv);
+      got = await read;
     } catch (err) {
       if (!(err instanceof GlogRateLimitedError)) throw err;
-      this.waitOutRateLimit(conv, err, "read", cause);
+      // The runner's caller waits it out (`waitOutRateLimit`); a joiner's read is that read.
+      if (!joined) this.waitOutRateLimit(conv, err, "read", cause);
       return null;
+    }
+    if (!joined) return { reports: got.reports, changeMark: got.changeMark };
+    // The read again was the joiner's: its failure is the joiner's, as a first read's would be. A
+    // rate limit is already waited out by the runner (`readOnce`): the joiner is only waiting.
+    // MUTATION: answered as read — a joiner whose read failed counts its group read, and a roster
+    //   advance is never asked again.
+    if (got.againFailed) {
+      if (got.againFailed.err instanceof GlogRateLimitedError) return null;
+      throw got.againFailed.err;
+    }
+    return { reports: [], changeMark: got.changeMark };
+  }
+
+  /**
+   * The read itself, run again while a read was asked during it. A failure of the first read is
+   * thrown as it came. A later read's rate limit becomes the group's named wait, and any other
+   * failure of it is said by name: the reports already read are handed back either way, for
+   * their caller to act on (thrown, they would be lost with the pages they came from), with the
+   * failure for the joiners (`againFailed`).
+   */
+  private async readOnce(conv: string, cause: string): Promise<ReadRun> {
+    const reports: GroupLogApplyReport[] = [];
+    let changeMark: Uint8Array | null = null;
+    for (let first = true; ; first = false) {
+      this.readRerun.delete(conv);
+      try {
+        const got = await this.deps.reader.catchUpMarked(conv);
+        reports.push(...got.reports);
+        changeMark = got.changeMark;
+      } catch (err) {
+        if (first) throw err;
+        if (err instanceof GlogRateLimitedError) {
+          this.waitOutRateLimit(conv, err, "read", cause);
+        } else {
+          logger.warn("glog.read_again_failed", {
+            conversation_id: conv,
+            cause,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return { reports, changeMark: null, againFailed: { err } };
+      }
+      if (!this.readRerun.has(conv)) return { reports, changeMark, againFailed: null };
     }
   }
 
@@ -1437,6 +1540,8 @@ export class GroupLogRuntime implements GroupLogControlHandler {
         try {
           r = await this.deps.reach.pass(conv, { writeSlot: slot });
         } catch (err) {
+          // Whatever stopped the pass, the last look no longer stands for what is there.
+          await this.deps.db.runInTransaction(tx => this.deps.store.clearReachMark(conv, tx));
           if (!(err instanceof GlogRateLimitedError)) throw err;
           // The server's rate limit (four phones on one address): a named
           // wait, the pass run again at its `retry_after` — never the starter's ERROR, never left
@@ -1456,7 +1561,9 @@ export class GroupLogRuntime implements GroupLogControlHandler {
           slot_written: r.slotWritten,
           woken: r.woken.length,
           refused: r.refused.join(","),
+          settled: r.settled,
         });
+        await this.keepOrClearLook(conv, r);
         // A door adopted ends that co-member's awaiting-door follow-up; any door held now pays
         // the notices owed.
         for (const u of r.doorsAdopted) this.endFollowUp(conv, u, "door-adopted");
@@ -2928,36 +3035,108 @@ export class GroupLogRuntime implements GroupLogControlHandler {
     }
   }
 
+  /**
+   * What a reach pass leaves for the next start (`dailyLook`): the log's change mark, kept only
+   * when the pass settled everything it found, read both indexes, and every index answer named
+   * one and the same mark (each answer's mark is never newer than its own rows, whichever node
+   * answered it). Anything else clears what was kept: the next start looks again. Written only
+   * while the pass's epoch stands: a secret or an entry that landed during it leaves nothing.
+   * MUTATION: the mark kept from the log's read instead of the index answers — a slot put between
+   *   the read and the index is judged as seen.
+   */
+  private async keepOrClearLook(conv: string, r: ReachReport): Promise<void> {
+    const { marks, slotIndexRead, boxIndexRead } = r.indexMarks;
+    const first = marks[0] ?? null;
+    const one =
+      r.settled &&
+      slotIndexRead &&
+      boxIndexRead &&
+      first !== null &&
+      marks.every(m => m !== null && constantTimeEqual(m, first));
+    await this.deps.db.runInTransaction(async tx => {
+      if (one) await this.deps.store.putReachMark(conv, lookMark(first), r.epoch, tx);
+      else await this.deps.store.clearReachMark(conv, tx);
+    });
+  }
+
   // ── the daily read ───────────────────────────────────────────
 
-  /** The log read to its tail, slots and boxes, due draws, for one group. */
   /**
-   * The daily read of one group. `not-ready`: this device's own create is still
-   * queued, so the log does not exist on the server yet and nothing of it is read, reached or
-   * drawn; the next pass reads it. A log missing for a group whose create landed is still a
-   * failure (`GLOG_UNKNOWN`, thrown), said by the caller by its own name.
+   * The once-a-day pass of one group, as an app that stays running makes it: the log read
+   * (`dailyRead`), then the rest, the slots and boxes looked at whatever the change mark says
+   * (`dailyLook`). `not-ready`: this device's own create is still queued, so the log does not
+   * exist on the server yet and nothing of it is read, reached or drawn; the next pass reads it.
+   * A log missing for a group whose create landed is still a failure (`GLOG_UNKNOWN`, thrown),
+   * said by the caller by its own name. `waiting`: the read waits out the server's rate limit,
+   * and the read and the look run at its time.
    */
-  async daily(conv: string): Promise<"read" | "not-ready"> {
+  async daily(conv: string): Promise<"read" | "not-ready" | "waiting"> {
+    const read = await this.dailyRead(conv, "daily");
+    if (read === "not-ready" || read === "waiting") return read;
+    if (read !== "ended") await this.dailyLook(conv, read, "daily");
+    return "read";
+  }
+
+  /**
+   * A start's (or the daily pass's) read of one group's log: to its tail, the pages' duties run,
+   * then the owner's offer and rotation when owed. Answers the change mark of the read's last
+   * answer for `dailyLook`. A read the server rate-limits never fails the group: it becomes the
+   * group's named wait, which reads the log and runs the look at the server's time (`waiting`).
+   * `ended`: the log ended, nothing of it is left to reach, draw or invite through.
+   */
+  async dailyRead(
+    conv: string,
+    cause: string,
+  ): Promise<"not-ready" | "waiting" | "ended" | { mark: Uint8Array | null }> {
     // MUTATION: not asked — a group created moments ago is read before its log exists and the
     // pass says `glog.daily_group_failed {"error":"no such log"}`.
     if (await this.deps.db.runInTransaction(tx => this.deps.store.awaitsOwnCreate(conv, tx))) {
       return "not-ready";
     }
-    const reports = await this.deps.reader.catchUp(conv);
-    for (const r of reports) await this.afterReport(conv, r);
-    // A log that ended (`GLOG_GONE`, applied or said by name by the reader): nothing of it is
-    // left to reach, draw or invite through.
-    if (reports.some(r => r.gone)) return "read";
+    // MUTATION: `reader.catchUp` straight — a limited read fails the group, and its log is not
+    //   read again until the next launch.
+    const read = await this.readOrWaitMarked(conv, `daily-${cause}`);
+    if (read === null) {
+      // The look follows the read at the server's time, as it follows it here.
+      const w = this.rateLimitWaits.get(conv);
+      if (w) w.reach = true;
+      return "waiting";
+    }
+    for (const r of read.reports) await this.afterReport(conv, r);
+    if (read.reports.some(r => r.gone)) return "ended";
     // An admin whose offer is not on record (made admin before this build, or a page lost).
     await this.deps.db.runInTransaction(tx => this.offerIfOwed(conv, tx));
     // MUTATION: not asked — the owner's groups keep an admin key a departed admin holds.
     await this.deps.db.runInTransaction(tx => this.rotationIfOwed(conv, tx));
-    // The slot is written on the daily pass only when the profile it carries moved and
-    // the event that said so was lost (the app closed between a rotation and the write).
-    await this.reachNow(conv, "daily", await this.slotStaleForDaily(conv));
+    return { mark: read.changeMark };
+  }
+
+  /**
+   * The rest of one group's check after its log was read (`dailyRead`): the slots and boxes,
+   * the member keys due, the landed invitations.
+   *
+   * A START LOOKS AT THE SLOTS AND BOXES ONLY WHERE SOMETHING MAY BE NEW: the log's change mark
+   * moved since the last look that settled (`keepOrClearLook`), none is kept or named, this
+   * device's own slot is stale, or a box is owed (both decided from this device's rows alone).
+   * The once-a-day pass (`daily`) looks whatever the mark says. The log's read is never skipped
+   * by the mark, and a look asked for by a fact (a page that moved the set, a `glog.slot` wake, a
+   * waiting copy, a send's trust ask) never asks it.
+   * MUTATION: the look at every start — every launch walks every group's slots and boxes again.
+   */
+  async dailyLook(conv: string, read: { mark: Uint8Array | null }, cause: string): Promise<void> {
+    // The slot is written only when the profile it carries moved and the event that said so
+    // was lost (the app closed between a rotation and the write).
+    const stale = await this.slotStaleForDaily(conv);
+    const owed = await this.deps.reach.boxesOwed(conv);
+    const kept = await this.deps.db.runInTransaction(tx => this.deps.store.reachMark(conv, tx));
+    const due = cause === "daily" || read.mark === null || kept !== lookMark(read.mark);
+    if (due || stale || owed) {
+      await this.reachNow(conv, "daily", stale);
+    } else {
+      logger.info("glog.look_unchanged", { conversation_id: conv });
+    }
     await this.deps.db.runInTransaction(tx => this.deps.memberKeys.runDue(tx));
     await this.sendLandedInvitations(conv);
-    return "read";
   }
 
   /**

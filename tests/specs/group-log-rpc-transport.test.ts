@@ -454,7 +454,7 @@ describe("requests and answers, method by method", () => {
       { set_gen: 1, boxes: [{ box_id: id(0x10), set_gen: 1, bytes: 561 }], more: true },
       { set_gen: 1, boxes: [{ box_id: id(0x20), set_gen: 0, bytes: 1700 }], more: false },
     );
-    const rows = await t.boxIndex({
+    const { rows } = await t.boxIndex({
       logId: LOG_ID,
       readToken: READ,
       moreReadTokens: async () => tokenOf(40),
@@ -469,6 +469,78 @@ describe("requests and answers, method by method", () => {
       after_box_id: id(0x10),
       read_token: wireToken(40),
     });
+  });
+
+  it("the three reads carry the log's change mark, and an older server's answer none", async () => {
+    const MARK = bytes(32, 0x5c);
+    const mark = { change_mark: hexOf(MARK) };
+    // MUTATION: absent read as zero bytes — a server with no mark answers one mark for ever.
+    expect(
+      (await answering(readAnswer(mark)).t.read({ logId: LOG_ID, sinceRev: 0, readToken: READ }))
+        .changeMark,
+    ).toEqual(MARK);
+    expect(
+      (await answering(readAnswer()).t.read({ logId: LOG_ID, sinceRev: 0, readToken: READ }))
+        .changeMark,
+    ).toBeNull();
+    expect(
+      (
+        await answering({ set_gen: 4, slots: [], ...mark }).t.slotIndex({
+          logId: LOG_ID,
+          readToken: READ,
+        })
+      ).changeMark,
+    ).toEqual(MARK);
+    expect(
+      (await answering({ set_gen: 4, slots: [] }).t.slotIndex({ logId: LOG_ID, readToken: READ }))
+        .changeMark,
+    ).toBeNull();
+    expect(
+      (
+        await answering({ set_gen: 1, boxes: [], more: false, ...mark }).t.boxIndex({
+          logId: LOG_ID,
+          readToken: READ,
+        })
+      ).changeMark,
+    ).toEqual(MARK);
+    expect(
+      (
+        await answering({ set_gen: 1, boxes: [], more: false }).t.boxIndex({
+          logId: LOG_ID,
+          readToken: READ,
+        })
+      ).changeMark,
+    ).toBeNull();
+  });
+
+  it("an answer read in pages names a mark only when every page named the same one", async () => {
+    const id = (fill: number) => hexOf(bytes(32, fill));
+    const page = (fill: number, more: boolean, markFill: number | null) => ({
+      set_gen: 1,
+      boxes: [{ box_id: id(fill), set_gen: 1, bytes: 9 }],
+      more,
+      ...(markFill === null ? {} : { change_mark: hexOf(bytes(32, markFill)) }),
+    });
+    const read = (a: unknown, b: unknown) =>
+      answeringInTurn(a, b).t.boxIndex({
+        logId: LOG_ID,
+        readToken: READ,
+        moreReadTokens: async () => tokenOf(40),
+      });
+    expect((await read(page(0x10, true, 7), page(0x20, false, 7))).changeMark).toEqual(
+      bytes(32, 7),
+    );
+    // MUTATION: the first page's mark kept — a box put between the pages is judged as seen.
+    expect((await read(page(0x10, true, 7), page(0x20, false, 8))).changeMark).toBeNull();
+    expect((await read(page(0x10, true, 7), page(0x20, false, null))).changeMark).toBeNull();
+  });
+
+  it("a change mark that is not 64 lowercase hex characters is refused by name", async () => {
+    const err = (await answering(readAnswer({ change_mark: "nope" }))
+      .t.read({ logId: LOG_ID, sinceRev: 0, readToken: READ })
+      .catch((e: unknown) => e)) as GlogAnswerMalformedError;
+    expect(err).toBeInstanceOf(GlogAnswerMalformedError);
+    expect(err.field).toBe("change_mark");
   });
 
   it("boxGet reads the blobs, each the bytes of its id", async () => {

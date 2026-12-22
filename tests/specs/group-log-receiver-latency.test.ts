@@ -337,7 +337,7 @@ describe("a roster advance read through the groups that list the account", () =>
   it("reads each listed group's log once per advance", async () => {
     const w = await connectedGroup();
     const own = w.devices.get("own")!;
-    const catchUp = jest.spyOn(own.reader, "catchUp");
+    const catchUp = jest.spyOn(own.reader, "catchUpMarked");
     // MUTATION (not read): the new device's key parks behind an entry nobody reads.
     expect(await own.runtime.readOnRosterAdvance(accountOf("m1"), 4)).toBe(1);
     expect(catchUp).toHaveBeenCalledTimes(1);
@@ -363,7 +363,7 @@ describe("a roster advance read through the groups that list the account", () =>
   it("an account no live group lists reads nothing", async () => {
     const w = await connectedGroup();
     const own = w.devices.get("own")!;
-    const catchUp = jest.spyOn(own.reader, "catchUp");
+    const catchUp = jest.spyOn(own.reader, "catchUpMarked");
     expect(await own.runtime.readOnRosterAdvance(accountOf("m3"), 4)).toBe(0);
     expect(catchUp).not.toHaveBeenCalled();
   });

@@ -240,6 +240,7 @@ describe("GroupLogDuties: the rhythm", () => {
     failing: string | null = null,
     notReady: string | null = null,
     failure: Error = new Error("boom"),
+    opts: { behind?: string[]; waiting?: string[]; behindFails?: boolean } = {},
   ) {
     const ran: string[] = [];
     const timers: Array<{ fn: () => void; ms: number }> = [];
@@ -249,6 +250,10 @@ describe("GroupLogDuties: the rhythm", () => {
       db: { runInTransaction: async fn => fn({} as never) },
       store: {
         liveConversations: async () => convs,
+        behindConversations: async () => {
+          if (opts.behindFails) throw new Error("the list could not be read");
+          return opts.behind ?? [];
+        },
         // The hand-over to a new own device: nothing owed in this rig.
         noteOwnDevices: async () => [],
         owedSiblings: async () => [],
@@ -256,10 +261,14 @@ describe("GroupLogDuties: the rhythm", () => {
       } as never,
       stack: {
         runtime: {
-          daily: async (c: string) => {
-            ran.push(`daily:${c}`);
+          dailyRead: async (c: string) => {
+            ran.push(`read:${c}`);
             if (c === failing) throw failure;
-            return c === notReady ? "not-ready" : "read";
+            if (opts.waiting?.includes(c)) return "waiting";
+            return c === notReady ? "not-ready" : { mark: null };
+          },
+          dailyLook: async (c: string, _read: unknown, cause: string) => {
+            ran.push(`look:${c}:${cause}`);
           },
         },
         index: { runDue: async () => void ran.push("index") },
@@ -303,9 +312,36 @@ describe("GroupLogDuties: the rhythm", () => {
     const { duties, ran, timers, jobs } = rig(["c1", "c2"], "c1");
     duties.start();
     await Promise.all(jobs);
-    expect(ran).toEqual(["daily:c1", "daily:c2", "index", "way_back", "sweep", "vanished_members"]);
+    expect(ran).toEqual([
+      "read:c1",
+      "read:c2",
+      "look:c2:start",
+      "index",
+      "way_back",
+      "sweep",
+      "vanished_members",
+    ]);
     // The daily read 12-36 h later (random 0: 12 h), the prefetch at the wallet's time.
     expect(timers.map(t => t.ms).sort((a, b) => a - b)).toEqual([4_000_000, 12 * 3_600_000]);
+  });
+
+  it("the list of groups known to be behind cannot be read: every group is still read and the next day's pass is armed", async () => {
+    const warn = jest.spyOn(logger, "warn").mockImplementation(() => undefined);
+    try {
+      const { duties, ran, timers, jobs } = rig(["c1", "c2"], null, null, new Error("boom"), {
+        behindFails: true,
+      });
+      duties.start();
+      const settled = await Promise.allSettled(jobs);
+      expect(settled.every(s => s.status === "fulfilled")).toBe(true);
+      // MUTATION: thrown — no group is read at this start and no daily pass is ever armed.
+      expect(ran).toContain("read:c1");
+      expect(ran).toContain("read:c2");
+      expect(timers.map(t => t.ms)).toContain(12 * 3_600_000);
+      expect(warn).toHaveBeenCalledWith("glog.read_behind_failed", expect.anything());
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("a group whose own create is still queued is said not ready at info, never as a failure", async () => {
@@ -317,7 +353,7 @@ describe("GroupLogDuties: the rhythm", () => {
       const { duties, ran, jobs } = rig(["c1", "c2", "c3"], "c3", "c1");
       duties.start();
       await Promise.all(jobs);
-      expect(ran.slice(0, 3)).toEqual(["daily:c1", "daily:c2", "daily:c3"]);
+      expect(ran.slice(0, 4)).toEqual(["read:c1", "read:c2", "read:c3", "look:c2:start"]);
       expect(info.mock.calls.filter(([m]) => m === "glog.daily_group_not_ready")).toEqual([
         ["glog.daily_group_not_ready", { conversation_id: "c1" }],
       ]);
@@ -341,7 +377,7 @@ describe("GroupLogDuties: the rhythm", () => {
       interrupted.duties.start();
       await Promise.all(interrupted.jobs);
       // The other groups are read all the same; the pass is not run again for it.
-      expect(interrupted.ran.slice(0, 2)).toEqual(["daily:c1", "daily:c2"]);
+      expect(interrupted.ran.slice(0, 2)).toEqual(["read:c1", "read:c2"]);
       // MUTATION: said as before — a return from the background draws a WARN per group.
       expect(said(warn)).toEqual([]);
       expect(said(info)).toEqual([
@@ -361,6 +397,60 @@ describe("GroupLogDuties: the rhythm", () => {
       info.mockRestore();
       warn.mockRestore();
     }
+  });
+
+  it("every start reads every live group's log: nothing is skipped by time", async () => {
+    for (let start = 0; start < 2; start++) {
+      const { duties, ran, jobs } = rig(["c1", "c2", "c3"]);
+      duties.start();
+      await Promise.all(jobs);
+      // MUTATION: a kept time skips the reads of a start soon after the last.
+      expect(ran.filter(r => r.startsWith("read:"))).toEqual(["read:c1", "read:c2", "read:c3"]);
+    }
+  });
+
+  it("a group known to be behind is read first, then every other; every log before any look", async () => {
+    const { duties, ran, jobs } = rig(["c1", "c2", "c3"], null, null, undefined, {
+      behind: ["c3"],
+    });
+    duties.start();
+    await Promise.all(jobs);
+    // MUTATION: behind not first — a group whose notice was cut off holds its messages until
+    //   every group before it was read.
+    // MUTATION: one group read and looked at before the next is read.
+    expect(ran.slice(0, 6)).toEqual([
+      "read:c3",
+      "read:c1",
+      "read:c2",
+      "look:c1:start",
+      "look:c2:start",
+      "look:c3:start",
+    ]);
+  });
+
+  it("no rest between two groups: only the daily read and the prefetch are timed", async () => {
+    const { duties, timers, jobs } = rig(["c1", "c2", "c3"]);
+    duties.start();
+    await Promise.all(jobs);
+    // MUTATION: a rest between groups — a timer armed per group.
+    expect(timers.map(t => t.ms).sort((a, b) => a - b)).toEqual([4_000_000, 12 * 3_600_000]);
+  });
+
+  it("a group whose read waits out the server's limit is not looked at by the pass; its wait does both", async () => {
+    const { duties, ran, jobs } = rig(["c1", "c2"], null, null, undefined, { waiting: ["c1"] });
+    duties.start();
+    await Promise.all(jobs);
+    expect(ran.slice(0, 3)).toEqual(["read:c1", "read:c2", "look:c2:start"]);
+  });
+
+  it("the once-a-day timer's pass looks whatever the mark says", async () => {
+    const { duties, ran, timers, jobs } = rig(["c1"]);
+    duties.start();
+    await Promise.all(jobs);
+    ran.length = 0;
+    timers.find(t => t.ms === 12 * 3_600_000)!.fn();
+    await Promise.all(jobs);
+    expect(ran.slice(0, 2)).toEqual(["read:c1", "look:c1:daily"]);
   });
 
   it("makes a draw due when the own roster lost a device, the revoking link's co-signer drawing", async () => {

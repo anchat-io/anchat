@@ -92,7 +92,7 @@ import {
   type GlogAppendAnswer,
   type GlogAppendRequest,
   type GlogBoxPutRequest,
-  type GlogBoxRow,
+  type GlogBoxIndexAnswer,
   type GlogCreateRequest,
   type GlogKeptClear,
   type GlogOwnerCall,
@@ -170,6 +170,8 @@ interface Log {
   roots: { day: number; n: number };
   fulls: { day: number; n: number };
   ownerCalls: { day: number; n: number; minute: number; m: number };
+  /** Set anew by every commit on the log (an entry, a slot, a box), as the row's `commit_mark`. */
+  commitMark: Uint8Array;
 }
 
 const eq = (a: Uint8Array, b: Uint8Array): boolean => constantTimeEqual(a, b);
@@ -193,6 +195,15 @@ export class GroupLogDouble implements GroupLogTransport {
   readonly calls: Array<{ fn: string }> = [];
 
   constructor(private readonly nowMs: () => number) {}
+
+  /** Whether the three reads answer the log's change mark (a server before it answers none). */
+  answersChangeMark = true;
+
+  /** The change mark the reads answer for `l` (as the server's: a digest, never the raw mark). */
+  private changeMarkOf(l: Log): Uint8Array | null {
+    if (!this.answersChangeMark) return null;
+    return sha256(new Uint8Array([...l.logId, ...l.commitMark]));
+  }
 
   private today(): number {
     return Math.floor(this.nowMs() / 86_400_000);
@@ -425,6 +436,7 @@ export class GroupLogDouble implements GroupLogTransport {
     l.entries.set(rev, e);
     l.tailRev = rev;
     l.tailHash = hash;
+    l.commitMark = randomBytes(16);
     const c = parsed;
     if (c.set) {
       l.setGen = c.set.setGen;
@@ -532,6 +544,7 @@ export class GroupLogDouble implements GroupLogTransport {
       roots: { day: this.today(), n: 1 },
       fulls: { day: this.today(), n: 0 },
       ownerCalls: { day: this.today(), n: 0, minute: 0, m: 0 },
+      commitMark: randomBytes(16),
     };
     this.logs.set(hexOf(req.logId), l);
     const e = this.land(l, 0, ZERO_HASH, req.genesis, c, tok);
@@ -735,6 +748,7 @@ export class GroupLogDouble implements GroupLogTransport {
       more: rev <= l.tailRev,
       state: l.state,
       kept: req.wantKept ? [...l.kept.values()].sort((a, b) => a.rev - b.rev) : null,
+      changeMark: this.changeMarkOf(l),
     });
   }
 
@@ -755,6 +769,7 @@ export class GroupLogDouble implements GroupLogTransport {
     return this.answer("group-log-slot-index", {
       setGen: l.setGen,
       slots: [...rows(l.setGen, l.slots), ...rows(l.setGen - 1, l.slotsPrev)],
+      changeMark: this.changeMarkOf(l),
     });
   }
 
@@ -816,6 +831,7 @@ export class GroupLogDouble implements GroupLogTransport {
       slotReceiptMessage(req.logId, req.tokenSig.tokenPub, req.setGen, putCount, blobHash),
     );
     l.slots.set(tok, { blob: req.blob, putCount, blobHash, receipt });
+    l.commitMark = randomBytes(16);
     this.spend(spend);
     return this.answer("group-log-slot-put", { putCount, receipt });
   }
@@ -847,6 +863,7 @@ export class GroupLogDouble implements GroupLogTransport {
     const spend = this.checkTokens(req.writeTokens, writeTokensFor(req.blob.length));
     const boxId = boxIdOf(req.blob);
     l.boxes.set(hexOf(boxId), { setGen: req.setGen, blob: req.blob });
+    l.commitMark = randomBytes(16);
     this.spend(spend);
     return this.answer("group-log-box-put", { boxId });
   }
@@ -859,17 +876,20 @@ export class GroupLogDouble implements GroupLogTransport {
     if (t) this.spend([t]);
   }
 
-  async boxIndex(req: { logId: Uint8Array; readToken: GlogSpendToken }): Promise<GlogBoxRow[]> {
+  async boxIndex(req: {
+    logId: Uint8Array;
+    readToken: GlogSpendToken;
+  }): Promise<GlogBoxIndexAnswer> {
     this.enter("group-log-box-index");
     const l = this.readLog(req.logId, req, "group-log-box-index", new Uint8Array(32));
-    return this.answer(
-      "group-log-box-index",
-      [...l.boxes.entries()].map(([id, b]) => ({
+    return this.answer("group-log-box-index", {
+      rows: [...l.boxes.entries()].map(([id, b]) => ({
         setGen: b.setGen,
         boxId: hexToBytes(id),
         bytes: b.blob.length,
       })),
-    );
+      changeMark: this.changeMarkOf(l),
+    });
   }
 
   async boxGet(req: {

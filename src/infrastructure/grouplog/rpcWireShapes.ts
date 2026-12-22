@@ -463,6 +463,11 @@ class Reader {
     return bytesOfHex(this.hexText(field));
   }
 
+  /** `hex32` of a field an older server leaves out: absent is null, anything else malformed. */
+  hex32OrNull(field: string): Uint8Array | null {
+    return this.has(field) ? this.hex32(field) : null;
+  }
+
   /** Standard base64 in its one spelling, non-empty; `len` pins the decoded length. */
   b64(field: string, len?: number): Uint8Array {
     const v = this.str(field);
@@ -650,6 +655,9 @@ export function decodeReadPage(
     tailHash: r.hex32("tail_hash"),
     setGen: r.int("set_gen"),
     more: r.bool("more"),
+    // MUTATION: absent read as zero bytes — a server with no mark answers one mark for ever, and
+    //   the reach of every group is skipped.
+    changeMark: r.hex32OrNull("change_mark"),
     state: state as GlogReadAnswer["state"],
     kept,
     keptNext,
@@ -667,10 +675,14 @@ function slotRow(s: Reader): GlogSlotRow {
   };
 }
 
-/** `group-log-slot-index`: `{ set_gen, slots }`, both generations in one list. */
+/** `group-log-slot-index`: `{ set_gen, slots, change_mark? }`, both generations in one list. */
 export function decodeSlotIndexAnswer(fn: string, raw: unknown): GlogSlotIndexAnswer {
   const r = Reader.root(fn, raw);
-  return { setGen: r.int("set_gen"), slots: r.objects("slots").map(slotRow) };
+  return {
+    setGen: r.int("set_gen"),
+    slots: r.objects("slots").map(slotRow),
+    changeMark: r.hex32OrNull("change_mark"),
+  };
 }
 
 /** `group-log-slot-get`: `{ blobs: [{ token_pub, set_gen, put_count, blob_hash, blob }] }`, each blob its hash's, each hash asked. */
@@ -724,14 +736,15 @@ export function decodeBoxPutAnswer(
 }
 
 /**
- * One `group-log-box-index` page: `{ set_gen, boxes: [{ box_id, set_gen, bytes }], more }`,
- * in ascending id order after `afterBoxId`. `lastId` is where the next page starts.
+ * One `group-log-box-index` page: `{ set_gen, boxes: [{ box_id, set_gen, bytes }], more,
+ * change_mark? }`, in ascending id order after `afterBoxId`. `lastId` is where the next page
+ * starts.
  */
 export function decodeBoxIndexPage(
   fn: string,
   raw: unknown,
   afterBoxId: string | null,
-): { rows: GlogBoxRow[]; more: boolean; lastId: string | null } {
+): { rows: GlogBoxRow[]; more: boolean; lastId: string | null; changeMark: Uint8Array | null } {
   const r = Reader.root(fn, raw);
   r.int("set_gen");
   let last = afterBoxId;
@@ -743,7 +756,7 @@ export function decodeBoxIndexPage(
   });
   const more = r.bool("more");
   if (more && rows.length === 0) r.fail("more", "more after an empty page");
-  return { rows, more, lastId: last };
+  return { rows, more, lastId: last, changeMark: r.hex32OrNull("change_mark") };
 }
 
 /** `group-log-box-get`: `{ boxes: [{ box_id, set_gen, blob }] }`, each id asked and the hash of its blob. */

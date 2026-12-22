@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 20 migration(s) applied, through 0367_purged_users_swept_local.sql.
+-- 21 migration(s) applied, through 0370_group_log_reach_mark_local.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -875,7 +875,7 @@ CREATE TABLE group_logs (
     state               TEXT    NOT NULL CHECK (state IN ('live','deleted','moved','left')),
     status              TEXT,
     status_rev          INTEGER,
-    last_correction_day INTEGER, full_day INTEGER, full_day_count INTEGER, full_owed INTEGER NOT NULL DEFAULT 0 CHECK (full_owed IN (0, 1)), admin_stale_rev INTEGER, unread_departure_ms INTEGER, owner_rotation_from INTEGER,
+    last_correction_day INTEGER, full_day INTEGER, full_day_count INTEGER, full_owed INTEGER NOT NULL DEFAULT 0 CHECK (full_owed IN (0, 1)), admin_stale_rev INTEGER, unread_departure_ms INTEGER, owner_rotation_from INTEGER, reach_mark TEXT, reach_epoch INTEGER NOT NULL DEFAULT 0,
     -- An anchor reader holds a base; a prefix holder holds none.
     CHECK ((mode = 'anchor') = (anchor_rev IS NOT NULL))
 );

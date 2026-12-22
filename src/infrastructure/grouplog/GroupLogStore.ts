@@ -834,6 +834,105 @@ export class GroupLogStore {
        VALUES (?, ?, ?, ?)`,
       [conversationId, kind, keyCounter, toBase64(secret)],
     );
+    // A secret opens boxes and slots the last look could not: that look no longer stands.
+    // MUTATION: the mark kept across a new secret — a box only the new secret opens waits until
+    //   someone writes in the group.
+    await this.reachInputChanged(conversationId, tx);
+  }
+
+  // ── the last settled look at the slots and boxes ─────────────────────────────
+
+  /**
+   * The mark of the last look at this group's slots and boxes that settled everything it found
+   * (`GroupLogRuntime.reachNow`), as `putReachMark` wrote it; null: none stands, look.
+   */
+  async reachMark(conversationId: string, tx: Tx): Promise<string | null> {
+    const r = await tx.get<{ reach_mark: string | null }>(
+      `SELECT reach_mark FROM group_logs WHERE conversation_id = ?`,
+      [conversationId],
+    );
+    return r?.reach_mark ?? null;
+  }
+
+  /** The count `reachInputChanged` raises: read by a look in its first transaction. */
+  async reachEpoch(conversationId: string, tx: Tx): Promise<number> {
+    const r = await tx.get<{ reach_epoch: number }>(
+      `SELECT reach_epoch FROM group_logs WHERE conversation_id = ?`,
+      [conversationId],
+    );
+    return r?.reach_epoch ?? 0;
+  }
+
+  /**
+   * A look that settled: `mark` kept, only while nothing changed what it could read since it
+   * began (`epoch` still stands). True when written.
+   * MUTATION: written whatever the epoch — a look that ran while a new secret arrived keeps its
+   *   mark, and the box that secret opens is never read.
+   */
+  async putReachMark(
+    conversationId: string,
+    mark: string,
+    epoch: number,
+    tx: Tx,
+  ): Promise<boolean> {
+    const r = await tx.execute(
+      `UPDATE group_logs SET reach_mark = ? WHERE conversation_id = ? AND reach_epoch = ?`,
+      [mark, conversationId, epoch],
+    );
+    return r.rowsAffected > 0;
+  }
+
+  /** A look that did not settle (or one that failed): the next one looks again. */
+  async clearReachMark(conversationId: string, tx: Tx): Promise<void> {
+    await tx.execute(`UPDATE group_logs SET reach_mark = NULL WHERE conversation_id = ?`, [
+      conversationId,
+    ]);
+  }
+
+  /**
+   * Something on this device changed what a look at the group's slots and boxes could read or
+   * judge (a secret, an applied entry): the kept mark goes, and a look already running keeps
+   * none.
+   */
+  async reachInputChanged(conversationId: string, tx: Tx): Promise<void> {
+    await tx.execute(
+      `UPDATE group_logs SET reach_mark = NULL, reach_epoch = reach_epoch + 1
+        WHERE conversation_id = ?`,
+      [conversationId],
+    );
+  }
+
+  /**
+   * The live groups this device KNOWS it is behind on, by conversation id: a receipt held above
+   * the applied tail, no head read yet, or a log awaiting its base (what `knownBehind` and
+   * `behindOnDepartures` hold a group's messages for). A frozen log never moves again and is
+   * not listed.
+   */
+  async behindConversations(tx: Tx): Promise<string[]> {
+    const rows = await tx.getAll<{
+      conversation_id: string;
+      tail_rev: number | null;
+      no_head: number;
+      mode: string | null;
+      status: LogStatus | null;
+      top: number | null;
+    }>(
+      `SELECT g.conversation_id, g.tail_rev, g.head_link IS NULL AS no_head, g.mode, g.status,
+              (SELECT MAX(h.rev) FROM group_log_receipts_held h
+                WHERE h.conversation_id = g.conversation_id) AS top
+         FROM group_logs g
+        WHERE g.state = 'live'
+        ORDER BY g.conversation_id`,
+    );
+    return rows
+      .filter(r => r.status === null || !FREEZING_STATUSES.has(r.status))
+      .filter(
+        r =>
+          r.no_head === 1 ||
+          r.mode === "awaiting" ||
+          (r.top !== null && (r.tail_rev === null || r.top > r.tail_rev)),
+      )
+      .map(r => r.conversation_id);
   }
 
   /** Forward secrecy: member secrets below `keepFrom` go once a rekey wraps to a newer one. */

@@ -452,6 +452,22 @@ export class GroupLogControlInbox implements GroupLogControlHandler {
         runInTransaction<T>(fn: (tx: import("@/infrastructure/db").Tx) => Promise<T>): Promise<T>;
       };
       nowMs: () => number;
+      /**
+       * A `glog.notice` held: its receipt noted now, in the same transaction
+       * (`noteHeldNoticeReceipt`), so the group is known to be behind until the attach reads it.
+       */
+      noteHeldNotice?: (
+        c: Extract<GroupLogControl, { type: "glog.notice" }>,
+        tx: import("@/infrastructure/db").Tx,
+      ) => Promise<unknown>;
+      /**
+       * The group log attaches in this run (the serving run has begun: its first page starts
+       * the log, whose first step reads every group known to be behind). Only then is a held
+       * notice's receipt noted. A push wake's stack never attaches the log: a receipt noted there
+       * would hold every listed member's message until the app is opened, where today the wake
+       * tells them. Absent: never.
+       */
+      attachFollows?: () => boolean;
     },
   ) {}
 
@@ -485,6 +501,11 @@ export class GroupLogControlInbox implements GroupLogControlHandler {
           this.deps.nowMs(),
         ],
       );
+      // MUTATION: noted whatever follows — in a push wake the group is held behind a read that
+      //   never comes, and its messages are not told.
+      if (c.type === "glog.notice" && this.deps.attachFollows?.()) {
+        await this.deps.noteHeldNotice?.(c, tx);
+      }
       logger.info("glog.control_held", { type: c.type });
       return;
     }

@@ -19,6 +19,7 @@
  * `makeRpcGroupLogTransport(infra.rpc)`.
  */
 
+import type { PlaneCountSink } from "@/infrastructure/delivery/planeCount";
 import { authRpcInvoke } from "@/auth/authRpc";
 import { readRequestHash } from "@/data/crypto/v2/glogWire";
 import type { RpcClient } from "@/infrastructure/sync/types";
@@ -59,6 +60,7 @@ import type {
   GlogAppendAnswer,
   GlogAppendRequest,
   GlogBoxPutRequest,
+  GlogBoxIndexAnswer,
   GlogBoxRow,
   GlogCreateRequest,
   GlogReadAnswer,
@@ -79,6 +81,8 @@ export interface RpcGroupLogDeps {
   invokeRouter(op: typeof GROUP_INDEX_PUT_OP, body: Record<string, unknown>): Promise<unknown>;
   /** Waits out a `retry_after` the server named (`rateLimit.ts`). */
   sleep(ms: number): Promise<void>;
+  /** What this phone asks of its address, counted (`planeCount.ts`); measurement only. */
+  count?: PlaneCountSink;
 }
 
 export class RpcGroupLogTransport implements GroupLogTransport {
@@ -89,9 +93,11 @@ export class RpcGroupLogTransport implements GroupLogTransport {
     return honouringRetryAfter(
       fn,
       async () => {
+        this.deps.count?.glog(fn);
         try {
           return await this.deps.invokePublic(fn, body);
         } catch (err) {
+          this.deps.count?.failed(err);
           throw glogErrorOf(fn, err);
         }
       },
@@ -129,6 +135,7 @@ export class RpcGroupLogTransport implements GroupLogTransport {
     const kept = [...page.kept!];
     let next = keptNext!;
     let more = keptMore;
+    let changeMark = answer.changeMark;
     const pastTail = page.tailRev + 1;
     while (more) {
       if (!req.morePages) {
@@ -149,8 +156,9 @@ export class RpcGroupLogTransport implements GroupLogTransport {
       kept.push(...p.kept!);
       next = p.keptNext!;
       more = p.keptMore;
+      changeMark = sameMark(changeMark, p.changeMark);
     }
-    return { ...answer, kept };
+    return { ...answer, kept, changeMark };
   }
 
   private async readPage(
@@ -197,10 +205,11 @@ export class RpcGroupLogTransport implements GroupLogTransport {
     logId: Uint8Array;
     readToken: GlogSpendToken;
     moreReadTokens?: () => Promise<GlogSpendToken>;
-  }): Promise<GlogBoxRow[]> {
+  }): Promise<GlogBoxIndexAnswer> {
     const rows: GlogBoxRow[] = [];
     let after: string | null = null;
     let readToken = req.readToken;
+    let changeMark: Uint8Array | null | undefined;
     for (;;) {
       const raw = await this.call(
         GLOG_FN.boxIndex,
@@ -208,7 +217,9 @@ export class RpcGroupLogTransport implements GroupLogTransport {
       );
       const page = decodeBoxIndexPage(GLOG_FN.boxIndex, raw, after);
       rows.push(...page.rows);
-      if (!page.more) return rows;
+      changeMark =
+        changeMark === undefined ? page.changeMark : sameMark(changeMark, page.changeMark);
+      if (!page.more) return { rows, changeMark };
       if (!req.moreReadTokens) {
         throw new GlogAnswerUnrepresentableError(
           GLOG_FN.boxIndex,
@@ -268,8 +279,12 @@ export const GLOG_CALL_MS = 35_000;
  * caller so the put rides the session of the account that owns the index, never
  * whichever account happens to be active when it is sent).
  */
-export function makeRpcGroupLogTransport(rpc: Pick<RpcClient, "invoke">): RpcGroupLogTransport {
+export function makeRpcGroupLogTransport(
+  rpc: Pick<RpcClient, "invoke">,
+  count?: PlaneCountSink,
+): RpcGroupLogTransport {
   return new RpcGroupLogTransport({
+    count,
     invokePublic: (fn, body) =>
       authRpcInvoke<Record<string, unknown>, unknown>(fn, body, {
         withoutSession: true,
@@ -278,4 +293,14 @@ export function makeRpcGroupLogTransport(rpc: Pick<RpcClient, "invoke">): RpcGro
     invokeRouter: (op, body) => rpc.invoke<Record<string, unknown>, unknown>(op, body),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
   });
+}
+
+/**
+ * One answer read in pages names one change mark only when every page named the same: a write
+ * that landed between two pages leaves none, and the caller looks again.
+ */
+function sameMark(a: Uint8Array | null, b: Uint8Array | null): Uint8Array | null {
+  if (a === null || b === null || a.length !== b.length) return null;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return null;
+  return a;
 }

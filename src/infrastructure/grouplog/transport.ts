@@ -138,6 +138,13 @@ export interface GlogReadAnswer {
   more: boolean;
   state: "live" | "deleted" | "moved";
   kept: GlogKeptClear[] | null;
+  /**
+   * The log's change mark (`change_mark`): a value the server derives from the log row's commit
+   * mark, which every write on the log (an entry, a slot, a box) sets anew. Read before the rows
+   * it came with, so it is never newer than them. Null when the server named none (one older
+   * than the mark), or when the pages of one answer named different ones.
+   */
+  changeMark: Uint8Array | null;
 }
 
 export interface GlogSlotRow {
@@ -153,6 +160,8 @@ export interface GlogSlotIndexAnswer {
   setGen: number;
   /** Both generations kept. */
   slots: GlogSlotRow[];
+  /** The log's change mark with these rows (`GlogReadAnswer.changeMark`); null: none named. */
+  changeMark: Uint8Array | null;
 }
 
 export interface GlogSlotPutRequest {
@@ -169,6 +178,16 @@ export interface GlogBoxRow {
   setGen: number;
   boxId: Uint8Array;
   bytes: number;
+}
+
+/** The whole box index, and the log's change mark its pages named. */
+export interface GlogBoxIndexAnswer {
+  rows: GlogBoxRow[];
+  /**
+   * The change mark every page named (`GlogReadAnswer.changeMark`); null when a page named none
+   * or two pages named different ones: a write landed between them.
+   */
+  changeMark: Uint8Array | null;
 }
 
 export interface GlogBoxPutRequest {
@@ -233,7 +252,7 @@ export interface GroupLogTransport {
     logId: Uint8Array;
     readToken: GlogSpendToken;
     moreReadTokens?: () => Promise<GlogSpendToken>;
-  }): Promise<GlogBoxRow[]>;
+  }): Promise<GlogBoxIndexAnswer>;
   boxGet(req: {
     logId: Uint8Array;
     readToken: GlogSpendToken;

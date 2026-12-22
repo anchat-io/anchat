@@ -37,12 +37,13 @@ const TABLE: Record<string, Rederivation> = {
   },
   "glog.read_for_key": {
     kind: "boot",
-    how: "the duties' start runs the daily read of every live log; the kept key is applied again when the head moves",
+    how: "the key stays parked; the duties' start reads every live log to its tail (a group known to be behind first, then every other), and the head's move applies the kept key",
     evidence: [
-      ["src/infrastructure/grouplog/wiring.ts", 'this.deps.run("glog.daily", () => this.daily());'],
+      ["src/infrastructure/grouplog/wiring.ts", 'this.deps.run("glog.daily", async () => {'],
+      ["src/infrastructure/grouplog/wiring.ts", "const read = await this.readBehind().catch("],
       [
         "src/infrastructure/grouplog/GroupLogRuntime.ts",
-        "const reports = await this.deps.reader.catchUp(conv);",
+        "const read = await this.readOrWaitMarked(conv, `daily-${cause}`);",
       ],
     ],
   },
@@ -80,7 +81,7 @@ const TABLE: Record<string, Rederivation> = {
         "src/infrastructure/grouplog/wiring.ts",
         '["sibling_follows", () => this.deps.stack.runtime.followKeptSiblings()],',
       ],
-      ["src/infrastructure/grouplog/wiring.ts", 'this.deps.run("glog.daily", () => this.daily());'],
+      ["src/infrastructure/grouplog/wiring.ts", 'this.deps.run("glog.daily", async () => {'],
     ],
   },
   "glog.held_invitations": {
@@ -105,23 +106,25 @@ const TABLE: Record<string, Rederivation> = {
   },
   "glog.read_on_notice": {
     kind: "boot",
-    how: "the notice's receipt is HELD in the store (noteReceipt) in the transaction; the daily read at start applies it",
+    how: "the notice's receipt is HELD in the store in the control's transaction (noteReceipt, or noteHeldNoticeReceipt while the log is not attached and its attach follows in this run); the start reads every group holding a receipt above its tail at once (readBehind), then every live group's tail",
     evidence: [
       [
         "src/infrastructure/grouplog/GroupLogRuntime.ts",
         "await this.deps.applier.noteReceipt(conv, c.rev, c.entryHash, c.receipt, tx);",
       ],
-      ["src/infrastructure/grouplog/wiring.ts", 'this.deps.run("glog.daily", () => this.daily());'],
+      [
+        "src/infrastructure/grouplog/control.ts",
+        'if (c.type === "glog.notice" && this.deps.attachFollows?.()) {',
+      ],
+      ["src/infrastructure/grouplog/wiring.ts", 'this.deps.run("glog.daily", async () => {'],
+      ["src/infrastructure/grouplog/wiring.ts", "this.deps.store.behindConversations(tx),"],
     ],
   },
   "glog.secret_reread": {
     kind: "boot",
     how: "the owed row (group_log_secret_wants, migration 0327) is written in the transaction that makes the unopened state and deleted only by the run that judges it; the stack's attach and the daily duties run every owed row",
     evidence: [
-      [
-        "src/infrastructure/CompositionRoot.ts",
-        "await stack.runtime.secretWantsOwed();",
-      ],
+      ["src/infrastructure/CompositionRoot.ts", "await stack.runtime.secretWantsOwed();"],
       [
         "src/infrastructure/grouplog/wiring.ts",
         '["secret_wants", () => this.deps.stack.runtime.secretWantsOwed()],',
@@ -130,11 +133,19 @@ const TABLE: Record<string, Rederivation> = {
   },
   "glog.reach_on_slot": {
     kind: "boot",
-    how: "the daily read at start runs every live group's reach pass",
+    how: "a wake has something to read only when a slot or a box was written since the group's last settled look (the server's change mark moved) or when that look did not settle (no mark was kept); either way the start's check runs the reach pass, and for every group when the server names no mark",
     evidence: [
       [
         "src/infrastructure/grouplog/GroupLogRuntime.ts",
-        'await this.reachNow(conv, "daily", await this.slotStaleForDaily(conv));',
+        'const due = cause === "daily" || read.mark === null || kept !== lookMark(read.mark);',
+      ],
+      [
+        "src/infrastructure/grouplog/GroupLogRuntime.ts",
+        'await this.reachNow(conv, "daily", stale);',
+      ],
+      [
+        "src/infrastructure/grouplog/GroupLogRuntime.ts",
+        "else await this.deps.store.clearReachMark(conv, tx);",
       ],
     ],
   },
@@ -224,8 +235,9 @@ describe("every after-commit label and what brings its work back", () => {
 
   it("the boot road runs: the group log's duties start with the daily read", () => {
     const wiring = read("src/infrastructure/grouplog/wiring.ts");
+    // MUTATION: a kept time or a rest before the reads — the boot road is skipped or late.
     expect(wiring).toMatch(
-      /start\(\): void \{\s*this\.deps\.run\("glog\.daily", \(\) => this\.daily\(\)\);/,
+      /start\(\): void \{\s*this\.deps\.run\("glog\.daily", async \(\) => \{\s*const read = await this\.readBehind\(\)\.catch\([\s\S]{0,900}?await this\.daily\("start", read\);/,
     );
   });
 });

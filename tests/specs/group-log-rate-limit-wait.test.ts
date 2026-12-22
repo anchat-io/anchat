@@ -84,7 +84,7 @@ describe("a notice's read rate-limited past the in-place waits", () => {
     const m1 = w.devices.get("m1")!;
     const before = await w.tailOf("m1");
     jest
-      .spyOn(m1.reader, "catchUp")
+      .spyOn(m1.reader, "catchUpMarked")
       .mockRejectedValueOnce(limited("group-log-read", 366))
       .mockRejectedValue(limited("group-log-read", 366));
     const ownTail = await noticeToM1(w);
@@ -120,7 +120,7 @@ describe("a notice's read rate-limited past the in-place waits", () => {
     expect(pending(w, "m1").map(x => x.ms)).toEqual([RATE_LIMIT_MIN_WAIT_MS]);
 
     // The server lets it through: the entry is read.
-    jest.mocked(m1.reader.catchUp).mockRestore();
+    jest.mocked(m1.reader.catchUpMarked).mockRestore();
     t = pending(w, "m1")[0];
     t.cleared = true;
     t.fn();
@@ -163,7 +163,7 @@ describe("a notice's read rate-limited past the in-place waits", () => {
   it("a limit that names no wait is run again after the client's own bound", async () => {
     const w = await connectedGroup();
     const m1 = w.devices.get("m1")!;
-    jest.spyOn(m1.reader, "catchUp").mockRejectedValueOnce(limited("group-log-read", null));
+    jest.spyOn(m1.reader, "catchUpMarked").mockRejectedValueOnce(limited("group-log-read", null));
     await noticeToM1(w);
     expect(pending(w, "m1").map(t => t.ms)).toEqual([RATE_LIMIT_UNNAMED_WAIT_MS]);
     expect(error).not.toHaveBeenCalled();
@@ -173,7 +173,7 @@ describe("a notice's read rate-limited past the in-place waits", () => {
     const w = await connectedGroup();
     const m1 = w.devices.get("m1")!;
     const boom = new Error("applier exploded");
-    jest.spyOn(m1.reader, "catchUp").mockRejectedValueOnce(boom);
+    jest.spyOn(m1.reader, "catchUpMarked").mockRejectedValueOnce(boom);
     await noticeToM1(w);
     expect(error).toHaveBeenCalledWith("after_commit.failed", boom, {
       label: "glog.read_on_notice",
@@ -185,7 +185,7 @@ describe("a notice's read rate-limited past the in-place waits", () => {
   it("the stack's stop cancels the wait", async () => {
     const w = await connectedGroup();
     const m1 = w.devices.get("m1")!;
-    jest.spyOn(m1.reader, "catchUp").mockRejectedValueOnce(limited("group-log-read", 366));
+    jest.spyOn(m1.reader, "catchUpMarked").mockRejectedValueOnce(limited("group-log-read", 366));
     await noticeToM1(w);
     expect(pending(w, "m1")).toHaveLength(1);
     m1.runtime.stop();
@@ -260,7 +260,7 @@ describe("a key's read and a roster advance's read rate-limited (catchUpMeasured
     const w = await connectedGroup();
     const m1 = w.devices.get("m1")!;
     const catchUp = jest
-      .spyOn(m1.reader, "catchUp")
+      .spyOn(m1.reader, "catchUpMarked")
       .mockRejectedValueOnce(limited("group-log-read", 700));
     // MUTATION (catchUp straight): readForKey rejects; `glog.read_for_key_failed` is an ERROR.
     await expect(m1.runtime.readForKey(CONV)).resolves.toBeUndefined();
@@ -275,6 +275,32 @@ describe("a key's read and a roster advance's read rate-limited (catchUpMeasured
     await settle();
     await w.lifetime.idle();
     expect(catchUp).toHaveBeenCalledTimes(2);
+    expect(error).not.toHaveBeenCalled();
+  });
+});
+
+describe("a start's read of a group rate-limited", () => {
+  it("is the group's wait, never its failure: the read and the look run at the server's time", async () => {
+    const w = await connectedGroup();
+    const m1 = w.devices.get("m1")!;
+    const catchUp = jest
+      .spyOn(m1.reader, "catchUpMarked")
+      .mockRejectedValueOnce(limited("group-log-read", 1_500));
+    // MUTATION (catchUp straight): the limit is thrown, the group fails, and its log is not
+    //   read again until the next launch.
+    await expect(m1.runtime.dailyRead(CONV, "start")).resolves.toBe("waiting");
+    expect(said(warn, "glog.rate_limit_wait")).toContainEqual(
+      expect.objectContaining({ step: "read", conversation_id: CONV }),
+    );
+    const pass = jest.spyOn(m1.reach, "pass");
+    const t = pending(w, "m1")[0];
+    t.cleared = true;
+    t.fn();
+    await settle();
+    await w.lifetime.idle();
+    // The wait reads the log and then looks at the slots and boxes, as the check would have.
+    expect(catchUp).toHaveBeenCalledTimes(2);
+    expect(pass).toHaveBeenCalledTimes(1);
     expect(error).not.toHaveBeenCalled();
   });
 });
@@ -304,7 +330,7 @@ describe("The re-run's bounds and what a failure must not lose", () => {
     const m1 = w.devices.get("m1")!;
     const boom = new Error("applier exploded");
     const catchUp = jest
-      .spyOn(m1.reader, "catchUp")
+      .spyOn(m1.reader, "catchUpMarked")
       .mockRejectedValueOnce(limited("group-log-read", 2_000))
       .mockRejectedValueOnce(boom);
     const pass = jest
@@ -334,7 +360,7 @@ describe("The re-run's bounds and what a failure must not lose", () => {
     const w = await connectedGroup();
     const own = w.devices.get("own")!;
     const catchUp = jest
-      .spyOn(own.reader, "catchUp")
+      .spyOn(own.reader, "catchUpMarked")
       .mockRejectedValueOnce(limited("group-log-read", 2_000));
     // MUTATION (recorded and counted): 1, and the second proof below reads nothing.
     expect(await own.runtime.readOnRosterAdvance(accountOf("m1"), 4)).toBe(0);
@@ -390,7 +416,7 @@ describe("a re-run's failed read never skips the secret want it held", () => {
     const logId = (await m1.db.runInTransaction(tx => m1.store.load(CONV, tx)))!.logId;
     const boom = new Error("applier exploded");
     const catchUp = jest
-      .spyOn(m1.reader, "catchUp")
+      .spyOn(m1.reader, "catchUpMarked")
       .mockRejectedValueOnce(limited("group-log-read", 3_000))
       .mockRejectedValueOnce(boom);
     // The wait holds a read (a key's read, limited)…

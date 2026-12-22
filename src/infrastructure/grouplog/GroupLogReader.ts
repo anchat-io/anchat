@@ -45,6 +45,17 @@ export class GroupLogReader {
    * old id finds the log again by `conversationOfLog`).
    */
   async catchUp(conversationId: string): Promise<GroupLogApplyReport[]> {
+    return (await this.catchUpMarked(conversationId)).reports;
+  }
+
+  /**
+   * `catchUp`, with the change mark of the read's last answer (`GlogReadAnswer.changeMark`):
+   * what the log's server state was named when this device last read it. Null when the server
+   * named none, the log ended, or nothing was read.
+   */
+  async catchUpMarked(
+    conversationId: string,
+  ): Promise<{ reports: GroupLogApplyReport[]; changeMark: Uint8Array | null }> {
     try {
       return await this.catchUpOnce(conversationId);
     } catch (err) {
@@ -62,14 +73,17 @@ export class GroupLogReader {
       if (!moved) {
         // The proven id already holds a log here: the provisional follow is dropped.
         await this.deps.db.runInTransaction(tx => this.deps.store.forget(err.held, tx));
-        return [];
+        return { reports: [], changeMark: null };
       }
       return this.catchUpOnce(err.proven);
     }
   }
 
-  private async catchUpOnce(conversationId: string): Promise<GroupLogApplyReport[]> {
+  private async catchUpOnce(
+    conversationId: string,
+  ): Promise<{ reports: GroupLogApplyReport[]; changeMark: Uint8Array | null }> {
     const reports: GroupLogApplyReport[] = [];
+    let changeMark: Uint8Array | null = null;
     for (let page = 0; page < MAX_PAGES; page++) {
       const s = await this.deps.store.load(conversationId, this.deps.db);
       if (!s || s.state !== "live") break;
@@ -86,6 +100,7 @@ export class GroupLogReader {
         });
       } catch (err) {
         if (!(err instanceof GlogGoneError)) throw err;
+        changeMark = null;
         const gone = err;
         reports.push(
           await this.deps.db.runInTransaction(tx =>
@@ -105,8 +120,10 @@ export class GroupLogReader {
         return this.deps.applier.applyPage(conversationId, answer.entries, tx, answer.kept);
       });
       reports.push(report);
+      // A page that stopped short left the log unread past it: no mark stands for it.
+      changeMark = report.stopped ? null : answer.changeMark;
       if (report.stopped || !answer.more || answer.entries.length === 0) break;
     }
-    return reports;
+    return { reports, changeMark };
   }
 }

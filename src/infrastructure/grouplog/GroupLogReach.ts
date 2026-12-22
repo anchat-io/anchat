@@ -159,6 +159,46 @@ export interface ReachReport {
   keysRevoked: string[];
   /** Steps a refusal by name ended (read again, then the next pass). */
   refused: string[];
+  /**
+   * The pass left nothing a later pass over the same server state would do differently: no step
+   * refused, every slot and box it asked for came, every slot it fetched was accepted or refused
+   * for good, every box that opened for this account gave a door held or adopted, and every write
+   * it owed landed. What lets the caller keep the log's change mark (`indexMarks`).
+   */
+  settled: boolean;
+  /**
+   * The change mark of every index answer the pass got (null for one that named none), and
+   * whether it read both indexes. Read with the rows they came with, so a mark here is never
+   * newer than what the pass judged.
+   */
+  indexMarks: { marks: Array<Uint8Array | null>; slotIndexRead: boolean; boxIndexRead: boolean };
+  /**
+   * The group's `reach_epoch` as the pass's first transaction read it: a mark is kept for the
+   * pass only while it still stands (`GroupLogStore.putReachMark`).
+   */
+  epoch: number;
+}
+
+/**
+ * Slot verdicts a later pass over the same server state reaches again whatever this device
+ * receives meanwhile: decided before any network proof, on what the log and this device's own
+ * rows say. Any other verdict waits on something that may come (a door, a roster, a key).
+ */
+const SETTLED_SLOT_VERDICTS: ReadonlySet<SlotVerdict> = new Set<SlotVerdict>([
+  "accepted",
+  "GROUP_SLOT_TOKEN_MISMATCH",
+  "GROUP_SLOT_NOT_MEMBER",
+  "GROUP_SLOT_KEY_COUNTER",
+  "GROUP_SLOT_GENERATION",
+  "GROUP_SLOT_SEQ_OLD",
+]);
+
+/** What one pass noted as it went: what it left unsettled, and its index answers' marks. */
+interface PassNotes {
+  unsettled: string[];
+  marks: Array<Uint8Array | null>;
+  slotIndexRead: boolean;
+  boxIndexRead: boolean;
 }
 
 const eq = (a: Uint8Array | null | undefined, b: Uint8Array | null | undefined): boolean =>
@@ -239,7 +279,11 @@ export class GroupLogReach {
    * device's key not to be had) makes the write WAIT, by name: the slot stays owed
    * (`slotStale`) and the next pass writes it. A number is never guessed.
    */
-  async writeSlot(conv: string, index?: GlogSlotIndexAnswer): Promise<"written" | string> {
+  async writeSlot(
+    conv: string,
+    index?: GlogSlotIndexAnswer,
+    notes?: PassNotes,
+  ): Promise<"written" | string> {
     let idx = index ?? null;
     for (let attempt = 0; attempt < 4; attempt++) {
       const prep = await this.deps.db.runInTransaction(async tx => {
@@ -254,10 +298,13 @@ export class GroupLogReach {
       });
       if (typeof prep === "string") return prep;
       const { c } = prep;
-      idx ??= await this.deps.transport.slotIndex({
-        logId: c.s.logId,
-        readToken: await this.deps.tokens.readToken(),
-      });
+      if (!idx) {
+        idx = await this.deps.transport.slotIndex({
+          logId: c.s.logId,
+          readToken: await this.deps.tokens.readToken(),
+        });
+        notes?.marks.push(idx.changeMark);
+      }
       const standing = await this.standing(c, prep, idx);
       // Read once per attempt: a put refused as stale reads what stands again.
       idx = null;
@@ -468,71 +515,103 @@ export class GroupLogReach {
    * Put the boxes this device owes, re-minting those older than the door epoch
    * or of an older generation. Returns the accounts a box was put for, one per row.
    */
-  async writeBoxes(conv: string): Promise<Array<{ accountId: string; kind: "door" | "rejoin" }>> {
-    const plan = await this.deps.db.runInTransaction(async tx => {
-      const c = await this.ctx(conv, tx);
-      if (typeof c === "string") return null;
-      const st = this.deps.store;
-      const head = c.s.head!.link;
-      const members = await st.memberKeys(conv, tx);
-      const peers = await st.peers(conv, tx);
-      const held = new Map((await st.boxes(conv, tx)).map(b => [`${b.accountId}:${b.kind}`, b]));
-      const now = this.deps.nowMs();
-      // The own roster, read once for the whole reach: every member's "to" road is
-      // judged against it.
-      // MUTATION: read per member — a 256-member group reads the own roster 255 times a pass.
-      const own = await this.deps.peers.ownStandingDevices(tx);
-      const owed: OwedBox[] = [];
-      for (const m of head.members) {
-        if (m.userId === this.deps.selfUserId || m.status !== "ACCEPTED") continue;
-        if (await this.deps.peers.isBlocked(m.userId, tx)) {
-          // No box for X while the block holds.
+  async writeBoxes(
+    conv: string,
+    notes?: PassNotes,
+  ): Promise<Array<{ accountId: string; kind: "door" | "rejoin" }>> {
+    const plan = await this.deps.db.runInTransaction(tx => this.planBoxes(conv, tx, true));
+    if (!plan) return [];
+    return this.writePlanned(conv, plan, notes);
+  }
+
+  /**
+   * Whether this device owes the group a box now: the plan `writeBoxes` would put, read from
+   * this device's rows alone and writing nothing (no box dropped, no fact noted). What a start
+   * asks before it skips a group's look.
+   * MUTATION: always false — a box due on the door epoch is never renewed at a start.
+   */
+  async boxesOwed(conv: string): Promise<boolean> {
+    const plan = await this.deps.db.runInTransaction(tx => this.planBoxes(conv, tx, false));
+    return plan !== null && plan.owed.length > 0;
+  }
+
+  /**
+   * The boxes owed in one transaction. `write`: what the plan settles on the way (a box no longer
+   * needed dropped, a recorded key that fails its check noted) is written; without it, nothing.
+   */
+  private async planBoxes(
+    conv: string,
+    tx: Tx,
+    write: boolean,
+  ): Promise<{ c: Ctx; owed: OwedBox[] } | null> {
+    const c = await this.ctx(conv, tx);
+    if (typeof c === "string") return null;
+    const st = this.deps.store;
+    const head = c.s.head!.link;
+    const members = await st.memberKeys(conv, tx);
+    const peers = await st.peers(conv, tx);
+    const held = new Map((await st.boxes(conv, tx)).map(b => [`${b.accountId}:${b.kind}`, b]));
+    const now = this.deps.nowMs();
+    // The own roster, read once for the whole reach: every member's "to" road is
+    // judged against it.
+    // MUTATION: read per member — a 256-member group reads the own roster 255 times a pass.
+    const own = await this.deps.peers.ownStandingDevices(tx);
+    const owed: OwedBox[] = [];
+    for (const m of head.members) {
+      if (m.userId === this.deps.selfUserId || m.status !== "ACCEPTED") continue;
+      if (await this.deps.peers.isBlocked(m.userId, tx)) {
+        // No box for X while the block holds.
+        continue;
+      }
+      const keys = members.get(m.userId);
+      const rec = keys?.record;
+      const peer = peers.get(m.userId) ?? emptyPeer(m.userId);
+      const { from, to, handing } = await this.deps.peers.roads(m.userId, tx, own);
+      // A box held is fresh while it is of this generation, younger than the door epoch, AND
+      // its own door is still live on the pair's record. Whoever revoked that door (a
+      // co-member's revocation re-handed, a door rotation, a DM's close) left a box nobody can
+      // open a door with: it counted as fresh, so no box replaced it until the set moved, and a
+      // co-member this device holds no door from could reach it no way at all (a new linked iPhone's messages waited three minutes for the owner's rekey).
+      // Asked only for a box that is otherwise not owed again: the short-circuits below.
+      // MUTATION: the door not asked — the revoked box stays "fresh" and no box replaces it.
+      const fresh = async (kind: "door" | "rejoin"): Promise<boolean> => {
+        const b = held.get(`${m.userId}:${kind}`);
+        if (!b || b.setGen !== c.s.setGen || now - b.mintedMs >= BOX_DOOR_EPOCH_MS) return false;
+        if (await this.deps.peers.handedDoorLive(m.userId, b.doorId, tx)) return true;
+        logger.info("glog.box_fresh_but_door_revoked", { conversation_id: conv, kind });
+        return false;
+      };
+      // `box_pub` is known from a light checkpoint too (beside the hash), so a door box is owed
+      // to a member this device holds only hashes of.
+      // A hand-over to the member on its way stands in for the box while it travels (`handing`): it is the member's road to us, proved when nothing covers; and so does a
+      // live hand-over sealed proofed, for a member merely offline.
+      // MUTATION: `handing` not asked — a device removal mints a box beside every co-member's
+      //   forced hand-over.
+      if (keys && !peer.keysRevoked && (!from || (!to && !handing)) && !(await fresh("door"))) {
+        owed.push({ account: m.userId, kind: "door", boxPub: keys.boxPub });
+      }
+      if (from && to && write) await st.dropBox(conv, m.userId, "door", tx);
+      // A rejoin box, from an admin's device, when it holds no live door from the member.
+      if (c.admin && m.role !== "OWNER" && rec?.rejoin && !from && !(await fresh("rejoin"))) {
+        if (!peer.recoveryPub) continue; // never verified the member's roster: no box
+        if (
+          !verifyEd25519Strict(rec.rejoin.sig, rejoinPubMessage(rec.rejoin.pub), peer.recoveryPub)
+        ) {
+          if (write) await st.putFact(conv, null, "GROUP_REJOIN_KEY_MISMATCH", m.userId, tx);
           continue;
         }
-        const keys = members.get(m.userId);
-        const rec = keys?.record;
-        const peer = peers.get(m.userId) ?? emptyPeer(m.userId);
-        const { from, to, handing } = await this.deps.peers.roads(m.userId, tx, own);
-        // A box held is fresh while it is of this generation, younger than the door epoch, AND
-        // its own door is still live on the pair's record. Whoever revoked that door (a
-        // co-member's revocation re-handed, a door rotation, a DM's close) left a box nobody can
-        // open a door with: it counted as fresh, so no box replaced it until the set moved, and a
-        // co-member this device holds no door from could reach it no way at all (a new linked iPhone's messages waited three minutes for the owner's rekey).
-        // Asked only for a box that is otherwise not owed again: the short-circuits below.
-        // MUTATION: the door not asked — the revoked box stays "fresh" and no box replaces it.
-        const fresh = async (kind: "door" | "rejoin"): Promise<boolean> => {
-          const b = held.get(`${m.userId}:${kind}`);
-          if (!b || b.setGen !== c.s.setGen || now - b.mintedMs >= BOX_DOOR_EPOCH_MS) return false;
-          if (await this.deps.peers.handedDoorLive(m.userId, b.doorId, tx)) return true;
-          logger.info("glog.box_fresh_but_door_revoked", { conversation_id: conv, kind });
-          return false;
-        };
-        // `box_pub` is known from a light checkpoint too (beside the hash), so a door box is owed
-        // to a member this device holds only hashes of.
-        // A hand-over to the member on its way stands in for the box while it travels (`handing`): it is the member's road to us, proved when nothing covers; and so does a
-        // live hand-over sealed proofed, for a member merely offline.
-        // MUTATION: `handing` not asked — a device removal mints a box beside every co-member's
-        //   forced hand-over.
-        if (keys && !peer.keysRevoked && (!from || (!to && !handing)) && !(await fresh("door"))) {
-          owed.push({ account: m.userId, kind: "door", boxPub: keys.boxPub });
-        }
-        if (from && to) await st.dropBox(conv, m.userId, "door", tx);
-        // A rejoin box, from an admin's device, when it holds no live door from the member.
-        if (c.admin && m.role !== "OWNER" && rec?.rejoin && !from && !(await fresh("rejoin"))) {
-          if (!peer.recoveryPub) continue; // never verified the member's roster: no box
-          if (
-            !verifyEd25519Strict(rec.rejoin.sig, rejoinPubMessage(rec.rejoin.pub), peer.recoveryPub)
-          ) {
-            await st.putFact(conv, null, "GROUP_REJOIN_KEY_MISMATCH", m.userId, tx);
-            continue;
-          }
-          owed.push({ account: m.userId, kind: "rejoin", rejoin: rec.rejoin.pub });
-        }
-        if (from) await st.dropBox(conv, m.userId, "rejoin", tx);
+        owed.push({ account: m.userId, kind: "rejoin", rejoin: rec.rejoin.pub });
       }
-      return { c, owed };
-    });
-    if (!plan) return [];
+      if (from && write) await st.dropBox(conv, m.userId, "rejoin", tx);
+    }
+    return { c, owed };
+  }
+
+  private async writePlanned(
+    conv: string,
+    plan: { c: Ctx; owed: OwedBox[] },
+    notes?: PassNotes,
+  ): Promise<Array<{ accountId: string; kind: "door" | "rejoin" }>> {
     // A rejoin box is signed as the account, whose secret opens only unlocked. Unsealed once for the pass, BEFORE any door is handed for it:
     // locked, the rejoin boxes of this pass are left owed (the next pass plans them again,
     // they are not fresh) and the door boxes go as always.
@@ -544,11 +623,12 @@ export class GroupLogReach {
       } catch (err) {
         if (!(err instanceof AccountIdentityLockedError)) throw err;
         owed = owed.filter(o => o.kind !== "rejoin");
+        notes?.unsettled.push("rejoin-box-locked");
         logger.info("glog.rejoin_box_waits_unlock", { conversation_id: conv });
       }
     }
     try {
-      return await this.putBoxes(conv, plan, owed, identity);
+      return await this.putBoxes(conv, plan, owed, identity, notes);
     } finally {
       identity?.secretKey.fill(0);
     }
@@ -559,6 +639,7 @@ export class GroupLogReach {
     plan: { c: Ctx; owed: OwedBox[] },
     owed: OwedBox[],
     identity: AccountIdentityKeyPair | null,
+    notes?: PassNotes,
   ): Promise<Array<{ accountId: string; kind: "door" | "rejoin" }>> {
     const put: Array<{ accountId: string; kind: "door" | "rejoin" }> = [];
     for (const o of owed) {
@@ -569,6 +650,7 @@ export class GroupLogReach {
         // The pool refills on the door pass; the box is owed at the next write. A block
         // between the plan and here writes none.
         logger.info("glog.box_waiting", { kind: o.kind, reason: handed.refused });
+        notes?.unsettled.push("box-waiting");
         continue;
       }
       const door = handed.door;
@@ -598,6 +680,7 @@ export class GroupLogReach {
         await this.deps.db.runInTransaction(tx =>
           this.deps.store.putFact(conv, null, "GROUP_BOX_KEY_INVALID", o.account, tx),
         );
+        notes?.unsettled.push("box-key-invalid");
         continue;
       }
       const sig = glogTokenSign(
@@ -641,7 +724,7 @@ export class GroupLogReach {
    * the co-members whose door this read ADOPTED: a pair this device could not reach before.
    * A box from a co-member this device already reaches, and has proved, is not read again.
    */
-  async readBoxes(conv: string): Promise<string[]> {
+  async readBoxes(conv: string, notes?: PassNotes): Promise<string[]> {
     const pre = await this.deps.db.runInTransaction(async tx => {
       const s = await this.deps.store.load(conv, tx);
       if (!s || s.state !== "live" || !s.head) return null;
@@ -649,12 +732,16 @@ export class GroupLogReach {
       return { s, boxSecrets: secrets.map(x => glogMemberKeys(x.secret).boxX.secret) };
     });
     if (!pre || pre.boxSecrets.length === 0) return [];
-    const rows = await this.deps.transport.boxIndex({
+    const index = await this.deps.transport.boxIndex({
       logId: pre.s.logId,
       readToken: await this.deps.tokens.readToken(),
     });
+    if (notes) {
+      notes.marks.push(index.changeMark);
+      notes.boxIndexRead = true;
+    }
     // The current generation's rows and the one before (a box put just before a rekey).
-    const fetchable = rows.filter(r => r.setGen >= (pre.s.setGen ?? 0) - 1).map(r => r.boxId);
+    const fetchable = index.rows.filter(r => r.setGen >= (pre.s.setGen ?? 0) - 1).map(r => r.boxId);
     if (fetchable.length === 0) return [];
     const blobs: Uint8Array[] = [];
     for (let i = 0; i < fetchable.length; i += GLOG_SLOT_GET_MAX * 4) {
@@ -666,6 +753,8 @@ export class GroupLogReach {
         })),
       );
     }
+    // A box asked for and not served is read again by the next look.
+    if (blobs.length < fetchable.length) notes?.unsettled.push("box-unserved");
     const adopted: string[] = [];
     for (const blob of blobs) {
       let box = null;
@@ -687,6 +776,8 @@ export class GroupLogReach {
       if (known) continue;
       const out = await this.proveAndAdopt(conv, box.from, member.accountPublicKey, box.door);
       if (out === "adopted") adopted.push(box.from);
+      // A door not proved, refused or from a blocked sender may prove another time.
+      if (out === "refused") notes?.unsettled.push("box-door-refused");
     }
     return adopted;
   }
@@ -740,7 +831,10 @@ export class GroupLogReach {
   }
 
   /** `readSlots`, with the index it read: the pass hands it to its own slot's write. */
-  private async readSlotsAndIndex(conv: string): Promise<{
+  private async readSlotsAndIndex(
+    conv: string,
+    notes?: PassNotes,
+  ): Promise<{
     slots: Array<{ accountId: string; verdict: SlotVerdict }>;
     index: GlogSlotIndexAnswer | null;
   }> {
@@ -764,6 +858,10 @@ export class GroupLogReach {
       logId: pre.s.logId,
       readToken: await this.deps.tokens.readToken(),
     });
+    if (notes) {
+      notes.marks.push(idx.changeMark);
+      notes.slotIndexRead = true;
+    }
     const wanted: Array<{ row: (typeof idx.slots)[number]; accountId: string }> = [];
     for (const row of idx.slots) {
       const map = pre.maps.get(row.setGen);
@@ -781,6 +879,7 @@ export class GroupLogReach {
       if (!this.deps.receiptKeys().some(k => verifyEd25519Strict(row.receipt, msg, k))) {
         // A slot receipt that does not verify is the server's: named, the slot not read.
         logger.warn("glog.slot_receipt_invalid", { set_gen: row.setGen });
+        notes?.unsettled.push("slot-receipt-invalid");
         continue;
       }
       wanted.push({ row, accountId: owner.accountId });
@@ -799,9 +898,13 @@ export class GroupLogReach {
       for (const w of chunk) {
         if (done.has(w.accountId)) continue;
         const blob = blobs.find(b => eq(sha256Of(b), w.row.blobHash));
-        if (!blob) continue;
+        if (!blob) {
+          notes?.unsettled.push("slot-unserved");
+          continue;
+        }
         const v = await this.judgeSlot(conv, pre.s, pre.keys, w.accountId, w.row, blob);
         out.push({ accountId: w.accountId, verdict: v });
+        if (!SETTLED_SLOT_VERDICTS.has(v)) notes?.unsettled.push(v);
         if (v === "accepted") done.add(w.accountId);
       }
     }
@@ -932,6 +1035,15 @@ export class GroupLogReach {
    */
   async pass(conv: string, opts: { writeSlot: boolean }): Promise<ReachReport> {
     const refused: string[] = [];
+    const notes: PassNotes = {
+      unsettled: [],
+      marks: [],
+      slotIndexRead: false,
+      boxIndexRead: false,
+    };
+    // Read first: a secret or an entry that lands while the pass runs raises it, and the pass
+    // then keeps no mark.
+    const epoch = await this.deps.db.runInTransaction(tx => this.deps.store.reachEpoch(conv, tx));
     const step = async <T>(f: () => Promise<T>, none: T): Promise<T> => {
       try {
         return await f();
@@ -942,18 +1054,21 @@ export class GroupLogReach {
         return none;
       }
     };
-    const doorsAdopted = await step(() => this.readBoxes(conv), [] as string[]);
-    const read = await step(() => this.readSlotsAndIndex(conv), {
+    const doorsAdopted = await step(() => this.readBoxes(conv, notes), [] as string[]);
+    const read = await step(() => this.readSlotsAndIndex(conv, notes), {
       slots: [] as ReachReport["slots"],
       index: null,
     });
     const slots = read.slots;
     // The index the read just paid for is the one the write counts above.
     const slotWritten = opts.writeSlot
-      ? (await step(() => this.writeSlot(conv, read.index ?? undefined), "refused")) === "written"
+      ? (await step(() => this.writeSlot(conv, read.index ?? undefined, notes), "refused")) ===
+        "written"
       : false;
+    // A slot asked for and not written (it waits, or was refused) is owed again.
+    if (opts.writeSlot && !slotWritten) notes.unsettled.push("slot-not-written");
     // A door adopted now may leave the peer without this device's door: its box goes here.
-    const boxes = await step(() => this.writeBoxes(conv), [] as ReachReport["boxesFor"]);
+    const boxes = await step(() => this.writeBoxes(conv, notes), [] as ReachReport["boxesFor"]);
     // A door box put for a co-member this device cannot reach wakes nobody: that co-member may
     // have read the boxes just before this put, and put its own box for this account just after
     // this device read them — two phones on the same notice, each waiting for the other. So the
@@ -961,7 +1076,7 @@ export class GroupLogReach {
     // the other's put (each re-read follows its own put), adopts, and wakes the other.
     // MUTATION: no second read — two strangers that run their passes together stay unreached.
     if (await this.anyUnreachable(boxes.filter(b => b.kind === "door").map(b => b.accountId))) {
-      doorsAdopted.push(...(await step(() => this.readBoxes(conv), [] as string[])));
+      doorsAdopted.push(...(await step(() => this.readBoxes(conv, notes), [] as string[])));
     }
     const woken = await this.wakeReached(
       conv,
@@ -977,6 +1092,15 @@ export class GroupLogReach {
       keysRevoked: [],
       refused,
       woken,
+      // MUTATION: always true — a pass that left a slot or a box for later keeps its mark, and
+      //   the later pass never comes until someone writes in the group.
+      settled: refused.length === 0 && notes.unsettled.length === 0,
+      indexMarks: {
+        marks: notes.marks,
+        slotIndexRead: notes.slotIndexRead,
+        boxIndexRead: notes.boxIndexRead,
+      },
+      epoch,
     };
   }
 
@@ -1059,7 +1183,7 @@ export class GroupLogReach {
     rejoinKey: Extract<SealOpenKey, { form: "hybrid" }>,
     isBlocked: (accountId: string) => Promise<boolean>,
   ): Promise<RejoinBox[]> {
-    const rows = await this.deps.transport.boxIndex({
+    const { rows } = await this.deps.transport.boxIndex({
       logId,
       readToken: await this.deps.tokens.readToken(),
     });

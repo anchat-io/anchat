@@ -883,6 +883,11 @@ export class GroupLogApplier {
       }
     }
     await this.persist(w, tx);
+    // An applied entry changes what a look at the slots and boxes reads (the members, the set,
+    // the generation): a look that ran before it keeps no mark, in this page's transaction.
+    // MUTATION: not raised — a look that read the old set before the page keeps its mark, and
+    //   the new member's slot and box wait for the next write in the group.
+    if (report.entriesApplied > 0) await this.deps.store.reachInputChanged(conversationId, tx);
     report.tailRev = s.tailRev;
     return report;
   }
@@ -2950,4 +2955,34 @@ export class ProvisionalGroupContradicted extends Error {
     super("GROUP_LOG_PROVISIONAL_CONTRADICTED");
     this.name = "ProvisionalGroupContradicted";
   }
+}
+
+/**
+ * A `glog.notice` held while the group log is not attached (`GroupLogControlInbox`), in a run
+ * whose attach follows: its receipt is noted now, in the deposit's transaction, so the group is
+ * known to be behind from this moment (a listed sender's message waits for the log's read, which
+ * the attach makes first). Local only, and only a receipt the namespace's pinned keys signed,
+ * above the applied tail, for a live log this device follows, at a rev it holds no receipt for.
+ * Everything else is left to the attach, where the held control is judged whole (`noteReceipt`:
+ * an equivocation freezes the log).
+ * MUTATION: not noted — until the attach, the group is not known to be behind.
+ */
+export async function noteHeldNoticeReceipt(
+  deps: {
+    store: Pick<GroupLogStore, "conversationOfLog" | "load" | "heldReceipt" | "putHeldReceipt">;
+    receiptKeys: () => Uint8Array[];
+  },
+  c: { logId: Uint8Array; rev: number; entryHash: Uint8Array; receipt: Uint8Array },
+  tx: Tx,
+): Promise<boolean> {
+  const conv = await deps.store.conversationOfLog(c.logId, tx);
+  if (!conv) return false;
+  const s = await deps.store.load(conv, tx);
+  if (!s || s.state !== "live") return false;
+  if (s.tailRev !== null && c.rev <= s.tailRev) return false;
+  const msg = receiptMessage(s.logId, c.rev, c.entryHash);
+  if (!deps.receiptKeys().some(k => verifyEd25519Strict(c.receipt, msg, k))) return false;
+  if (await deps.store.heldReceipt(conv, c.rev, tx)) return false;
+  await deps.store.putHeldReceipt(conv, c.rev, c.entryHash, c.receipt, tx);
+  return true;
 }
