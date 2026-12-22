@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.anchat.screenlight'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.anchatscreenlight"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}

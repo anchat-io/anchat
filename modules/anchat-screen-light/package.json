@@ -1,0 +1,12 @@
+{
+  "name": "anchat-screen-light",
+  "version": "0.1.0",
+  "description": "The screen at full brightness while a friend code is on show, and as the person set it again when it is not (src/shared/hooks/screenLight.ts)",
+  "author": "AnChat",
+  "authors": ["AnChat"],
+  "license": "AGPL-3.0-only",
+  "scripts": {},
+  "peerDependencies": {
+    "expo": "*"
+  }
+}
