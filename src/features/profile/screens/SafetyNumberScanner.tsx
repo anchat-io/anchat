@@ -26,6 +26,10 @@
  * camera pointed at a room reads posters, receipts and wifi codes; surfacing
  * each as a failure would bury the outcome that matters. The screen that owns
  * this decides what to say — see `describeScanOutcome`.
+ *
+ * The screen stays on while the camera shows, for a while after each touch
+ * (`useCodeOnScreen`): lining up two phones is slow, and a screen that sleeps
+ * meanwhile ends the scan.
  */
 
 import { beginAppExcursion } from "@/infrastructure/lifecycle/appExcursion";
@@ -37,6 +41,7 @@ import { qrChannel } from "@/channels/qr";
 import { useTheme } from "@/ui/theme";
 import { logger } from "@/infrastructure/logger";
 import { request, usePermissionStatus } from "@/infrastructure/permissions";
+import { useCodeOnScreen } from "@/shared/hooks/useCodeOnScreen";
 
 /** What the scanner says when its subject is the safety number: the original wording, unchanged. */
 const SAFETY_NUMBER_WORDS = {
@@ -72,6 +77,8 @@ export function SafetyNumberScanner({
   const permission = usePermissionStatus("camera");
   const handled = useRef(false);
   const asked = useRef(false);
+  // MUTATION: not held — the screen sleeps while two phones are lined up.
+  const touched = useCodeOnScreen(permission?.state === "granted", "code-scanner");
 
   useEffect(() => {
     // Opening the scanner is the action that needs the camera, so a prompt never
@@ -132,7 +139,7 @@ export function SafetyNumberScanner({
   }
 
   return (
-    <View style={[styles.fill, { backgroundColor: "#000000" }]}>
+    <View style={[styles.fill, { backgroundColor: "#000000" }]} onTouchStart={touched}>
       <qrChannel.QrView style={StyleSheet.absoluteFill} onScanned={handleScan} />
       <View
         style={[styles.overlay, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 32 }]}

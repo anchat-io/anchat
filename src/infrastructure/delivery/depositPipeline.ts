@@ -619,6 +619,11 @@ export class DepositPipeline {
    */
   private unreadableInRun = new Set<string>();
   /**
+   * The first contacts (by seq) whose reply door served a roster judged current, between that read
+   * and their open in the same pass: what the applier vouches for a scanner on. Taken at the open.
+   */
+  private readonly replyRostersCurrent = new Set<number>();
+  /**
    * The door reads this page started (`startPageSenderReads`), by sender: the judge awaits the
    * same read and its outcome, never a second socket for a read that failed.
    * MUTATION: read again at the judge — a door that does not answer is asked twice per page.
@@ -1437,15 +1442,26 @@ export class DepositPipeline {
     seq: number,
     pulledAtMs: number,
     where: "page" | "retry",
+    doorKind: DoorKind,
   ): Promise<SenderVerdict> {
     try {
       if (opened.kind === DEPOSIT_KIND.INTRO_HANDSHAKE) {
         const { replyDoorToken } = readIntroHandshakeBody(opened.body);
-        const door = await this.deps.rosters.readReplyDoor(replyDoorToken);
+        // Through this account's friend code (the server's word on the deposit): the person who
+        // showed it is waiting on its screen. Through the intro door the request card waits anyway.
+        // MUTATION: always background — the friend code's answer waits behind every other read.
+        const door = await this.deps.rosters.readReplyDoor(replyDoorToken, {
+          cls: doorKind === "qr" ? "interactive" : "background",
+          door: "carried",
+        });
         if (door.userId !== opened.senderUserId) {
           this.drop(seq, "INTRO_REPLY_DOOR_MISMATCH");
           return "dropped";
         }
+        // Carried to the applier on this deposit's event: a scanner is vouched for only over a
+        // roster judged current.
+        if (door.rosterCurrent) this.replyRostersCurrent.add(seq);
+        else this.replyRostersCurrent.delete(seq);
         return "ready";
       }
       // The hinted device is untrusted here; it only decides whether the held keys could have
@@ -1508,9 +1524,20 @@ export class DepositPipeline {
       held?: { mailboxId: string; tries: number; spk?: { spk?: string | null } };
       /** The sender's review count when this deposit was judged (`reviewMark`). */
       reviewMark?: number;
+      /**
+       * A kept plaintext's word, as it was kept, on whether its reply door's chain was current.
+       * Absent for a deposit read now: this pass's own reply-door read says it.
+       */
+      replyRosterCurrent?: boolean;
     },
     tx: Tx,
   ): Promise<Landed> {
+    // Taken whatever the outcome: kept, it is persisted with the plaintext (the same answer after
+    // a restart); dropped or held, it is gone, and a later read says it afresh.
+    // MUTATION: taken in the event case alone — a kept plaintext re-landed in this process is
+    //   vouched for, the same one after a restart is not.
+    const fromRead = this.replyRostersCurrent.delete(at.seq);
+    const replyCurrent = at.replyRosterCurrent ?? fromRead;
     switch (outcome.kind) {
       case "wait": {
         if (!at.held) throw new Error("a deposit is held with no mailbox to read it from");
@@ -1646,6 +1673,8 @@ export class DepositPipeline {
             // MUTATION: not kept — a friend QR's request kept for its sender lands as if it came
             //   through an intro door, and a Premium's own scanned friend waits for a tier check.
             ...(at.doorKind !== null ? { door_kind: at.doorKind } : {}),
+            // MUTATION: not kept — a friend kept for its roster is never verified once opened.
+            ...(replyCurrent ? { reply_roster_current: true } : {}),
           }),
           sender_user_id: outcome.senderUserId,
           reason: outcome.reason,
@@ -1657,16 +1686,20 @@ export class DepositPipeline {
           logger.info("mailbox.deposit_waits", { seq: at.seq, reason: outcome.reason });
         }
         return "kept";
-      case "event":
+      case "event": {
         // The server's word on the door, on the event its applier reads.
         // MUTATION: not set — every friend QR's request is judged by the contact rule.
+        const event =
+          at.doorKind !== null ? { ...outcome.event, doorKind: at.doorKind } : outcome.event;
+        // MUTATION: not carried — the showing side vouches for a scanner over any chain.
         return landedOf(
           await this.apply(
-            at.doorKind !== null ? { ...outcome.event, doorKind: at.doorKind } : outcome.event,
+            replyCurrent ? { ...event, replyRosterCurrent: true } : event,
             tx,
             at.createdMs,
           ),
         );
+      }
     }
   }
 
@@ -2811,6 +2844,7 @@ export class DepositPipeline {
       deposit_kind: number;
       sender_device_id?: unknown;
       door_kind?: unknown;
+      reply_roster_current?: unknown;
     };
     // A pairwise plaintext is judged again by its certificate, against the keys held for its
     // sender: the same sender step a held deposit takes first (`retryHeld`). What is held is in
@@ -2857,6 +2891,7 @@ export class DepositPipeline {
           outerKind: stored.deposit_kind,
           doorKind: keptDoorKind(stored.door_kind, row.mailbox_seq),
           createdMs: row.created_ms,
+          replyRosterCurrent: stored.reply_roster_current === true,
         },
         tx,
       );

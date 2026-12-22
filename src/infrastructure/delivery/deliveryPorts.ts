@@ -1226,12 +1226,14 @@ export function makeSenderRosters(deps: SenderRostersDeps): SenderRosters {
       return (await deps.doors.closedDoorIssuers(userId)).has(deviceId);
     },
 
-    async readReplyDoor(replyDoorToken) {
+    async readReplyDoor(replyDoorToken, how) {
       // A reply door is a contact door of the sender's: no intro token.
-      const res = (await deps.tokens.callWithToken(replyDoorToken, "door.keys", {
-        pool: "msg",
-        claim_prekeys: false,
-      })) as { user_id?: unknown; roster?: unknown; devices?: unknown } | null;
+      const res = (await deps.tokens.callWithToken(
+        replyDoorToken,
+        "door.keys",
+        { pool: "msg", claim_prekeys: false },
+        how,
+      )) as { user_id?: unknown; roster?: unknown; devices?: unknown } | null;
       if (typeof res?.user_id !== "string" || res.user_id === "") {
         throw new DoorKeysAccountMismatchError("(reply door)", res?.user_id);
       }
@@ -1239,7 +1241,13 @@ export function makeSenderRosters(deps: SenderRostersDeps): SenderRosters {
       // pinned on first use (TOFU, verified later by the safety number).
       const keys = await deps.verifier.verifyServedKeys(res.user_id, res.roster, res.devices);
       deps.cache.put(keys, deps.clock.nowMs());
-      return { userId: res.user_id };
+      // Whether a verification may rest on it: a chain refused, rolled back or with a second
+      // history pins nothing new and must vouch for no one.
+      // MUTATION: always current — a stale or refused chain is recorded verified.
+      return {
+        userId: res.user_id,
+        rosterCurrent: keys.verdict ? readARoster(keys.verdict) : false,
+      };
     },
   };
 }

@@ -345,16 +345,27 @@ export class ServedRosterVerifier {
     if (userId === this.deps.selfUserId) throw new OwnAccountNotAPeerError();
     if (!served || typeof served !== "object") throw new ServedRosterMalformedError("roster");
     const page = parseRosterChainPage(userId, served as RosterChainResponse);
-    const last = page.links.length ? page.links[page.links.length - 1].rosterVersion : null;
+    // The highest version served, whatever the links' order.
+    const last = page.links.length ? Math.max(...page.links.map(l => l.rosterVersion)) : null;
     const held = await heldChainOf(userId, this.deps);
     if (last === null ? page.latestVersion > held.afterVersion : last < page.latestVersion) {
       // A door answers the whole chain after the asked version; a short one is
       // not a chain this device can judge as complete.
       throw new ServedRosterMalformedError(`chain stops short of ${page.latestVersion}`);
     }
+    // A read that names no version (a code's door, a reply door) is served the chain from its
+    // start: the links below the version this device holds are dropped before the walk, the held
+    // version's own kept (its link is what a second history at that version is told by), as for a
+    // carried proof. A chain that ends below the held version is walked whole: it stays a rollback.
+    // MUTATION: walked from its start — the first old link reads as a rollback, nothing advances,
+    //   and a scan's verification is recorded over the stale roster.
+    const walked =
+      held.holding && last !== null && last >= held.afterVersion
+        ? { ...page, links: page.links.filter(l => l.rosterVersion >= held.afterVersion) }
+        : page;
     const { result, head } = await judgeServedChain(
       { peerUserId: userId, nowIso: new Date(this.deps.clock.nowMs()).toISOString() },
-      page,
+      walked,
       held,
       this.deps,
     );

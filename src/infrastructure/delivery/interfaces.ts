@@ -308,6 +308,13 @@ export interface OpenedDmEvent {
    * any kind, so such a request is judged like one through an intro door.
    */
   doorKind?: DoorKind;
+  /**
+   * A first contact's: its reply door served a roster this device judged current when it was read
+   * before the open (`SenderRosters.readReplyDoor`). Set by the pipeline, and kept with a plaintext
+   * kept for later (the same answer after a restart). ABSENT when not current, or not known (a
+   * plaintext kept by an earlier build): never read as current, so nothing is vouched for on it.
+   */
+  replyRosterCurrent?: boolean;
 }
 
 /** A device's credential keys, as its roster entry pins them by hash (`deviceKeysHash`). */
@@ -1226,9 +1233,15 @@ export interface SenderRosters {
   issuedClosedDoor(userId: string, deviceId: string): Promise<boolean>;
   /**
    * Read the roster behind a reply door (`door.keys`), verify it (TOFU on first
-   * contact), keep it, and answer whose door it is.
+   * contact), keep it, and answer whose door it is, and whether the roster it served was judged
+   * current (`rosterCurrent`: accepted or unchanged; a refused, rolled-back or equivocating chain
+   * is not, and vouches for no one). `how`: what the read is for, and whether
+   * the token came in a received request or from a friend code this device scanned.
    */
-  readReplyDoor(replyDoorToken: string): Promise<{ userId: string }>;
+  readReplyDoor(
+    replyDoorToken: string,
+    how: { cls: DoorClass; door: "carried" | "qr" },
+  ): Promise<{ userId: string; rosterCurrent: boolean }>;
   /**
    * The roster proof a `0x06` deposit carried, judged by the door read's judge and
    * stored: `listed` when the roster this device now holds lists the hinted device (the deposit

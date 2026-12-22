@@ -510,14 +510,16 @@ describe("the friend QR", () => {
     expect(contactState(A, B.userId)).toEqual({ state: "active", conversation_id: conversationId });
     // The secret is spent: the same QR again is no auto-accept.
     expect(
-      await B.db.runInTransaction(tx => B.doors.takeQrBySecret(tx as never, qr.secret)),
+      await B.db.runInTransaction(tx =>
+        B.doors.takeQrBySecret(tx as never, qr.secret, Math.floor(B.clock.now / 60_000)),
+      ),
     ).toBeNull();
   });
 
   it("the showing device learns from the record that its code was used, and by whom", async () => {
     const qr = await B.doors.mintQrDoor();
     const other = await B.doors.mintQrDoor();
-    expect(await B.doors.qrUse(qr.door_id)).toBeNull();
+    expect(await B.doors.qrUse([qr.door_id])).toBeNull();
     // The scanner's half, as the confirm screen runs it.
     const { conversationId, outcome } = await requestByFriendQr(
       {
@@ -537,9 +539,13 @@ describe("the friend QR", () => {
     });
     await deliver(A, B);
     // MUTATION: the automatic accept not naming the QR (`via_qr`) → the showing screen never turns.
-    expect(await B.doors.qrUse(qr.door_id)).toEqual({ peerUserId: A.userId, conversationId });
+    expect(await B.doors.qrUse([qr.door_id])).toEqual({
+      peerUserId: A.userId,
+      conversationId,
+      doorId: qr.door_id,
+    });
     // A code the screen showed before, never scanned, names nobody.
-    expect(await B.doors.qrUse(other.door_id)).toBeNull();
+    expect(await B.doors.qrUse([other.door_id])).toBeNull();
     await deliver(B, A);
     expect(await readRelationHere(A.deps, B.userId)).toMatchObject({
       state: "active",
@@ -555,7 +561,7 @@ describe("the friend QR", () => {
     await scan(qr);
     await deliver(A, B);
     expect(contactState(B, A.userId)?.state).toBe("requested_in");
-    expect(await B.doors.qrUse(qr.door_id)).toBeNull();
+    expect(await B.doors.qrUse([qr.door_id])).toBeNull();
   });
 
   it("is never handed out as a contact door", async () => {
@@ -566,15 +572,25 @@ describe("the friend QR", () => {
     expect(taken.map(d => d.door_id)).not.toContain(qr.door_id);
   });
 
-  it("expires after 24 hours: revoked, and its secret no longer accepts", async () => {
+  it("runs out on the server in ten minutes: dropped without a revoke a day after, its secret accepting only a deposit taken in time", async () => {
     const qr = await B.doors.mintQrDoor();
-    B.clock.now += 24 * 3600 * 1000 + 60_000;
-    // MUTATION: no expiry sweep → a code photographed yesterday still opens B.
-    expect(await B.doors.expireQrDoors()).toEqual({ expired: 1 });
-    expect(revokedOnB()).toContain(qr.door_id);
+    const revokesBefore = revokedOnB().length;
+    // MUTATION: the device clock plus a constant — a code's end not the server's word.
+    expect(qr.valid_until_min).toBe(qr.expires_min);
+    B.clock.now += 11 * 60_000;
+    // Run out: never shown again, kept for a late read, and nothing revoked.
+    expect(await B.doors.heldQr(qr.door_id)).toBeNull();
+    expect(await B.doors.expireQrDoors()).toEqual({ expired: 0 });
+    // A deposit the server took after its end is no auto-accept.
     expect(
-      await B.db.runInTransaction(tx => B.doors.takeQrBySecret(tx as never, qr.secret)),
+      await B.db.runInTransaction(tx =>
+        B.doors.takeQrBySecret(tx as never, qr.secret, qr.valid_until_min),
+      ),
     ).toBeNull();
+    B.clock.now += 24 * 3600 * 1000;
+    // MUTATION: revoked at its end — one more call to the server, timed to this phone.
+    expect(await B.doors.expireQrDoors()).toEqual({ expired: 1 });
+    expect(revokedOnB().length).toBe(revokesBefore);
   });
 });
 

@@ -12,6 +12,10 @@
  *   different    → REFUSED by name, nothing sent: the door answered another
  *                  identity than the phone in front of the person shows — the
  *                  attack signal;
+ *   closed       → the door answered that it is closed (the code was used,
+ *                  withdrawn or ran out), or it could not be read and the code's
+ *                  own end (`x`) is past on the server's clock: nothing is sent
+ *                  through it, said at once;
  *   not compared → the door could not be read now (offline, refused): the request
  *                  goes, unverified, and that is said. Never read as a match.
  *
@@ -31,6 +35,7 @@ import {
   type AccountIdentityRef,
 } from "@/data/crypto/v2/safetyNumber";
 import type { Tx } from "@/infrastructure/db";
+import { RpcError } from "@/infrastructure/sync/types";
 import type { PeerTrustRepository } from "@/data/repositories/PeerTrustRepository";
 import { ServedRosterRefusedError } from "@/infrastructure/delivery/servedRosterVerifier";
 import type { FriendQr } from "./friendQr";
@@ -49,13 +54,19 @@ export type FriendQrCheck =
   | { kind: "matched" }
   /** The identity the door proved is not the one the code shows: refused. */
   | { kind: "fingerprint-mismatch" }
+  /** The code's door is closed: a request through it could only be refused. */
+  | { kind: "closed" }
   /** Nothing to compare now: the request may go, and it is not verified. */
-  | { kind: "unavailable"; reason: "door-read-failed" | "no-identity" };
+  | { kind: "unavailable"; reason: "door-read-failed" | "no-identity" | "roster-not-current" };
 
 export interface FriendQrCheckDeps {
   /** `door.keys` through the code's door by its token: judged, pinned, and whose it is. */
-  readQrDoor(token: string): Promise<{ userId: string }>;
+  readQrDoor(token: string): Promise<{ userId: string; rosterCurrent: boolean }>;
   peerTrust: Pick<PeerTrustRepository, "findAccountIdentity">;
+  /** The server's clock as this phone reads it: a code's end is judged by it, never the phone's. */
+  serverNowMs(): number;
+  /** Whether that clock was measured this launch: unmeasured, a code's end is not judged here. */
+  serverTimeMeasured(): boolean;
 }
 
 /** Compare the identity the code's door proves with the fingerprint the code shows. */
@@ -64,13 +75,26 @@ export async function checkFriendQr(qr: FriendQr, deps: FriendQrCheckDeps): Prom
   // Parsed before it reached here: a fingerprint that does not decode now is a
   // fault of the caller, never the contact's.
   if (!expected) throw new Error("checkFriendQr: the code's fingerprint does not decode");
-  let read: { userId: string };
+  let read: { userId: string; rosterCurrent: boolean };
   try {
     read = await deps.readQrDoor(qr.door.token);
   } catch (err) {
     // A chain the judge refused (a key other than the one pinned for the
     // account) is the same signal as a different fingerprint.
     if (err instanceof ServedRosterRefusedError) return mismatch("roster-refused");
+    // MUTATION: folded into "could not compare" — a request is queued through a closed door and
+    //   fails minutes later.
+    if (err instanceof RpcError && err.code === "DOOR_CLOSED") return { kind: "closed" };
+    // The door could not be asked: the code's own end decides whether a request could still go.
+    // MUTATION: the end not read — a request is queued through a code already dead.
+    // MUTATION: judged on the phone's clock — a phone ahead refuses every live code.
+    // MUTATION: judged unmeasured — a phone clock ahead refuses a live code it could not read.
+    if (
+      deps.serverTimeMeasured() &&
+      qr.door.expires_min <= Math.floor(deps.serverNowMs() / 60_000)
+    ) {
+      return { kind: "closed" };
+    }
     logger.warn("friend_qr.verify_unavailable", {
       reason: "door-read-failed",
       error: err instanceof Error ? err.message : String(err),
@@ -80,6 +104,13 @@ export async function checkFriendQr(qr: FriendQr, deps: FriendQrCheckDeps): Prom
   // MUTATION: the door's account not held to the code's — a code naming one
   // account with a door of another verifies the other.
   if (read.userId !== qr.userId) return mismatch("other-account");
+  // The door's chain was not judged current (refused, rolled back, a second history): nothing
+  // vouched for, the request goes unverified, as when the door cannot be read.
+  // MUTATION: compared anyway — a stale or refused chain is recorded verified.
+  if (!read.rosterCurrent) {
+    logger.warn("friend_qr.verify_unavailable", { reason: "roster-not-current" });
+    return { kind: "unavailable", reason: "roster-not-current" };
+  }
   const anchor = await deps.peerTrust.findAccountIdentity(qr.userId, "fresh");
   if (!anchor?.root_hash) {
     logger.warn("friend_qr.verify_unavailable", { reason: "no-identity" });

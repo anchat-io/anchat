@@ -20,20 +20,36 @@ const BOB = "bob";
 const bobKey = new Uint8Array(32).fill(1);
 const bobRoot = new Uint8Array(32).fill(2);
 const otherKey = new Uint8Array(32).fill(9);
+/** The server's minute as the scanning phone reads it. */
+const SERVER_MIN = 29_000_000;
 
 const qrShowing = (key: Uint8Array): FriendQr => ({
   userId: BOB,
   deviceId: "dev-bob",
-  door: { door_id: "a".repeat(32), token: "tok", expires_min: 9 },
+  door: { door_id: "a".repeat(32), token: "tok", expires_min: SERVER_MIN + 5 },
   secret: "b".repeat(32),
   fingerprint: friendQrFingerprint({ userId: BOB, accountPublicKey: key, rootHash: bobRoot }),
 });
 
 function deps(
-  over: { answeredBy?: string; read?: () => Promise<{ userId: string }>; pinned?: boolean } = {},
+  over: {
+    answeredBy?: string;
+    read?: () => Promise<{ userId: string; rosterCurrent: boolean }>;
+    rosterCurrent?: boolean;
+    pinned?: boolean;
+    serverMin?: number;
+    measured?: boolean;
+  } = {},
 ) {
   return {
-    readQrDoor: over.read ?? (async () => ({ userId: over.answeredBy ?? BOB })),
+    serverTimeMeasured: () => over.measured !== false,
+    serverNowMs: () => (over.serverMin ?? SERVER_MIN) * 60_000 + 30_000,
+    readQrDoor:
+      over.read ??
+      (async () => ({
+        userId: over.answeredBy ?? BOB,
+        rosterCurrent: over.rosterCurrent !== false,
+      })),
     peerTrust: {
       findAccountIdentity: async () =>
         over.pinned === false
@@ -92,6 +108,45 @@ describe("the friend QR's in-person verification", () => {
     expect(await checkFriendQr(qrShowing(bobKey), deps({ pinned: false }))).toEqual({
       kind: "unavailable",
       reason: "no-identity",
+    });
+  });
+
+  it("a door that cannot be read: a code past its end on the server's clock is closed, one ahead is not", async () => {
+    const offline = async () => {
+      throw new Error("offline");
+    };
+    const qr = qrShowing(bobKey);
+    // MUTATION: the end not read — a request is queued through a code already dead.
+    expect(
+      await checkFriendQr(qr, deps({ read: offline, serverMin: qr.door.expires_min })),
+    ).toEqual({ kind: "closed" });
+    expect(
+      await checkFriendQr(qr, deps({ read: offline, serverMin: qr.door.expires_min - 1 })),
+    ).toEqual({ kind: "unavailable", reason: "door-read-failed" });
+  });
+
+  it("an unmeasured clock never judges the code's end: the request goes, unverified", async () => {
+    const offline = async () => {
+      throw new Error("offline");
+    };
+    const qr = qrShowing(bobKey);
+    // MUTATION: judged unmeasured — a phone clock ahead refuses a live code it could not read.
+    expect(
+      await checkFriendQr(
+        qr,
+        deps({ read: offline, serverMin: qr.door.expires_min + 60, measured: false }),
+      ),
+    ).toEqual({ kind: "unavailable", reason: "door-read-failed" });
+  });
+
+  it("a door whose chain was not judged current vouches for no one: unverified, never a match", async () => {
+    // MUTATION: compared anyway — a stale or refused chain is recorded verified.
+    expect(await checkFriendQr(qrShowing(bobKey), deps({ rosterCurrent: false }))).toEqual({
+      kind: "unavailable",
+      reason: "roster-not-current",
+    });
+    expect(logger.warn).toHaveBeenCalledWith("friend_qr.verify_unavailable", {
+      reason: "roster-not-current",
     });
   });
 });

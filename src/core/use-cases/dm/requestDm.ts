@@ -724,8 +724,9 @@ export async function applyIncomingRequest(
 
   if (body.friend_secret !== undefined) {
     // One-shot: the QR leaves this device's pool and its door is revoked
-    // in this commit; a second scan finds the door closed.
-    const qr = await deps.doors.takeQrBySecret(tx, body.friend_secret);
+    // in this commit; a second scan finds the door closed. Judged by the minute the server
+    // took the deposit, not by when this phone reads it.
+    const qr = await deps.doors.takeQrBySecret(tx, body.friend_secret, e.depositedMin);
     if (qr) {
       // No tier gate here, ON PURPOSE: the contact rule
       // (contactRequestTiers.json; Free → Free, Premium → Free and Premium, VIP →
@@ -739,7 +740,9 @@ export async function applyIncomingRequest(
       // friend-qr-crosses-tier-rule.test.ts and dm-request-tier-recipient.test.ts.
       // The QR's screen learns from the record that its code was used, and by whom.
       await acceptWithin(tx, deps, peer, { ...contact, via_qr: qr.door_id });
-      if (body.friend_fp !== undefined) await verifyScanner(tx, deps, peer, body.friend_fp);
+      if (body.friend_fp !== undefined) {
+        await verifyScanner(tx, deps, peer, body.friend_fp, e.replyRosterCurrent === true);
+      }
       return "auto-accepted";
     }
     // Not a QR this device shows (another device of ours showed it, or the
@@ -808,7 +811,15 @@ async function verifyScanner(
   deps: IncomingRequestDeps,
   peer: string,
   friendFp: string,
+  rosterCurrent: boolean,
 ): Promise<void> {
+  // The roster the sender's reply door served was not judged current (refused, rolled back, a
+  // second history): the identity pinned may be stale, and nobody is vouched for on it.
+  // MUTATION: not asked — a scanner is recorded verified over a stale or refused chain.
+  if (!rosterCurrent) {
+    logger.warn("friend_qr.verify_unavailable", { side: "shown", reason: "roster-not-current" });
+    return;
+  }
   const check = await checkScannerFingerprint({ peerUserId: peer, friendFp }, deps, tx);
   // MUTATION: a mismatch recorded as verified — a phone that read the code but
   // answers with another identity is vouched for.

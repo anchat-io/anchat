@@ -16,6 +16,10 @@ import {
 import { signDeviceCredential } from "@/data/crypto/v2/deviceIdentity";
 import type { SignedRoster } from "@/data/crypto/v2/roster";
 import { toBase64 } from "@/data/crypto/utils/encoding";
+import { PeerTrustRepository } from "@/data/repositories/PeerTrustRepository";
+import { loadPeerTrust } from "@/core/use-cases/peerTrust/loadPeerTrust";
+import { verifyPeer } from "@/core/use-cases/peerTrust/verifyPeer";
+import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 import {
   genesis,
   next,
@@ -188,5 +192,119 @@ describe("ServedRosterVerifier", () => {
       h.verifier.verifyServed(PEER, servedRoster([g, v2], peer, 3), []),
     ).rejects.toBeInstanceOf(ServedRosterMalformedError);
     expect(h.state.anchor).toBeNull();
+  });
+});
+
+describe("a chain served from its start to a device that holds part of it", () => {
+  const fresh = testDevice(peer, "fresh", 0x43);
+  const other = testDevice(peer, "other", 0x44);
+
+  it("walks on from the held version: a code's door serving links 1..3 to a device holding v2", async () => {
+    const h = harness();
+    await h.verifier.verifyServed(PEER, servedRoster([g, v2]), []);
+    const v = await h.verifier.verifyServedKeys(PEER, servedRoster([g, v2, v3]), []);
+    // MUTATION: walked from its start — link 1 reads as a rollback and nothing advances.
+    expect(v.verdict).toMatchObject({ roster: "accepted" });
+    expect(v.rosterVersion).toBe(3);
+  });
+
+  it("a device added later is a roster that changed, walked from the held version", async () => {
+    const h = harness();
+    await h.verifier.verifyServed(PEER, servedRoster([g, v2, v3]), []);
+    const v4 = next(peer, v3, { add: [fresh], by: phone });
+    const v = await h.verifier.verifyServedKeys(PEER, servedRoster([g, v2, v3, v4]), []);
+    expect(v.verdict).toMatchObject({ roster: "accepted" });
+    expect(v.rosterVersion).toBe(4);
+  });
+
+  it("a second history at the held version is still equivocation", async () => {
+    const h = harness();
+    await h.verifier.verifyServed(PEER, servedRoster([g, v2]), []);
+    const v2b = next(peer, g, { add: [other], by: phone });
+    const v3b = next(peer, v2b, { remove: [other.deviceId], by: phone });
+    // MUTATION: the held version's own link dropped too — the second history is walked on.
+    const v = await h.verifier.verifyServedKeys(PEER, servedRoster([g, v2b, v3b]), []);
+    expect(v.verdict).toMatchObject({ roster: "equivocation" });
+    expect(v.rosterVersion).toBe(2);
+  });
+
+  it("a chain that ends below the held version is still a rollback", async () => {
+    const h = harness();
+    await h.verifier.verifyServed(PEER, servedRoster([g, v2, v3]), []);
+    // MUTATION: filtered whatever its end — an old chain reads as nothing new.
+    const v = await h.verifier.verifyServedKeys(PEER, servedRoster([g, v2]), []);
+    expect(v.verdict).toMatchObject({ roster: "rolled-back" });
+  });
+
+  it("another account key served from the start is still refused", async () => {
+    const h = harness();
+    await h.verifier.verifyServed(PEER, servedRoster([g, v2]), []);
+    const sg = genesis(stranger, phone);
+    await expect(
+      h.verifier.verifyServed(
+        PEER,
+        servedRoster([sg, next(stranger, sg, { add: [old], by: phone })], stranger),
+        [],
+      ),
+    ).rejects.toBeInstanceOf(ServedRosterRefusedError);
+  });
+});
+
+describe("the held chain served whole again", () => {
+  it("is unchanged, and current", async () => {
+    const h = harness();
+    await h.verifier.verifyServed(PEER, servedRoster([g, v2, v3]), []);
+    // MUTATION: walked from its start — link 1 reads as a rollback of the held v3.
+    const v = await h.verifier.verifyServedKeys(PEER, servedRoster([g, v2, v3]), []);
+    expect(v.verdict).toMatchObject({ roster: "unchanged" });
+    expect(v.rosterVersion).toBe(3);
+  });
+});
+
+describe("a verification over a chain served from its start (the real judge and tables)", () => {
+  let f: LocalDbFixture;
+  beforeEach(async () => {
+    f = await makeLocalDb();
+  });
+  afterEach(async () => {
+    await f.close();
+  });
+
+  it("holding v2, a code's door serving 1..3 records verified at 3; a device added later is a roster that changed", async () => {
+    const repo = new PeerTrustRepository(f.db as never);
+    const verifier = new ServedRosterVerifier({
+      selfUserId: "me-self",
+      db: f.db as never,
+      peerTrust: repo,
+      clock: serverClockAt(SERVER_NOW),
+      revokedIds: { list: async () => new Set<string>(), addAll: async () => undefined },
+      sessions: { deleteForPeerExcept: async () => 0 },
+    });
+    const self = {
+      userId: "me-self",
+      accountPublicKey: new Uint8Array(32).fill(5),
+      rootHash: new Uint8Array(32).fill(6),
+    };
+    const trust = () => loadPeerTrust({ peerUserId: PEER }, { peerTrust: repo });
+    // Known before the scan, at v2 (an ordinary read some time ago).
+    await verifier.verifyServed(PEER, servedRoster([g, v2]), []);
+    // The scan: the code's door names no version, so the chain comes from its start.
+    const read = await verifier.verifyServedKeys(PEER, servedRoster([g, v2, v3]), []);
+    expect(read.verdict).toMatchObject({ roster: "accepted" });
+    await verifyPeer(
+      { peerUserId: PEER, self, nowIso: SERVER_NOW },
+      { db: f.db as never, peerTrust: repo },
+    );
+    // MUTATION: walked from its start — recorded over v2, and the next door read says
+    //   "New device — confirm" for a friend just verified in person.
+    expect((await trust()).status.kind).toBe("verified");
+    // An ordinary read later serves the same head: still verified.
+    await verifier.verifyServedKeys(PEER, servedRoster([v3]), []);
+    expect((await trust()).status.kind).toBe("verified");
+    // A device really added since: the roster changed.
+    const fresh = testDevice(peer, "fresh", 0x45);
+    const v4 = next(peer, v3, { add: [fresh], by: phone });
+    await verifier.verifyServedKeys(PEER, servedRoster([g, v2, v3, v4]), []);
+    expect((await trust()).status.kind).toBe("roster-changed");
   });
 });
