@@ -39,11 +39,17 @@ func TestSnapshot_vectors(t *testing.T) {
 	)
 	oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
 
-	want := []struct{ name, has string }{
-		{"conversations", "FROM conversations c"},
-		{"participants", "WHERE p.conversation_id IN"},
+	// Each read is found by a piece of its SQL, or (`arg`) by a value it is
+	// bound to, where the SQL is what the vector is there to check.
+	want := []struct{ name, has, arg string }{
+		// A topic's position: its newest event and its pruned mark, one statement.
+		{"tips", "pruned_through AS max_seq FROM event_seq", ""},
+		// And a topic whose state the snapshot does not carry: its mark alone.
+		{"tips_with_marks", "AS max_seq FROM events", "user/user-1/requests"},
+		{"conversations", "FROM conversations c", ""},
+		{"participants", "WHERE p.conversation_id IN", ""},
 		// The caller's own settings row, the retired receipts switch derived in it.
-		{"settings", "FROM user_settings WHERE user_id = ?"},
+		{"settings", "FROM user_settings WHERE user_id = ?", ""},
 	}
 	type vector struct {
 		Name string        `json:"name"`
@@ -64,7 +70,7 @@ func TestSnapshot_vectors(t *testing.T) {
 				continue
 			}
 			for _, op := range batch.Ops {
-				if !found && strings.Contains(op.SQL, w.has) {
+				if !found && strings.Contains(op.SQL, w.has) && (w.arg == "" || bound(op.Args, w.arg)) {
 					found = true
 					got = append(got, vector{w.name, op.SQL, op.Args})
 				}
@@ -115,6 +121,16 @@ func TestSnapshot_vectors(t *testing.T) {
 		t.Fatalf("read vectors: %v", err)
 	}
 	if string(wantBytes) != string(out)+"\n" {
-		t.Fatal("the snapshot's conversations, participants or join requests reads changed: WRITE_BACKFILL_SNAPSHOT_VECTORS=1 go test -count=1 -run TestSnapshot_vectors .")
+		t.Fatal("the snapshot's tip reads (with or without marks), or its conversations, participants or settings reads changed: WRITE_BACKFILL_SNAPSHOT_VECTORS=1 go test -count=1 -run TestSnapshot_vectors .")
 	}
+}
+
+// bound says whether `args` holds `v`.
+func bound(args []interface{}, v string) bool {
+	for _, a := range args {
+		if a == v {
+			return true
+		}
+	}
+	return false
 }

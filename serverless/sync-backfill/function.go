@@ -90,9 +90,11 @@ func main() {
 	// memberships, messages, receipts, reactions, pins, rooms, privacy
 	// exceptions), each conversation's topic (its
 	// state), settings (the settings row) and the
-	// account (the subscriptions). NOT the profile (pulled by ProfileSync), the
-	// blocks (blocks-reconcile is their one writer) or the requests: no page
-	// reports them, and sync.deltas pulls them from 0.
+	// account (the subscriptions). NOT the profile's state (pulled by
+	// ProfileSync), the blocks' (blocks-reconcile is their one writer) or the
+	// requests'. Their topics are reported at their pruned marks alone
+	// (readWithMarks), so a device past the prune pulls every event left above
+	// each mark instead of meeting the same gap on every launch.
 	feedTopic := "user/" + caller + "/feed"
 	tips := newTopicTips()
 	// The page-0 user-global sets, each only when its read succeeded (see the
@@ -199,7 +201,16 @@ func main() {
 	// applied), and a null is laid at the tip this read reports. Attached only
 	// when the read succeeded.
 	if req.Cursor == 0 {
-		suspensionOK = tips.read([]interface{}{"user/" + caller + "/account"},
+		// And the pruned marks of the requests, profile and blocks topics, in
+		// the same statement as the account's tip (see readWithMarks).
+		suspensionOK = tips.readWithMarks([]interface{}{"user/" + caller + "/account"},
+			// MUTATION: one of them left out — reported nowhere, pulled from
+			// below its mark, a gap and a snapshot on every launch.
+			[]interface{}{
+				"user/" + caller + "/requests",
+				"user/" + caller + "/profile",
+				"user/" + caller + "/blocks",
+			},
 			[]oh.DBOp{oh.Query(oh.AccountSuspensionStateSQL, caller)},
 			[]interface{}{&suspension},
 			"",
@@ -263,9 +274,19 @@ func main() {
 			// its own request shows on a new device — flagged, with no tip: the
 			// group's activity is not the requester's to learn, and its row is
 			// cut to what discovery shows anyone (servedToRequester).
+			//
+			// And the topic's pruned mark beside it, in the same statement: a
+			// topic whose every event was pruned has no newest event, and
+			// its position is still what was cleared (see topicTips). Only for
+			// a caller ACCEPTED in the conversation, the one sync.deltas serves
+			// the topic to (oh.ParticipationSQL): a requester or an invitee who
+			// has not accepted learns nothing of it here.
 			`SELECT c.*, CASE WHEN `+oh.JoinRequestRowSQL("cp")+` THEN NULL
 			                 ELSE (SELECT MAX(e.seq) FROM events e
 			                        WHERE e.topic = 'conversation/' || c.conversation_id) END AS `+topicTipColumn+`,
+			        CASE WHEN COALESCE(cp.acceptance_status, 'ACCEPTED') = 'ACCEPTED'
+			                 THEN (SELECT s.pruned_through FROM event_seq s
+			                        WHERE s.topic = 'conversation/' || c.conversation_id) END AS `+topicPrunedColumn+`,
 			        `+oh.JoinRequestRowSQL("cp")+` AS `+callerRequestsColumn+`
 			 FROM conversations c
 			 INNER JOIN conversation_participants cp ON cp.conversation_id = c.conversation_id
@@ -315,7 +336,8 @@ func main() {
 	// The watermark, conversation half: the cursor each conversation topic
 	// is seeded at, so a fresh device pulls only the events newer than this
 	// snapshot. NOT `conversations.server_seq` (no function writes it) and not
-	// `last_seq` (a lower bound only): the tip is MAX(seq) over the events log.
+	// `last_seq` (a lower bound only): the tip is MAX(seq) over the events log,
+	// or the topic's pruned mark where that is higher (see topicTips).
 	//
 	// AND NEVER FROM ANOTHER READ THAN THE STATE IT SEEDS FOR.
 	// The tip used to be one leader read made before the state, which was read
@@ -780,10 +802,15 @@ func createdSeqOf(m map[string]interface{}) uint64 {
 }
 
 // topicTipColumn carries a conversation topic's newest event seq on the
-// conversation row it was read with; taken off before the row is served.
-const topicTipColumn = "backfill_topic_tip"
+// conversation row it was read with, and topicPrunedColumn the topic's pruned
+// mark; both taken off before the row is served.
+const (
+	topicTipColumn    = "backfill_topic_tip"
+	topicPrunedColumn = "backfill_topic_pruned"
+)
 
-// tipRow is one topic's newest event seq, as one read saw it.
+// tipRow is one position of a topic as one read saw it: its newest event, or
+// what the prune cleared of it. A topic answers with up to one of each.
 type tipRow struct {
 	Topic  string `json:"topic"`
 	MaxSeq uint64 `json:"max_seq"`
@@ -795,6 +822,19 @@ type tipRow struct {
 // tip to what that follower held, instead of a cursor passing events the rows
 // do not reflect. A topic whose read failed is reported unread instead: what
 // was not read cannot be stepped over.
+//
+// A topic's tip is the HIGHER of its newest event and its pruned mark
+// (`event_seq.pruned_through`), both read in that one statement. The newest
+// event alone is 0 for a topic whose every event was pruned, and a cursor
+// seeded there stays below the mark for good: every sync of it answers "gap",
+// and every gap asks for this whole snapshot again. The mark never passes an
+// event a pull could still hand over: it is read on the same node, in the same
+// statement, as the newest event, and the prune that set it deleted every event
+// of the topic at or below it in that same commit (prune-events-log). That
+// delete is all its soundness rests on, not how a seq is taken: the one seq
+// taken apart from the commit that writes its event (`space-start`'s, through
+// NextSeq) is a wake's on `spaces:push`, which logs no event, and a mark is
+// never read as a position of that topic.
 type topicTips struct {
 	tips   map[string]uint64
 	unread map[string]bool
@@ -813,8 +853,14 @@ func (c *topicTips) lower(topic string, seq uint64) {
 // noteRow takes the tip read with a conversation row and removes it from the row.
 func (c *topicTips) noteRow(row map[string]interface{}) {
 	id, _ := row["conversation_id"].(string)
-	tip, _ := row[topicTipColumn].(float64) // NULL (no events yet) is 0
+	tip, _ := row[topicTipColumn].(float64)       // NULL (no events yet) is 0
+	pruned, _ := row[topicPrunedColumn].(float64) // NULL (nothing pruned, or not the caller's to learn) is 0
 	delete(row, topicTipColumn)
+	delete(row, topicPrunedColumn)
+	// MUTATION: the newest event alone — a topic pruned whole reported at 0.
+	if pruned > tip {
+		tip = pruned
+	}
 	if id != "" {
 		c.lower("conversation/"+id, uint64(tip))
 	}
@@ -824,32 +870,75 @@ func (c *topicTips) noteRow(row map[string]interface{}) {
 // batch: one node, one order, so the rows read after it reflect at least every
 // event at or below the tip.
 func (c *topicTips) read(topics []interface{}, ops []oh.DBOp, dests []interface{}, consistency string) error {
-	ph := make([]string, len(topics))
-	for i := range topics {
+	return c.readWithMarks(topics, nil, ops, dests, consistency)
+}
+
+// placeholders is `?, ?, …`, one per value.
+func placeholders(n int) string {
+	ph := make([]string, n)
+	for i := range ph {
 		ph[i] = "?"
+	}
+	return strings.Join(ph, ",")
+}
+
+// readWithMarks is `read`, and in the same statement the pruned mark ALONE of
+// each of `marks`: topics whose state the snapshot does not carry. Such a topic
+// is reported at its mark, never at its newest event: every event at or below
+// the mark is gone from the log (the prune deletes them in the commit that
+// sets it, and no event is ever given a seq at or below it after), so a cursor
+// there passes nothing a pull could still hand over; every event above it is
+// pulled. A topic with no mark, or a mark of 0, is reported nowhere: nothing
+// was pruned, and it is pulled from 0 as before.
+func (c *topicTips) readWithMarks(topics, marks []interface{}, ops []oh.DBOp, dests []interface{}, consistency string) error {
+	in := placeholders(len(topics))
+	sql := `SELECT topic, MAX(seq) AS max_seq FROM events
+			 WHERE topic IN (` + in + `) GROUP BY topic
+			 UNION ALL
+			 SELECT topic, pruned_through AS max_seq FROM event_seq
+			 WHERE topic IN (` + in + `)`
+	args := append(append([]interface{}{}, topics...), topics...)
+	if len(marks) > 0 {
+		// MUTATION: the newest event of a mark-only topic read too — a cursor
+		// past events the snapshot does not carry; or `> 0` dropped — a topic
+		// never pruned reported at 0.
+		sql += `
+			 UNION ALL
+			 SELECT topic, pruned_through AS max_seq FROM event_seq
+			 WHERE topic IN (` + placeholders(len(marks)) + `) AND pruned_through > 0`
+		args = append(args, marks...)
 	}
 	var tips []tipRow
 	err := oh.DBQueryBatchIntoConsistency(
-		append([]oh.DBOp{oh.Query(
-			`SELECT topic, MAX(seq) AS max_seq FROM events
-			 WHERE topic IN (`+strings.Join(ph, ",")+`) GROUP BY topic`,
-			topics...)}, ops...),
+		// MUTATION: the pruned mark left out, or read in a statement of its own.
+		append([]oh.DBOp{oh.Query(sql, args...)}, ops...),
 		append([]interface{}{&tips}, dests...),
 		consistency,
 	)
 	if err != nil {
-		for _, t := range topics {
+		// MUTATION: the mark-only topics left out — one seeded from a read that failed.
+		for _, t := range append(append([]interface{}{}, topics...), marks...) {
 			c.unread[t.(string)] = true
 		}
 		return err
 	}
 	seen := make(map[string]uint64, len(tips))
 	for _, t := range tips {
-		seen[t.Topic] = t.MaxSeq
+		// MUTATION: the last row kept — the newest event over a higher mark.
+		if t.MaxSeq > seen[t.Topic] {
+			seen[t.Topic] = t.MaxSeq
+		}
 	}
 	for _, t := range topics {
 		topic := t.(string)
 		c.lower(topic, seen[topic]) // a topic with no events read at 0
+	}
+	for _, t := range marks {
+		topic := t.(string)
+		// MUTATION: a topic with no mark reported at 0.
+		if mark, ok := seen[topic]; ok && mark > 0 {
+			c.lower(topic, mark)
+		}
 	}
 	return nil
 }

@@ -25,6 +25,7 @@ function build(
     initialSeq?: Record<string, number>;
     deltas?: (topic: string, since: number) => Promise<unknown>;
     watch?: string[];
+    onGap?: (topic: string, prunedThroughSeq: number | null) => Promise<void> | void;
   } = {},
 ) {
   const syncState = makeSyncState(opts.initialSeq ?? {});
@@ -47,6 +48,7 @@ function build(
     onCaughtUp: async (startedAtIso: string) => {
       caughtUp.push(startedAtIso);
     },
+    onGap: opts.onGap,
   } as never);
   return { engine, syncState, db, emitter, delivered, rpc, caughtUp };
 }
@@ -1859,5 +1861,198 @@ describe("a full pass holds its coalescing batch only while it applies", () => {
     expect(stopped[0][1]).toMatchObject({ tried: 2, skipped: 1 });
     expect(h.caughtUp).toEqual([]);
     info.mockRestore();
+  });
+});
+
+describe("a gap whose snapshot brought the cursor to the pruned mark", () => {
+  // A topic whose cursor (3) lies below its pruned mark (4) is answered "gap",
+  // and the snapshot that recovers it seeds the cursor at what the server
+  // reports. The pass that met the gap ended behind; the session can still end
+  // caught up, once the healed topic is read again.
+  const MARK = 4;
+  const deltasOf = (h: { rpc: { invoked: Array<{ op: string; payload?: unknown }> } }) =>
+    h.rpc.invoked
+      .filter(i => i.op === "sync.deltas")
+      .map(i => i.payload as { topic: string; since_seq: number });
+  // Each answer a turn of the event loop later, as a socket's is.
+  const gapBelowMark = async (_topic: string, since: number) =>
+    (await sleep(1), since < MARK)
+      ? { events: [], latest_seq: since, has_more: false, gap: true, pruned_through_seq: MARK }
+      : { events: [], latest_seq: since, has_more: false, gap: false, pruned_through_seq: MARK };
+  const settle = async (until: () => boolean) => {
+    for (let i = 0; i < 50 && !until(); i++) await sleep(5);
+  };
+
+  it("reads the topic again at once, and the pass that does notes caught up", async () => {
+    let heal: (seq: number) => Promise<void> = async () => undefined;
+    const marks: Array<number | null> = [];
+    const h = build({
+      initialSeq: { "user/me/account": 3 },
+      deltas: gapBelowMark,
+      onGap: async (topic, mark) => {
+        marks.push(mark);
+        await heal(MARK); // the snapshot reports the topic at its mark
+      },
+    });
+    heal = async seq => void (await h.syncState.setLastSeq("user/me/account", seq));
+    await h.engine.start();
+    h.engine.subscribeTopic("user/me/account");
+    await h.engine.fullSync();
+    await settle(() => h.caughtUp.length > 0);
+    await h.engine.stop();
+    expect(marks).toEqual([MARK]);
+    // MUTATION: nothing read again — the session never ends caught up.
+    expect(h.caughtUp).toHaveLength(1);
+    expect(deltasOf(h).map(d => d.since_seq)).toEqual(expect.arrayContaining([3, MARK]));
+    expect(h.syncState.committed.get("user/me/account")).toBe(MARK);
+  });
+
+  it("asks nothing again when the snapshot left the cursor below the mark", async () => {
+    const h = build({
+      initialSeq: { "user/me/account": 3 },
+      deltas: gapBelowMark,
+      // A server that does not report the topic: the cursor stays where it was.
+      onGap: async () => undefined,
+    });
+    await h.engine.start();
+    h.engine.subscribeTopic("user/me/account");
+    await h.engine.fullSync();
+    await sleep(30);
+    await h.engine.stop();
+    // MUTATION: read again whatever the cursor — the same gap, the same
+    // snapshot, in a loop.
+    expect(deltasOf(h)).toHaveLength(1);
+    expect(h.caughtUp).toEqual([]);
+    expect(h.syncState.committed.get("user/me/account")).toBe(3);
+  });
+
+  it("reads two topics healed by one snapshot in one pass", async () => {
+    let healed: Promise<void> | null = null;
+    const h = build({
+      initialSeq: { "user/me/account": 3, "user/me/requests": 1, "user/me/feed": 9 },
+      deltas: async (topic, since) =>
+        topic === "user/me/feed"
+          ? { events: [], latest_seq: since, has_more: false }
+          : gapBelowMark(topic, since),
+      // One snapshot run, joined by the second gap: both cursors at the mark.
+      onGap: () =>
+        (healed ??= (async () => {
+          await sleep(5);
+          await h.syncState.setLastSeq("user/me/account", MARK);
+          await h.syncState.setLastSeq("user/me/requests", MARK);
+        })()),
+    });
+    await h.engine.start();
+    h.engine.subscribeTopic("user/me/account");
+    h.engine.subscribeTopic("user/me/requests");
+    h.engine.subscribeTopic("user/me/feed");
+    await sleep(20);
+    const before = deltasOf(h).filter(d => d.topic === "user/me/feed").length;
+    await h.engine.fullSync();
+    await settle(() => h.caughtUp.length > 0);
+    await sleep(20);
+    await h.engine.stop();
+    expect(h.caughtUp).toHaveLength(1);
+    // The pass that met the gaps, and ONE pass after the heal.
+    // MUTATION: a pass per healed topic — the feed read three times.
+    expect(deltasOf(h).filter(d => d.topic === "user/me/feed").length - before).toBe(2);
+  });
+
+  it("waits for the pass that met the gap when the snapshot ends before it, then reads again", async () => {
+    const h = build({
+      initialSeq: { "user/me/account": 3, "user/me/feed": 9 },
+      // The feed, read after the account in the same pass, answers late: the
+      // snapshot ends while the pass that met the gap still runs.
+      deltas: async (topic, since) =>
+        topic === "user/me/feed"
+          ? (await sleep(30), { events: [], latest_seq: since, has_more: false })
+          : gapBelowMark(topic, since),
+      onGap: async () => void (await h.syncState.setLastSeq("user/me/account", MARK)),
+    });
+    await h.engine.start();
+    h.engine.subscribeTopic("user/me/account");
+    h.engine.subscribeTopic("user/me/feed");
+    await h.engine.fullSync();
+    await settle(() => h.caughtUp.length > 0);
+    await h.engine.stop();
+    // MUTATION: the pass running joined — it ends behind, and nothing reads
+    // the account again.
+    expect(h.caughtUp).toHaveLength(1);
+    expect(
+      deltasOf(h)
+        .filter(d => d.topic === "user/me/account")
+        .map(d => d.since_seq),
+    ).toEqual([3, MARK]);
+  });
+
+  it("asks nothing again when the gap's answer names no mark", async () => {
+    let recoveries = 0;
+    const h = build({
+      initialSeq: { "user/me/account": 3 },
+      // An older server: "gap", and no mark to tell a healed cursor by.
+      deltas: async (_topic, since) => (
+        await sleep(1),
+        { events: [], latest_seq: since, has_more: false, gap: true }
+      ),
+      onGap: async () => void recoveries++,
+    });
+    await h.engine.start();
+    h.engine.subscribeTopic("user/me/account");
+    await h.engine.fullSync();
+    await sleep(40);
+    await h.engine.stop();
+    // MUTATION: the mark's guard dropped — gap, snapshot, pass, gap, in a loop.
+    expect(recoveries).toBe(1);
+    expect(deltasOf(h)).toHaveLength(1);
+  });
+
+  it("reads the healed cursor on the write connection, where the seed has committed", async () => {
+    const h = build({ initialSeq: { "user/me/account": 3 }, deltas: gapBelowMark });
+    // The read connection answers from before the seed until a turn of the
+    // event loop has passed; the write connection has it at once.
+    const readView = new Map(h.syncState.committed);
+    const setLastSeq = h.syncState.setLastSeq;
+    h.syncState.setLastSeq = async (topic, seq, tx) => {
+      await setLastSeq(topic, seq, tx);
+      setTimeout(() => readView.set(topic, h.syncState.committed.get(topic) ?? 0), 0);
+    };
+    h.syncState.getLastSeq = async topic => readView.get(topic) ?? 0;
+    (h.engine as unknown as { deps: { onGap: unknown } }).deps.onGap = async () =>
+      void (await h.syncState.setLastSeq("user/me/account", MARK));
+    await h.engine.start();
+    h.engine.subscribeTopic("user/me/account");
+    await h.engine.fullSync();
+    await settle(() => h.caughtUp.length > 0);
+    await h.engine.stop();
+    // MUTATION: the read connection — the seed not seen, the heal taken for
+    // none, the session never ends caught up.
+    expect(h.caughtUp).toHaveLength(1);
+  });
+
+  it("holds a stop until the heal's read of the cursor has answered", async () => {
+    let answer: (seq: number) => void = () => undefined;
+    let asked = false;
+    const h = build({
+      initialSeq: { "user/me/account": 3 },
+      deltas: gapBelowMark,
+      onGap: async () => undefined,
+    });
+    h.syncState.getLastSeqFresh = () => {
+      asked = true;
+      return new Promise<number>(resolve => (answer = resolve));
+    };
+    await h.engine.start();
+    h.engine.subscribeTopic("user/me/account");
+    await h.engine.fullSync();
+    await settle(() => asked);
+    expect(asked).toBe(true);
+    let stopped = false;
+    const stopping = h.engine.stop().then(() => void (stopped = true));
+    await sleep(10);
+    // MUTATION: the read untracked — the stop ends with it still open.
+    expect(stopped).toBe(false);
+    answer(3);
+    await stopping;
+    expect(stopped).toBe(true);
   });
 });

@@ -21,6 +21,9 @@
  * And the join requests: a pending request is admins-only data. The
  * participants read serves nobody another person's request; the requests read
  * serves an owner or admin the open ones of the groups it administers.
+ *
+ * And where each topic stands: the higher of its newest event and what the
+ * prune cleared of it, read in one statement.
  */
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
@@ -374,5 +377,161 @@ describe("the caller's settings row", () => {
     const row = settingsOf(0, 1);
     expect(row.invite_code_set).toBe(1);
     expect(row).not.toHaveProperty("invite_code_tag");
+  });
+});
+
+describe("a topic stands at the higher of its newest event and its pruned mark", () => {
+  const ACCOUNT = `user/${CALLER}/account`;
+  const seqRow = (topic: string, next: number, pruned: number) =>
+    db
+      .prepare(`INSERT INTO event_seq (topic, next_seq, pruned_through) VALUES (?, ?, ?)`)
+      .run(topic, next, pruned);
+  const event = (topic: string, seq: number) =>
+    db
+      .prepare(
+        `INSERT INTO events (topic, seq, type, data, server_timestamp) VALUES (?, ?, 'x', '{}', 1)`,
+      )
+      .run(topic, seq);
+  /** What the function takes from the tip statement: the highest row per topic. */
+  const tipsOf = () => {
+    // MUTATION: the vector gone — the statement no longer reads the mark.
+    expect(VECTORS.tips).toBeDefined();
+    const out: Record<string, number> = {};
+    for (const r of read(VECTORS.tips)) {
+      const topic = r.topic as string;
+      out[topic] = Math.max(out[topic] ?? 0, Number(r.max_seq));
+    }
+    return out;
+  };
+
+  it("reads the account topic, every event of which was pruned, at its mark", () => {
+    seqRow(ACCOUNT, 4, 4);
+    // MUTATION: the newest event alone — no row, the topic at 0.
+    expect(tipsOf()).toEqual({ [ACCOUNT]: 4 });
+  });
+
+  it("reads a topic with events above its mark at its newest event", () => {
+    seqRow(ACCOUNT, 7, 4);
+    event(ACCOUNT, 6);
+    event(ACCOUNT, 7);
+    expect(tipsOf()).toEqual({ [ACCOUNT]: 7 });
+  });
+
+  it("reports nothing for a topic that never had a seq", () => {
+    expect(tipsOf()).toEqual({});
+  });
+
+  it("carries a conversation's mark on its row, NULL for a group the caller only asked to join", () => {
+    seqRow("conversation/c1", 9, 9);
+    seqRow("conversation/c2", 9, 3);
+    event("conversation/c2", 9);
+    const marks = () =>
+      Object.fromEntries(
+        read(VECTORS.conversations).map(r => [
+          r.conversation_id,
+          [r.backfill_topic_tip, r.backfill_topic_pruned],
+        ]),
+      );
+    // MUTATION: the mark column dropped — c1 pruned whole stands at 0.
+    expect(marks()).toEqual({ c1: [null, 9], c2: [9, 3], "c-later": [null, null] });
+    // The caller asks to join c1 instead: nothing of the group's activity.
+    db.prepare(
+      `DELETE FROM conversation_participants WHERE conversation_id = 'c1' AND user_id = ?`,
+    ).run(CALLER);
+    db.prepare(
+      `INSERT INTO conversation_participants (conversation_id, user_id, joined_at, acceptance_status, requested_by)
+       VALUES ('c1', ?, 't', 'PENDING', ?)`,
+    ).run(CALLER, CALLER);
+    // MUTATION: the CASE on the mark dropped — the requester learns the group's mark.
+    expect(marks().c1).toEqual([null, null]);
+  });
+
+  it("carries no mark for an invitee who has not accepted, and nothing it was not told before", () => {
+    seqRow("conversation/c1", 9, 5);
+    event("conversation/c1", 9);
+    // The caller was invited to c1 by another member, and has not accepted.
+    db.prepare(
+      `UPDATE conversation_participants SET acceptance_status = 'PENDING', requested_by = ?
+        WHERE conversation_id = 'c1' AND user_id = ?`,
+    ).run(OTHER, CALLER);
+    const c1 = read(VECTORS.conversations).find(r => r.conversation_id === "c1");
+    // Listed as before, with the tip it was served before: sync.deltas serves
+    // the topic to an accepted participant alone, so its mark is not this one's.
+    // MUTATION: the mark for every row the caller has — the invitee learns it.
+    expect([c1?.backfill_topic_tip, c1?.backfill_topic_pruned]).toEqual([9, null]);
+    // Accepted, the same row carries it.
+    db.prepare(
+      `UPDATE conversation_participants SET acceptance_status = 'ACCEPTED'
+        WHERE conversation_id = 'c1' AND user_id = ?`,
+    ).run(CALLER);
+    expect(
+      read(VECTORS.conversations).find(r => r.conversation_id === "c1")?.backfill_topic_pruned,
+    ).toBe(5);
+  });
+});
+
+describe("the requests, profile and blocks topics stand at their pruned marks alone", () => {
+  const ACCOUNT = `user/${CALLER}/account`;
+  const REQUESTS = `user/${CALLER}/requests`;
+  const PROFILE = `user/${CALLER}/profile`;
+  const BLOCKS = `user/${CALLER}/blocks`;
+  const seqRow = (topic: string, next: number, pruned: number) =>
+    db
+      .prepare(`INSERT INTO event_seq (topic, next_seq, pruned_through) VALUES (?, ?, ?)`)
+      .run(topic, next, pruned);
+  const event = (topic: string, seq: number, type = "x") =>
+    db
+      .prepare(
+        `INSERT INTO events (topic, seq, type, data, server_timestamp) VALUES (?, ?, ?, '{}', 1)`,
+      )
+      .run(topic, seq, type);
+  /** What the function takes from the statement: the highest row per topic. */
+  const tipsOf = () => {
+    // MUTATION: the vector gone — no statement reads the marks.
+    expect(VECTORS.tips_with_marks).toBeDefined();
+    const out: Record<string, number> = {};
+    for (const r of read(VECTORS.tips_with_marks)) {
+      const topic = r.topic as string;
+      out[topic] = Math.max(out[topic] ?? 0, Number(r.max_seq));
+    }
+    return out;
+  };
+
+  it("passes no event still in the log: a rejected request above the mark is pulled", () => {
+    seqRow(ACCOUNT, 3, 0);
+    event(ACCOUNT, 3);
+    seqRow(REQUESTS, 9, 4);
+    // The device's own request, rejected after the prune: still in the log.
+    event(REQUESTS, 6, "join-request.rejected-self");
+    event(REQUESTS, 9);
+    // MUTATION: the requests topic read at its newest event — 9, past the
+    // rejected request the snapshot does not carry.
+    expect(tipsOf()).toEqual({ [ACCOUNT]: 3, [REQUESTS]: 4 });
+  });
+
+  it("stands at its mark when every event was pruned", () => {
+    seqRow(REQUESTS, 4, 4);
+    expect(tipsOf()).toEqual({ [REQUESTS]: 4 });
+  });
+
+  it("reads the profile and blocks topics at their marks, never their newest events", () => {
+    seqRow(PROFILE, 12, 7);
+    // A keyring written by another device after the prune: still in the log.
+    event(PROFILE, 10, "keyring.updated");
+    event(PROFILE, 12, "profile.updated");
+    seqRow(BLOCKS, 3, 3);
+    // MUTATION: a topic left out — the profile below its mark, the blocks at 0;
+    // or read at its newest event — past the keyring the snapshot does not carry.
+    expect(tipsOf()).toEqual({ [PROFILE]: 7, [BLOCKS]: 3 });
+  });
+
+  it("reports nothing for a topic never pruned, or that never had a seq", () => {
+    seqRow(REQUESTS, 2, 0);
+    event(REQUESTS, 2);
+    // MUTATION: the `pruned_through > 0` dropped — a mark of 0 reported.
+    expect(tipsOf()).toEqual({});
+    db.prepare(`DELETE FROM events`).run();
+    db.prepare(`DELETE FROM event_seq`).run();
+    expect(tipsOf()).toEqual({});
   });
 });

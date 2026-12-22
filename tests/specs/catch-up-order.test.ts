@@ -202,6 +202,19 @@ describe("every trigger goes through the catch-up", () => {
     expect(read("src/presentation/hooks/useSummaries.ts")).toContain("infra.catchUp()");
     const e = read("src/infrastructure/sync/SyncEngine.ts");
     expect(e).not.toMatch(/this\.fullSync\(\)/);
-    expect(e.match(/this\.deps\.catchUp\(\)/g)).toHaveLength(2);
+    expect(e.match(/this\.deps\.catchUp\(\)/g)).toHaveLength(3);
+  });
+
+  it("answers a gap with the snapshot's run, so the engine reads the healed topic again", () => {
+    const c = read("src/infrastructure/CompositionRoot.ts");
+    const recover = c.slice(
+      c.indexOf("const recoverFromSyncGap = "),
+      c.indexOf("const syncEngine = "),
+    );
+    // MUTATION: the job not answered (`void lifetime.job(`) — the engine is told
+    // of no recovery, and a topic healed by it is read again only at the next
+    // reconnect.
+    expect(recover).toMatch(/return lifetime\.job\(\s*"sync\.gap_recovery",/);
+    expect(recover).toMatch(/await runBackfill\(ownInfra\(\), selfUserId\);/);
   });
 });

@@ -1807,18 +1807,29 @@ export function snapshotFailureOf(err: unknown): string | null {
  * the pages' own reads saw (`topic_tips`), recovering the
  * pruned events' effect without replaying them. Distinct from the initial backfill (marker-gated, resumable):
  * this is a forced, on-demand re-sync that does NOT touch the initial-done
- * marker. A module-level in-flight guard collapses a burst of per-topic gap
- * reports (one foreground fullSync can raise several) into ONE backfill.
+ * marker. A module-level in-flight run collapses a burst of per-topic gap
+ * reports (one foreground fullSync can raise several) into ONE backfill, and
+ * each report is answered by that run: a caller that asks while it runs learns
+ * when its cursors were seeded, not before (and not that the run failed: the
+ * caller that started it is told that).
  */
-let gapBackfillInFlight = false;
-export async function runBackfill(infra: Infra, userId: string): Promise<void> {
-  if (gapBackfillInFlight) return;
-  gapBackfillInFlight = true;
-  try {
-    await backfillFrom(infra, userId, 0, { persist: false });
-  } finally {
-    gapBackfillInFlight = false;
-  }
+let gapBackfillInFlight: Promise<void> | null = null;
+export function runBackfill(infra: Infra, userId: string): Promise<void> {
+  // A report met by a run in flight is answered when that run ends, and never
+  // with its failure: the run's own caller says that, once per run, not once
+  // per topic that joined it.
+  // MUTATION: answered at once — before the run seeded the cursor its topic
+  // waits on; or with the failure — one failed run said for every topic.
+  if (gapBackfillInFlight) return gapBackfillInFlight.catch(() => undefined);
+  const run = (async () => {
+    try {
+      await backfillFrom(infra, userId, 0, { persist: false });
+    } finally {
+      gapBackfillInFlight = null;
+    }
+  })();
+  gapBackfillInFlight = run;
+  return run;
 }
 
 /**

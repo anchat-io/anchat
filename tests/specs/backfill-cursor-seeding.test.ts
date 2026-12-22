@@ -199,3 +199,35 @@ describe("the runner seeds once, after the last page", () => {
     expect(seededSignals).toBe(1);
   });
 });
+
+describe("a gap reported while a snapshot runs", () => {
+  it("is answered by that run, once it has seeded the cursors", async () => {
+    let answer: (page: Record<string, unknown>) => void = () => undefined;
+    mockPages.next = [new Promise<Record<string, unknown>>(resolve => (answer = resolve)) as never];
+    const first = runBackfill(infra(), "me");
+    // A second topic's gap, met while the first run waits for its page.
+    let secondSawCursor: number | undefined;
+    const second = runBackfill(infra(), "me").then(() => {
+      secondSawCursor = cursors()["user/me/account"];
+    });
+    answer(page(null, "a", { "user/me/account": 4 }));
+    await Promise.all([first, second]);
+    // MUTATION: the second report answered at once — it reads the cursor before
+    // the run seeded it, and the topic is never read again in the session.
+    expect(secondSawCursor).toBe(4);
+  });
+
+  it("tells the run's failure to the caller that started it, never to one that joined it", async () => {
+    let fail: (err: Error) => void = () => undefined;
+    mockPages.next = [
+      new Promise<Record<string, unknown>>((_, reject) => (fail = reject)) as never,
+    ];
+    const first = runBackfill(infra(), "me");
+    const second = runBackfill(infra(), "me");
+    fail(new Error("refused"));
+    await expect(first).rejects.toThrow("refused");
+    // MUTATION: the joiner answered with the failure — one failed run said once
+    // per topic that joined it.
+    await expect(second).resolves.toBeUndefined();
+  });
+});

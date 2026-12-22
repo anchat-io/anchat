@@ -168,7 +168,8 @@ func TestBackfill_servesMessagesOnlyToMembersWhoseRowWasRead(t *testing.T) {
 
 // The shared profile topic is gone: page 0's
 // tips name the account's own topics and nothing every account shares — and
-// not the profile, whose state the snapshot does not carry,
+// the profile, whose state the snapshot does not carry, at its pruned mark
+// alone, never at its newest event,
 // and the page carries no `users` set — a profile is pulled, as a ciphertext,
 // for the accounts the device is related to.
 func TestBackfill_page0HasNoSharedProfileTopicAndNoUsersSet(t *testing.T) {
@@ -197,10 +198,21 @@ func TestBackfill_page0HasNoSharedProfileTopicAndNoUsersSet(t *testing.T) {
 		for _, op := range batch.Ops {
 			if strings.Contains(op.SQL, "MAX(seq) AS max_seq FROM events") {
 				watermarkSeen = true
-				for _, a := range op.Args {
+				// The args of the mark-only half, the last, are the topics read at
+				// their mark alone.
+				markOnly := 0
+				if strings.Contains(op.SQL, "pruned_through > 0") {
+					markOnly = strings.Count(op.SQL[strings.LastIndex(op.SQL, "UNION ALL"):], "?")
+				}
+				for i, a := range op.Args {
+					s, _ := a.(string)
 					// MUTATION: the shared topic seeded again.
-					if s, _ := a.(string); !strings.HasPrefix(s, "user/user-1/") || strings.HasSuffix(s, "/profile") {
-						t.Fatalf("a tip names a topic that is not the account's own, or one the snapshot holds no state of: %v", a)
+					if !strings.HasPrefix(s, "user/user-1/") {
+						t.Fatalf("a tip names a topic that is not the account's own: %v", a)
+					}
+					// MUTATION: the profile read at its newest event.
+					if i < len(op.Args)-markOnly && strings.HasSuffix(s, "/profile") {
+						t.Fatalf("a tip names the profile's newest event, whose state the snapshot does not carry: %v", op.Args)
 					}
 				}
 			}
@@ -1219,5 +1231,265 @@ func TestBackfill_anEmptyPageStatesNoListWithTheKey(t *testing.T) {
 	// MUTATION: the key left out of the empty page — the device never learns the server states them.
 	if !strings.Contains(ack, `"participant_lists":[]`) {
 		t.Fatalf("an empty page carries participant_lists: []; got %s", ack)
+	}
+}
+
+// A TOPIC WHOSE EVERY EVENT WAS PRUNED stands where the prune cleared it, not at
+// 0: a cursor seeded below the pruned mark is told "gap" on every sync, and
+// each gap asks for this whole snapshot again.
+
+// tipStatementsOf returns the first statement of every batch that carries
+// tips: the statement that reads them.
+func tipStatementsOf(t *testing.T) []struct {
+	SQL  string
+	Args []interface{}
+} {
+	t.Helper()
+	var out []struct {
+		SQL  string
+		Args []interface{}
+	}
+	for _, raw := range oh.Host.TxOps {
+		var batch struct {
+			Ops []struct {
+				SQL  string        `json:"sql"`
+				Args []interface{} `json:"args"`
+			} `json:"ops"`
+		}
+		if json.Unmarshal([]byte(raw), &batch) != nil || len(batch.Ops) == 0 {
+			continue
+		}
+		if strings.Contains(batch.Ops[0].SQL, "AS max_seq FROM events") {
+			out = append(out, struct {
+				SQL  string
+				Args []interface{}
+			}{batch.Ops[0].SQL, batch.Ops[0].Args})
+		}
+	}
+	return out
+}
+
+func TestBackfill_aTipIsReadWithItsPrunedMark_inTheSameFirstStatement(t *testing.T) {
+	scriptWithOneMessage(rows(`[]`))
+	oh.RunMain(t, main, `{"cursor":1,"device_id":"ios-new"}`)
+	reads := tipStatementsOf(t)
+	if len(reads) == 0 {
+		t.Fatal("no read carried its tips")
+	}
+	for _, r := range reads {
+		// MUTATION: the newest event alone, or the mark read in another statement.
+		if !strings.Contains(r.SQL, "UNION ALL") ||
+			!strings.Contains(r.SQL, "pruned_through AS max_seq FROM event_seq") {
+			t.Fatalf("the tip statement reads the pruned mark with the newest event; got %s", r.SQL)
+		}
+		// Both halves name the same topics.
+		if len(r.Args)%2 != 0 {
+			t.Fatalf("each half of the tip statement takes the topics; got %v", r.Args)
+		}
+		half := len(r.Args) / 2
+		for i := 0; i < half; i++ {
+			if r.Args[i] != r.Args[half+i] {
+				t.Fatalf("the mark is read for the topics the newest event is; got %v", r.Args)
+			}
+		}
+	}
+}
+
+// Page 0, an account topic pruned whole (events 1..4 gone, the mark at 4) and
+// the settings topic with events left above its mark: each reported at the
+// higher of the two, in whichever order the rows come.
+func TestBackfill_aTopicPrunedWholeIsReportedAtItsMark(t *testing.T) {
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-1"
+	oh.Host.QueryResults = []string{`[{"user_id":"user-1"}]`, `[{"revoked":0}]`}
+	mark := func(topic string, seq int) string {
+		return `{"topic":"user/user-1/` + topic + `","max_seq":` + itoa(seq) + `}`
+	}
+	oh.Host.BatchResults = []string{
+		// subscriptions, then the test tier: the account's mark alone
+		`{"results":[{"rows":[` + mark("account", 4) + `],"error":""},{"rows":[],"error":""},{"rows":[],"error":""}]}`,
+		// settings: newest event 9 over a mark of 6
+		tippedAt(`[`+mark("settings", 9)+`,`+mark("settings", 6)+`]`, `[]`),
+		// notices and the suspension: the mark first, a lower event after it
+		tippedAt(`[`+mark("account", 4)+`,`+mark("account", 2)+`]`, `[]`),
+		tippedAt(`[`+mark("account", 4)+`]`, `[]`),
+		tippedAt(`[`+mark("feed", 5)+`]`, `[]`), // privacy exceptions
+		tippedAt(`[`+mark("feed", 5)+`]`, `[]`), // conversations: none
+	}
+	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
+	// MUTATION: the last row of a topic kept — the account at 2.
+	for topic, seq := range map[string]uint64{"account": 4, "settings": 9, "feed": 5} {
+		if got, ok := cursorOf(t, out, "user/user-1/"+topic); !ok || got != seq {
+			t.Fatalf("%s is reported at %d; got %d (present %v): %s", topic, seq, got, ok, out)
+		}
+	}
+}
+
+// A conversation whose every event was pruned: its row comes with no newest
+// event and its mark, and the topic is reported at the mark.
+func TestBackfill_aConversationPrunedWholeIsReportedAtItsMark(t *testing.T) {
+	scriptWithOneMessage(rows(`[]`))
+	at := func(seq int) string { return `[{"topic":"conversation/c1","max_seq":` + itoa(seq) + `}]` }
+	oh.Host.BatchResults[0] = rows(`[{"conversation_id":"c1","backfill_topic_tip":null,"backfill_topic_pruned":7,"backfill_caller_requests":0}]`)
+	oh.Host.BatchResults[1] = tippedAt(at(7), `[]`)
+	oh.Host.BatchResults[2] = tippedAt(at(7), `[{"conversation_id":"c1","acceptance_status":"ACCEPTED"}]`)
+	// One message of long ago, from before the prune.
+	oh.Host.BatchResults[3] = `{"results":[{"rows":` + at(7) + `,"error":""},` +
+		`{"rows":[{"next_seq":7}],"error":""},` +
+		`{"rows":[{"message_id":"m-1","conversation_id":"c1","sender_id":"user-2","created_seq":3}],"error":""}]}`
+	for _, i := range []int{4, 5, 6, 7, 8, 9} {
+		oh.Host.BatchResults[i] = tippedAt(at(7), `[]`)
+	}
+	out := oh.RunMain(t, main, `{"cursor":1,"device_id":"ios-new"}`)
+	// MUTATION: the row's newest event alone — the topic at 0.
+	if got, ok := cursorOf(t, out, "conversation/c1"); !ok || got != 7 {
+		t.Fatalf("the conversation is reported at its mark (7); got %d (present %v): %s", got, ok, out)
+	}
+	if strings.Contains(out, "backfill_topic_pruned") {
+		t.Fatalf("the mark column is the function's, not the client's; got %s", out)
+	}
+	// The mark is read in the row's own statement, and only for a caller
+	// accepted in the conversation: a requester or a pending invitee is told
+	// nothing of it (the data itself: sync-backfill-snapshot-sql.test.ts).
+	for _, raw := range oh.Host.TxOps {
+		if !strings.Contains(raw, "AS backfill_topic_tip") {
+			continue
+		}
+		mark := strings.Index(raw, "SELECT s.pruned_through FROM event_seq s")
+		// MUTATION: the mark read for every row the caller has.
+		if mark < 0 || !strings.Contains(raw[strings.LastIndex(raw[:mark], "CASE WHEN"):mark],
+			"COALESCE(cp.acceptance_status, 'ACCEPTED') = 'ACCEPTED'") {
+			t.Fatalf("the row's mark, in its statement, for an accepted caller alone; got %s", raw)
+		}
+	}
+}
+
+// THE REQUESTS, PROFILE AND BLOCKS TOPICS carry no state in the snapshot, so
+// each is reported at its pruned mark ALONE, read in the account's tip
+// statement: a device whose cursor fell below the prune is brought to the mark
+// (everything at or below it is gone from the log) and pulls every event left
+// above it.
+
+// markOnlyTopics are the topics reported at their mark alone, in the order the
+// statement names them.
+var markOnlyTopics = []string{"requests", "profile", "blocks"}
+
+// page0WithRequests answers page 0 of an account with no conversations; the
+// suspension read answers with `suspensionTips`.
+func page0WithRequests(suspensionTips string) {
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-1"
+	oh.Host.QueryResults = []string{`[{"user_id":"user-1"}]`, `[{"revoked":0}]`}
+	account := `{"topic":"user/user-1/account","max_seq":9}`
+	oh.Host.BatchResults = []string{
+		`{"results":[{"rows":[` + account + `],"error":""},{"rows":[],"error":""},{"rows":[],"error":""}]}`,
+		tippedAt(`[]`, `[]`),            // settings
+		tippedAt(`[`+account+`]`, `[]`), // system notices
+		suspensionTips,                  // the suspension
+		tippedAt(`[]`, `[]`),            // privacy exceptions
+		tippedAt(`[]`, `[]`),            // conversations: none
+	}
+}
+
+// requestsMarkStatement is the tip statement that names the requests topic.
+func requestsMarkStatement(t *testing.T) (string, []interface{}) {
+	t.Helper()
+	for _, r := range tipStatementsOf(t) {
+		for _, a := range r.Args {
+			if a == "user/user-1/requests" {
+				return r.SQL, r.Args
+			}
+		}
+	}
+	return "", nil
+}
+
+func TestBackfill_theMarkOnlyTopicsAreReportedAtTheirPrunedMarks(t *testing.T) {
+	page0WithRequests(tippedAt(`[{"topic":"user/user-1/account","max_seq":9},`+
+		`{"topic":"user/user-1/requests","max_seq":4},`+
+		`{"topic":"user/user-1/profile","max_seq":6},`+
+		`{"topic":"user/user-1/blocks","max_seq":2}]`, `[]`))
+	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
+	// MUTATION: a topic left out of the marks — reported nowhere.
+	for topic, seq := range map[string]uint64{"requests": 4, "profile": 6, "blocks": 2} {
+		if got, ok := cursorOf(t, out, "user/user-1/"+topic); !ok || got != seq {
+			t.Fatalf("the %s topic is reported at its mark (%d); got %d (present %v): %s", topic, seq, got, ok, out)
+		}
+	}
+	if got, _ := cursorOf(t, out, "user/user-1/account"); got != 9 {
+		t.Fatalf("the account stays at its own tip (9); got %d: %s", got, out)
+	}
+	sql, args := requestsMarkStatement(t)
+	if sql == "" {
+		t.Fatalf("no tip statement names the requests topic: %v", oh.Host.TxOps)
+	}
+	// Read with the account's tip, in the one statement that opens the
+	// suspension's batch, at the leader.
+	if !strings.Contains(sql, "MAX(seq) AS max_seq FROM events") {
+		t.Fatalf("the marks are read in the account's tip statement; got %s", sql)
+	}
+	// The newest event is read for the account only: each mark-only topic is
+	// named once, in the mark-only half, which reads event_seq and nothing else.
+	// MUTATION: a mark-only topic read as a full tip — its newest event too.
+	want := []interface{}{"user/user-1/account", "user/user-1/account"}
+	for _, topic := range markOnlyTopics {
+		want = append(want, "user/user-1/"+topic)
+	}
+	if len(args) != len(want) {
+		t.Fatalf("the statement takes %v; got %v", want, args)
+	}
+	for i := range want {
+		if args[i] != want[i] {
+			t.Fatalf("the statement takes %v; got %v", want, args)
+		}
+	}
+	last := sql[strings.LastIndex(sql, "UNION ALL"):]
+	if !strings.Contains(last, "FROM event_seq") || strings.Contains(last, "FROM events") ||
+		!strings.Contains(last, "pruned_through > 0") {
+		t.Fatalf("the mark-only half reads the marks alone, and only above 0; got %s", last)
+	}
+}
+
+func TestBackfill_aMarkOnlyTopicWithNoMarkIsReportedNowhere(t *testing.T) {
+	page0WithRequests(tippedAt(`[{"topic":"user/user-1/account","max_seq":9}]`, `[]`))
+	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
+	for _, topic := range markOnlyTopics {
+		// MUTATION: a topic with no mark reported at 0.
+		if _, ok := cursorOf(t, out, "user/user-1/"+topic); ok {
+			t.Fatalf("a %s topic never pruned is not reported; got %s", topic, out)
+		}
+		if strings.Contains(out, "user/user-1/"+topic) {
+			t.Fatalf("nor named unread; got %s", out)
+		}
+	}
+}
+
+func TestBackfill_aFailedMarkReadIsReportedUnread(t *testing.T) {
+	page0WithRequests(`{"results":[{"rows":[],"error":"boom"},{"rows":[],"error":""}]}`)
+	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
+	for _, topic := range markOnlyTopics {
+		if _, ok := cursorOf(t, out, "user/user-1/"+topic); ok {
+			t.Fatalf("a %s mark not read is not reported; got %s", topic, out)
+		}
+	}
+	// MUTATION: the failure ignored for the mark-only topics.
+	if !strings.Contains(out, `"topic_tips_unread":["user/user-1/account","user/user-1/blocks",`+
+		`"user/user-1/profile","user/user-1/requests"]`) {
+		t.Fatalf("the mark-only topics are reported unread with the account; got %s", out)
+	}
+}
+
+// A later page reads no mark-only topic: page 0 reported them.
+func TestBackfill_aLaterPageReadsNoMarkOnlyTopic(t *testing.T) {
+	scriptWithOneMessage(rows(`[]`))
+	oh.RunMain(t, main, `{"cursor":1,"device_id":"ios-new"}`)
+	for _, r := range tipStatementsOf(t) {
+		for _, a := range r.Args {
+			for _, topic := range markOnlyTopics {
+				if a == "user/user-1/"+topic {
+					t.Fatalf("a later page reads no %s mark; got %s", topic, r.SQL)
+				}
+			}
+		}
 	}
 }

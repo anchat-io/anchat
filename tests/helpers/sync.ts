@@ -28,6 +28,7 @@ export function makeSyncState(initial: Record<string, number> = {}) {
   return {
     committed,
     getLastSeq: async (topic: string) => committed.get(topic) ?? 0,
+    getLastSeqFresh: async (topic: string) => committed.get(topic) ?? 0,
     // `tx` is the staging buffer handed out by makeDb. When absent the write is
     // outside a transaction and lands immediately, matching the real repo.
     setLastSeq: async (topic: string, seq: number, tx?: { stage(fn: () => void): void }) => {

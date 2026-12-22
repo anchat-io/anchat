@@ -7,6 +7,11 @@ import type { Tx } from "@/infrastructure/db";
 
 export interface ISyncStateRepository {
   getLastSeq(topic: string): Promise<number>;
+  /**
+   * `getLastSeq` on the WRITE connection: what has committed by now, for a
+   * caller that must see a cursor a write just moved.
+   */
+  getLastSeqFresh(topic: string): Promise<number>;
   setLastSeq(topic: string, seq: number, tx?: Tx): Promise<void>;
   listAllTopics(): Promise<
     Array<{ topic: string; last_seq: number; last_synced_at: string | null }>
@@ -17,6 +22,7 @@ export interface ISyncStateRepository {
 interface DbHandle {
   execute: (sql: string, args?: readonly unknown[]) => Promise<{ rowsAffected: number }>;
   get: <T>(sql: string, args?: readonly unknown[]) => Promise<T | null>;
+  getFresh: <T>(sql: string, args?: readonly unknown[]) => Promise<T | null>;
   getAll: <T>(sql: string, args?: readonly unknown[]) => Promise<T[]>;
 }
 
@@ -25,6 +31,14 @@ export class SyncStateRepository implements ISyncStateRepository {
 
   async getLastSeq(topic: string): Promise<number> {
     const row = await this.db.get<{ last_seq: number }>(
+      `SELECT last_seq FROM local_sync_state WHERE topic = ?`,
+      [topic],
+    );
+    return row?.last_seq ?? 0;
+  }
+
+  async getLastSeqFresh(topic: string): Promise<number> {
+    const row = await this.db.getFresh<{ last_seq: number }>(
       `SELECT last_seq FROM local_sync_state WHERE topic = ?`,
       [topic],
     );

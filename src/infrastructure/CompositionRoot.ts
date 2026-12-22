@@ -3707,7 +3707,9 @@ export async function createLocalFirstInfra(
       if (userId) await noteRestoreServing(tx, userId, Date.now());
     },
   });
-  const recoverFromSyncGap = (topic: string): void => {
+  // Answers the snapshot's run, joined when one is already running, so the
+  // engine can read the topic again once the run brought its cursor to the mark.
+  const recoverFromSyncGap = (topic: string): Promise<void> | undefined => {
     const selfUserId = opts.currentUserId ?? null;
     if (!selfUserId) return;
     if (!self) {
@@ -3721,7 +3723,7 @@ export async function createLocalFirstInfra(
       return;
     }
     logger.warn("sync.gap_recovery_backfill", { topic });
-    lifetime.run(
+    return lifetime.job(
       "sync.gap_recovery",
       async () => {
         const { runBackfill } = await import("@/infrastructure/sync/backfillSnapshot");

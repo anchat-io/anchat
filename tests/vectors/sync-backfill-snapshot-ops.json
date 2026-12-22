@@ -1,7 +1,26 @@
 [
   {
+    "name": "tips",
+    "sql": "SELECT topic, MAX(seq) AS max_seq FROM events\n\t\t\t WHERE topic IN (?) GROUP BY topic\n\t\t\t UNION ALL\n\t\t\t SELECT topic, pruned_through AS max_seq FROM event_seq\n\t\t\t WHERE topic IN (?)",
+    "args": [
+      "user/user-1/account",
+      "user/user-1/account"
+    ]
+  },
+  {
+    "name": "tips_with_marks",
+    "sql": "SELECT topic, MAX(seq) AS max_seq FROM events\n\t\t\t WHERE topic IN (?) GROUP BY topic\n\t\t\t UNION ALL\n\t\t\t SELECT topic, pruned_through AS max_seq FROM event_seq\n\t\t\t WHERE topic IN (?)\n\t\t\t UNION ALL\n\t\t\t SELECT topic, pruned_through AS max_seq FROM event_seq\n\t\t\t WHERE topic IN (?,?,?) AND pruned_through \u003e 0",
+    "args": [
+      "user/user-1/account",
+      "user/user-1/account",
+      "user/user-1/requests",
+      "user/user-1/profile",
+      "user/user-1/blocks"
+    ]
+  },
+  {
     "name": "conversations",
-    "sql": "SELECT c.*, CASE WHEN (COALESCE(cp.requested_by, '') = cp.user_id\n\t         AND COALESCE(cp.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) THEN NULL\n\t\t\t                 ELSE (SELECT MAX(e.seq) FROM events e\n\t\t\t                        WHERE e.topic = 'conversation/' || c.conversation_id) END AS backfill_topic_tip,\n\t\t\t        (COALESCE(cp.requested_by, '') = cp.user_id\n\t         AND COALESCE(cp.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) AS backfill_caller_requests\n\t\t\t FROM conversations c\n\t\t\t INNER JOIN conversation_participants cp ON cp.conversation_id = c.conversation_id\n\t\t\t WHERE cp.user_id = ? AND cp.left_at IS NULL\n\t\t\t   AND (c.status IS NULL OR c.status IN ('ACTIVE', 'PENDING_ACCEPTANCE'))\n\t\t\t   AND (cp.acceptance_status IS NULL OR cp.acceptance_status IN ('ACCEPTED', 'PENDING'))\n\t\t\t ORDER BY c.last_message_at DESC\n\t\t\t LIMIT ? OFFSET ?",
+    "sql": "SELECT c.*, CASE WHEN (COALESCE(cp.requested_by, '') = cp.user_id\n\t         AND COALESCE(cp.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) THEN NULL\n\t\t\t                 ELSE (SELECT MAX(e.seq) FROM events e\n\t\t\t                        WHERE e.topic = 'conversation/' || c.conversation_id) END AS backfill_topic_tip,\n\t\t\t        CASE WHEN COALESCE(cp.acceptance_status, 'ACCEPTED') = 'ACCEPTED'\n\t\t\t                 THEN (SELECT s.pruned_through FROM event_seq s\n\t\t\t                        WHERE s.topic = 'conversation/' || c.conversation_id) END AS backfill_topic_pruned,\n\t\t\t        (COALESCE(cp.requested_by, '') = cp.user_id\n\t         AND COALESCE(cp.acceptance_status, 'ACCEPTED') IN ('PENDING', 'DECLINED')) AS backfill_caller_requests\n\t\t\t FROM conversations c\n\t\t\t INNER JOIN conversation_participants cp ON cp.conversation_id = c.conversation_id\n\t\t\t WHERE cp.user_id = ? AND cp.left_at IS NULL\n\t\t\t   AND (c.status IS NULL OR c.status IN ('ACTIVE', 'PENDING_ACCEPTANCE'))\n\t\t\t   AND (cp.acceptance_status IS NULL OR cp.acceptance_status IN ('ACCEPTED', 'PENDING'))\n\t\t\t ORDER BY c.last_message_at DESC\n\t\t\t LIMIT ? OFFSET ?",
     "args": [
       "user-1",
       50,

@@ -160,12 +160,16 @@ interface SyncEngineDeps {
   onSettled?: () => Promise<void>;
   /**
    * Called when a topic's sync.deltas reports a gap (cursor
-   * behind the 7d retention window). The wiring re-runs a snapshot backfill,
+   * behind the 7d retention window), with the pruned mark the answer named.
+   * The wiring re-runs a snapshot backfill,
    * which re-seeds every topic cursor to its current MAX (the watermark) and
    * refreshes state — recovering the pruned events. Must be idempotent +
    * self-deduping (a foreground fullSync can report gap on several topics).
+   * Answers the recovery, settled when it has ended (never rejecting), or
+   * nothing when there is none to wait for: a recovery that brought the topic's
+   * cursor to the mark is followed by one more full pass (`passAfterHeal`).
    */
-  onGap?: (topic: string) => void;
+  onGap?: (topic: string, prunedThroughSeq: number | null) => Promise<void> | void;
   /**
    * The catch-up a device runs when it learns it may read again (`admitted()`,
    * `sessionBound()`): the account's initial backfill first when it is not
@@ -399,6 +403,11 @@ export class SyncEngine {
   // server-generated stealth-code rotate landing ~ms apart) lose the second one
   // until an unrelated later sync (manual refresh / reconnect) pulls it.
   private syncRerun = new Set<string>(); // topics whose sync was requested mid-flight
+  // Every full pass (or catch-up asked for one) running, with its start number,
+  // and how many have started: a topic healed before a pass started is read to
+  // its end by that pass.
+  private fullPasses = new Map<Promise<void>, number>();
+  private fullPassesStarted = 0;
   // Tracks every in-flight `syncTopic` / `handleWireEvent` promise so
   // `stop()` can await them. Pre-fix the engine treated `stop()` as a
   // fire-and-forget flag flip — fan-out from `subscribeTopic({catchUp:true})`
@@ -928,7 +937,17 @@ export class SyncEngine {
             since,
             pruned_through_seq: result.pruned_through_seq ?? null,
           });
-          if (this.deps.onGap) this.deps.onGap(topic);
+          const recovery = this.deps.onGap?.(topic, result.pruned_through_seq ?? null);
+          // An answer that names no mark (an older server) is never read
+          // again: there is nothing to tell a healed cursor by.
+          // MUTATION: the guard dropped — gap, snapshot, pass, gap, in a loop.
+          if (recovery && typeof result.pruned_through_seq === "number") {
+            // Not tracked: the recovery is the wiring's job, and a stop must not
+            // wait for a snapshot. The pass it may start is tracked.
+            void this.readAgainIfHealed(topic, result.pruned_through_seq, recovery).catch(err =>
+              logger.error("sync.gap_heal_pass_failed", err, { topic }),
+            );
+          }
           break;
         }
 
@@ -1102,6 +1121,68 @@ export class SyncEngine {
   }
 
   /**
+   * After a gap's recovery: when it brought `topic`'s cursor to the pruned mark
+   * the gap named, the topic can be read again and the session can end caught
+   * up, so one more full pass runs now instead of at the next reconnect (the
+   * pass that met the gap ended behind). When the cursor did not reach the mark
+   * (a snapshot that did not report the topic, or a failed one), nothing runs
+   * again: the next sync meets the same gap, and reading it again now would
+   * only ask for the same snapshot in a loop.
+   */
+  private async readAgainIfHealed(
+    topic: string,
+    prunedThroughSeq: number,
+    recovery: Promise<void>,
+  ): Promise<void> {
+    await recovery;
+    const passesBefore = this.fullPassesStarted;
+    if (!this.running) return;
+    // Fresh, on the write connection: the snapshot's seed committed a moment
+    // ago, and a read on the read connection can answer from before it. Tracked:
+    // a stop waits for it rather than closing the database under it.
+    // MUTATION: the read connection — a heal seen as none, the session ends behind;
+    // or untracked — a stop lands inside the read.
+    const cursor = await this.track(this.deps.syncState.getLastSeqFresh(topic));
+    // MUTATION: read again whatever the cursor — an old server's snapshot
+    // reports the gap again, and asks for itself again, in a loop.
+    if (cursor < prunedThroughSeq) {
+      logger.info("sync.gap_not_healed", { topic, cursor, pruned_through_seq: prunedThroughSeq });
+      return;
+    }
+    logger.info("sync.gap_healed", { topic, cursor, pruned_through_seq: prunedThroughSeq });
+    await this.passAfterHeal(passesBefore);
+  }
+
+  /**
+   * One full pass after a heal, through the catch-up like every other trigger:
+   * a pass started after the heal reads the healed topic too and is joined; one
+   * started before it met the gap, or may have, and cannot end caught up, so it
+   * is waited for and a new one runs. Several topics healed by one snapshot
+   * share one pass.
+   */
+  private async passAfterHeal(passesBefore: number): Promise<void> {
+    // MUTATION: any pass running joined — the one that met the gap ends behind,
+    // and nothing reads the healed topic again.
+    for (;;) {
+      const running = [...this.fullPasses];
+      const after = running.find(([, n]) => n > passesBefore);
+      if (after) return after[0];
+      if (running.length === 0) break;
+      await Promise.all(running.map(([pass]) => pass));
+    }
+    if (!this.running) return;
+    return this.notePass(this.track(this.deps.catchUp()));
+  }
+
+  /** `pass` among the passes running, numbered in the order they started. */
+  private notePass(pass: Promise<void>): Promise<void> {
+    this.fullPasses.set(pass, ++this.fullPassesStarted);
+    const done = () => void this.fullPasses.delete(pass);
+    pass.then(done, done);
+    return pass;
+  }
+
+  /**
    * Hold one step of a topic's sync to its bound: the step's answer,
    * or `SyncStepStalledError` when `boundMs` passes first. The step is not
    * cancelled — an RPC cannot be — so when it does answer late the log says so,
@@ -1160,7 +1241,7 @@ export class SyncEngine {
     // nothing it does afterwards reaches a database the shutdown has closed
     // (found on a phone: an account switched mid-pass noted
     // "synced" on a closed LocalDb).
-    return this.track(this.runFullSync());
+    return this.notePass(this.track(this.runFullSync()));
   }
 
   private async runFullSync(): Promise<void> {
