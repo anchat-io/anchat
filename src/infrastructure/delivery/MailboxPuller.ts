@@ -41,6 +41,7 @@
  * past them. Never a silent empty page.
  */
 
+import { startupMark } from "@/infrastructure/startup/startupMark";
 import { MAILBOX_PULL } from "@/config/deliveryTiming";
 import {
   ACK_MAX_LISTED,
@@ -86,7 +87,9 @@ export type PullReason =
    * A ring the caller's ring end stopped here waits for the account's word (`call.ring-word`,
    * `CallManager.awaitRingEndWord`): a pull now, not the quiet wake iOS may hold back.
    */
-  | "ring_word";
+  | "ring_word"
+  /** A page stopped at an empty door pool while the first doors were coming; they landed. */
+  | "doors";
 
 /**
  * How the first read of the mailbox after `onNextRead` ended: `read` to its tip, `failed` (the
@@ -168,6 +171,18 @@ export interface MailboxPullerDeps {
   pageLimit?: number;
   acksPerPull?: number;
   foregroundIntervalMs?: number;
+  /**
+   * Start-up upkeep's order (`ArrivalsFirst`): a pull at the register, a connect or a return to
+   * the foreground holds upkeep while it runs. Absent: nothing is held.
+   */
+  arrivals?: { hold(why: "pull"): () => void };
+  /**
+   * The first round of a `pull("register")` ended: the first page this device read after it was
+   * asked was stored (its cursor committed, the lists let go), or its first answer brought
+   * nothing, or that pull ended or failed first. Called once per such pull, by whichever run
+   * read the page. It holds nothing and delays nothing: the group log starts on it.
+   */
+  firstRoundEnded?: () => void;
 }
 
 function readDeposits(deposits: unknown[]): void {
@@ -222,6 +237,12 @@ function readPage(raw: unknown): PullPage {
 
 export class MailboxPuller {
   private inFlight: Promise<void> | null = null;
+  /** The start's timeline: the first page pulled and committed, and the tip, are marked once. */
+  private firstPagePulled = false;
+  private firstPageCommitted = false;
+  private reachedTip = false;
+  /** A `pull("register")` waits for its first round (`firstRoundEnded`). */
+  private roundOwed = false;
   private rerun = false;
   /** The reason the pull joined while one ran runs under. */
   private rerunReason: PullReason = "retry";
@@ -256,7 +277,43 @@ export class MailboxPuller {
     // MUTATION: not told — a door's outage failures outlive the outage and a healthy door is
     //   closed for them once a sibling opens.
     if (reason === "connect") this.deps.networkBack();
-    return this.start(reason, () => this.pullAll(reason));
+    if (reason === "register" && this.deps.firstRoundEnded) {
+      this.roundOwed = true;
+      // The backstop: a pull that ends or fails before any page (unregistered, the mailbox
+      // moved, the first request failed) still ends the round.
+      // MUTATION: no backstop — a failed first pull never starts the group log.
+      const ended = () => this.endRound();
+      return this.startHeld(reason).then(ended, err => {
+        ended();
+        throw err;
+      });
+    }
+    if (reason !== "register" && reason !== "connect" && reason !== "foreground") {
+      return this.start(reason, () => this.pullAll(reason));
+    }
+    return this.startHeld(reason);
+  }
+
+  /** The round a `pull("register")` waits for ended: said once. */
+  private endRound(): void {
+    if (!this.roundOwed) return;
+    this.roundOwed = false;
+    this.deps.firstRoundEnded?.();
+  }
+
+  /** A pull of the messages people wait on: upkeep's hold for its run. */
+  private startHeld(reason: PullReason): Promise<void> {
+    // The messages people wait on: upkeep that asks for the database waits until this read
+    // ends (or its bound).
+    // MUTATION: no hold — the first page's transactions queue behind upkeep's on the lane.
+    return this.start(reason, async () => {
+      const end = this.deps.arrivals?.hold("pull");
+      try {
+        await this.pullAll(reason);
+      } finally {
+        end?.();
+      }
+    });
   }
 
   /**
@@ -437,6 +494,11 @@ export class MailboxPuller {
         after = loss.to;
       }
       const fresh = page.deposits.filter(d => d.seq > after);
+      // The start's timeline (`startupMark`): the first page that brought something.
+      if (fresh.length > 0 && !this.firstPagePulled) {
+        this.firstPagePulled = true;
+        startupMark("first_page_pulled");
+      }
       const processAt = this.now();
       // The lists hold their re-reads while the page is settled, and read once at its end (its
       // cursor committed below): a one-page backlog is no catch-up and showed one by one.
@@ -482,6 +544,10 @@ export class MailboxPuller {
           after = settled;
           // The wake's timeline (`wakeMark`): the page's rows and its cursor committed.
           wakeMark("first_page_committed");
+          if (!this.firstPageCommitted) {
+            this.firstPageCommitted = true;
+            startupMark("first_page_committed");
+          }
         }
         // At the tip, the page laid in: the pull is caught up. Woken held rows left (senders that
         // became readable): the held half is raised BEFORE the pull's falls and their pass started,
@@ -504,6 +570,9 @@ export class MailboxPuller {
       } finally {
         this.deps.catchUp?.pageSettling(false);
       }
+      // A page stored (or an answer that brought nothing): the start's first round ended.
+      // MUTATION: at the pull's end — the group log waits for the whole catch-up.
+      this.endRound();
       // Every pass, not only one that read deposits: a telling that failed
       // (a post refused) is owed again by the next pull, which reads none.
       await this.deps.told?.after(reason);
@@ -518,6 +587,11 @@ export class MailboxPuller {
         return;
       }
       if (!page.more) {
+        // The start's timeline: read to the tip, every page committed.
+        if (!this.reachedTip) {
+          this.reachedTip = true;
+          startupMark("pull_at_tip");
+        }
         // Read to the tip, every page committed: what this page's request could see is here.
         this.settleReadWaiters("read", fetchNo);
         await this.deps.drained?.(startedAtIso);

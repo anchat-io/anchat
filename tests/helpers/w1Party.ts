@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RpcError, type OutboxOpInput, type OutboxRow } from "@/infrastructure/sync/types";
 import type { Tx } from "@/infrastructure/db";
-import { DoorKeeper } from "@/infrastructure/delivery/doorKeeper";
+import { DoorKeeper, type DoorKeeperDeps } from "@/infrastructure/delivery/doorKeeper";
 import {
   registerContactDelivery,
   type ContactRetryDeps,
@@ -77,6 +77,8 @@ export interface Party {
   profileGrantsAsked: Array<{ peerUserId: string; ownCode: boolean }>;
   ghostTrail: { on: boolean };
   mints: Array<{ kind: string; count: number }>;
+  /** Every call the keeper made on its credential socket, answered or not. */
+  rpcCalls: { n: number };
   verificationsEnded: string[];
   republished: { n: number };
   /** Every profile mail its device was handed (kind, bytes, the proved sender). */
@@ -135,6 +137,10 @@ export function makeParty(
     wantsDoor?: (peerUserId: string) => boolean;
     /** Whether more intro tokens than the reserve are held. */
     introTokensSpare?: boolean;
+    /** The keeper's gate: when the next fill runs, the stack's wait and its closing. */
+    gate?: Pick<DoorKeeperDeps, "fillDueInMs" | "connected" | "wait" | "closing">;
+    /** Every `door.mint` waits for this before it answers (a fill held in flight). */
+    mintHeld?: () => Promise<void>;
   } = {},
 ): Party {
   const db = makeTestDb();
@@ -169,9 +175,12 @@ export function makeParty(
       return { outbox_id };
     },
   };
+  const rpcCalls = { n: 0 };
   const rpc = {
     async invoke<Res>(op: string, payload: Record<string, unknown>): Promise<Res> {
+      rpcCalls.n += 1;
       if (op !== "door.mint") throw new Error(`unexpected rpc ${op}`);
+      await opts.mintHeld?.();
       const count = payload.count as number;
       if (refusesBatch(payload.kind as string, count)) {
         throw new RpcError({
@@ -222,6 +231,7 @@ export function makeParty(
     now: () => clock.now,
     serverNowMs: () => clock.now + (clock.serverAheadMs ?? 0),
     serverTimeMeasured: () => clock.measured !== false,
+    ...opts.gate,
   });
   const verificationsEnded: string[] = [];
   const paid = { on: true };
@@ -343,6 +353,7 @@ export function makeParty(
     profileGrantsAsked,
     ghostTrail,
     mints,
+    rpcCalls,
     verificationsEnded,
     republished,
     profileReceived,

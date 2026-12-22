@@ -30,7 +30,7 @@ const KEEPER = "src/infrastructure/delivery/doorKeeper.ts";
 
 /** Public methods only the class itself calls, each with the method that does. */
 const CALLED_BY_THE_CLASS: Record<string, string> = {
-  expireQrDoors: "ensurePool",
+  expireQrDoors: "fillPool",
   queueStatement: "handoverPass",
 };
 
@@ -46,7 +46,7 @@ function sourceFiles(dir: string): string[] {
 
 /** The body of `name` in `source`, from its declaration to the next member at the same indent. */
 function memberBody(source: string, name: string): string {
-  const start = source.search(new RegExp(`\\n {2}(?:async )?${name}\\(`));
+  const start = source.search(new RegExp(`\\n {2}(?:private )?(?:async )?${name}\\(`));
   expect(start).toBeGreaterThan(-1);
   const rest = source.slice(start + 1);
   const next = rest.slice(1).search(/\n {2}(?:async |private |get |static )?[A-Za-z]+\(/);
@@ -251,5 +251,156 @@ describe("the door keeper is wired", () => {
       expect(root).toContain("doorPassOnLostDevice: unwireDoorPassOnLostDevice");
       expect(root).toContain("ghostTrailFlags: unwireGhostTrailFlags");
     });
+  });
+});
+
+describe("start-up upkeep waits for the arrived messages", () => {
+  const root = read("src/infrastructure/CompositionRoot.ts");
+  /** Whether `kick` sits inside an `arrivals.after(` that opens at most `reach` characters before. */
+  const behindArrivals = (kick: string, reach = 400): boolean => {
+    const at = root.indexOf(kick);
+    expect([kick, at]).not.toEqual([kick, -1]);
+    return root.slice(Math.max(0, at - reach), at).includes("arrivals.after(");
+  };
+
+  it("only work nobody sees waits for the gate: the one-time prekeys and the local clean-ups", () => {
+    // MUTATION: one wrap removed — that upkeep's transactions queue ahead of the first page.
+    for (const kick of [
+      'oneTimePrekeyKeeper.kick("admitted")',
+      'oneTimePrekeyKeeper.kick("connect")',
+      '"delivery.local_upkeep"',
+    ]) {
+      expect([kick, behindArrivals(kick)]).toEqual([kick, true]);
+    }
+  });
+
+  it("every repair of what a person sees runs as it always did, never behind the gate", () => {
+    // MUTATION: a visible repair put behind the gate — names, pictures, older messages and the
+    //   retries of failed ones arrive later than before.
+    for (const kick of [
+      'profileDistribution.restoreOwnRootIfMissing("admitted")',
+      'groupCards.requestReconcile("admitted")',
+      'profileKeyring.request("boot")',
+      '"profile.escrow_settle_boot"',
+      'profileDistribution.requestReconcile("live")',
+      "profileDistribution.relationsWired();",
+      "retryEvaluator.kick();",
+      '"messages.update_sweep"',
+      'owedArchiveOpens.requeue("boot")',
+      '"messages.awaiting_key_reconnect"',
+      "await outboxFlusher.start();",
+      "await syncEngine.start();",
+      'bindSession("live");',
+      "profileSync.start();",
+      "await serveInOrder({",
+      "await buildRelations();",
+    ]) {
+      expect([kick, behindArrivals(kick, 300)]).toEqual([kick, false]);
+    }
+    // The blocks and conversation reconciles: the stack's jobs, as before.
+    // MUTATION: a reconcile handed the gate — a lost newest message or a missed block waits.
+    expect(root).not.toContain("upkeepJobs");
+    expect(root).toMatch(/wireConversationReconcile\([\s\S]{0,160}?lifetime,\s*\)/);
+    expect(root).toMatch(/wireBlocksReconcile\([\s\S]{0,200}?lifetime,\s*\)/);
+  });
+
+  it("the expected hold is taken with nothing awaited before the outbox starts; the stack's end drops the queue", () => {
+    const expected = root.indexOf('arrivals.hold("expected")');
+    const outbox = root.indexOf("await outboxFlusher.start();");
+    expect(expected).toBeGreaterThan(-1);
+    expect(expected).toBeLessThan(outbox);
+    // MUTATION: the mailbox's read awaited in front of the outbox's start.
+    expect(root.slice(expected, outbox)).not.toMatch(/\bawait\b/);
+    expect(root).toMatch(/lifetime\.close\(\);\s*arrivals\.dispose\(\);/);
+  });
+
+  it("the serving run's first pull awaits no clean-up", () => {
+    const wiring = read("src/infrastructure/delivery/wireDelivery.ts");
+    const firstPull = wiring.slice(
+      wiring.indexOf("async firstPull() {"),
+      wiring.indexOf("async localUpkeep() {"),
+    );
+    expect(firstPull).toContain('await puller.pull("register");');
+    // MUTATION: the sweep or the prune in the first pull — TURN, the push topic and the door
+    //   pass wait behind them.
+    expect(firstPull).not.toContain("sweepAwaiting");
+    expect(firstPull).not.toContain("seen.prune");
+    const upkeep = wiring.slice(wiring.indexOf("async localUpkeep() {"));
+    expect(upkeep).toContain("await scheduler.sweepAwaiting();");
+    expect(upkeep).toContain("await seen.prune(");
+  });
+
+  it("the person's reach and reconnect wait at the door gate", () => {
+    expect(root).toContain(
+      "reach: peerUserId => reachWhenReady(keeper, peerUserId, findIntroDoorNow)",
+    );
+    expect(root).toContain(
+      "reconnect: peerUserId => reachWhenReady(keeper, peerUserId, findIntroDoorNow)",
+    );
+  });
+});
+
+describe("the first doors and the first page", () => {
+  const root = read("src/infrastructure/CompositionRoot.ts");
+
+  it("no page waits for the doors", () => {
+    // MUTATION: the page's wait back — every arrived message waits for the mint.
+    for (const file of sourceFiles("src")) {
+      const text = read(file);
+      expect([file, /\bdoorsSettled\b|\bdoorSettled\b/.test(text)]).toEqual([file, false]);
+    }
+  });
+
+  it("the doors' landing pulls again for a page that stopped for them", () => {
+    const fill = root.slice(root.indexOf("const poolFill = new PoolFill({"));
+    const ready = fill.slice(fill.indexOf("ready: () => {"), fill.indexOf("\n  });"));
+    // MUTATION: not asked — the stopped deposit waits for the next wake or minute.
+    expect(ready).toMatch(
+      /if \(delivery\.pipeline\.takeStoppedForDoors\(\)\) void delivery\.puller\.pullSaid\("doors"\);/,
+    );
+    expect(root).toContain(
+      "doorsComing: () => accountRelations?.runtime.doors.doorsComing() ?? false,",
+    );
+  });
+});
+
+describe("the group log's start", () => {
+  const root = read("src/infrastructure/CompositionRoot.ts");
+
+  it("is asked by the register pull's first round, never by the serving tail", () => {
+    // MUTATION: started in the tail — a group's state waits for the whole catch-up.
+    expect(root).toContain("firstRoundEnded: () => runGroupLogStart(0),");
+    const tail = root.slice(
+      root.indexOf("mailboxServed = true;"),
+      root.indexOf('logStepFailure("mailbox.serving_failed"'),
+    );
+    expect(tail).not.toContain("runGroupLogStart(");
+  });
+
+  it("runs one start at a time", () => {
+    const start = root.slice(root.indexOf("const runGroupLogStart = (attempt: number): void => {"));
+    // MUTATION: no guard — two asks close together build two stacks.
+    expect(start.slice(0, 600)).toMatch(/if \(groupLogStarting \|\| groupLogStack\) return;/);
+  });
+});
+
+describe("a person's wait for doors and relations follows the account's socket", () => {
+  const root = read("src/infrastructure/CompositionRoot.ts");
+
+  it("the keeper is told whether the socket is open", () => {
+    // MUTATION: not passed — an empty pool offline waits for a fill that cannot land.
+    expect(root).toContain('connected: () => rpc.getConnectionState() === "connected",');
+  });
+
+  it("a change of the socket's state wakes the door gate", () => {
+    // MUTATION: the gate not woken — a wait in progress outlives a dropped connection.
+    expect(root).toMatch(
+      /rpc\.onStateChange\(state => \{\s*startSocket\.seen\(state\);\s*accountRelations\?\.runtime\.doors\.poolChanged\(\);/,
+    );
+  });
+
+  it("a held group notice is noted only where a group-log start follows", () => {
+    // MUTATION: always noted — in a push wake a group's messages wait for a read that never comes.
+    expect(root).toContain("attachFollows: () => servingBegun,");
   });
 });

@@ -424,3 +424,34 @@ export const PRESENCE_POLL = {
  * sends the last position read, not every one.
  */
 export const RECEIPT_DEBOUNCE_MS = 2_000;
+
+/**
+ * How long a person's request, accept or unblock waits for this device's first doors when the
+ * account has just opened and its pool is still being filled. The fill is one answer after the
+ * mailbox's register, normally under two seconds; past this the person is told the app is still
+ * getting ready, and nothing was sent.
+ */
+export const DOOR_READY_WAIT_MS = 15_000;
+
+/**
+ * When a pool fill that met no answer (offline, a timeout, the socket closed) is tried again,
+ * from the serving run's fill: 5 s, 15 s, a minute, then every five minutes while it fails. A
+ * refusal by name is not tried on this clock: the server's own "come back in N s" is waited out
+ * as it says, and any other refusal waits for the door pass's own pool step.
+ */
+export const POOL_FILL_RETRY_MS = [5_000, 15_000, 60_000, 300_000] as const;
+
+/**
+ * The longest "come back in N s" a pool fill waits out on its own: the socket's mints a minute
+ * and the gateway's own limit name seconds. A longer wait is a budget (the day's mints), and the
+ * door pass's pool step asks again on its own schedule.
+ */
+export const POOL_FILL_RATE_LIMIT_WAIT_MAX_MS = 120_000;
+
+/**
+ * The longest start-up upkeep waits for the arrived messages to be read and stored
+ * (`ArrivalsFirst`): thirty seconds. A first pull normally ends in a few seconds; a long backlog
+ * shows "Updating…" and upkeep runs beside it after this, so a pull that never ends cannot hold
+ * upkeep for the session.
+ */
+export const ARRIVALS_FIRST_BOUND_MS = 30_000;

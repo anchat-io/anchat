@@ -127,6 +127,7 @@ function build(
     /** The pipeline handed without its measure (a pipeline that does not measure). */
     unmeasured?: boolean;
     appState?: () => string;
+    firstRoundEnded?: () => void;
   } = {},
 ) {
   // Bound late, as the wiring binds it: the puller is built after the pipeline it feeds.
@@ -193,6 +194,7 @@ function build(
         }
       : pipeline,
     appState: over.appState,
+    firstRoundEnded: over.firstRoundEnded,
     waiting,
     acksPerPull: over.acksPerPull,
     pageLimit: over.pageLimit,
@@ -346,6 +348,39 @@ describe("what a pull lays in is told", () => {
     //   backing off is closed once a sibling opens.
     await puller.pull("connect");
     expect(networkBacks).toEqual(["back"]);
+  });
+});
+
+describe("the register's first round", () => {
+  it("ends once its first page is stored, before the rest of the catch-up", async () => {
+    const rounds: string[] = [];
+    const { puller } = build({
+      pageLimit: 2,
+      firstRoundEnded: () => void rounds.push(`round:applied=${applied.length}`),
+    });
+    await puller.register();
+    serve(1, 2, 3, 4, 5);
+    await puller.pull("register");
+    // MUTATION: at the pull's end — the group log waits for the whole catch-up.
+    expect(rounds).toEqual(["round:applied=2"]);
+    // Once per register pull: a later pull ends no round.
+    serve(6);
+    await puller.pull("interval");
+    expect(rounds).toHaveLength(1);
+  });
+
+  it("an empty first answer ends it, and so does a pull that fails", async () => {
+    const rounds: number[] = [];
+    const { puller } = build({ firstRoundEnded: () => void rounds.push(1) });
+    await puller.register();
+    await puller.pull("register");
+    expect(rounds).toEqual([1]);
+    jest.spyOn(server, "handle").mockImplementationOnce(() => {
+      throw new RpcError({ code: "TIMEOUT", message: "no answer", retryable: true });
+    });
+    // MUTATION: no backstop — a failed first pull never starts the group log.
+    await expect(puller.pull("register")).rejects.toThrow("no answer");
+    expect(rounds).toEqual([1, 1]);
   });
 });
 

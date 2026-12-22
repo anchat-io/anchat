@@ -16,9 +16,11 @@ import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 import { registerOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
 import type { IntroToken } from "@/data/crypto/v2/introToken";
 import { GroupLogControlInbox } from "@/infrastructure/grouplog/control";
+import { noteHeldNoticeReceipt } from "@/infrastructure/grouplog/GroupLogApplier";
 import { groupKeyTrustWanted } from "@/infrastructure/grouplog/keyTrust";
 import {
   ownSealOf,
+  reachWhenReady,
   RelationsNotWiredError,
   type RelationsRuntime,
 } from "@/infrastructure/delivery/relationsRuntime";
@@ -30,7 +32,12 @@ import {
   profileMailCarried,
 } from "@/infrastructure/delivery/planeOf";
 import { keyReconcileAsker } from "@/infrastructure/crypto/keyReconcileAsk";
-import { listRecordsThenServe } from "@/infrastructure/delivery/servingOrder";
+import { labelledDb } from "@/infrastructure/db/labelledDb";
+import { ArrivalsFirst, serveInOrder } from "@/infrastructure/delivery/servingOrder";
+import { StartSocket, whenRelationsComing } from "@/infrastructure/delivery/relationsComing";
+import { PlaneCount } from "@/infrastructure/delivery/planeCount";
+import { PoolFill } from "@/infrastructure/delivery/poolFill";
+import { startupMark, startupMeasuring } from "@/infrastructure/startup/startupMark";
 import { wakePull, type WakePullOutcome } from "@/infrastructure/delivery/wakePull";
 import { makeLiveStart, type LiveProfile } from "@/infrastructure/liveStart";
 import {
@@ -193,6 +200,7 @@ import {
   DOOR_EPOCH_MS,
   DOOR_PASS_DEBOUNCE_MS,
   DOOR_PASS_INTERVAL_MS,
+  ARRIVALS_FIRST_BOUND_MS,
 } from "@/config/deliveryTiming";
 import { dmContentPlanners } from "@/core/use-cases/dm/registrations";
 import { dmContentAppliers } from "@/infrastructure/delivery/dmEventApplier";
@@ -1173,6 +1181,13 @@ export interface LocalFirstInfra {
    * fact instead of reading `relations` and throwing.
    */
   whenRelationsWired: () => Promise<boolean>;
+  /**
+   * `whenRelationsWired`, waited for only while the relations are on their way: the serving run
+   * has begun, or the account is started and its socket open (or on the start's first try). Settles
+   * false at once when nothing is bringing them, when the socket drops meanwhile, or at `untilMs`
+   * (the clock's ms). For a person's act that cannot wait for a connection that is not there.
+   */
+  whenRelationsComing: (untilMs: number) => Promise<boolean>;
   /** A group's ban list, apart from the personal blocks above. */
   groupBanRepo: GroupBanRepository;
   participantRepo: ConversationParticipantRepository;
@@ -1362,6 +1377,17 @@ export async function createLocalFirstInfra(
   // closes the database: a job, a timer or a wait that outlived the
   // stack ran against a closed LocalDb and a stopped RPC.
   const lifetime = new InfraLifetime();
+  // Start-up upkeep runs after the arrived messages are read and stored (`servingOrder.ts`):
+  // each upkeep kick below that asks for the database goes through `arrivals.after`.
+  const arrivals = new ArrivalsFirst({
+    after: (ms, fn) => lifetime.after(ms, fn),
+    boundMs: ARRIVALS_FIRST_BOUND_MS,
+    released: () => startupMark("upkeep_released"),
+  });
+  // What this phone asks of its address at a start, counted for the start's measurement
+  // (`plane.summary`): names and counts only. A development build's alone: a release build
+  // counts nothing.
+  const planeCount = startupMeasuring() ? new PlaneCount() : undefined;
   const ownInfra = (): LocalFirstInfra => {
     if (!self) {
       throw new Error("[CompositionRoot] this infra is not assembled yet or is shutting down");
@@ -1627,7 +1653,7 @@ export async function createLocalFirstInfra(
       const userId = opts.currentUserId;
       if (!userId) throw new Error("[CompositionRoot] retry evaluation needs an account");
       return evaluateRetries(input, {
-        db,
+        db: labelledDb(db, "retries"),
         selfUserId: userId,
         retries: messageRetryRepo,
         barrier: retryBarrierRepo,
@@ -3632,7 +3658,7 @@ export async function createLocalFirstInfra(
       if (!userId || !deviceId) return false;
       return (await recordedPrimaryDeviceId(userId, { ownRoster: ownRosterRepo })) === deviceId;
     },
-    db,
+    db: labelledDb(db, "records"),
     repo: accountRecordRepo,
     projections: {
       muteRepo,
@@ -4125,7 +4151,7 @@ export async function createLocalFirstInfra(
     selfUserId: () => opts.currentUserId ?? null,
     acts: () => membership.isMember(),
     rpc,
-    db,
+    db: labelledDb(db, "profiles"),
     keys: profileKeyRepo,
     outbox: outboxRepo,
     profileSync,
@@ -4168,7 +4194,7 @@ export async function createLocalFirstInfra(
     selfDeviceId: async () => (await devicePrekeySecretRepo.findIdentity())?.device_id ?? "",
     acts: () => membership.isMember(),
     rpc,
-    db,
+    db: labelledDb(db, "profiles"),
     cards: groupCardRepo,
     keys: profileKeyRepo,
     outbox: outboxRepo,
@@ -4309,7 +4335,7 @@ export async function createLocalFirstInfra(
     selfUserId: () => opts.currentUserId ?? null,
     acts: () => membership.isMember(),
     selfDeviceId: async () => (await devicePrekeySecretRepo.findIdentity())?.device_id ?? "",
-    db,
+    db: labelledDb(db, "profiles"),
     keys: profileKeyRepo,
     // The unasked pass is the primary's (ProfileDistribution header): read from the verified
     // own roster this device holds, fresh.
@@ -4645,7 +4671,7 @@ export async function createLocalFirstInfra(
       return (await subscriptionService.resolveTier(deliveryUserId, { fresh: true })).tier;
     },
     sealer: wrapKeyTokenSealer(signedInRootIdOf(deliveryUserId)),
-    db,
+    db: labelledDb(db, "tokens"),
     now: () => serverClock.nowMs(),
   });
   const introTokenLedger = new IntroTokenLedger(tokenWallet);
@@ -5049,6 +5075,21 @@ export async function createLocalFirstInfra(
     told: openedTeller,
     // The waiting deposits' retry runs only once the relations it judges through are built.
     relationsBuilt: () => accountRelations !== null,
+    // A deposit that met an empty pool while the first doors are on their way stops its page
+    // by name, and their landing pulls again (no keeper yet: no fill either).
+    doorsComing: () => accountRelations?.runtime.doors.doorsComing() ?? false,
+    arrivals,
+    // The group log starts when the register's pull stored its first page: one start at a time.
+    firstRoundEnded: () => runGroupLogStart(0),
+    planeCount,
+    // The start's timeline: the serving run's first pull ended, and where the write
+    // connection's time went until then and in the thirty seconds after (`db.lane_summary`).
+    firstPullEnded: () => {
+      startupMark("first_pull_ended");
+      if (!startupMeasuring()) return;
+      db.summaryEnd("first_pull_ended");
+      lifetime.after(30_000, () => db.summaryEnd("first_pull_ended_30s", true));
+    },
     // The mailbox read to its end is what a retry waits for (the owed queue's old fact).
     drained: startedAtIso => noteRetryFact(SELF, "mailbox-drained", startedAtIso),
     // The clock the served keys cache stamps its reads with (`doorKeys.clock`): "read after the
@@ -5440,6 +5481,44 @@ export async function createLocalFirstInfra(
     afterCommit.afterCommit(tx, async () => outcome.after(), "profile.message_card_key");
   };
   let accountRelations: AccountRelations | null = null;
+  // The door pool's fill at the start and its retries (`poolFill.ts`): what the keeper's gate
+  // for a person's request, accept or unblock waits on while the first doors are minted.
+  /** `pool_ready` was marked in this start (`startFull` sets it back). */
+  let poolReadyMarked = false;
+  const poolFill = new PoolFill({
+    ensurePool: () => {
+      const relations = accountRelations;
+      if (!relations) throw new NotWiredError("DoorKeeper (the relations)");
+      return relations.runtime.doors.ensurePool();
+    },
+    run: (label, work, onFailure) => lifetime.run(label, work, onFailure),
+    after: (ms, fn) => lifetime.after(ms, fn),
+    isMember: () => membership.isMember(),
+    closing: () => lifetime.closing,
+    now: () => Date.now(),
+    owedChanged: () => accountRelations?.runtime.doors.poolChanged(),
+    ready: () => {
+      // The start's first doors, once a start: the door pass lands a fill on every pass after.
+      // MUTATION: marked at every landing — the timeline says `pool_ready` at every door pass.
+      if (!poolReadyMarked) {
+        poolReadyMarked = true;
+        startupMark("pool_ready");
+      }
+      // A page stopped at the empty pool while these doors were on their way: read again now,
+      // not at the next wake or minute.
+      // MUTATION: not asked — the request that stopped the page waits for the next pull.
+      if (delivery.pipeline.takeStoppedForDoors()) void delivery.puller.pullSaid("doors");
+      // An accept whose requeue met the empty pool goes now.
+      const keeper = accountRelations?.runtime.doors;
+      if (keeper) {
+        lifetime.run(
+          "doors.deferred_accepts",
+          () => keeper.retryDeferredAccepts(),
+          err => logStepFailure("doors.deferred_accepts_failed", err),
+        );
+      }
+    },
+  });
   // The group log: built with the relations, started when the device serves the
   // account (`startGroupLog`), torn down with them (`stopGroupLog`). A `grp.log-append` row the
   // outbox claims before then waits here (as a `dm.*` row waits for the relations).
@@ -5465,11 +5544,22 @@ export async function createLocalFirstInfra(
    * gateway starting) is said by name, the rows that waited go back to PENDING, and it is
    * tried again after a backoff bounded at 30 minutes, for as long as the stack runs.
    */
+  let groupLogStarting = false;
   const runGroupLogStart = (attempt: number): void => {
+    // One start at a time: an ask while one runs, or once attached, joins it. Two asks close
+    // together (the pull's first round, a retry) built two stacks.
+    // MUTATION: no guard — two starts both pass `startGroupLog`'s check and build two stacks.
+    if (groupLogStarting || groupLogStack) return;
+    groupLogStarting = true;
     lifetime.run(
       "glog.start",
       async () => {
-        await startGroupLog?.();
+        try {
+          await startGroupLog?.();
+        } finally {
+          groupLogStarting = false;
+        }
+        if (groupLogStack) startupMark("glog_attached");
       },
       err => {
         logStepFailure("glog.start_failed", err, { attempt });
@@ -5511,6 +5601,36 @@ export async function createLocalFirstInfra(
     for (const settle of [...relationsWaiters]) settle(wired);
     relationsWaiters.clear();
   };
+  /** The serving run has begun and not failed: its first step builds the relations. */
+  let servingBegun = false;
+  /** The account's start ran (`startFull`), and whether its socket can still bring anything. */
+  const startSocket = new StartSocket();
+  const relationsComing = (): boolean =>
+    servingBegun || startSocket.comingWith(rpc.getConnectionState());
+  // Registered before any waiter's handler: the waiters read `coming` after this saw the change.
+  // A person's door gate reads again too: offline, no fill lands.
+  const unwireStartSocket = rpc.onStateChange(state => {
+    startSocket.seen(state);
+    accountRelations?.runtime.doors.poolChanged();
+  });
+  const whenRelationsComingNow = (untilMs: number): Promise<boolean> =>
+    whenRelationsComing(
+      {
+        wired: () => accountRelations !== null,
+        coming: relationsComing,
+        onWired: settle => {
+          relationsWaiters.add(settle);
+          return () => relationsWaiters.delete(settle);
+        },
+        onStateChange: changed => rpc.onStateChange(() => changed()),
+        now: () => Date.now(),
+        after: (ms, fn) => {
+          const timer = setTimeout(fn, ms);
+          return () => clearTimeout(timer);
+        },
+      },
+      untilMs,
+    );
   const relationsOf = (): RelationsRuntime => {
     if (!accountRelations) throw new RelationsNotWiredError();
     return accountRelations.runtime;
@@ -5547,7 +5667,7 @@ export async function createLocalFirstInfra(
         emitter,
       });
       const keeper = new DoorKeeper({
-        db: dbHandle,
+        db: labelledDb(dbHandle, "doors"),
         records: accountRecords,
         recordList: accountRecordRepo,
         rpc,
@@ -5586,6 +5706,10 @@ export async function createLocalFirstInfra(
         timing: { doorEpochMs: DOOR_EPOCH_MS },
         serverNowMs: () => serverClock.nowMs(),
         serverTimeMeasured: () => serverClock.measured(),
+        fillDueInMs: () => poolFill.dueInMs(),
+        connected: () => rpc.getConnectionState() === "connected",
+        wait: (arm, timeoutMs) => lifetime.wait(arm, timeoutMs),
+        closing: () => lifetime.closing,
       });
       // C3's door reads go out on the transport's door sockets: presence and profiles, which
       // can wait.
@@ -6227,7 +6351,18 @@ export async function createLocalFirstInfra(
         onRosterBehind: onSenderRosterBehind,
         ownSeal: ownSealOf(directCrypto),
       });
-      const groupLogInbox = new GroupLogControlInbox({ db, nowMs: () => serverClock.nowMs() });
+      const groupLogInbox = new GroupLogControlInbox({
+        db,
+        nowMs: () => serverClock.nowMs(),
+        noteHeldNotice: (c, tx) =>
+          noteHeldNoticeReceipt(
+            { store: groupLogStore, receiptKeys: () => pinnedGlogReceiptKeys(ENV.NAMESPACE_ID) },
+            c,
+            tx,
+          ),
+        // The serving run's first page starts the group log; a push wake's pull has none behind.
+        attachFollows: () => servingBegun,
+      });
       const keyParks = new DepositWaitingRepository(dbHandle);
       registerGroupControlPlane({
         carrier: {
@@ -6364,10 +6499,10 @@ export async function createLocalFirstInfra(
         await ownRosterChain.refresh();
         await groupKeysSource.reload();
         const stack = buildGroupLogStack({
-          db,
+          db: labelledDb(db, "glog"),
           store: groupLogStore,
           outbox: outboxRepo,
-          transport: makeRpcGroupLogTransport(rpc),
+          transport: makeRpcGroupLogTransport(rpc, planeCount),
           tokens: glogWallet,
           identity: groupAccountIdentity,
           selfUserId: deliveryUserId,
@@ -6492,7 +6627,7 @@ export async function createLocalFirstInfra(
             store: groupLogStore,
             keys: glogWayBackStore,
             stack,
-            transport: makeRpcGroupLogTransport(rpc),
+            transport: makeRpcGroupLogTransport(rpc, planeCount),
             tokens: glogWallet,
             peers: pairDoors,
             selfUserId: deliveryUserId,
@@ -6731,11 +6866,11 @@ export async function createLocalFirstInfra(
             senderKeys: senderKeyRepo,
             endCallsOnBlock,
             // An unblocked contact with nothing of theirs open is reached again at once.
-            reach: peerUserId => keeper.reachNow(peerUserId, findIntroDoorNow),
+            reach: peerUserId => reachWhenReady(keeper, peerUserId, findIntroDoorNow),
           },
           // A friend this device holds no open door of, reached again at once: a search or a
           // pair code of them, the Verify screen. The relation and its chat are kept.
-          reconnect: peerUserId => keeper.reachNow(peerUserId, findIntroDoorNow),
+          reconnect: peerUserId => reachWhenReady(keeper, peerUserId, findIntroDoorNow),
         },
         ports: {
           doors: transportDoorSource(keeper),
@@ -6794,6 +6929,7 @@ export async function createLocalFirstInfra(
         })(),
       };
       accountRelations = built;
+      startupMark("relations_wired");
       settleRelationsWaiters(true);
       // The profile pass and the wants that met "relations not wired" run now.
       profileDistribution.relationsWired();
@@ -6871,7 +7007,13 @@ export async function createLocalFirstInfra(
   let doorPassRun: Promise<void> | null = null;
   let doorPassRerun = false;
   const doorPassSteps: ReadonlyArray<[string, (doors: DoorKeeper) => Promise<unknown>]> = [
-    ["pool", doors => doors.ensurePool()],
+    [
+      "pool",
+      async doors => {
+        await doors.ensurePool();
+        poolFill.succeeded();
+      },
+    ],
     // The device's call caps, refilled to eight unused whenever fewer are held.
     ["call_caps", () => callCapPool.refill()],
     ["own_doors", doors => doors.ensureOwnDoors()],
@@ -6963,15 +7105,28 @@ export async function createLocalFirstInfra(
   // This device's push topic: attached while the device serves the account.
   let detachPushTopics: (() => void) | null = null;
   const unwireMailboxServing = membership.onAdmitted(() => {
+    startupMark("admitted");
     lifetime.run(
       "mailbox.serving",
       async () => {
+        // A fill of the pool is coming from this run: a person's request asked before it lands
+        // waits for it. Set here, never when the relations are built: a push wake builds them
+        // too, and no fill follows that.
+        // MUTATION: set inside `buildRelations` — a push wake's first page waits for a fill
+        // nobody starts.
+        poolFill.servingStarted();
+        servingBegun = true;
         await buildRelations();
         // The account records' first listing commits BEFORE the mailbox is registered and
         // first pulled: it lays the DM chats, and a deposit for a DM this device
         // does not hold yet is dropped for good. A failed listing fails this run (no
-        // register, no pull); the next serving run lists again. Why, in `servingOrder.ts`.
-        await listRecordsThenServe({ records: accountRecords, delivery });
+        // register, no pull); the next serving run lists again. The pool's fill starts
+        // once the mailbox is registered, beside the first pull. Why, in `servingOrder.ts`.
+        await serveInOrder({
+          records: accountRecords,
+          delivery,
+          doors: { fill: () => poolFill.fill("serving") },
+        });
         mailboxServed = true;
         // The wake's timeline (`wakeMark`).
         wakeMark("mailbox_serving");
@@ -7004,11 +7159,21 @@ export async function createLocalFirstInfra(
           },
           err => logStepFailure("calls_off.reassert_failed", err),
         );
+        // Upkeep of local rows nobody waits on, after the arrived messages, never awaited here.
+        // MUTATION: awaited in the serving run — TURN, the push topic and the door pass wait
+        //   behind two clean-ups.
+        arrivals.after(() =>
+          lifetime.run(
+            "delivery.local_upkeep",
+            () => delivery.localUpkeep(),
+            err => logStepFailure("delivery.local_upkeep_failed", err),
+          ),
+        );
         await directory.start();
         doorPass("serving");
-        // The group log: its own job, so a failure to read the own roster chain or the
-        // device's credential is the log's alone (said by name), never the mailbox's.
-        runGroupLogStart(0);
+        // The group log is not started here: the register's pull starts it once its first page
+        // is stored (`firstRoundEnded`), its own job, so a failure to read the own roster chain
+        // or the device's credential is the log's alone (said by name), never the mailbox's.
         // Keys owed to members that got no copy (no roster then, a door that could not carry it).
         lifetime.run(
           "group.rehand_boot",
@@ -7023,6 +7188,9 @@ export async function createLocalFirstInfra(
         // A `dm.*` row waiting for the relations will not get them from this
         // run: it is told so, and hands its row back (`deliveries.run`).
         settleRelationsWaiters(false);
+        // No fill comes from a run that failed before it: a person's gate stops waiting.
+        poolFill.servingFailed();
+        servingBegun = false;
       },
     );
   });
@@ -7572,7 +7740,7 @@ export async function createLocalFirstInfra(
           createdAt: roundDownToStep(new Date().toISOString(), LIFETIME_POLICY.signedTimeQuantumMs),
         },
         {
-          db,
+          db: labelledDb(db, "prekeys"),
           prekeySecrets: devicePrekeySecretRepo,
           signedPrekeyMarks: signedPrekeyMarkRepo,
           outbox: outboxRepo,
@@ -7585,7 +7753,7 @@ export async function createLocalFirstInfra(
     isRunning: () => !shutdownPromise && !lifetime.closing,
   });
   const unwireOpkConnect = rpc.onStateChange((state: string) => {
-    if (state === "connected") oneTimePrekeyKeeper.kick("connect");
+    if (state === "connected") arrivals.after(() => oneTimePrekeyKeeper.kick("connect"));
   });
   // The namespace gateway's version, for the About row: asked
   // once per connection, held in a store the row reads, never fetched from a
@@ -7608,7 +7776,9 @@ export async function createLocalFirstInfra(
   };
   // A device that starts to act AFTER its connection came up (a new phone, a
   // binding made again) has had its connect skipped: this is its look.
-  const unwireOpkAdmitted = membership.onAdmitted(() => oneTimePrekeyKeeper.kick("admitted"));
+  const unwireOpkAdmitted = membership.onAdmitted(() =>
+    arrivals.after(() => oneTimePrekeyKeeper.kick("admitted")),
+  );
   const unwireOpkConsumed = emitter.on(ONE_TIME_PREKEY_CONSUMED, () =>
     oneTimePrekeyKeeper.kick("consumed"),
   );
@@ -7750,6 +7920,7 @@ export async function createLocalFirstInfra(
       membership.setSessionBound(true);
       // The wake's timeline (`wakeMark`).
       wakeMark("session_bound");
+      startupMark("session_bound");
       if (!sessionBoundOnce) {
         sessionBoundOnce = true;
         emitter.emit(DEVICE_SESSION_BOUND);
@@ -8395,6 +8566,17 @@ export async function createLocalFirstInfra(
   const startFull = (): Promise<void> =>
     (async () => {
       const attempt = ++liveAttempt;
+      startSocket.begin(rpc.getConnectionState());
+      poolReadyMarked = false;
+      // The start's timeline (`startupMark`), where the write connection's time goes from here
+      // (`db.lane_summary`), and what this phone asks of its address in its first minutes.
+      startupMark("live");
+      if (planeCount) {
+        db.summaryBegin();
+        planeCount.begin();
+        lifetime.after(60_000, () => planeCount.say());
+        lifetime.after(180_000, () => planeCount.say());
+      }
       // An app killed with "Vanish didn't confirm" on screen: what has not left
       // is taken back BEFORE the outbox sends anything; what may have left is kept for Settings
       // to show again. A failure is said by name and the start goes on.
@@ -8425,6 +8607,21 @@ export async function createLocalFirstInfra(
           await holdUnconfirmedVanish(db, uid);
         }
       }
+      // A device that has registered a mailbox before has messages to read at this start:
+      // upkeep waits for them from now (the pull's own hold takes over). The hold is taken at
+      // once and the mailbox's row read beside it, nothing awaited: a device with no mailbox
+      // yet (or whose read fails) ends it when the read answers.
+      // MUTATION: the read awaited here — the outbox's start waits for a database turn.
+      const endExpected = arrivals.hold("expected");
+      void new MailboxStateRepository(dbHandle).current().then(
+        state => {
+          if (state === null) endExpected();
+        },
+        err => {
+          endExpected();
+          logStepFailure("startup.mailbox_state_unread", err);
+        },
+      );
       // What onboarding queued goes now, in its order (see the bootstrap above).
       await outboxFlusher.start();
       await syncEngine.start();
@@ -8840,6 +9037,7 @@ export async function createLocalFirstInfra(
       begin: () => {
         self = null;
         lifetime.close();
+        arrivals.dispose();
         mailWakeLive = false;
       },
       // Started in this order, all before any is waited for. Each stop returns
@@ -8964,6 +9162,7 @@ export async function createLocalFirstInfra(
         outboxLifecycleGuard: () => outboxLifecycleGuard.stop(),
         accountRecords: () => accountRecords.dispose(),
         mailboxServing: unwireMailboxServing,
+        startSocket: unwireStartSocket,
         doorPassOnLostDevice: unwireDoorPassOnLostDevice,
         doorPassOnOwnRoster: unwireDoorPassOnOwnRoster,
         doorPassTimer: () => clearInterval(doorPassTimer),
@@ -9115,6 +9314,7 @@ export async function createLocalFirstInfra(
       return relationsOf();
     },
     whenRelationsWired,
+    whenRelationsComing: whenRelationsComingNow,
     groupBanRepo,
     participantRepo,
     roomRepo,
