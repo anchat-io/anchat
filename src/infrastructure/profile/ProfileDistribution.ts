@@ -1329,9 +1329,12 @@ export class ProfileDistribution {
    * only once that row has gone, in the same plan as its deposits, and a request
    * taken back takes its grants with it. The audience is read through `tx`, after
    * the relation's conversation was laid in it, so the tier is the one the
-   * relation gives. Ghost Trail does not hold it: the request (or the accept) is the
-   * owner's own act (`eligibleUnasked`). No grant is owed — no profile key yet, or
-   * the relation gives nothing — is said by name, never queued.
+   * relation gives. Ghost Trail ON: a request carries it (the owner asked,
+   * `eligibleUnasked`); an accept carries it only when it is the automatic accept of a scan
+   * of the owner's own friend code (`ownCode`, `acceptGrantOwed`) — the owner showed the code
+   * standing next to them. An accept by hand carries none: the key goes when the owner opens
+   * the chat. No grant is owed — no profile key yet, or the relation gives nothing — is said by
+   * name, never queued.
    *
    * EVERY request and accept carries one, whatever this device recorded before:
    * an earlier record says a grant was SENT, never that the peer holds the key
@@ -1346,6 +1349,7 @@ export class ProfileDistribution {
     peerUserId: string,
     parentOutboxId: string,
     peerDeviceIds: readonly string[],
+    opts: { ownCode: boolean } = { ownCode: false },
   ): Promise<number> {
     const self = this.deps.selfUserId();
     if (!self) throw new Error("profile.relation_grant: no account signed in");
@@ -1357,7 +1361,7 @@ export class ProfileDistribution {
     const entry = (await readAudience(tx, self, [peerUserId])).get(peerUserId);
     // MUTATION: a grant to an account the relation gives nothing (a blocked
     // peer, say) — its profile key goes to someone the table excludes.
-    if (!entry || !eligibleUnasked(entry, await this.deps.isIncognito(self, tx))) {
+    if (!entry || !acceptGrantOwed(entry, await this.deps.isIncognito(self, tx), opts.ownCode)) {
       logger.info("profile.relation_grant_not_owed", { reason: "not-in-audience" });
       return 0;
     }
@@ -3274,6 +3278,21 @@ export class ProfileDistribution {
 export function eligibleUnasked(entry: AudienceEntry, ownerIncognito: boolean): boolean {
   if (entry.askedByOwner) return true;
   return entry.acceptedDirect && !ownerIncognito;
+}
+
+/**
+ * Whether a relation's request or accept carries the owner's grant: what goes unasked, or the
+ * automatic accept of a scan of the owner's own friend code (`ownCode`) to an accepted DM. One
+ * act, one grant: the fact is never kept on the audience entry, so later wants and the unasked
+ * pass are judged by `eligibleUnasked` alone, as for every friend under Ghost Trail.
+ */
+export function acceptGrantOwed(
+  entry: AudienceEntry,
+  ownerIncognito: boolean,
+  ownCode: boolean,
+): boolean {
+  // MUTATION: `ownCode` alone — a blocked scanner, or no accepted DM, is handed the key.
+  return eligibleUnasked(entry, ownerIncognito) || (ownCode && entry.acceptedDirect);
 }
 
 /**

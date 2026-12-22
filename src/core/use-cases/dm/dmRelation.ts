@@ -105,9 +105,16 @@ export interface RelationDeps {
   /**
    * Queue this account's `profile.grant` to `peerUserId` behind `parentOutboxId`
    * (the request shows who is asking; the accept shows who accepted).
-   * profileMail's, through `relationOf`.
+   * profileMail's, through `relationOf`. `ownCode`: the accept is the automatic one of a scan
+   * of this account's own friend code (`via_qr` on the record it lays): the owner showed the
+   * code, so the friend it makes gets the profile with the accept, Ghost Trail or not.
    */
-  queueProfileGrant(tx: Tx, peerUserId: string, parentOutboxId: string): Promise<void>;
+  queueProfileGrant(
+    tx: Tx,
+    peerUserId: string,
+    parentOutboxId: string,
+    opts?: { ownCode: boolean },
+  ): Promise<void>;
   /** The safety-number verification of the peer ends with the relation (`PeerTrustRepository`). */
   peerTrust: { endVerification(peerUserId: string, tx: Tx): Promise<void> };
   now?: () => number;
@@ -644,8 +651,10 @@ async function queueAcceptSends(
       at: new Date(nowOf(deps)).toISOString(),
     });
   }
-  // After the conversation is laid in: the grant's tier is the one it gives.
-  await deps.queueProfileGrant(tx, peerUserId, accept);
+  // After the conversation is laid in: the grant's tier is the one it gives. The fact that the
+  // accept is the owner's own code's is read off the record this accept lays, here alone.
+  // MUTATION: not passed — under Ghost Trail the friend made from the owner's code sees "User".
+  await deps.queueProfileGrant(tx, peerUserId, accept, { ownCode: active.via_qr !== undefined });
 }
 
 /**
