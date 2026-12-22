@@ -86,7 +86,7 @@ import { DeliveryWriteBatch, WriteTurnFailedError } from "./deliveryWriteBatch";
 import { inSessionSendLane, KeyedLanes } from "@/data/crypto/v2/sessionSendLane";
 import type { GroupDepositSealer } from "./groupDeposit";
 import type { HeldCopyKeys } from "./groupKeyWant";
-import { Turns } from "@/shared/turns";
+import { Turns, type HeldTurn } from "@/shared/turns";
 import { handedDoorProof, handedDoorProofFits, ROSTER_PROOF_UNFIT } from "./rosterProofSource";
 import {
   DmRowRefusedError,
@@ -104,7 +104,9 @@ import {
   type DepositSealer,
   type DepositTarget,
   type DeliveryEventType,
-  type DoorCaller,
+  type DoorAsk,
+  type DoorClass,
+  type DoorPool,
   type DoorSource,
   type HeldDoor,
   type IntroTokenPurse,
@@ -186,6 +188,7 @@ export interface DepositSchedulerDeps {
     | "ownDoor"
     | "markClosed"
     | "awaitsHandover"
+    | "requestDoorGone"
     | "ownRosterDevices"
     | "replenishOwnDoors"
     | "statedDoorsFor"
@@ -206,7 +209,7 @@ export interface DepositSchedulerDeps {
   /** This device's signing key, own roster version and the server's now, read per seal. */
   selfSealContext: () => Promise<SelfSealContext>;
   vanished: PeerVanished;
-  pool: DoorCaller;
+  pool: Pick<DoorPool, "call" | "raise" | "pauseLane">;
   /**
    * The devices a message version was sealed to, and on which session
    * (`message_addressed_devices`): what a retry of it is answered from.
@@ -411,6 +414,82 @@ function addressedVersionOf(event: DeliveryEvent): { messageId: string; versionI
     throw new Error(`delivery: ${event.type} event id ${event.eventId} names no version`);
   }
   return { messageId: event.eventId.slice(0, at), versionId: event.eventId.slice(at + 1) };
+}
+
+/**
+ * What a row's door requests are for (`DoorClass`), by its planned event type, known before any
+ * network call: what the person just did, or waits on to see done, is `interactive`; the rest
+ * can wait. A `Record`, so a new event type does not build until it is placed here. A group's
+ * events ride the group lane, whose budget is its own; there the class only orders its waiters.
+ */
+export const DOOR_CLASS_OF_EVENT: Record<DeliveryEventType, DoorClass> = {
+  "message.new": "interactive",
+  "message.edited": "interactive",
+  "message.deleted": "interactive",
+  "reaction.set": "interactive",
+  "pin.set": "interactive",
+  "dm.request": "interactive",
+  "dm.accept": "interactive",
+  "dm.close": "interactive",
+  "dm.cancel": "interactive",
+  // The own devices stop ringing: the person answered on this one.
+  "call.ring-word": "interactive",
+  // A device being linked, the person watching it.
+  "handover.taken": "interactive",
+  "handover.groups": "interactive",
+  "archive.keys": "interactive",
+  // The Vanish screen waits for these.
+  "account.vanishing": "interactive",
+  "group.message.new": "interactive",
+  "group.message.edited": "interactive",
+  "group.message.deleted": "interactive",
+  "group.reaction.set": "interactive",
+  "group.pin.set": "interactive",
+  receipt: "background",
+  "door.handover": "background",
+  "privacy.exempt": "background",
+  "session.confirm": "background",
+  "profile.grant": "background",
+  "profile.want": "background",
+  "profile.changed": "background",
+  "profile.keys": "background",
+  "tier.changed": "background",
+  "retry.request": "background",
+  "retry.resend": "background",
+  "retry.decline": "background",
+  "wallets.want": "background",
+  wallets: "background",
+  "calls.seen": "background",
+  "attachment.caps-want": "background",
+  "attachment.caps": "background",
+  "group.receipt": "background",
+  "group.sender-key": "background",
+  "group.exempt": "background",
+  "group.key-want": "background",
+  "group.message-keys": "background",
+  "glog.invite": "background",
+  "glog.notice": "background",
+  "glog.slot": "background",
+  "group.secret": "background",
+  "group.secret-want": "background",
+  "group.rejoin-request": "background",
+  "group.rejoin-ask": "background",
+  "group.leave-request": "background",
+};
+
+/** A row's class, from its event type as planned (`DOOR_CLASS_OF_EVENT`). */
+function doorClassOf(type: string): DoorClass {
+  // MUTATION: every row background — the person's message waits behind presence and hand-overs.
+  return DOOR_CLASS_OF_EVENT[type as DeliveryEventType] ?? "background";
+}
+
+/** How a row's step asks the pool: its class, its lane, and the turn it holds, if any. */
+function askOf(type: string, turn: HeldTurn | undefined): DoorAsk {
+  return {
+    cls: doorClassOf(type),
+    ...(isGroupFanout(type as DeliveryEventType) ? { lane: "group" as const } : {}),
+    ...(turn ? { turn } : {}),
+  };
 }
 
 export class DepositScheduler {
@@ -846,6 +925,9 @@ export class DepositScheduler {
     type: string,
     viaDoor: Map<string, boolean>,
     lane?: "group",
+    turn?: HeldTurn,
+    /** The row whose copy re-reads its devices (a placeholder's expansion), when there is one. */
+    outboxId?: string,
   ): Promise<DeliveryDevice[] | null | typeof VANISHED_AT_PLAN | typeof AWAITS_HANDOVER> {
     let door = own ? await this.deps.doors.ownDoor() : await this.peerDoorFor(userId, type);
     const triedDoors = new Set<string>();
@@ -874,11 +956,26 @@ export class DepositScheduler {
         // MUTATION: the held reads asked — after a reload a contact whose doors all closed is
         //   refused for good, and with them held the copies wait on devices that may be gone.
         viaDoor.set(userId, false);
+        // A request through a code we scanned whose door is gone waits for nothing: refused
+        // `no-door` — at the plan (nothing of it was sent yet), or at a copy's re-read while
+        // nothing of the request landed (one that landed waits for its accept).
+        // MUTATION: the landed copies not asked at the re-read — a delivered request is refused.
+        if (
+          type === "dm.request" &&
+          (await this.deps.doors.requestDoorGone(userId)) &&
+          !(outboxId !== undefined && (await this.peerCopyLanded(outboxId)))
+        ) {
+          return [];
+        }
         return (await this.deps.doors.awaitsHandover(userId)) ? AWAITS_HANDOVER : [];
       }
       try {
         viaDoor.set(userId, door !== null);
-        return await this.deps.targets.devicesOf(userId, door, lane ? { lane } : undefined);
+        return await this.deps.targets.devicesOf(userId, door, {
+          cls: doorClassOf(type),
+          ...(lane ? { lane } : {}),
+          ...(turn ? { turn } : {}),
+        });
       } catch (err) {
         if (!own && door && err instanceof RpcError && err.code === "ACCOUNT_VANISHED") {
           // The account erased itself: the device acts on the proof as a
@@ -943,15 +1040,15 @@ export class DepositScheduler {
     const readDevices = async (account: { userId: string; own: boolean }) => {
       const readAt = this.now();
       let startedAt = readAt;
-      const read = () => {
+      const read = (turn?: HeldTurn) => {
         startedAt = this.now();
-        return this.devicesToPlan(account.userId, account.own, planned.type, viaDoor, lane);
+        return this.devicesToPlan(account.userId, account.own, planned.type, viaDoor, lane, turn);
       };
       // A pairwise read takes a turn; a group's members are bounded by its own fan-out.
       // MUTATION: no turn — a burst of rows reads every list at once.
       let devices: Awaited<ReturnType<typeof read>>;
       try {
-        devices = fanout ? await read() : await this.pairwiseTurns.run(read);
+        devices = fanout ? await read() : await this.pairwiseTurns.run(turn => read(turn));
       } catch (err) {
         if (!account.own) throw err;
         // The own list failing never holds the peers' copies: the own copy waits on its own
@@ -1356,17 +1453,19 @@ export class DepositScheduler {
     const fanout = isGroupFanout(event.type);
     const own = job.own_copy === 1;
     const viaDoor = new Map<string, boolean>();
-    const read = () =>
+    const read = (turn?: HeldTurn) =>
       this.devicesToPlan(
         job.recipient_user_id,
         own,
         event.type,
         viaDoor,
         fanout ? "group" : undefined,
+        turn,
+        job.outbox_id,
       );
     let devices: Awaited<ReturnType<typeof read>>;
     try {
-      devices = fanout ? await read() : await this.pairwiseTurns.run(read);
+      devices = fanout ? await read() : await this.pairwiseTurns.run(turn => read(turn));
     } catch (err) {
       if (!own || !isWaitingFailure(err)) throw err;
       // The own list still unreadable: this own copy waits its backoff, the peers' run on.
@@ -1545,71 +1644,83 @@ export class DepositScheduler {
     // A pairwise seal and deposit each take a turn (`PAIRWISE_STEPS_IN_FLIGHT`); a group's are
     // bounded by its fan-out. The turn is taken here, not around the wait for the slot.
     // MUTATION: no turn — a burst seals and deposits every row at once.
-    const turn = <T>(work: () => Promise<T>): Promise<T> =>
-      isGroupFanout(event.type) ? work() : this.pairwiseTurns.run(work);
+    // The turn is handed to the step's door requests, which give it back while they wait for
+    // an upgrade (`HeldTurn.aside`).
+    const turn = <T>(work: (held?: HeldTurn) => Promise<T>): Promise<T> =>
+      isGroupFanout(event.type) ? work() : this.pairwiseTurns.run(held => work(held));
     // What a step took, apart from its wait for a turn: two facts, two numbers.
     let stepAt = 0;
-    const timed = <T>(work: () => Promise<T>) =>
-      turn(() => {
+    const timed = <T>(work: (held?: HeldTurn) => Promise<T>) =>
+      turn(held => {
         stepAt = this.now();
-        return work();
+        return work(held);
       });
+    const interactive = doorClassOf(event.type) === "interactive";
     for (;;) {
       triedDoors.add(door.doorId);
       let closed = false;
       const at = door;
-      if (current.state === "PLANNED" || this.isStale(current)) {
-        const askedAt = this.now();
-        const toSeal = current;
-        // ONE SESSION STEP PER DEVICE AT A TIME, from its load to its raise (seen in device
-        // logs): two seals of one device's session in one shared write turn left the row two
-        // sends past an anchor that moves only after the commit — the third seal refused ("has
-        // sent 7 messages but the anchor stands at 5"), and a kill before the raises a session
-        // refused for good. Two lanes, in this order:
-        //   - this scheduler's per-device queue, BEFORE the turn slot: a burst's copies wait for
-        //     each other holding no slot, and each decides its prekey claim and its unanswered
-        //     session on what the previous one committed;
-        //   - the shared session lane, INSIDE the slot and around the seal alone: another path's
-        //     send to the device (a confirm, a profile mail, a call frame) waits for this seal and
-        //     its raise, never for the slot queue. Its holders outside this scheduler take no slot,
-        //     and only one seal of this scheduler per device is past the queue, so a slot holder
-        //     waiting on it waits for a step that is running.
-        // A group content copy steps no session: neither lane (its seals still share turns).
-        // MUTATION: no lane — a burst of first sends to one device has its third seal refused.
-        // MUTATION: the device queue inside `timed` — a burst to one device holds every turn slot.
-        // MUTATION: the shared lane outside `timed` — a confirm to the device waits for a slot.
-        const sealNow = () => this.sealJob(toSeal, event, at, handover);
-        const sealed = isWrapped(event.type)
-          ? await timed(sealNow)
-          : await this.deviceSeals.run(
-              [`${toSeal.recipient_user_id}\u0000${toSeal.recipient_device}`],
-              () =>
-                timed(() =>
-                  inSessionSendLane(
-                    this.deps.selfUserId,
-                    toSeal.recipient_user_id,
-                    toSeal.recipient_device,
-                    sealNow,
+      // The person's copy is about to queue behind this device's earlier seals: their door is
+      // held as the person's until it is deposited, so a background seal ahead of it that waits
+      // for the same door's upgrade is opened in the person's place (and uses the socket at once).
+      // MUTATION: not raised — the person's message waits the background queue behind it.
+      const release = interactive ? this.deps.pool.raise?.(at) : undefined;
+      try {
+        if (current.state === "PLANNED" || this.isStale(current)) {
+          const askedAt = this.now();
+          const toSeal = current;
+          // ONE SESSION STEP PER DEVICE AT A TIME, from its load to its raise (seen in device
+          // logs): two seals of one device's session in one shared write turn left the row two
+          // sends past an anchor that moves only after the commit — the third seal refused ("has
+          // sent 7 messages but the anchor stands at 5"), and a kill before the raises a session
+          // refused for good. Two lanes, in this order:
+          //   - this scheduler's per-device queue, BEFORE the turn slot: a burst's copies wait for
+          //     each other holding no slot, and each decides its prekey claim and its unanswered
+          //     session on what the previous one committed;
+          //   - the shared session lane, INSIDE the slot and around the seal alone: another path's
+          //     send to the device (a confirm, a profile mail, a call frame) waits for this seal and
+          //     its raise, never for the slot queue. Its holders outside this scheduler take no slot,
+          //     and only one seal of this scheduler per device is past the queue, so a slot holder
+          //     waiting on it waits for a step that is running.
+          // A group content copy steps no session: neither lane (its seals still share turns).
+          // MUTATION: no lane — a burst of first sends to one device has its third seal refused.
+          // MUTATION: the device queue inside `timed` — a burst to one device holds every turn slot.
+          // MUTATION: the shared lane outside `timed` — a confirm to the device waits for a slot.
+          const sealNow = (held?: HeldTurn) => this.sealJob(toSeal, event, at, handover, held);
+          const sealed = isWrapped(event.type)
+            ? await timed(sealNow)
+            : await this.deviceSeals.run(
+                [`${toSeal.recipient_user_id}\u0000${toSeal.recipient_device}`],
+                () =>
+                  timed(held =>
+                    inSessionSendLane(
+                      this.deps.selfUserId,
+                      toSeal.recipient_user_id,
+                      toSeal.recipient_device,
+                      () => sealNow(held),
+                    ),
                   ),
-                ),
-            );
-        // The seal reads the door's keys over its own socket (opened here when it is
-        // the first use) unless the plan's read stands for them: the part of a
-        // delivery before its deposit. `turn_wait_ms`: its wait for a turn.
-        logger.info("delivery.sealed", {
-          type: event.type,
-          seal_ms: this.now() - stepAt,
-          turn_wait_ms: stepAt - askedAt,
-        });
-        if (!sealed) return;
-        if (sealed === DOOR_CLOSED) closed = true;
-        else current = sealed;
+              );
+          // The seal reads the door's keys over its own socket (opened here when it is
+          // the first use) unless the plan's read stands for them: the part of a
+          // delivery before its deposit. `turn_wait_ms`: its wait for a turn.
+          logger.info("delivery.sealed", {
+            type: event.type,
+            seal_ms: this.now() - stepAt,
+            turn_wait_ms: stepAt - askedAt,
+          });
+          if (!sealed) return;
+          if (sealed === DOOR_CLOSED) closed = true;
+          else current = sealed;
+        }
+        if (!closed) {
+          const toDeposit = current;
+          closed = (await turn(held => this.deposit(toDeposit, at, event, held))) === "door-closed";
+        }
+        if (!closed) return;
+      } finally {
+        release?.();
       }
-      if (!closed) {
-        const toDeposit = current;
-        closed = (await turn(() => this.deposit(toDeposit, at, event))) === "door-closed";
-      }
-      if (!closed) return;
       const shut = door;
       await this.deps.db.runInTransaction(tx =>
         this.deps.doors.markClosed(current.recipient_user_id, shut.doorId, tx),
@@ -1639,6 +1750,7 @@ export class DepositScheduler {
    *   copy waiting until some later hand-over.
    */
   private async awaitDoor(job: DepositJobRow, event: DeliveryEvent): Promise<void> {
+    if (await this.scannedRequestGone(job, event)) return;
     await this.deps.jobs.markAwaitingDoor(job.job_id, this.now());
     if (await this.doorFor(job, event.type)) {
       logger.info("delivery.door_arrived_while_marking", { job_id: job.job_id });
@@ -1646,6 +1758,39 @@ export class DepositScheduler {
       return;
     }
     this.groupCopyWaits(job, event);
+  }
+
+  /**
+   * A request asked through a friend code we scanned, whose code's door closed or ran out before
+   * any copy reached a mailbox, waits for no door: none can come (the showing phone never got it,
+   * and a scanned request is never asked again elsewhere). Its peer copies are refused `no-door`,
+   * so the row settles refused and the scanning screen says so, instead of waiting a month. A
+   * request one copy of which landed keeps waiting: its accept brings the doors.
+   * MUTATION: not asked — the scanner spins for a month.
+   * MUTATION: asked whatever landed — a delivered request is closed under an accept on its way.
+   */
+  private async scannedRequestGone(job: DepositJobRow, event: DeliveryEvent): Promise<boolean> {
+    if (event.type !== "dm.request" || job.own_copy === 1) return false;
+    if (!(await this.deps.doors.requestDoorGone(job.recipient_user_id))) return false;
+    if (await this.peerCopyLanded(job.outbox_id)) return false;
+    const peer = (await this.deps.jobs.ofOutbox(job.outbox_id, "fresh")).filter(
+      j => j.own_copy === 0,
+    );
+    logger.info("delivery.scanned_request_door_gone", {});
+    // This copy, and the ones that wait for a door; a sibling still on its way is its own step's
+    // to judge (it lands, and the row waits for the accept; or it meets the same rule).
+    for (const j of peer) {
+      if (j.job_id === job.job_id || j.state === "AWAITING_DOOR") {
+        await this.deps.jobs.markRefused(j.job_id, ROW_REFUSAL_NO_DOOR);
+      }
+    }
+    return true;
+  }
+
+  /** Whether a copy of `outboxId` to its peer reached a mailbox. */
+  private async peerCopyLanded(outboxId: string): Promise<boolean> {
+    const jobs = await this.deps.jobs.ofOutbox(outboxId, "fresh");
+    return jobs.some(j => j.own_copy === 0 && j.state === "DEPOSITED");
   }
 
   /**
@@ -1763,6 +1908,7 @@ export class DepositScheduler {
     event: DeliveryEvent,
     door: HeldDoor,
     handover: HandoverOnRow | null,
+    turn?: HeldTurn,
   ): Promise<DepositJobRow | typeof DOOR_CLOSED | null> {
     const reseal = job.state === "SEALED";
     const jobId = reseal ? newJobId() : job.job_id;
@@ -1929,7 +2075,7 @@ export class DepositScheduler {
         job.recipient_user_id,
         job.recipient_device,
         door,
-        isGroupFanout(event.type) ? { claim, lane: "group" as const } : { claim },
+        { claim, ...askOf(event.type, turn) },
       );
       if ("notPublished" in target) {
         logger.info("delivery.device_unpublished", {
@@ -2165,6 +2311,7 @@ export class DepositScheduler {
     job: DepositJobRow,
     door: HeldDoor,
     event: DeliveryEvent,
+    turn?: HeldTurn,
   ): Promise<"done" | "door-closed"> {
     const blob = job.blob;
     if (blob === null) throw new Error(`delivery: job ${job.job_id} is SEALED with no blob`);
@@ -2192,13 +2339,13 @@ export class DepositScheduler {
             : {}),
           ...(introToken ? { intro_token: introToken } : {}),
         },
-        isGroupFanout(event.type) ? { lane: "group" } : undefined,
+        askOf(event.type, turn),
       );
     } catch (err) {
       if (paid && err instanceof RpcError && err.code.startsWith("INTRO_TOKEN")) {
         this.deps.introTokens.refused(door.doorId, paid, err.code);
       }
-      return this.onDepositError(job, door, err, isGroupFanout(event.type));
+      return this.onDepositError(job, door, err, askOf(event.type, turn));
     }
     if (paid) this.deps.introTokens.landed(door.doorId);
     // The door socket's round trip, its upgrade included when this deposit opened it.
@@ -2254,8 +2401,9 @@ export class DepositScheduler {
     job: DepositJobRow,
     door: HeldDoor,
     err: unknown,
-    group = false,
+    ask: DoorAsk,
   ): Promise<"done" | "door-closed"> {
+    const group = ask.lane === "group";
     if (err instanceof DoorSocketError) {
       // The pool stopped under the request (teardown): no attempt was made.
       if (err.failure === "stopped") return "done";
@@ -2300,7 +2448,7 @@ export class DepositScheduler {
         );
         return "done";
       case "MAILBOX_NOT_BEHIND_DOOR":
-        await this.deviceMoved(job, door);
+        await this.deviceMoved(job, door, ask);
         return "done";
       case "MAILBOX_FULL": {
         // The device's mailbox holds all it may: the mailbox's bound (`oh.MailboxStoredMax`) or
@@ -2358,11 +2506,12 @@ export class DepositScheduler {
    * (`device-left`); one listed with another mailbox gets the copy sealed again
    * for it.
    */
-  private async deviceMoved(job: DepositJobRow, door: HeldDoor): Promise<void> {
+  private async deviceMoved(job: DepositJobRow, door: HeldDoor, ask: DoorAsk): Promise<void> {
     // Read through the door, never the held list: the held list is what the door just refuted.
     // MUTATION: `fresh` dropped — the held list names the mailbox again and the copy is refused.
     const devices = await this.deps.targets.devicesOf(job.recipient_user_id, door, {
       fresh: true,
+      ...ask,
     });
     const device = devices.find(d => d.deviceId === job.recipient_device);
     if (!device || "notPublished" in device) {

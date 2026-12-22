@@ -156,7 +156,7 @@ function build(
       },
       // A door is held when a read through one answers (or fails on the network).
       holdsReadDoor: async () => rosterViaDoor || rosterReadThrows !== null,
-      readReplyDoor: async () => ({ userId: BOB }),
+      readReplyDoor: async () => ({ userId: BOB, rosterCurrent: true }),
     },
     waiting,
     seen: new DmEventsSeenRepository(f.db as never),

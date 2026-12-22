@@ -47,6 +47,9 @@ import { logger } from "@/infrastructure/logger";
 import type { IntroToken } from "@/data/crypto/v2/introToken";
 import { RpcError } from "@/infrastructure/sync/types";
 
+/** A read that can wait: the class the targets' reads here are asked with. */
+const BG = { cls: "background" } as const;
+
 const BOB = "bob";
 const ME = "me";
 const TX = { emit: jest.fn() } as never;
@@ -102,6 +105,7 @@ function readDeps(answer: () => unknown, served: VerifiedKeys) {
     ),
     refreshOwnRoster: jest.fn(async () => undefined),
     caller: {
+      raise: jest.fn((_door: HeldDoor) => () => undefined),
       call: async (door: HeldDoor, op: string, payload: Record<string, unknown>) => {
         calls.push({ door, op, payload });
         return answer();
@@ -327,7 +331,7 @@ describe("DeliveryTargets", () => {
     const served = keys([{ deviceId: "b1", bundle: bundle("b1"), mailboxId: "mb1" }]);
     const { deps, calls } = readDeps(() => ({ user_id: BOB, roster: {}, devices: [] }), served);
     const verify = jest.spyOn(prekeyBundle, "verifyPrekeyBundle").mockReturnValue({ ok: true });
-    const t = await makeDeliveryTargets(deps).targetOf(BOB, "b1", contactDoor);
+    const t = await makeDeliveryTargets(deps).targetOf(BOB, "b1", contactDoor, BG);
     expect(calls[0]).toMatchObject({
       op: "door.keys",
       payload: { pool: "msg", claim_prekeys: true, after_roster_version: 2, device_ids: ["b1"] },
@@ -348,15 +352,15 @@ describe("DeliveryTargets", () => {
       .spyOn(prekeyBundle, "verifyPrekeyBundle")
       .mockReturnValue({ ok: false, reason: "delivery-keys-mismatch" });
     const targets = makeDeliveryTargets(deps);
-    expect(await targets.targetOf(BOB, "b1", contactDoor)).toEqual({
+    expect(await targets.targetOf(BOB, "b1", contactDoor, BG)).toEqual({
       deviceId: "b1",
       notPublished: "bundle-refused:delivery-keys-mismatch",
     });
-    expect(await targets.targetOf(BOB, "b2", contactDoor)).toEqual({
+    expect(await targets.targetOf(BOB, "b2", contactDoor, BG)).toEqual({
       deviceId: "b2",
       notPublished: "lapsed",
     });
-    expect(await targets.targetOf(BOB, "b9", contactDoor)).toEqual({
+    expect(await targets.targetOf(BOB, "b9", contactDoor, BG)).toEqual({
       deviceId: "b9",
       notPublished: "not-served",
     });
@@ -365,16 +369,32 @@ describe("DeliveryTargets", () => {
   it("refuses an answer that names another account", async () => {
     const { deps } = readDeps(() => ({ user_id: "mallory" }), keys([]));
     // MUTATION: the user_id not compared — this device seals to mallory's devices.
-    await expect(makeDeliveryTargets(deps).targetOf(BOB, "b1", contactDoor)).rejects.toBeInstanceOf(
-      DoorKeysAccountMismatchError,
-    );
+    await expect(
+      makeDeliveryTargets(deps).targetOf(BOB, "b1", contactDoor, BG),
+    ).rejects.toBeInstanceOf(DoorKeysAccountMismatchError);
+  });
+
+  it("a person's row and a background row to one contact send one read, opened as the person's", async () => {
+    let answer!: (v: unknown) => void;
+    const pending = new Promise(r => (answer = r));
+    const { deps, calls } = readDeps(() => pending, keys([]));
+    const targets = makeDeliveryTargets(deps);
+    const background = targets.devicesOf(BOB, contactDoor, { cls: "background" });
+    const person = targets.devicesOf(BOB, contactDoor, { cls: "interactive" });
+    await new Promise(r => setTimeout(r, 0));
+    // MUTATION: the class in the key — two frames, which the server can count.
+    expect(calls).toHaveLength(1);
+    // MUTATION: not raised — the person's row waits behind the background read's place.
+    expect(deps.caller.raise).toHaveBeenCalledWith(contactDoor);
+    answer({ user_id: BOB, roster: {}, devices: [] });
+    await Promise.all([background, person]);
   });
 
   it("shows an intro token through a stranger's intro door, and none through a contact's", async () => {
     const { deps, calls } = readDeps(() => ({ user_id: BOB }), keys([]));
     const targets = makeDeliveryTargets(deps);
-    await targets.devicesOf(BOB, introDoor);
-    await targets.devicesOf(BOB, contactDoor);
+    await targets.devicesOf(BOB, introDoor, BG);
+    await targets.devicesOf(BOB, contactDoor, BG);
     // MUTATION: no token on the intro door — door.keys answers INTRO_TOKEN_REQUIRED.
     expect(calls[0].payload.intro_token).toBeDefined();
     expect(calls[1].payload.intro_token).toBeUndefined();
@@ -393,7 +413,7 @@ describe("DeliveryTargets", () => {
     };
     const { deps } = readDeps(refusal, keys([]));
     const targets = makeDeliveryTargets(deps);
-    await expect(targets.devicesOf(BOB, introDoor)).rejects.toMatchObject({
+    await expect(targets.devicesOf(BOB, introDoor, BG)).rejects.toMatchObject({
       code: "INTRO_TOKEN_SPENT",
     });
     const shown = await deps.introTokenFor.mock.results[0].value;
@@ -403,11 +423,13 @@ describe("DeliveryTargets", () => {
     const closed = readDeps(() => {
       throw new RpcError({ code: "DOOR_CLOSED", message: "closed", retryable: false });
     }, keys([]));
-    await expect(makeDeliveryTargets(closed.deps).devicesOf(BOB, introDoor)).rejects.toMatchObject({
+    await expect(
+      makeDeliveryTargets(closed.deps).devicesOf(BOB, introDoor, BG),
+    ).rejects.toMatchObject({
       code: "DOOR_CLOSED",
     });
     await expect(
-      makeDeliveryTargets(closed.deps).devicesOf(BOB, contactDoor),
+      makeDeliveryTargets(closed.deps).devicesOf(BOB, contactDoor, BG),
     ).rejects.toMatchObject({
       code: "DOOR_CLOSED",
     });
@@ -421,15 +443,15 @@ describe("DeliveryTargets", () => {
     ]);
     const { deps, calls } = readDeps(() => ({ user_id: BOB }), served);
     const targets = makeDeliveryTargets(deps);
-    expect(await targets.devicesOf(BOB, null)).toEqual([]);
-    const listed = await targets.devicesOf(BOB, contactDoor);
+    expect(await targets.devicesOf(BOB, null, BG)).toEqual([]);
+    const listed = await targets.devicesOf(BOB, contactDoor, BG);
     expect(calls[0].payload).toMatchObject({ claim_prekeys: false });
     expect(listed).toEqual([
       { deviceId: "b1", mailboxId: "mb1" },
       { deviceId: "b2", notPublished: "no_mailbox" },
     ]);
     // MUTATION: the unclaimed read not kept — with no door, nobody is named.
-    expect(await targets.devicesOf(BOB, null)).toEqual(listed);
+    expect(await targets.devicesOf(BOB, null, BG)).toEqual(listed);
   });
 });
 
@@ -440,26 +462,26 @@ describe("a row's targets are read only when what is held is stale", () => {
   it("a second send to the same contact through the same door reads nothing", async () => {
     const { deps, calls } = readDeps(() => ({ user_id: BOB }), served());
     const targets = makeDeliveryTargets(deps);
-    const first = await targets.devicesOf(BOB, contactDoor);
+    const first = await targets.devicesOf(BOB, contactDoor, BG);
     // MUTATION: always read — every row pays a door.keys round trip per account.
-    expect(await targets.devicesOf(BOB, contactDoor)).toEqual(first);
+    expect(await targets.devicesOf(BOB, contactDoor, BG)).toEqual(first);
     expect(calls).toHaveLength(1);
   });
 
   it("an hour later, through another door (a hand-over), or behind the held roster, it reads again", async () => {
     const { deps, calls } = readDeps(() => ({ user_id: BOB }), served());
     const targets = makeDeliveryTargets(deps);
-    await targets.devicesOf(BOB, contactDoor);
-    await targets.devicesOf(BOB, otherDoor);
+    await targets.devicesOf(BOB, contactDoor, BG);
+    await targets.devicesOf(BOB, otherDoor, BG);
     expect(calls).toHaveLength(2);
-    await targets.devicesOf(BOB, otherDoor);
+    await targets.devicesOf(BOB, otherDoor, BG);
     expect(calls).toHaveLength(2);
     now += TARGETS_FRESH_MS;
-    await targets.devicesOf(BOB, otherDoor);
+    await targets.devicesOf(BOB, otherDoor, BG);
     expect(calls).toHaveLength(3);
     // The roster this device holds verified moved past the read's (another read reached it).
     deps.afterRosterVersion = async () => 4;
-    await targets.devicesOf(BOB, otherDoor);
+    await targets.devicesOf(BOB, otherDoor, BG);
     // MUTATION: the held version not compared — a device the contact added waits an hour.
     expect(calls).toHaveLength(4);
   });
@@ -467,11 +489,11 @@ describe("a row's targets are read only when what is held is stale", () => {
   it("a stranger's intro door is never answered from what is held; `fresh` always reads", async () => {
     const { deps, calls } = readDeps(() => ({ user_id: BOB }), served());
     const targets = makeDeliveryTargets(deps);
-    await targets.devicesOf(BOB, introDoor);
-    await targets.devicesOf(BOB, introDoor);
+    await targets.devicesOf(BOB, introDoor, BG);
+    await targets.devicesOf(BOB, introDoor, BG);
     expect(calls).toHaveLength(2);
-    await targets.devicesOf(BOB, contactDoor);
-    await targets.devicesOf(BOB, contactDoor, { fresh: true });
+    await targets.devicesOf(BOB, contactDoor, BG);
+    await targets.devicesOf(BOB, contactDoor, { fresh: true, ...BG });
     // MUTATION: `fresh` ignored — a mailbox the door refused is named again from what is held.
     expect(calls).toHaveLength(4);
   });
@@ -486,7 +508,7 @@ describe("a row's targets are read only when what is held is stale", () => {
       return slow(...args);
     };
     const targets = makeDeliveryTargets(deps);
-    const reads = Array.from({ length: 5 }, () => targets.devicesOf(BOB, contactDoor));
+    const reads = Array.from({ length: 5 }, () => targets.devicesOf(BOB, contactDoor, BG));
     release();
     await Promise.all(reads);
     // MUTATION: no single flight — forty queued texts read the contact's door forty times.
@@ -504,11 +526,11 @@ describe("a row's targets are read only when what is held is stale", () => {
     };
     const targets = makeDeliveryTargets(deps);
     // A read began before the mailbox was refused; the copy then asks again, fresh.
-    const older = targets.devicesOf(BOB, contactDoor);
+    const older = targets.devicesOf(BOB, contactDoor, BG);
     await new Promise(r => setImmediate(r));
-    const fresh = targets.devicesOf(BOB, contactDoor, { fresh: true });
+    const fresh = targets.devicesOf(BOB, contactDoor, { fresh: true, ...BG });
     // A later plain read joins the fresh one, not the older.
-    const later = targets.devicesOf(BOB, contactDoor);
+    const later = targets.devicesOf(BOB, contactDoor, BG);
     release();
     await Promise.all([older, fresh, later]);
     // MUTATION: joined — the refused mailbox is answered by the read from before the refusal.
@@ -519,12 +541,12 @@ describe("a row's targets are read only when what is held is stale", () => {
     const { deps, calls } = readDeps(() => ({ user_id: BOB }), served());
     jest.spyOn(prekeyBundle, "verifyPrekeyBundle").mockReturnValue({ ok: true });
     const targets = makeDeliveryTargets(deps);
-    await targets.devicesOf(BOB, contactDoor);
-    const t = await targets.targetOf(BOB, "b1", contactDoor, { claim: false });
+    await targets.devicesOf(BOB, contactDoor, BG);
+    const t = await targets.targetOf(BOB, "b1", contactDoor, { claim: false, ...BG });
     expect(t).toMatchObject({ deviceId: "b1", mailboxId: "mb1" });
     // MUTATION: always read — every seal pays a second door.keys round trip.
     expect(calls).toHaveLength(1);
-    await targets.targetOf(BOB, "b1", contactDoor, { claim: true });
+    await targets.targetOf(BOB, "b1", contactDoor, { claim: true, ...BG });
     expect(calls).toHaveLength(2);
     expect(calls[1].payload).toMatchObject({ claim_prekeys: true, device_ids: ["b1"] });
   });
@@ -635,9 +657,30 @@ describe("SenderRosters", () => {
 
   it("reads a reply door by its token, and names whose door it is", async () => {
     const { r, tokenCalls } = rosters(null);
-    expect(await r.readReplyDoor("reply-token")).toEqual({ userId: BOB });
+    expect(await r.readReplyDoor("reply-token", { cls: "arrival", door: "carried" })).toEqual({
+      userId: BOB,
+      rosterCurrent: false,
+    });
     expect(tokenCalls).toEqual(["reply-token"]);
     expect(await r.isFresh(BOB)).toBe(true);
+  });
+
+  it.each([
+    ["accepted", true],
+    ["unchanged", true],
+    ["rolled-back", false],
+    ["equivocation", false],
+    ["refused", false],
+  ] as const)("a reply door whose chain is %s: current %s", async (roster, current) => {
+    const { r, deps } = rosters(null);
+    deps.verifier.verifyServedKeys.mockResolvedValue({
+      ...keys([]),
+      verdict: { anchor: "matched", roster, rosterVersion: 3 } as never,
+    });
+    // MUTATION: always current — a stale or refused chain is recorded verified.
+    expect(
+      (await r.readReplyDoor("reply-token", { cls: "interactive", door: "qr" })).rosterCurrent,
+    ).toBe(current);
   });
 });
 

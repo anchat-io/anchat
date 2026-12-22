@@ -140,7 +140,7 @@ function pipelineOf(A: Party, senderUserId: string, bySeq: Map<number, OpenedDmE
       isFresh: async () => true,
       issuedClosedDoor: async () => false,
       refreshViaHeldDoor: async () => true,
-      readReplyDoor: async () => ({ userId: senderUserId }),
+      readReplyDoor: async () => ({ userId: senderUserId, rosterCurrent: true }),
     },
     waiting: new DepositWaitingRepository(A.db as never),
     seen: new DmEventsSeenRepository(A.db as never),

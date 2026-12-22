@@ -197,7 +197,7 @@ function pipeline(self: string | null = ME) {
         return true;
       },
       holdsReadDoor: async () => true,
-      readReplyDoor: async () => ({ userId: PEER }),
+      readReplyDoor: async () => ({ userId: PEER, rosterCurrent: true }),
     },
     waiting: new DepositWaitingRepository(f.db as never),
     seen: new DmEventsSeenRepository(f.db as never),

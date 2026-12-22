@@ -56,6 +56,11 @@ let server: FakeMailboxServer;
 let seen: Map<number, DoorKind | null>;
 /** What the opener answers: an event, or a plaintext kept for its sender first. */
 let keepFirst: boolean;
+/** How each first contact's reply door was read (`SenderRosters.readReplyDoor`). */
+let replyReads: Array<{ cls: string; door: string }>;
+/** Whether the reply door's chain is judged current; what each applied request carried. */
+let replyCurrent: boolean;
+let carriedCurrent: Map<number, boolean | undefined>;
 
 const eventOf = (seq: number): OpenOutcome => ({
   kind: "event",
@@ -93,7 +98,10 @@ function pipeline() {
       isFresh: async () => true,
       issuedClosedDoor: async () => false,
       refreshViaHeldDoor: async () => true,
-      readReplyDoor: async () => ({ userId: BOB }),
+      readReplyDoor: async (_token, how) => {
+        replyReads.push(how);
+        return { userId: BOB, rosterCurrent: replyCurrent };
+      },
     },
     waiting: new DepositWaitingRepository(f.db as never),
     seen: new DmEventsSeenRepository(f.db as never),
@@ -129,17 +137,66 @@ beforeEach(async () => {
   server = new FakeMailboxServer(MAILBOX);
   seen = new Map();
   keepFirst = false;
+  replyReads = [];
+  replyCurrent = true;
+  carriedCurrent = new Map();
   jest.spyOn(logger, "warn").mockImplementation(() => undefined);
   jest.spyOn(logger, "info").mockImplementation(() => undefined);
   resetDeliveryRegistry();
   registerDmEvent("dm.request", {
-    apply: async e => void seen.set(e.mailboxSeq, e.doorKind ?? null),
+    apply: async e => {
+      seen.set(e.mailboxSeq, e.doorKind ?? null);
+      carriedCurrent.set(e.mailboxSeq, e.replyRosterCurrent);
+    },
   });
 });
 afterEach(async () => {
   resetDeliveryRegistry();
   jest.restoreAllMocks();
   await f.close();
+});
+
+describe("a first contact's reply door is read for whoever waits on it", () => {
+  it("through this account's friend code the person showing it waits; through the intro door nobody does", async () => {
+    await pageOf(pipeline(), [served(1, "qr"), served(2, "intro")]);
+    // MUTATION: always background — the friend code's answer waits behind every other read.
+    expect(replyReads).toEqual([
+      { cls: "interactive", door: "carried" },
+      { cls: "background", door: "carried" },
+    ]);
+  });
+});
+
+describe("whether the reply door's chain was current reaches the applier", () => {
+  it.each([true, false])(
+    "kept for its sender first (current: %s): the same answer re-landed in this process and after a restart",
+    async current => {
+      replyCurrent = current;
+      keepFirst = true;
+      const p = pipeline();
+      await pageOf(p, [served(40, "qr"), served(41, "qr")]);
+      // MUTATION: not kept in the payload — the friend is never verified once its roster arrives.
+      expect(keptPayload(40).reply_roster_current).toBe(current ? true : undefined);
+      // Seq 40 re-landed by the same pipeline; seq 41 by a new one, as after a restart.
+      replyCurrent = !current;
+      f.raw.prepare(`UPDATE deposits_waiting SET next_try_ms = 0 WHERE mailbox_seq = 40`).run();
+      await p.retryWaiting();
+      f.raw.prepare(`UPDATE deposits_waiting SET next_try_ms = 0 WHERE mailbox_seq = 41`).run();
+      await pipeline().retryWaiting();
+      // MUTATION: taken in the event case alone — the same process vouches, a restart does not.
+      expect(carriedCurrent.get(40)).toBe(current ? true : undefined);
+      expect(carriedCurrent.get(41)).toBe(current ? true : undefined);
+    },
+  );
+
+  it("carried when the read judged it current, absent when it did not", async () => {
+    await pageOf(pipeline(), [served(1, "qr")]);
+    replyCurrent = false;
+    await pageOf(pipeline(), [served(2, "qr")]);
+    // MUTATION: not carried — the showing side vouches for a scanner over any chain.
+    expect(carriedCurrent.get(1)).toBe(true);
+    expect(carriedCurrent.get(2)).toBeUndefined();
+  });
 });
 
 describe("the door a deposit came through reaches its applier", () => {

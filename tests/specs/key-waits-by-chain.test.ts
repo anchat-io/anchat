@@ -142,7 +142,7 @@ function pipeline() {
       issuedClosedDoor: async () => false,
       refreshViaHeldDoor: async () => true,
       holdsReadDoor: async () => true,
-      readReplyDoor: async () => ({ userId: BOB }),
+      readReplyDoor: async () => ({ userId: BOB, rosterCurrent: true }),
     },
     waiting,
     seen: new DmEventsSeenRepository(f.db as never),

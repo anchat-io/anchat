@@ -549,6 +549,7 @@ describe("PairDoors over the door keeper", () => {
       timing: { doorEpochMs: 3 * 86_400_000 },
       now: () => NOW,
       serverNowMs: () => NOW,
+      serverTimeMeasured: () => true,
     });
     const nowMin = Math.floor(NOW / 60_000);
     const poolDoor = (i: number) => ({

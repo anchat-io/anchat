@@ -474,6 +474,7 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
   const pool = () =>
     new DoorSocketPool({
       socketUrl: "wss://gw/v1/functions/rpc-router/ws",
+      namespace: "ns",
       open: () => {
         const s = new FakeSocket();
         sockets.push(s);
@@ -488,7 +489,7 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
 
   it("4403: the call is answered DOOR_CLOSED, and the door is never upgraded again", async () => {
     const p = pool();
-    const call = p.call(contact("a"), "door.keys", {}).catch(e => e);
+    const call = p.call(contact("a"), "door.keys", {}, { cls: "background" }).catch(e => e);
     await jest.advanceTimersByTimeAsync(1);
     sockets[0].onopen?.();
     sockets[0].onclose?.({ code: 4403, reason: "capability revoked" });
@@ -496,7 +497,9 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
     // MUTATION (the close's code not read): a DoorSocketError "closed", retried for ever.
     expect(err).toBeInstanceOf(RpcError);
     expect(err).toMatchObject({ code: "DOOR_CLOSED", retryable: false });
-    await expect(p.call(contact("a"), "door.keys", {})).rejects.toMatchObject({
+    await expect(
+      p.call(contact("a"), "door.keys", {}, { cls: "background" }),
+    ).rejects.toMatchObject({
       code: "DOOR_CLOSED",
     });
     expect(sockets).toHaveLength(1);
@@ -504,7 +507,7 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
 
   it("4403 after an error event (React Native fires the error first): the close's code decides", async () => {
     const p = pool();
-    const call = p.call(contact("a"), "door.keys", {}).catch(e => e);
+    const call = p.call(contact("a"), "door.keys", {}, { cls: "background" }).catch(e => e);
     await jest.advanceTimersByTimeAsync(1);
     sockets[0].onerror?.({ message: "Expected HTTP 101" });
     sockets[0].onclose?.({ code: 4403, reason: "" });
@@ -514,7 +517,7 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
 
   it("4429: answered RATE_LIMITED with the reason's seconds, and that door is paused until then", async () => {
     const p = pool();
-    const call = p.call(contact("a"), "door.keys", {}).catch(e => e);
+    const call = p.call(contact("a"), "door.keys", {}, { cls: "background" }).catch(e => e);
     await jest.advanceTimersByTimeAsync(1);
     sockets[0].onopen?.();
     sockets[0].onclose?.({ code: 4429, reason: "30" });
@@ -525,17 +528,19 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
     });
     // Within the pause: answered at once, no upgrade. Another door is not paused.
     await jest.advanceTimersByTimeAsync(10_000);
-    await expect(p.call(contact("a"), "door.keys", {})).rejects.toMatchObject({
+    await expect(
+      p.call(contact("a"), "door.keys", {}, { cls: "background" }),
+    ).rejects.toMatchObject({
       code: "RATE_LIMITED",
       details: { retry_after: 20 },
     });
     expect(sockets).toHaveLength(1);
-    p.call(contact("b"), "door.keys", {}).catch(() => undefined);
+    p.call(contact("b"), "door.keys", {}, { cls: "background" }).catch(() => undefined);
     await jest.advanceTimersByTimeAsync(1);
     expect(sockets).toHaveLength(2);
     // Past it: upgraded again.
     await jest.advanceTimersByTimeAsync(20_001);
-    p.call(contact("a"), "door.keys", {}).catch(() => undefined);
+    p.call(contact("a"), "door.keys", {}, { cls: "background" }).catch(() => undefined);
     await jest.advanceTimersByTimeAsync(1);
     expect(sockets).toHaveLength(3);
   });
@@ -544,7 +549,7 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
     const warn = jest.spyOn(logger, "warn");
     const p = pool();
     const failOnce = async (): Promise<unknown> => {
-      const call = p.call(contact("a"), "door.keys", {}).catch(e => e);
+      const call = p.call(contact("a"), "door.keys", {}, { cls: "background" }).catch(e => e);
       await jest.advanceTimersByTimeAsync(1);
       sockets[sockets.length - 1].onerror?.({ message: "403" });
       await jest.advanceTimersByTimeAsync(1);
@@ -560,7 +565,9 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
       backoff_ms: DOOR_SOCKETS.unopenedBackoffBaseMs,
     });
     // MUTATION (no backoff): upgraded again at once — the dead door's upgrade on every request.
-    await expect(p.call(contact("a"), "door.keys", {})).rejects.toMatchObject({
+    await expect(
+      p.call(contact("a"), "door.keys", {}, { cls: "background" }),
+    ).rejects.toMatchObject({
       failure: "backing_off",
       upgrade: { attempts: 1 },
     });
@@ -583,7 +590,7 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
     );
     // An upgrade that opens starts the count again.
     await jest.advanceTimersByTimeAsync(DOOR_SOCKETS.unopenedBackoffMaxMs);
-    p.call(contact("a"), "door.keys", {}).catch(() => undefined);
+    p.call(contact("a"), "door.keys", {}, { cls: "background" }).catch(() => undefined);
     await jest.advanceTimersByTimeAsync(1);
     sockets[sockets.length - 1].onopen?.();
     sockets[sockets.length - 1].onclose?.({ code: 1001 });
@@ -594,7 +601,7 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
   it("the network back (a connect) forgets every door's upgrade failures and backoff", async () => {
     const p = pool();
     for (let i = 0; i < 3; i++) {
-      const call = p.call(contact("a"), "door.keys", {}).catch(e => e);
+      const call = p.call(contact("a"), "door.keys", {}, { cls: "background" }).catch(e => e);
       await jest.advanceTimersByTimeAsync(1);
       sockets[sockets.length - 1].onerror?.({});
       await jest.advanceTimersByTimeAsync(1);
@@ -602,19 +609,21 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
       await jest.advanceTimersByTimeAsync(DOOR_SOCKETS.unopenedBackoffMaxMs);
     }
     const failedBefore = sockets.length;
-    const call = p.call(contact("a"), "door.keys", {}).catch(e => e);
+    const call = p.call(contact("a"), "door.keys", {}, { cls: "background" }).catch(e => e);
     await jest.advanceTimersByTimeAsync(1);
     sockets[sockets.length - 1].onerror?.({});
     await jest.advanceTimersByTimeAsync(1);
     expect(await call).toMatchObject({ upgrade: { attempts: 4 } });
     p.networkBack();
     // MUTATION (not cleared): `backing_off`, attempts 4 — the outage's count stands.
-    p.call(contact("a"), "door.keys", {}).catch(() => undefined);
+    p.call(contact("a"), "door.keys", {}, { cls: "background" }).catch(() => undefined);
     await jest.advanceTimersByTimeAsync(1);
     expect(sockets).toHaveLength(failedBefore + 2);
     sockets[sockets.length - 1].onerror?.({});
     await jest.advanceTimersByTimeAsync(1);
-    await expect(p.call(contact("a"), "door.keys", {})).rejects.toMatchObject({
+    await expect(
+      p.call(contact("a"), "door.keys", {}, { cls: "background" }),
+    ).rejects.toMatchObject({
       failure: "backing_off",
       upgrade: { attempts: 1 },
     });
@@ -623,7 +632,9 @@ describe("the gateway's refusal of a door's upgrade is a named fact", () => {
   it("a token door's failure is never logged by its token", async () => {
     const warn = jest.spyOn(logger, "warn");
     const p = pool();
-    const call = p.callWithToken("secret-cap.mac", "door.keys", {}).catch(e => e);
+    const call = p
+      .callWithToken("secret-cap.mac", "door.keys", {}, { cls: "background", door: "contact" })
+      .catch(e => e);
     await jest.advanceTimersByTimeAsync(1);
     sockets[0].onerror?.({});
     await jest.advanceTimersByTimeAsync(1);

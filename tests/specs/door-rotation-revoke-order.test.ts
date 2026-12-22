@@ -74,6 +74,7 @@ function keeper(deviceId: string, primary: boolean, clock: () => number = () => 
     timing: { doorEpochMs: 3 * 24 * 3600 * 1000 },
     now: clock,
     serverNowMs: clock,
+    serverTimeMeasured: () => true,
   });
 }
 

@@ -313,6 +313,7 @@ export class PrivateGroupWorld {
       timing: { doorEpochMs: 3 * DAY },
       now: nowMs,
       serverNowMs: nowMs,
+      serverTimeMeasured: () => true,
     });
     const serverClock = new ServerClock(() => this.clock);
     serverClock.observe(T0, T0, T0);

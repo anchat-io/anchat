@@ -92,6 +92,7 @@ export function transportDoorSource(keeper: KeeperDoorSource): DoorSource {
     },
     markClosed: (peerUserId, doorId, tx) => keeper.markClosed(peerUserId, doorId, tx),
     awaitsHandover: peerUserId => keeper.awaitsHandover(peerUserId),
+    requestDoorGone: peerUserId => keeper.requestDoorGone(peerUserId),
     statedDoorsFor: peerUserId => keeper.statedDoorsFor(peerUserId),
     handedDoorStands: (peerUserId, doorId) => keeper.handedDoorStands(peerUserId, doorId),
     markHandedSealed: (peerUserId, doorId, how, tx) =>
@@ -197,6 +198,7 @@ export function lateBoundPorts(current: () => DeliveryPorts | null): DeliveryPor
       ownDoor: () => ports("DoorSource").doors.ownDoor(),
       markClosed: (peer, doorId, tx) => ports("DoorSource").doors.markClosed(peer, doorId, tx),
       awaitsHandover: peer => ports("DoorSource").doors.awaitsHandover(peer),
+      requestDoorGone: peer => ports("DoorSource").doors.requestDoorGone(peer),
       statedDoorsFor: peer => ports("DoorSource").doors.statedDoorsFor(peer),
       handedDoorStands: (peer, doorId) => ports("DoorSource").doors.handedDoorStands(peer, doorId),
       markHandedSealed: (peer, doorId, how, tx) =>
@@ -231,7 +233,7 @@ export function lateBoundPorts(current: () => DeliveryPorts | null): DeliveryPor
       refreshViaHeldDoor: userId => ports("SenderRosters").rosters.refreshViaHeldDoor(userId),
       issuedClosedDoor: (userId, deviceId) =>
         ports("SenderRosters").rosters.issuedClosedDoor(userId, deviceId),
-      readReplyDoor: token => ports("SenderRosters").rosters.readReplyDoor(token),
+      readReplyDoor: (token, how) => ports("SenderRosters").rosters.readReplyDoor(token, how),
       // MUTATION: not forwarded — every 0x06 deposit is a NotWiredError and the new device of a
       //   recovered contact is never judged.
       // MUTATION: `opts` dropped — every retry pass is budgeted as a page.

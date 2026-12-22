@@ -72,7 +72,9 @@ export interface Party {
   planners: Map<string, DmRowPlanner>;
   appliers: Map<DmEventType, DepositApplier>;
   /** `serverAheadMs`: how far the server's clock runs ahead of this party's device clock. */
-  clock: { now: number; serverAheadMs?: number };
+  clock: { now: number; serverAheadMs?: number; measured?: boolean };
+  /** Every profile grant a relation asked to queue (`queueProfileGrant`), and whether its own code's. */
+  profileGrantsAsked: Array<{ peerUserId: string; ownCode: boolean }>;
   ghostTrail: { on: boolean };
   mints: Array<{ kind: string; count: number }>;
   verificationsEnded: string[];
@@ -137,7 +139,7 @@ export function makeParty(
 ): Party {
   const db = makeTestDb();
   addW1Tables(db.raw);
-  const clock: { now: number; serverAheadMs?: number } = {
+  const clock: { now: number; serverAheadMs?: number; measured?: boolean } = {
     now: opts.nowMs ?? Date.UTC(2026, 10, 8, 12),
   };
   const records = new RecordsDouble(userId, () => clock.now);
@@ -180,7 +182,10 @@ export function makeParty(
         });
       }
       mints.push({ kind: payload.kind as string, count });
-      const expires = Math.floor(clock.now / 60_000) + 7 * 24 * 60;
+      // As the server's: a friend code's door lives ten minutes, every other door a week, from
+      // the server's own minute.
+      const serverMin = Math.floor((clock.now + (clock.serverAheadMs ?? 0)) / 60_000);
+      const expires = serverMin + (payload.kind === "qr" ? 10 : 7 * 24 * 60);
       const doors = Array.from({ length: count }, () => {
         const n = ++doorSerial;
         return { door_id: hex(n), token: `tok-${userId}-${n}`, expires_min: expires };
@@ -216,6 +221,7 @@ export function makeParty(
     timing: { doorEpochMs: 3 * 24 * 3600 * 1000 },
     now: () => clock.now,
     serverNowMs: () => clock.now + (clock.serverAheadMs ?? 0),
+    serverTimeMeasured: () => clock.measured !== false,
   });
   const verificationsEnded: string[] = [];
   const paid = { on: true };
@@ -230,6 +236,7 @@ export function makeParty(
     { roster_blob: string; account_sig: string; cosig: string | null }
   >();
   const rosters = { heldRoster: async (u: string) => heldRosters.get(u) ?? null };
+  const profileGrantsAsked: Array<{ peerUserId: string; ownCode: boolean }> = [];
   const deps: IncomingRequestDeps & { vanishedMembers: VanishedMembersPort } = {
     db: db as never,
     // A party follows no private group (group-vanished-member covers them): no group anchors a
@@ -245,7 +252,9 @@ export function makeParty(
     now: () => clock.now,
     isBlocked: (tx, peer) => isPersonBlocked(tx, peer),
     ownTier: async () => contactTier.own,
-    queueProfileGrant: async () => undefined,
+    queueProfileGrant: async (_tx, peerUserId, _parent, grantOpts) => {
+      profileGrantsAsked.push({ peerUserId, ownCode: grantOpts?.ownCode === true });
+    },
     peerTrust: {
       // No identity is pinned in a party: a friend QR's shown side records no
       // verification here (friend-qr-both-sides covers that path).
@@ -331,6 +340,7 @@ export function makeParty(
     planners,
     appliers,
     clock,
+    profileGrantsAsked,
     ghostTrail,
     mints,
     verificationsEnded,

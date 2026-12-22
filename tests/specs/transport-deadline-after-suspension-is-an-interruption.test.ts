@@ -60,6 +60,7 @@ let suspendedMs: number;
 const pool = () =>
   new DoorSocketPool({
     socketUrl: "wss://gw/v1/functions/rpc-router/ws",
+    namespace: "ns",
     open: () => {
       const s = new FakeSocket();
       sockets.push(s);
@@ -71,7 +72,7 @@ const pool = () =>
 
 /** A call on an open socket, its frame written. */
 async function sentCall(p: DoorSocketPool): Promise<{ failed: Promise<unknown> }> {
-  const failed = p.call(door("a"), "door.keys", {}).catch(e => e);
+  const failed = p.call(door("a"), "door.keys", {}, { cls: "background" }).catch(e => e);
   await jest.advanceTimersByTimeAsync(1);
   sockets[0].onopen?.();
   await jest.advanceTimersByTimeAsync(1);
@@ -143,20 +144,20 @@ describe("the door socket's request deadline", () => {
 
   it("an upgrade held back by a suspension fails interrupted, and puts the door in no backoff", async () => {
     const p = pool();
-    const failed = p.call(door("a"), "door.keys", {}).catch(e => e);
+    const failed = p.call(door("a"), "door.keys", {}, { cls: "background" }).catch(e => e);
     await jest.advanceTimersByTimeAsync(1);
     suspendedMs = SUSPENDED;
     await jest.advanceTimersByTimeAsync(BUDGET);
     expect(((await failed) as DoorSocketError).failure).toBe("interrupted");
     // MUTATION: counted as a failed upgrade — the next call fails `backing_off` without a try.
-    p.call(door("a"), "door.keys", {}).catch(() => undefined);
+    p.call(door("a"), "door.keys", {}, { cls: "background" }).catch(() => undefined);
     await jest.advanceTimersByTimeAsync(1);
     expect(sockets).toHaveLength(2);
   });
 
   it("an upgrade that timed out while the app ran stays open_timeout", async () => {
     const p = pool();
-    const failed = p.call(door("a"), "door.keys", {}).catch(e => e);
+    const failed = p.call(door("a"), "door.keys", {}, { cls: "background" }).catch(e => e);
     await jest.advanceTimersByTimeAsync(BUDGET + 1);
     expect(((await failed) as DoorSocketError).failure).toBe("open_timeout");
   });

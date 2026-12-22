@@ -964,7 +964,7 @@ export class DepositPipeline {
           : carried.limited === true
             ? "limited"
             : await this.timed("sender_ms", () =>
-                this.senderJudged(opened, carried.listed, d.seq, pulledAtMs, "page"),
+                this.senderJudged(opened, carried.listed, d.seq, pulledAtMs, "page", d.door_kind),
               );
     if (sender === "dropped") return;
     if (
@@ -1315,8 +1315,9 @@ export class DepositPipeline {
     seq: number,
     pulledAtMs: number,
     where: "page" | "retry",
+    doorKind: DoorKind,
   ): Promise<SenderVerdict> {
-    if (!carriedListed) return this.senderReady(opened, seq, pulledAtMs, where);
+    if (!carriedListed) return this.senderReady(opened, seq, pulledAtMs, where, doorKind);
     try {
       const sender = { deviceId: opened.senderDeviceId, pulledAtMs };
       if (await this.deps.rosters.isFresh(opened.senderUserId, sender)) return "ready";
@@ -2573,6 +2574,7 @@ export class DepositPipeline {
               row.mailbox_seq,
               this.retryPassAtMs,
               "retry",
+              deposit.door_kind,
             );
     this.addHeldCost("held_judge_ms", this.measureNow() - judgeAt);
     if (sender === "unreadable" || sender === "unknown" || sender === "limited") {

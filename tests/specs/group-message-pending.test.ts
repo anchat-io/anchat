@@ -158,7 +158,7 @@ function build() {
       isFresh: async () => true,
       issuedClosedDoor: async () => false,
       refreshViaHeldDoor: async () => false,
-      readReplyDoor: async () => ({ userId: BOB }),
+      readReplyDoor: async () => ({ userId: BOB, rosterCurrent: true }),
     },
     waiting,
     seen: new DmEventsSeenRepository(f.db as never),

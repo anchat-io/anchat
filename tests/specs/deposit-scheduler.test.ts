@@ -24,6 +24,7 @@ import { makePeerVanished } from "@/core/use-cases/dm/peerVanished";
 import { OutboxRepository } from "@/data/repositories/OutboxRepository";
 import {
   DepositScheduler,
+  DOOR_CLASS_OF_EVENT,
   drawJitterMs,
   type DepositSchedulerDeps,
 } from "@/infrastructure/delivery/DepositScheduler";
@@ -132,7 +133,7 @@ interface Script {
   /** Run inside each device-list read, before it is answered. */
   duringDevicesRead?: (userId: string) => Promise<void>;
   /** Run before each deposit is answered (a look at the planned jobs while none has settled). */
-  beforeCall?: () => Promise<void>;
+  beforeCall?: (payload?: Record<string, unknown>) => Promise<void>;
   /**
    * The doors a first contact's event is answered with (`openDoorFor(…, { firstContact })`):
    * while a request of ours is unanswered, the door we asked through.
@@ -140,6 +141,8 @@ interface Script {
   askingDoors?: HeldDoor[];
   /** The durable contact record says a hand-over can bring a door (`awaitsHandover`). */
   awaitsHandover?: boolean;
+  /** Our scanned request's code door is gone (`requestDoorGone`). */
+  requestDoorGone?: boolean;
   /** The roster proof the sealer prepares for a handshake to a contact. */
   rosterProof?: PreparedRosterProof;
   /** Every proof asked for, by account. */
@@ -162,6 +165,13 @@ interface Script {
   duringTargetRead?: () => Promise<void>;
   /** C1's judge of a door's ACCOUNT_VANISHED (default: always verified). */
   vanished?: DepositSchedulerDeps["vanished"];
+  /** What each door request asked the pool and the targets for (`DoorAsk`): by step. */
+  asks?: Array<{ step: "plan" | "seal" | "deposit"; cls: string; turn: boolean }>;
+  /** A deposit waits on this before it is answered, its turn given back meanwhile when it holds one. */
+  poolWait?: Promise<void>;
+  /** The doors held as the person's (`pool.raise`), and released. */
+  raised?: string[];
+  released?: string[];
 }
 
 function build(s: Script): DepositScheduler {
@@ -192,6 +202,7 @@ function build(s: Script): DepositScheduler {
         s.closed!.push(doorId);
       },
       awaitsHandover: async () => s.awaitsHandover ?? false,
+      requestDoorGone: async () => s.requestDoorGone ?? false,
       handedDoorStands: async (_peer, doorId) => {
         s.reads?.push("stands");
         return !(s.revokedHanded ?? []).includes(doorId);
@@ -212,6 +223,7 @@ function build(s: Script): DepositScheduler {
     targets: {
       devicesOf: async (userId, d, opts) => {
         s.devicesReads?.push({ userId, fresh: opts?.fresh === true });
+        s.asks?.push({ step: "plan", cls: opts.cls, turn: opts.turn !== undefined });
         if (s.keysTimeout) throw new DoorSocketError("timeout", "door.keys had no answer");
         if (d && s.keysClosed?.includes(d.doorId)) {
           throw new RpcError({ code: "DOOR_CLOSED", message: "closed", retryable: false });
@@ -230,6 +242,7 @@ function build(s: Script): DepositScheduler {
       },
       targetOf: async (userId, deviceId, d, opts) => {
         s.reads?.push("target");
+        s.asks?.push({ step: "seal", cls: opts.cls, turn: opts.turn !== undefined });
         s.claims!.push({ deviceId, claim: opts?.claim });
         await s.duringTargetRead?.();
         if (s.targetThrows) throw s.targetThrows();
@@ -301,9 +314,15 @@ function build(s: Script): DepositScheduler {
     },
     addressed: { record: async () => undefined },
     pool: {
-      call: async (d, op, payload) => {
+      raise: d => {
+        s.raised?.push(d.doorId);
+        return () => void s.released?.push(d.doorId);
+      },
+      call: async (d, op, payload, ask) => {
         expect(op).toBe("mailbox.deposit");
-        await s.beforeCall?.();
+        s.asks?.push({ step: "deposit", cls: ask.cls, turn: ask.turn !== undefined });
+        if (s.poolWait) await (ask.turn ? ask.turn.aside(s.poolWait) : s.poolWait);
+        await s.beforeCall?.(payload);
         const answer = s.answer?.(d.doorId, payload);
         if (answer instanceof Error) throw answer;
         deposits.push({
@@ -2661,5 +2680,232 @@ describe("an account this device erased under its verified vanish", () => {
     expect(deposits).toHaveLength(1);
     expect(refusals).toEqual(["account-vanished"]);
     expect(error).not.toHaveBeenCalled();
+  });
+});
+
+describe("what a row's door requests are for", () => {
+  it("every event type is placed: a message is the person's, a receipt and a hand-over can wait", () => {
+    // MUTATION: `message.new` placed as background — the person's message waits behind presence.
+    expect(DOOR_CLASS_OF_EVENT["message.new"]).toBe("interactive");
+    expect(DOOR_CLASS_OF_EVENT["dm.request"]).toBe("interactive");
+    expect(DOOR_CLASS_OF_EVENT.receipt).toBe("background");
+    expect(DOOR_CLASS_OF_EVENT["door.handover"]).toBe("background");
+    expect(DOOR_CLASS_OF_EVENT["profile.changed"]).toBe("background");
+  });
+
+  it("a message's reads, seals and deposits ask as the person's, each with the turn it holds", async () => {
+    const s: Script = {
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: [myDevices[0]],
+      asks: [],
+      raised: [],
+      released: [],
+    };
+    scheduler = build(s);
+    const row = await queueSend();
+    await scheduler.run(row);
+    expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    expect(s.asks!.length).toBeGreaterThanOrEqual(3);
+    // MUTATION: the row's class not passed (every request background) — it waits behind them.
+    for (const a of s.asks!) expect(a).toMatchObject({ cls: "interactive", turn: true });
+    expect(new Set(s.asks!.map(a => a.step))).toEqual(new Set(["plan", "seal", "deposit"]));
+    // Its door is held as the person's from before its device's seal queue to its deposit.
+    // MUTATION: not raised — a background seal ahead of it for the device waits the background line.
+    expect(s.raised).toEqual(["d1"]);
+    expect(s.released).toEqual(["d1"]);
+  });
+
+  it("a row whose deposit waits for an upgrade gives its turn back: a later row reads meanwhile", async () => {
+    let open!: () => void;
+    const s: Script = {
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: [myDevices[0]],
+      devicesReads: [],
+      asks: [],
+      poolWait: new Promise<void>(r => (open = r)),
+    };
+    scheduler = build(s);
+    const waitingDeposits = () => s.asks!.filter(a => a.step === "deposit").length;
+    const first: OutboxRow[] = [];
+    for (let i = 0; i < PAIRWISE_STEPS_IN_FLIGHT; i++) first.push(await queueSend(`w${i}`));
+    const runs = first.map(r => scheduler!.run(r));
+    // As many deposits as there are turns now wait in the pool for their upgrades.
+    await until(() => waitingDeposits() >= PAIRWISE_STEPS_IN_FLIGHT);
+    expect(waitingDeposits()).toBeGreaterThanOrEqual(PAIRWISE_STEPS_IN_FLIGHT);
+    const readsBefore = s.devicesReads!.length;
+    const later = await queueSend("later");
+    runs.push(scheduler.run(later));
+    await until(() => s.devicesReads!.length >= readsBefore + 2);
+    // MUTATION: the turn kept across the wait — the waiting deposits hold every turn and the
+    //   later row's plan does not read until they are answered.
+    expect(s.devicesReads!.length).toBe(readsBefore + 2);
+    open();
+    await Promise.all(runs);
+    for (const r of [...first, later]) expect(await rowStatus(r.outbox_id)).toBe("SYNCED");
+  });
+});
+
+describe("a request asked through a scanned code whose door is gone", () => {
+  async function queueRequest(): Promise<OutboxRow> {
+    registerDmOp("dm.request", {
+      plan: async () => ({
+        event: {
+          type: "dm.request",
+          eventId: "r1",
+          conversationId: "c1",
+          body: new Uint8Array([7]),
+        },
+        peers: [BOB],
+        ownCopy: false,
+        position: 1,
+      }),
+      onPeerJobsSettled: async (row, outcome, _tx, refusal) => {
+        heard.push({ op: row.op, outcome });
+        if (outcome === "refused") refusals.push(refusal);
+      },
+    });
+    const { outbox_id } = await f.db.runInTransaction(tx =>
+      outbox.enqueue(tx, {
+        op: "dm.request",
+        idempotency_key: "req-1",
+        payload: { conversation_id: "c1", peer_user_id: BOB },
+        conversation_id: "c1",
+      }),
+    );
+    await outbox.claimForStart(outbox_id);
+    return (await outbox.findById(outbox_id)) as OutboxRow;
+  }
+
+  it("is refused no-door at the plan instead of waiting a month for a door none can bring", async () => {
+    scheduler = build({
+      peerDoors: [],
+      ownDoor: door("own"),
+      peerDevices: bobDevices,
+      ownDevices: myDevices,
+      awaitsHandover: true,
+      requestDoorGone: true,
+    });
+    const row = await queueRequest();
+    await scheduler.run(row);
+    // MUTATION: the rule not asked — a placeholder waits for a door for 30 days.
+    expect(heard).toEqual([{ op: "dm.request", outcome: "refused" }]);
+    expect(refusals).toEqual(["no-door"]);
+  });
+
+  it("is refused no-door when its door answers closed and none of its copies landed", async () => {
+    const script: Script = {
+      peerDoors: [],
+      askingDoors: [door("qr")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      awaitsHandover: true,
+      answer: () => new RpcError({ code: "DOOR_CLOSED", message: "closed", retryable: false }),
+    };
+    scheduler = build(script);
+    const row = await queueRequest();
+    script.requestDoorGone = true;
+    await scheduler.run(row);
+    // MUTATION: the rule not asked after DOOR_CLOSED — the copy waits for a door for 30 days.
+    expect(heard).toEqual([{ op: "dm.request", outcome: "refused" }]);
+    expect(refusals).toEqual(["no-door"]);
+  });
+
+  it("keeps waiting when one of its copies landed: its accept brings the doors", async () => {
+    const script: Script = {
+      peerDoors: [],
+      askingDoors: [door("qr")],
+      ownDoor: door("own"),
+      peerDevices: bobDevices,
+      ownDevices: myDevices,
+      awaitsHandover: true,
+      // The first copy to go lands; the other meets the door closed by that use.
+      answer: () =>
+        deposits.length > 0
+          ? new RpcError({ code: "DOOR_CLOSED", message: "closed", retryable: false })
+          : undefined,
+    };
+    scheduler = build(script);
+    const row = await queueRequest();
+    script.requestDoorGone = true;
+    await scheduler.run(row);
+    // MUTATION: asked whatever landed — a delivered request is closed under an accept on its way.
+    expect(heard.filter(h => h.outcome === "refused")).toEqual([]);
+    const peer = (await jobsOf(row.outbox_id)).filter(j => j.own_copy === 0);
+    expect(peer.map(j => j.state)).toContain("DEPOSITED");
+    expect(await rowStatus(row.outbox_id)).not.toBe("FAILED");
+  });
+
+  it("a request through an intro door with no door is unchanged: it waits for the hand-over", async () => {
+    scheduler = build({
+      peerDoors: [],
+      ownDoor: door("own"),
+      peerDevices: bobDevices,
+      ownDevices: myDevices,
+      awaitsHandover: true,
+      requestDoorGone: false,
+    });
+    const row = await queueRequest();
+    await scheduler.run(row);
+    expect(heard).toEqual([]);
+    const waiting = (await jobsOf(row.outbox_id)).filter(j => j.own_copy === 0);
+    expect(waiting.map(j => j.state)).toEqual(["AWAITING_DOOR"]);
+  });
+
+  /** A placeholder planned while a hand-over could come, then its door read again and closed. */
+  async function placeholderThenClosed(landedSibling: boolean) {
+    const script: Script = {
+      peerDoors: [],
+      ownDoor: door("own"),
+      peerDevices: bobDevices,
+      ownDevices: myDevices,
+      awaitsHandover: true,
+      requestDoorGone: false,
+    };
+    scheduler = build(script);
+    const row = await queueRequest();
+    await scheduler.run(row);
+    expect((await jobsOf(row.outbox_id)).map(j => j.state)).toEqual(["AWAITING_DOOR"]);
+    if (landedSibling) {
+      // Another copy of the request reached a mailbox.
+      await f.db.runInTransaction(async tx => {
+        await jobs.insertPlanned(tx, [
+          {
+            jobId: "landed-1",
+            outboxId: row.outbox_id,
+            recipientUserId: BOB,
+            recipientDevice: "bob-9",
+            mailboxId: mailbox(7),
+            ownCopy: false,
+            notBeforeMs: 0,
+          },
+        ]);
+        await jobs.markDeposited("landed-1", tx);
+      });
+    }
+    // A door arrives, and answers closed under the placeholder's re-read: the code died.
+    script.askingDoors = [door("qr")];
+    script.keysClosed = ["qr"];
+    script.requestDoorGone = true;
+    await scheduler.doorsChanged(BOB);
+    const due = await outbox.peekDue(10);
+    await outbox.claimForStart(row.outbox_id);
+    await scheduler.run(due[0]);
+    return (await jobsOf(row.outbox_id)).filter(j => j.recipient_device === "");
+  }
+
+  it("a placeholder whose door closed at its re-read is refused no-door when nothing landed", async () => {
+    const [placeholder] = await placeholderThenClosed(false);
+    expect(placeholder?.state ?? "settled").not.toBe("AWAITING_DOOR");
+  });
+
+  it("a placeholder whose door closed at its re-read keeps waiting when a copy landed", async () => {
+    const [placeholder] = await placeholderThenClosed(true);
+    // MUTATION: the landed copies not asked at the re-read — a delivered request is refused.
+    expect(placeholder.state).toBe("AWAITING_DOOR");
   });
 });

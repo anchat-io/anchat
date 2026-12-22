@@ -260,7 +260,7 @@ describe("the receiver: a message waiting on its key asks the sender device", ()
         isFresh: async () => true,
         issuedClosedDoor: async () => false,
         refreshViaHeldDoor: async () => false,
-        readReplyDoor: async () => ({ userId: SENDER }),
+        readReplyDoor: async () => ({ userId: SENDER, rosterCurrent: true }),
       },
       waiting,
       seen: new DmEventsSeenRepository(f.db as never),

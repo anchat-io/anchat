@@ -191,7 +191,7 @@ function build(): DepositPipeline {
       isFresh: async () => true,
       issuedClosedDoor: async () => false,
       refreshViaHeldDoor: async () => false,
-      readReplyDoor: async () => ({ userId: PIXEL }),
+      readReplyDoor: async () => ({ userId: PIXEL, rosterCurrent: true }),
     },
     waiting,
     seen: new DmEventsSeenRepository(f.db as never),

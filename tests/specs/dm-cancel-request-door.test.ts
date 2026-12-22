@@ -347,7 +347,7 @@ describe("the pipeline", () => {
         isFresh: async () => true,
         issuedClosedDoor: async () => false,
         refreshViaHeldDoor: async () => true,
-        readReplyDoor: async () => ({ userId: BOB }),
+        readReplyDoor: async () => ({ userId: BOB, rosterCurrent: true }),
       },
       waiting: new DepositWaitingRepository(f.db as never),
       seen: new DmEventsSeenRepository(f.db as never),

@@ -493,7 +493,7 @@ describe("through the mailbox: a malformed deposit between two good ones", () =>
         isFresh: async () => true,
         issuedClosedDoor: async () => false,
         refreshViaHeldDoor: async () => true,
-        readReplyDoor: async () => ({ userId: ALICE }),
+        readReplyDoor: async () => ({ userId: ALICE, rosterCurrent: true }),
       },
       waiting: new DepositWaitingRepository(f.db as never),
       seen: new DmEventsSeenRepository(f.db as never),

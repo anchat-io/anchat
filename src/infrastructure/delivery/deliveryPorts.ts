@@ -75,8 +75,9 @@ import type {
   DeliveryTargets,
   DepositOpener,
   DepositTarget,
-  DoorCaller,
   CarriedRosterVerdict,
+  DoorClass,
+  DoorPool,
   DoorSource,
   HeldDoor,
   OpenOutcome,
@@ -85,8 +86,8 @@ import type {
   OwnSeal,
   PeerVanishVerdict,
   SenderRosters,
-  TokenDoorCaller,
 } from "./interfaces";
+import type { HeldTurn } from "@/shared/turns";
 import { DoorFormReadOwedError, DoorFormReadsSpentError } from "./interfaces";
 
 /** A sender's keys read through a door within the hour are fresh enough. */
@@ -230,7 +231,7 @@ export class ServedKeysCache {
 export interface DoorKeysReadDeps {
   /** This account: its own door's answer is judged as its own, never as a peer's. */
   selfUserId: string;
-  caller: DoorCaller;
+  caller: Pick<DoorPool, "call" | "raise">;
   verifier: Pick<ServedRosterVerifier, "verifyServedKeys">;
   /**
    * This account's own devices as its own door serves them, judged against the
@@ -285,7 +286,14 @@ async function readDoorKeys(
   deps: DoorKeysReadDeps,
   userId: string,
   door: HeldDoor,
-  extra: { claim: boolean; deviceIds?: string[]; pool?: DoorKeyPool; lane?: "group" },
+  extra: {
+    claim: boolean;
+    deviceIds?: string[];
+    pool?: DoorKeyPool;
+    lane?: "group";
+    cls: DoorClass;
+    turn?: HeldTurn;
+  },
 ): Promise<VerifiedKeys> {
   const pool = extra.pool ?? "msg";
   const own = userId === deps.selfUserId;
@@ -303,12 +311,11 @@ async function readDoorKeys(
     devices?: unknown;
   } | null;
   try {
-    res = (await deps.caller.call(
-      door,
-      "door.keys",
-      payload,
-      extra.lane ? { lane: extra.lane } : undefined,
-    )) as typeof res;
+    res = (await deps.caller.call(door, "door.keys", payload, {
+      cls: extra.cls,
+      ...(extra.lane ? { lane: extra.lane } : {}),
+      ...(extra.turn ? { turn: extra.turn } : {}),
+    })) as typeof res;
   } catch (err) {
     // MUTATION: a refused token kept — every later read of the door shows it
     // again and is refused until a deposit lands.
@@ -358,28 +365,45 @@ export function makeDeliveryTargets(deps: DoorKeysReadDeps): DeliveryTargets {
   /**
    * The unclaimed reads in flight, joined by an identical one (same account, door, lane) and
    * forgotten the moment they settle: a burst of rows to one contact asks its door once, not
-   * once per row. Not a cache — what outlives the read is `deps.cache`, under `heldKeysFor`.
+   * once per row, whatever each row is for — a second frame for the person's row would let the
+   * server count what the person does. Not a cache — what outlives the read is `deps.cache`,
+   * under `heldKeysFor`. A joiner of a higher class holds the door as its own while the read
+   * waits (`DoorPool.raise`): the one read is opened in the person's place, never behind.
    */
-  const inFlight = new Map<string, Promise<VerifiedKeys>>();
+  const inFlight = new Map<string, { read: Promise<VerifiedKeys>; cls: DoorClass }>();
+  const rank: Record<DoorClass, number> = { background: 0, arrival: 1, interactive: 2 };
   const readWhole = (
     userId: string,
     door: HeldDoor,
-    lane: "group" | undefined,
+    opts: { lane?: "group"; cls: DoorClass; turn?: HeldTurn },
     fresh: boolean,
   ): Promise<VerifiedKeys> => {
+    const { lane, cls, turn } = opts;
+    // MUTATION: the class in the key — the person's row and a background row send two frames.
     const key = `${userId}\u0000${door.doorId}\u0000${lane ?? ""}`;
     // A `fresh` read (a mailbox the door refused) never joins one in flight: that one began
     // before the refusal and may answer the very keys the refusal disproved. Later reads join it.
     // MUTATION: joined — the refused mailbox is answered again and the copy fails a second time.
     const joined = fresh ? undefined : inFlight.get(key);
-    if (joined) return joined;
+    if (joined) {
+      // MUTATION: not raised — the person's row waits behind the background read's place.
+      if (rank[cls] > rank[joined.cls]) {
+        joined.cls = cls;
+        const release = deps.caller.raise?.(door);
+        if (release) void joined.read.finally(release).catch(() => undefined);
+      }
+      // A joiner does no work while the read it joined runs: its turn is given back meanwhile.
+      return turn ? turn.aside(joined.read) : joined.read;
+    }
     const read: Promise<VerifiedKeys> = readDoorKeys(deps, userId, door, {
       claim: false,
       lane,
+      cls,
+      turn,
     }).finally(() => {
-      if (inFlight.get(key) === read) inFlight.delete(key);
+      if (inFlight.get(key)?.read === read) inFlight.delete(key);
     });
-    inFlight.set(key, read);
+    inFlight.set(key, { read, cls });
     return read;
   };
   return {
@@ -392,7 +416,7 @@ export function makeDeliveryTargets(deps: DoorKeysReadDeps): DeliveryTargets {
       // MUTATION: always read — every row pays a door.keys round trip per account.
       const keys = door
         ? ((!opts?.fresh ? await heldKeysFor(deps, userId, door) : null) ??
-          (await readWhole(userId, door, opts?.lane, opts?.fresh === true)))
+          (await readWhole(userId, door, opts, opts?.fresh === true)))
         : deps.cache.get(userId)?.keys;
       if (!keys) return [];
       return keys.devices.map(d =>
@@ -403,7 +427,7 @@ export function makeDeliveryTargets(deps: DoorKeysReadDeps): DeliveryTargets {
     },
 
     async targetOf(userId, deviceId, door, opts) {
-      const claim = opts?.claim ?? true;
+      const claim = opts.claim ?? true;
       // A copy that opens no session claims nothing: the keys the plan just held stand for the
       // device, and the seal asks the door only for a one-time prekey.
       // MUTATION: always read — every seal pays a second door.keys round trip.
@@ -413,7 +437,9 @@ export function makeDeliveryTargets(deps: DoorKeysReadDeps): DeliveryTargets {
           // A group copy claims no prekey: it opens no session.
           claim,
           deviceIds: [deviceId],
-          lane: opts?.lane,
+          lane: opts.lane,
+          cls: opts.cls,
+          turn: opts.turn,
         }));
       const entry = keys.devices.find(d => d.deviceId === deviceId);
       if (!entry) return { deviceId, notPublished: "not-served" };
@@ -475,7 +501,8 @@ export function makeDoorPrekeyBundle(
     // MUTATION: no door read as "not published" — a call to a contact whose
     // door lapsed fails quietly as a device with no keys.
     if (!door) throw new NoDoorForCallError(peerUserId);
-    return claimThroughDoor(deps, door, peerUserId, peerDeviceId, domain);
+    // A call's handshake: the person is placing or answering it.
+    return claimThroughDoor(deps, door, peerUserId, peerDeviceId, domain, "interactive");
   };
 }
 
@@ -515,7 +542,7 @@ export function makeDoorSealBundle(
   return async (peerUserId, peerDeviceId, domain) => {
     const door = await readableDoorFor(deps.doors, peerUserId);
     if (!door) return { ok: false, reason: "not-published", detail: NO_OPEN_DOOR };
-    return claimThroughDoor(deps, door, peerUserId, peerDeviceId, domain);
+    return claimThroughDoor(deps, door, peerUserId, peerDeviceId, domain, "background");
   };
 }
 
@@ -540,7 +567,7 @@ export function makeDoorServedSignedPrekey(
   return async (userId, deviceId) => {
     const door = await readableDoorFor(deps.doors, userId);
     if (!door) return { kind: "unknown", detail: NO_OPEN_DOOR };
-    const read = await readDoorKeys(deps, userId, door, { claim: false });
+    const read = await readDoorKeys(deps, userId, door, { claim: false, cls: "background" });
     return of(read, deviceId) ?? { kind: "unknown", detail: "not-served" };
   };
 }
@@ -581,7 +608,7 @@ export function makeDoorRosterRefresh(
       }
       tried.add(door.doorId);
       try {
-        const keys = await readDoorKeys(deps, userId, door, { claim: false });
+        const keys = await readDoorKeys(deps, userId, door, { claim: false, cls: "background" });
         if (!keys.verdict) throw new Error("door roster refresh: a peer's keys carry no verdict");
         return keys.verdict;
       } catch (err) {
@@ -601,11 +628,13 @@ async function claimThroughDoor(
   peerUserId: string,
   peerDeviceId: string,
   domain: DoorKeyPool,
+  cls: DoorClass,
 ): Promise<PrekeyBundleAnswer> {
   const keys = await readDoorKeys(deps, peerUserId, door, {
     claim: true,
     deviceIds: [peerDeviceId],
     pool: domain,
+    cls,
   });
   const entry = keys.devices.find(d => d.deviceId === peerDeviceId);
   if (!entry) return { ok: false, reason: "not-published", detail: "not-served" };
@@ -651,18 +680,19 @@ export class DoorClaimMalformedError extends Error {
  * exhausted, not published), and dropped.
  */
 export function makeDoorPrekeyClaimOnly(deps: {
-  caller: DoorCaller;
+  caller: Pick<DoorPool, "call">;
   doors: Pick<DoorSource, "openDoorFor">;
 }): (peerUserId: string, deviceId: string, pool: DoorKeyPool) => Promise<DoorClaimOnly> {
   return async (peerUserId, deviceId, pool) => {
     // MUTATION: an intro door read through — the drain would spend intro tokens.
     const door = await readableDoorFor(deps.doors, peerUserId);
     if (!door) return { kind: "no-open-door" };
-    const res = (await deps.caller.call(door, "door.keys", {
-      pool,
-      claim_prekeys: true,
-      device_ids: [deviceId],
-    })) as { user_id?: unknown; devices?: unknown } | null;
+    const res = (await deps.caller.call(
+      door,
+      "door.keys",
+      { pool, claim_prekeys: true, device_ids: [deviceId] },
+      { cls: "background" },
+    )) as { user_id?: unknown; devices?: unknown } | null;
     if (res?.user_id !== peerUserId)
       throw new DoorKeysAccountMismatchError(peerUserId, res?.user_id);
     const devices = Array.isArray(res.devices)
@@ -727,7 +757,7 @@ export function makeDoorSignerKey(
     // A roster read: through a contact door only.
     const door = await readableDoorFor(deps.doors, userId);
     if (!door) return fromHeld ?? { kind: "none", reason: "no-open-door" };
-    const read = await readDoorKeys(deps, userId, door, { claim: false });
+    const read = await readDoorKeys(deps, userId, door, { claim: false, cls: "background" });
     return judge(read, deviceId) ?? { kind: "none", reason: "not-served" };
   };
 }
@@ -754,7 +784,7 @@ export interface SenderRostersDeps extends DoorKeysReadDeps {
    * transaction of its own (the keeper's `markClosedNow`, the one rule).
    */
   closeDoorNow(peerUserId: string, doorId: string): Promise<void>;
-  tokens: TokenDoorCaller;
+  tokens: Pick<DoorPool, "callWithToken">;
   /** The verifier, with the judge of a chain segment a deposit carried. */
   verifier: Pick<ServedRosterVerifier, "verifyServedKeys" | "acceptCarried" | "isPinned">;
   /**
@@ -933,7 +963,7 @@ export function makeSenderRosters(deps: SenderRostersDeps): SenderRosters {
         throw new Error(`doors: contactDoorsFor handed a first-contact door (${door.doorId})`);
       }
       try {
-        await readDoorKeys(deps, userId, door, { claim: false });
+        await readDoorKeys(deps, userId, door, { claim: false, cls: "arrival" });
       } catch (err) {
         // A door of a device the account removed (a full recovery's old doors) opens nothing.
         if (err instanceof RpcError && err.code === "DOOR_CLOSED") {
@@ -995,7 +1025,7 @@ export function makeSenderRosters(deps: SenderRostersDeps): SenderRosters {
     // A sibling: the own roster is reviewed first (it lists what the copies
     // are judged by), then its devices read through the own door.
     await deps.refreshOwnRoster();
-    await readDoorKeys(deps, userId, door, { claim: false });
+    await readDoorKeys(deps, userId, door, { claim: false, cls: "arrival" });
     return true;
   };
   return {
@@ -1157,11 +1187,13 @@ export function makeSenderRosters(deps: SenderRostersDeps): SenderRosters {
       if (where === "page") throw new DoorFormReadOwedError();
       let res: { user_id?: unknown; roster?: unknown; devices?: unknown } | null;
       try {
-        res = (await deps.tokens.callWithToken(proof.doorToken, "door.keys", {
-          pool: "msg",
-          claim_prekeys: false,
-          after_roster_version: held,
-        })) as typeof res;
+        // What a received message waits on; a door a deposit named is counted as it always was.
+        res = (await deps.tokens.callWithToken(
+          proof.doorToken,
+          "door.keys",
+          { pool: "msg", claim_prekeys: false, after_roster_version: held },
+          { cls: "arrival", door: "carried" },
+        )) as typeof res;
       } catch (err) {
         // A door that answered no for good is that proof refused; the network is the page's.
         if (err instanceof RpcError && !err.retryable && err.code !== "RATE_LIMITED") {

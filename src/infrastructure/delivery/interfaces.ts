@@ -36,6 +36,7 @@ import type {
   GroupEventType,
 } from "@/data/crypto/v2/groupEvent";
 import type { IntroToken } from "@/data/crypto/v2/introToken";
+import type { HeldTurn } from "@/shared/turns";
 import { DEPOSIT_TELL, type DepositTell } from "@/data/crypto/v2/deposit";
 
 /** A seam of the delivery plane nobody has registered yet. */
@@ -549,25 +550,84 @@ export type DoorOp =
   "mailbox.deposit" | "mailbox.relay" | "door.keys" | "door.profile" | "door.presence";
 
 /**
- * C1's door-socket calls (`DoorSocketPool`), for the packages that read a
- * contact on its door (`door.keys`, `door.profile`, `door.presence`). A
- * server answer rejects as `RpcError` with its code; the socket's own failure
- * as `DoorSocketError` (retryable, never an answer).
+ * What a request on a door socket is for, which decides only WHICH waiting upgrade the pool
+ * opens next, never when an upgrade happens (`DoorSocketPool`): it never leaves the phone.
+ * - `interactive`: the person is waiting on it now (a message, a call, a friend code, a search);
+ * - `arrival`: what lets received messages show (a sender's roster read to judge a deposit);
+ * - `background`: what can wait (presence, profiles, hand-overs, receipts, passes).
+ */
+export type DoorClass = "interactive" | "arrival" | "background";
+
+/** How one request reaches the pool: its class, its lane, and the turn its caller holds. */
+export interface DoorAsk {
+  cls: DoorClass;
+  /**
+   * `"group"` opens the socket in the group fan-out lane: a bounded parallel pool, sized in
+   * `config/deliveryTiming.ts`, apart from the budget everything else keeps.
+   */
+  lane?: "group";
+  /**
+   * The bounded turn the caller holds (`Turns`), given back while the request waits for its
+   * upgrade and taken again before the request is sent.
+   */
+  turn?: HeldTurn;
+}
+
+/**
+ * What a token names, for a door known by its token alone. It decides how the upgrade is
+ * counted at the gateway (`DoorSocketPool`): a capability one holder alone presents (`contact`:
+ * a door handed to this account; `qr`: a friend code's door) names the namespace and is counted
+ * on its own. Counted against the phone's address, as before: an `intro` door, presented by
+ * every stranger who found the account; a call or relay capability (`cap`); and a token a
+ * received deposit `carried`, whose door this device cannot tell before it reads it.
+ */
+export type TokenDoorKind = "contact" | "qr" | "intro" | "cap" | "carried";
+
+/** How one request by token reaches the pool. */
+export interface TokenAsk {
+  cls: DoorClass;
+  door: TokenDoorKind;
+}
+
+/**
+ * C1's door-socket calls (`DoorSocketPool`) as the mixed consumers reach them: every request says
+ * its class. A server answer rejects as `RpcError` with its code; the socket's own failure as
+ * `DoorSocketError` (retryable, never an answer).
+ */
+export interface DoorPool {
+  call(
+    door: HeldDoor,
+    op: DoorOp,
+    payload: Record<string, unknown>,
+    ask: DoorAsk,
+  ): Promise<unknown>;
+  callWithToken(
+    token: string,
+    op: DoorOp,
+    payload: Record<string, unknown>,
+    ask: TokenAsk,
+  ): Promise<unknown>;
+  /**
+   * Hold `door` as the person's until the returned release is called: an upgrade of it waiting
+   * now, or asked meanwhile, is opened as `interactive` (a background seal ahead of the person's
+   * message in a device's queue).
+   */
+  raise?(door: HeldDoor): () => void;
+  /** The server asked the lane to wait (429 `Retry-After`): no upgrade starts before `untilMs`. */
+  pauseLane?(lane: "group", untilMs: number): void;
+}
+
+/**
+ * The pool with the class fixed (`doorCallerFor`), for the packages that read a contact on its
+ * door (`door.keys`, `door.profile`, `door.presence`) and serve one class alone.
  */
 export interface DoorCaller {
-  /**
-   * `lane: "group"` opens the socket in the group fan-out lane:
-   * a bounded parallel pool, sized in `config/deliveryTiming.ts`, apart from the
-   * 15-a-minute pace everything else keeps.
-   */
   call(
     door: HeldDoor,
     op: DoorOp,
     payload: Record<string, unknown>,
     opts?: { lane?: "group" },
   ): Promise<unknown>;
-  /** The server asked the lane to wait (429 `Retry-After`): no upgrade starts before `untilMs`. */
-  pauseLane?(lane: "group", untilMs: number): void;
 }
 
 /**
@@ -638,6 +698,12 @@ export interface DoorSource {
    */
   awaitsHandover(peerUserId: string): Promise<boolean>;
   /**
+   * Whether our request to the peer, asked through a friend code we scanned, can no longer reach
+   * them: still waiting, and that code's door closed or run out. Such a request waits for no door
+   * (none can come): it is refused `no-door` while none of its copies reached a mailbox.
+   */
+  requestDoorGone(peerUserId: string): Promise<boolean>;
+  /**
    * The doors of ours the peer named as held and that are still open (C3's `statedDoors`, read
    * through the write connection): what a hand-over's seal judges its proof by.
    */
@@ -679,7 +745,7 @@ export interface DeliveryTargets {
      * `fresh`: read through the door whatever is held (a deposit the door refused as not
      * behind it: the held list is what is in question).
      */
-    opts?: { lane?: "group"; fresh?: boolean },
+    opts: { lane?: "group"; fresh?: boolean; cls: DoorClass; turn?: HeldTurn },
   ): Promise<DeliveryDevice[]>;
   /**
    * Just before one copy is sealed: the device's target — or why it cannot be sealed for any
@@ -692,7 +758,7 @@ export interface DeliveryTargets {
     deviceId: string,
     door: HeldDoor,
     /** A group copy opens no pairwise session, so it claims no one-time prekey (`claim: false`). */
-    opts?: { claim?: boolean; lane?: "group" },
+    opts: { claim?: boolean; lane?: "group"; cls: DoorClass; turn?: HeldTurn },
   ): Promise<DepositTarget | { deviceId: string; notPublished: string }>;
 }
 

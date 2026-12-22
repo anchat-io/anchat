@@ -608,7 +608,7 @@ describe("a page with such a deposit between two good ones applies both", () => 
         isFresh: async () => true,
         issuedClosedDoor: async () => false,
         refreshViaHeldDoor: async () => true,
-        readReplyDoor: async () => ({ userId: ALICE }),
+        readReplyDoor: async () => ({ userId: ALICE, rosterCurrent: true }),
       },
       waiting: new DepositWaitingRepository(bobDb.db as never),
       seen: new DmEventsSeenRepository(bobDb.db as never),

@@ -156,18 +156,20 @@ export const RESEAL_MARGIN_MS = 60_000;
 
 /**
  * The group fan-out lane (sized from the Orama gateway's
- * `ws_capability.go`): an upgrade with a genuine, live capability is
- * bounded per ADDRESS at `vouchedAddressUpgradesPerMinute` = 1200 a minute with
- * a burst of 400, and 60/min applies only to a forged or expired
- * token. The 15 a minute of `DOOR_SOCKETS` was OUR pacing, not Orama's; a group
- * send opens its sockets in parallel instead, so a 256-member send takes
- * seconds, bounded by the phone's link.
+ * `ws_capability.go`): an upgrade that names the namespace with a genuine, live capability is
+ * counted against that capability (60 a minute, burst 20) and a ceiling per ADDRESS of 1200 a
+ * minute with a burst of 400; an upgrade that names no namespace is counted against the address
+ * alone, at 60 a minute with a burst of 20, shared by every phone behind it. The door sockets
+ * name the namespace for every door one holder alone presents (`DoorSocketPool`), which a
+ * group's member doors are, so a group send opens its sockets in parallel and a 256-member send
+ * takes seconds, bounded by the phone's link.
  *
  * Sized under the figures with room for everyone else behind the address:
  * - `maxOpen` 32 sockets at once: 12x under the 400 in flight, and a bound a
  *   phone's radio carries;
- * - `upgradesPerMinute` 600: half the 1200, so two 256-member sends in a minute
- *   fit and a shared address keeps the other half;
+ * - a budget refilled at `upgradesPerMinute` 300 up to `upgradeBurst` 300: a whole
+ *   256-member send needs no refill, and no 60 s holds more than 600 upgrades (the burst and a
+ *   minute's refill) — half the 1200, so a shared address keeps the other half;
  * - `idleCloseMs` 3 s: a pair door carries one message and is used again only by
  *   the next, so a socket is freed as soon as its deposits are answered.
  * `jobsInFlight` is how many ACCOUNTS (one door socket each) the scheduler works
@@ -176,7 +178,8 @@ export const RESEAL_MARGIN_MS = 60_000;
  */
 export const GROUP_FANOUT = {
   maxOpen: 32,
-  upgradesPerMinute: 600,
+  upgradesPerMinute: 300,
+  upgradeBurst: 300,
   idleCloseMs: 3_000,
   jobsInFlight: 32,
 } as const;
@@ -230,8 +233,36 @@ export const DOOR_SOCKETS = {
   idleCloseMs: 20_000,
   /** At most this many open at once. */
   maxOpen: 8,
-  /** Upgrades opened per minute, under Orama's per-address 60/min (burst 20). */
-  upgradesPerMinute: 15,
+  /**
+   * The upgrade budget: at most `upgradeBurst` at once, refilled at `upgradesPerMinute`, so no
+   * 60 s holds more than the two together (45). The burst is the 15 the lane always had at once;
+   * the refill, one every 2 s, is what naming the namespace leaves room for (`GROUP_FANOUT`: 45 is
+   * under 4% of the address's 1200). A refill, not a window: under a window a burst spent the
+   * minute and the next upgrade was up to 60 s away for whoever asked; under a refill it is at
+   * most 2 s away, so the order the pool grants in is worth something.
+   */
+  upgradesPerMinute: 30,
+  upgradeBurst: 15,
+  /**
+   * The upgrades the gateway counts against the phone's address (an intro door, a call or relay
+   * capability: they name no namespace), on any lane: never more than the 15 in any 60 s the pool
+   * always kept — under Orama's 60 a minute with a burst of 20, which every phone behind the
+   * address shares.
+   */
+  addressUpgradesPerMinute: 15,
+  /**
+   * A gateway that answers an upgrade naming the namespace with 4429 does not count it per
+   * capability: every upgrade of the phone is held to the address's 15 from then until this long
+   * passes with no other such answer.
+   */
+  addressFallbackMs: 60_000,
+  /**
+   * The waiting upgrades are opened the person's first, but never more than this many in a row
+   * while another class waits: what can wait (`background`) gets at least one upgrade in every
+   * `interactiveRun + 1`, and what lets messages show (`arrival`) one in every
+   * `interactiveRun + 2` (the person's run, and the background's one), however busy the person is.
+   */
+  interactiveRun: 3,
   /** One request's round trip on a door socket. */
   requestTimeoutMs: 30_000,
   /**
@@ -239,7 +270,7 @@ export const DOOR_SOCKETS = {
    * socket opened, an upgrade that never completed) is not asked again before a backoff of its
    * own: `unopenedBackoffBaseMs` after the first failure, doubling, at most
    * `unopenedBackoffMaxMs`. The base is a second: a cut radio comes back within it, and one
-   * retry a second for one door is far under the 15 upgrades a minute above. The cap is the held
+   * retry a second for one door is far under the upgrade budget above. The cap is the held
    * deposits' own sweep (`DEPOSITS_WAITING.retryEveryMs`, ten minutes): what waits on the door
    * is asked again at that pace anyway, so a longer backoff would only leave it unasked.
    */

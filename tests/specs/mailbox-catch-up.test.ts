@@ -534,7 +534,7 @@ describe("the retry pass tells the woken held rows", () => {
         // No door to read at first: the page files the deposit held ("unknown").
         refreshViaHeldDoor: async () => fresh,
         holdsReadDoor: async () => true,
-        readReplyDoor: async () => ({ userId: BOB }),
+        readReplyDoor: async () => ({ userId: BOB, rosterCurrent: true }),
       },
       waiting: new DepositWaitingRepository(f.db as never),
       seen: new DmEventsSeenRepository(f.db as never),

@@ -105,6 +105,7 @@ function keeper(
     timing: { doorEpochMs: 3 * 24 * 3600 * 1000 },
     now: () => now,
     serverNowMs: () => now,
+    serverTimeMeasured: () => true,
   });
 }
 
@@ -510,6 +511,7 @@ describe("a pool stopped mid-upgrade settles the request waiting for the open", 
     const sockets: DoorSocketLike[] = [];
     const pool = new DoorSocketPool({
       socketUrl: "wss://gw/ws",
+      namespace: "ns",
       open: () => {
         const s: DoorSocketLike = {
           send: () => undefined,
@@ -529,6 +531,7 @@ describe("a pool stopped mid-upgrade settles the request waiting for the open", 
         { doorId: hex(1), token: "t", expiresMin: NOW_MIN + 10, handshake: null },
         "door.keys",
         {},
+        { cls: "background" },
       )
       .catch(e => e);
     await new Promise(r => setTimeout(r, 0));

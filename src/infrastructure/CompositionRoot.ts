@@ -72,6 +72,7 @@ import {
   registerDmEvent,
   registerDmOp,
   type DepositOpener,
+  type DoorClass,
   type DoorOp,
   type GroupBodySealer,
   type HeldDoor,
@@ -670,7 +671,7 @@ import {
   wireDelivery,
   type DeliveryPorts,
 } from "@/infrastructure/delivery/wireDelivery";
-import type { DoorSocketLike } from "@/infrastructure/delivery/DoorSocketPool";
+import { doorCallerFor, type DoorSocketLike } from "@/infrastructure/delivery/DoorSocketPool";
 import { formatStrictTime, roundDownToStep } from "@/data/crypto/v2/strictTime";
 import { loadThisDeviceCosigner } from "@/core/use-cases/deviceIdentity/ownRosterChange";
 import { enqueueSessionConfirm } from "@/core/use-cases/session/sessionConfirm";
@@ -5058,6 +5059,7 @@ export async function createLocalFirstInfra(
     emitter,
     outbox: outboxRepo,
     socketUrl: wsUrl,
+    namespace: ENV.NAMESPACE,
     openSocket: url => new WebSocket(url) as unknown as DoorSocketLike,
     selfUserId: deliveryUserId,
     // The plane's decider answers nobody once this stack begins closing (`StackClosedError`): a
@@ -5259,7 +5261,8 @@ export async function createLocalFirstInfra(
       targetOf: (userId, deviceId, door, o) =>
         relationPorts().targets.targetOf(userId, deviceId, door, o),
     },
-    pool: delivery.pool,
+    // A call's frames: the person is in the call.
+    pool: doorCallerFor(delivery.pool, "interactive", "contact"),
     peerRingKey: peer => peerRingKey(db, peer),
     ringKeys: async () => (await ringDirectory.read()).keys,
     ownRingKey: () =>
@@ -5293,7 +5296,11 @@ export async function createLocalFirstInfra(
     socket: {
       // A TURN cap's socket takes `turn.credentials` alone (rpc-router); the pool frames the name.
       callWithToken: (token, op, payload) =>
-        delivery.pool.callWithToken(token, op as unknown as DoorOp, payload),
+        doorCallerFor(delivery.pool, "interactive", "cap").callWithToken(
+          token,
+          op as unknown as DoorOp,
+          payload,
+        ),
     },
     logger,
     now: () => serverClock.nowMs(),
@@ -5304,7 +5311,11 @@ export async function createLocalFirstInfra(
       // The pool's `DoorOp` names the door ops; a call cap's socket takes the seat ops alone
       // (rpc-router `callCapSocketOps`), and the pool only frames the name it is given.
       callWithToken: (token, op, payload) =>
-        delivery.pool.callWithToken(token, op as unknown as DoorOp, payload),
+        doorCallerFor(delivery.pool, "interactive", "cap").callWithToken(
+          token,
+          op as unknown as DoorOp,
+          payload,
+        ),
     },
   });
   const blockedEitherWay = async (userId: string): Promise<boolean> => {
@@ -5574,11 +5585,14 @@ export async function createLocalFirstInfra(
         },
         timing: { doorEpochMs: DOOR_EPOCH_MS },
         serverNowMs: () => serverClock.nowMs(),
+        serverTimeMeasured: () => serverClock.measured(),
       });
-      // C3's door reads go out on the transport's door sockets.
+      // C3's door reads go out on the transport's door sockets: presence and profiles, which
+      // can wait.
+      const backgroundDoors = doorCallerFor(delivery.pool, "background", "contact");
       const doorCalls = {
         call: <Res>(door: KeeperDoor, op: DoorOp, payload: Record<string, unknown>) =>
-          delivery.pool.call(transportDoorOf(door), op, payload) as Promise<Res>,
+          backgroundDoors.call(transportDoorOf(door), op, payload) as Promise<Res>,
       };
       // A friend made by QR is verified on both sides (as on main): the scanner
       // after its check of the QR, the shown side when the scanner's fingerprint
@@ -5612,7 +5626,7 @@ export async function createLocalFirstInfra(
         // grant per device of the peer's roster this device holds verified (read
         // before the request through their door, or the reply door before an
         // accept), each the child of the request's or accept's own row.
-        queueProfileGrant: async (tx, peerUserId, parentOutboxId) => {
+        queueProfileGrant: async (tx, peerUserId, parentOutboxId, opts) => {
           const roster = await heldRosterOf(
             { heldRoster: (userId: string, via: Tx) => peerTrustRepo.findRoster(userId, via) },
             peerUserId,
@@ -5629,6 +5643,7 @@ export async function createLocalFirstInfra(
             peerUserId,
             parentOutboxId,
             roster.devices.map(d => d.deviceId),
+            { ownCode: opts?.ownCode === true },
           );
         },
         peerTrust: peerTrustRepo,
@@ -6059,7 +6074,8 @@ export async function createLocalFirstInfra(
         doors: keeper,
         records: accountRecords,
         outbox: outboxRepo,
-        callWithToken: (token, op, payload) => delivery.pool.callWithToken(token, op, payload),
+        // A group's reach, rejoin and leave proofs; a pair door's token came from a co-member.
+        callWithToken: doorCallerFor(delivery.pool, "background", "carried").callWithToken,
         verifier: servedRosters,
         db,
         nowMs: () => serverClock.nowMs(),
@@ -6307,11 +6323,15 @@ export async function createLocalFirstInfra(
         groupLog: groupLogInbox,
       });
       // Whether a contact is still there: one read through its contact doors (`contactLiveness.ts`).
-      const askContactLiveness = makeContactLiveness({
-        doors: keeper,
-        callWithToken: (token, op, payload) => delivery.pool.callWithToken(token, op, payload),
-        vanished: input => peerVanished.vanished(input),
-      });
+      // Two: the person about to pay a contact waits on one; the vanished members' pass does not.
+      const contactLivenessAs = (cls: DoorClass) =>
+        makeContactLiveness({
+          doors: keeper,
+          callWithToken: doorCallerFor(delivery.pool, cls, "contact").callWithToken,
+          vanished: input => peerVanished.vanished(input),
+        });
+      const askContactLiveness = contactLivenessAs("background");
+      const askContactLivenessNow = contactLivenessAs("interactive");
       // THE GROUP LOG, built here because every part of it acts for
       // the account: the pair doors over this keeper, the deposits, the rekey duties, the
       // token issuance. Nothing here touches the network; `startGroupLog` (run when the
@@ -6679,7 +6699,7 @@ export async function createLocalFirstInfra(
           presence: new PresenceByDoor({ doors: keeper, caller: doorCalls, db }),
           profiles: new DoorProfiles({ doors: keeper, caller: doorCalls, certs: tierCerts }),
           relationOf,
-          contactLiveness: askContactLiveness,
+          contactLiveness: askContactLivenessNow,
           rosterViaDoor: makeDoorRosterRefresh({
             ...doorKeys,
             doors: transportDoorSource(keeper),
@@ -6693,8 +6713,12 @@ export async function createLocalFirstInfra(
             },
             check: qr =>
               checkFriendQr(qr, {
-                readQrDoor: token => rosters.readReplyDoor(token),
+                // The person pressed "Add friend" and waits on it.
+                readQrDoor: token =>
+                  rosters.readReplyDoor(token, { cls: "interactive", door: "qr" }),
                 peerTrust: peerTrustRepo,
+                serverNowMs: () => serverClock.nowMs(),
+                serverTimeMeasured: () => serverClock.measured(),
               }),
             markVerified: markFriendVerified,
           },
@@ -6707,11 +6731,11 @@ export async function createLocalFirstInfra(
             senderKeys: senderKeyRepo,
             endCallsOnBlock,
             // An unblocked contact with nothing of theirs open is reached again at once.
-            reach: peerUserId => keeper.reachNow(peerUserId, findIntroDoorByName),
+            reach: peerUserId => keeper.reachNow(peerUserId, findIntroDoorNow),
           },
           // A friend this device holds no open door of, reached again at once: a search or a
           // pair code of them, the Verify screen. The relation and its chat are kept.
-          reconnect: peerUserId => keeper.reachNow(peerUserId, findIntroDoorByName),
+          reconnect: peerUserId => keeper.reachNow(peerUserId, findIntroDoorNow),
         },
         ports: {
           doors: transportDoorSource(keeper),
@@ -6783,9 +6807,13 @@ export async function createLocalFirstInfra(
   const unwireDirectory = wireDirectory({
     tokens: tokenWallet,
     introDoors: makeIntroDoorReader({
+      // The person searched a name or a code.
       caller: {
         callWithToken: <Res>(token: string, op: DoorOp, payload: Record<string, unknown>) =>
-          delivery.pool.callWithToken(token, op, payload) as Promise<Res>,
+          delivery.pool.callWithToken(token, op, payload, {
+            cls: "interactive",
+            door: "intro",
+          }) as Promise<Res>,
       },
       introTokens: { take: () => tokenWallet.take("intro") },
       roster: servedRosters,
@@ -6819,22 +6847,27 @@ export async function createLocalFirstInfra(
   // except the own doors on the pool, which waits for the next pass).
   // Nothing ran the pass, so no account ever had an intro
   // door and no lookup found anyone.
-  const findIntroDoorByName = makeIntroDoorFinder({
-    lookup: () => ({
-      tokens: directoryWiring().tokens,
-      namespace: ENV.NAMESPACE_ID,
-      invoke: anonymousDirectoryInvoke,
-      db,
-      selfUserId: () => opts.currentUserId ?? null,
-    }),
-    caller: {
-      callWithToken: <Res>(token: string, op: DoorOp, payload: Record<string, unknown>) =>
-        delivery.pool.callWithToken(token, op, payload) as Promise<Res>,
-    },
-    introTokens: { take: () => tokenWallet.take("intro") },
-    roster: servedRosters,
-    tokenCount: purpose => tokenWallet.count(purpose),
-  });
+  // Two: the person who unblocked, searched or scanned a friend waits on one; the door pass's
+  // reach of doorless contacts does not.
+  const introDoorFinderAs = (cls: DoorClass) =>
+    makeIntroDoorFinder({
+      lookup: () => ({
+        tokens: directoryWiring().tokens,
+        namespace: ENV.NAMESPACE_ID,
+        invoke: anonymousDirectoryInvoke,
+        db,
+        selfUserId: () => opts.currentUserId ?? null,
+      }),
+      caller: {
+        callWithToken: <Res>(token: string, op: DoorOp, payload: Record<string, unknown>) =>
+          delivery.pool.callWithToken(token, op, payload, { cls, door: "intro" }) as Promise<Res>,
+      },
+      introTokens: { take: () => tokenWallet.take("intro") },
+      roster: servedRosters,
+      tokenCount: purpose => tokenWallet.count(purpose),
+    });
+  const findIntroDoorByName = introDoorFinderAs("background");
+  const findIntroDoorNow = introDoorFinderAs("interactive");
   let doorPassRun: Promise<void> | null = null;
   let doorPassRerun = false;
   const doorPassSteps: ReadonlyArray<[string, (doors: DoorKeeper) => Promise<unknown>]> = [

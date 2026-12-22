@@ -290,7 +290,7 @@ describe("a key before the group's first state, through the pipeline", () => {
         isFresh: async () => true,
         issuedClosedDoor: async () => false,
         refreshViaHeldDoor: async () => false,
-        readReplyDoor: async () => ({ userId: SIBLING }),
+        readReplyDoor: async () => ({ userId: SIBLING, rosterCurrent: true }),
       },
       waiting,
       seen: new DmEventsSeenRepository(f.db as never),

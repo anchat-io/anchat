@@ -120,6 +120,7 @@ function keeper(): DoorKeeper {
     timing: { doorEpochMs: 3 * 24 * 3600 * 1000 },
     now: () => NOW,
     serverNowMs: () => NOW,
+    serverTimeMeasured: () => true,
   });
 }
 

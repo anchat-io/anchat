@@ -99,6 +99,7 @@ export function notWiredPorts(): DeliveryPorts {
       ownDoor: fail("DoorSource.ownDoor"),
       markClosed: fail("DoorSource.markClosed"),
       awaitsHandover: fail("DoorSource.awaitsHandover"),
+      requestDoorGone: fail("DoorSource.requestDoorGone"),
       statedDoorsFor: fail("DoorSource.statedDoorsFor"),
       handedDoorStands: fail("DoorSource.handedDoorStands"),
       markHandedSealed: fail("DoorSource.markHandedSealed"),
@@ -147,8 +148,10 @@ export interface WireDeliveryInput {
     declareCommand(topic: string): void;
   };
   outbox: ConstructorParameters<typeof DepositScheduler>[0]["outbox"];
-  /** The router's socket URL; a door socket adds `?cap=<token>` to it. */
+  /** The router's socket URL; a door socket adds its capability (`DoorSocketPool`) to it. */
   socketUrl: string;
+  /** The namespace the gateway's host names, named again by a door upgrade (`DoorSocketPool`). */
+  namespace: string;
   openSocket: (url: string) => DoorSocketLike;
   selfUserId: string;
   /**
@@ -279,7 +282,11 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
   const waiting = new DepositWaitingRepository(db);
   const seen = new DmEventsSeenRepository(db);
   const state = new MailboxStateRepository(db);
-  const pool = new DoorSocketPool({ socketUrl: input.socketUrl, open: input.openSocket });
+  const pool = new DoorSocketPool({
+    socketUrl: input.socketUrl,
+    namespace: input.namespace,
+    open: input.openSocket,
+  });
   const scheduler = new DepositScheduler({
     db,
     outbox: input.outbox,

@@ -106,7 +106,7 @@ function pipeline(over: Partial<ConstructorParameters<typeof DepositPipeline>[0]
       isFresh: async userId => known.has(userId),
       issuedClosedDoor: async () => false,
       refreshViaHeldDoor: async userId => known.has(userId),
-      readReplyDoor: async () => ({ userId: BOB }),
+      readReplyDoor: async () => ({ userId: BOB, rosterCurrent: true }),
     },
     waiting,
     seen: new DmEventsSeenRepository(f.db as never),
@@ -267,7 +267,7 @@ describe("no class of held waits starves another", () => {
           }
           return false;
         },
-        readReplyDoor: async () => ({ userId: BOB }),
+        readReplyDoor: async () => ({ userId: BOB, rosterCurrent: true }),
       },
     });
     p.serverAnswered();

@@ -340,7 +340,7 @@ describe("deposits held before the contact was known open when its record is lai
           return true;
         },
         holdsReadDoor: async () => pixelHoldsDoor(),
-        readReplyDoor: async () => ({ userId: B }),
+        readReplyDoor: async () => ({ userId: B, rosterCurrent: true }),
       },
       waiting: new DepositWaitingRepository(acc.pixel.f.db as never),
       seen: new DmEventsSeenRepository(acc.pixel.f.db as never),

@@ -388,7 +388,9 @@ describe("the wiring", () => {
     const built = src.slice(src.indexOf("const turnService = new TurnService("));
     const ctor = built.slice(0, built.indexOf("});") + 3);
     expect(ctor).toMatch(/caps: turnCapStore/);
-    expect(ctor).toMatch(/delivery\.pool\.callWithToken\(token/);
+    expect(ctor).toMatch(
+      /doorCallerFor\(delivery\.pool, "interactive", "cap"\)\.callWithToken\(\s*token/,
+    );
     // MUTATION: the old account-socket path kept beside it — two paths, one of them named.
     expect(ctor).not.toMatch(/[^-\w]rpc[^-\w]/);
   });

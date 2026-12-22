@@ -105,7 +105,7 @@ function pipeline(over: { wake?: () => void; waiting?: DepositWaitingRepository 
         return doorHeld;
       },
       holdsReadDoor: async () => doorHeld,
-      readReplyDoor: async () => ({ userId: BOB }),
+      readReplyDoor: async () => ({ userId: BOB, rosterCurrent: true }),
     },
     waiting: over.waiting ?? new DepositWaitingRepository(f.db as never),
     seen: new DmEventsSeenRepository(f.db as never),

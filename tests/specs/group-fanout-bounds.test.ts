@@ -133,6 +133,7 @@ function build(s: Script): DepositScheduler {
       ownDoor: async () => door("own"),
       markClosed: async () => undefined,
       awaitsHandover: async () => false,
+      requestDoorGone: async () => false,
       handedDoorStands: async () => true,
       markHandedSealed: async () => undefined,
       statedDoorsFor: async () => [],
@@ -364,7 +365,12 @@ describe("the fan-out bounds", () => {
     expect(s.draws).toHaveLength(256);
     // The config the bounds are read from.
     expect(GROUP_FANOUT.maxOpen).toBeLessThanOrEqual(400);
-    expect(GROUP_FANOUT.upgradesPerMinute).toBeLessThanOrEqual(1200 / 2);
+    // No 60 s holds more than the burst and a minute's refill: half the address's 1200, as the
+    // window it replaced allowed.
+    // MUTATION: a refill of 600 with its burst on top — 900 in a minute, past today's worst.
+    expect(GROUP_FANOUT.upgradeBurst + GROUP_FANOUT.upgradesPerMinute).toBeLessThanOrEqual(
+      1200 / 2,
+    );
   }, 30_000);
 
   it("works the accounts in parallel up to the bound, in the group lane, never more", async () => {
@@ -800,13 +806,14 @@ describe("the door socket pool's group lane", () => {
     const reg = { open: 0, max: 0 };
     const pool = new DoorSocketPool({
       socketUrl: "wss://x",
+      namespace: "ns",
       open: () => new FakeSocket(reg),
-      groupConfig: { maxOpen: 6, upgradesPerMinute: 10_000 },
+      groupConfig: { maxOpen: 6, upgradesPerMinute: 10_000, upgradeBurst: 10_000 },
     });
     const started = Date.now();
     await Promise.all(
       Array.from({ length: 60 }, (_, i) =>
-        pool.call(door(`d${i}`), "mailbox.deposit", {}, { lane: "group" }),
+        pool.call(door(`d${i}`), "mailbox.deposit", {}, { cls: "background", lane: "group" }),
       ),
     );
     // 60 sockets in well under the 4 minutes the 15-a-minute pace would take.
@@ -817,21 +824,24 @@ describe("the door socket pool's group lane", () => {
     await pool.stop();
   });
 
-  it("the DM lane keeps its pace: the 16th upgrade of a minute waits", async () => {
+  it("the DM lane keeps its budget: the upgrade past its burst waits for a refill", async () => {
     const reg = { open: 0, max: 0 };
     const pool = new DoorSocketPool({
       socketUrl: "wss://x",
+      namespace: "ns",
       open: () => new FakeSocket(reg),
-      config: { upgradesPerMinute: 2, maxOpen: 8 },
+      config: { upgradesPerMinute: 2, upgradeBurst: 2, maxOpen: 8 },
     });
     let done = 0;
     const calls = Array.from({ length: 3 }, (_, i) =>
-      pool.call(door(`n${i}`), "mailbox.deposit", {}).then(() => (done += 1)),
+      pool
+        .call(door(`n${i}`), "mailbox.deposit", {}, { cls: "background" })
+        .then(() => (done += 1)),
     );
-    // The two of the minute's pace land; then a beat for a third that must wait to show.
+    // The two of the burst land; then a beat for a third that must wait to show.
     await until(() => done >= 2);
     await sleep(300);
-    // MUTATION: the group lane's pace applied to everything — the DM lane is no longer paced.
+    // MUTATION: the group lane's budget applied to everything — the DM lane is no longer paced.
     expect(done).toBe(2);
     await pool.stop();
     await Promise.allSettled(calls);
@@ -839,10 +849,14 @@ describe("the door socket pool's group lane", () => {
 
   it("a paused lane starts no upgrade before the pause ends", async () => {
     const reg = { open: 0, max: 0 };
-    const pool = new DoorSocketPool({ socketUrl: "wss://x", open: () => new FakeSocket(reg) });
+    const pool = new DoorSocketPool({
+      socketUrl: "wss://x",
+      namespace: "ns",
+      open: () => new FakeSocket(reg),
+    });
     pool.pauseLane("group", Date.now() + 400);
     const t = Date.now();
-    await pool.call(door("p"), "mailbox.deposit", {}, { lane: "group" });
+    await pool.call(door("p"), "mailbox.deposit", {}, { cls: "background", lane: "group" });
     expect(Date.now() - t).toBeGreaterThanOrEqual(350);
     await pool.stop();
   });

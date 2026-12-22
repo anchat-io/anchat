@@ -121,6 +121,7 @@ function build(
       ownDoor: async () => door("own"),
       markClosed: async () => undefined,
       awaitsHandover: async () => false,
+      requestDoorGone: async () => false,
       handedDoorStands: async () => true,
       markHandedSealed: async () => undefined,
       statedDoorsFor: async () => [],

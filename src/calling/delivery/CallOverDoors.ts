@@ -151,7 +151,8 @@ export class CallOverDoors {
     // A stranger's door (an intro or a QR door) never carries a call: only a contact rings.
     if (!door || door.handshake !== null) throw new CallAwaitingDoorError();
     const self = await this.deps.selfDeviceId();
-    const listed = await this.deps.targets.devicesOf(userId, door);
+    // The person is placing or answering the call.
+    const listed = await this.deps.targets.devicesOf(userId, door, { cls: "interactive" });
     const devices: CallDevice[] = [];
     let unreached = 0;
     for (const d of listed) {
@@ -161,7 +162,10 @@ export class CallOverDoors {
         continue;
       }
       // No prekey is claimed here: the call's handshake claims its own (`callPrekeyBundle`).
-      const target = await this.deps.targets.targetOf(userId, d.deviceId, door, { claim: false });
+      const target = await this.deps.targets.targetOf(userId, d.deviceId, door, {
+        claim: false,
+        cls: "interactive",
+      });
       if (!("mailboxId" in target)) {
         unreached++;
         continue;
