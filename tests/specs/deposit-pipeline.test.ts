@@ -28,6 +28,7 @@ import {
 import { logger } from "@/infrastructure/logger";
 import { StackClosedError } from "@/infrastructure/infraLifetime";
 import { FakeMailboxServer, type ServedDeposit } from "../helpers/fakeMailboxServer";
+import { DoorPoolEmptyError } from "@/infrastructure/delivery/doorKeeper";
 
 const MAILBOX = "0123456789abcdef0123456789abcdef";
 const BOB = "22222222-2222-4222-8222-222222222222";
@@ -65,8 +66,9 @@ let journal: number[];
 let warn: jest.SpyInstance;
 
 /** A pipeline whose opener refuses the seqs `refuse` names, and opens every other one. */
-function pipeline(refuse: Map<number, OpenOutcome>) {
+function pipeline(refuse: Map<number, OpenOutcome>, opts: { doorsComing?: () => boolean } = {}) {
   return new DepositPipeline({
+    doorsComing: opts.doorsComing,
     db: f.db,
     opener: {
       open: async ({ mailboxSeq, depositedMin, deposit }) =>
@@ -283,5 +285,52 @@ describe("a page the stack's own end cuts", () => {
     refuseAt(11, () => new Error("an applier bug"));
     expect(await pageOf(pipeline(new Map()), [10, 11, 12])).toBe(10);
     expect(error.mock.calls.filter(([e]) => e === "mailbox.deposit_failed")).toHaveLength(1);
+  });
+});
+
+describe("a page that arrives while the account's first doors are minted", () => {
+  /** Seq 11 answers with a door of this device's pool, and finds it empty. */
+  function takesADoor() {
+    resetDeliveryRegistry();
+    registerDmEvent("message.new", {
+      apply: async e => {
+        if (e.mailboxSeq === 11) throw new DoorPoolEmptyError();
+        journal.push(e.mailboxSeq);
+      },
+    });
+  }
+
+  it("applies what comes before the deposit that needs a door at once, and stops there by name", async () => {
+    const error = jest.spyOn(logger, "error").mockImplementation(() => undefined);
+    const info = jest.spyOn(logger, "info").mockImplementation(() => undefined);
+    takesADoor();
+    const p = pipeline(new Map(), { doorsComing: () => true });
+    // MUTATION: the page waits for the fill — the first message waits for the mint.
+    expect(await pageOf(p, [10, 11, 12])).toBe(10);
+    expect(journal).toEqual([10]);
+    expect(info.mock.calls.filter(([e]) => e === "mailbox.page_waits_for_doors")).toEqual([
+      ["mailbox.page_waits_for_doors", { seq: 11 }],
+    ]);
+    expect(error.mock.calls.filter(([e]) => e === "mailbox.deposit_failed")).toEqual([]);
+    // MUTATION: the stop not remembered — the doors' landing pulls nothing again.
+    expect(p.takeStoppedForDoors()).toBe(true);
+    expect(p.takeStoppedForDoors()).toBe(false);
+  });
+
+  it("with no doors coming the stop is the failure it always was", async () => {
+    const error = jest.spyOn(logger, "error").mockImplementation(() => undefined);
+    takesADoor();
+    const p = pipeline(new Map(), { doorsComing: () => false });
+    expect(await pageOf(p, [10, 11, 12])).toBe(10);
+    expect(error.mock.calls.filter(([e]) => e === "mailbox.deposit_failed")).toHaveLength(1);
+    expect(p.takeStoppedForDoors()).toBe(false);
+  });
+
+  it("a page with no such deposit asks nothing about the doors", async () => {
+    const doorsComing = jest.fn(() => true);
+    const p = pipeline(new Map(), { doorsComing });
+    expect(await pageOf(p, [10, 11])).toBe(11);
+    expect(doorsComing).not.toHaveBeenCalled();
+    expect(p.takeStoppedForDoors()).toBe(false);
   });
 });

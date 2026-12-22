@@ -32,10 +32,12 @@ describe("the waiting deposits' retry waits for the relations", () => {
 
   it("the serving run, after the build, runs a pass", () => {
     const wiring = read("src/infrastructure/delivery/wireDelivery.ts");
-    expect(wiring).toMatch(/await puller\.pull\("register"\);\s*await retryWaiting\(\);/);
+    expect(wiring).toMatch(
+      /await puller\.pull\("register"\);\s*\} finally \{\s*input\.firstPullEnded\?\.\(\);\s*\}\s*await retryWaiting\(\);/,
+    );
     const root = read("src/infrastructure/CompositionRoot.ts");
     expect(root).toMatch(
-      /await buildRelations\(\);[\s\S]{0,600}?await listRecordsThenServe\(\{ records: accountRecords, delivery \}\);/,
+      /await buildRelations\(\);[\s\S]{0,600}?await serveInOrder\(\{\s*records: accountRecords,\s*delivery,/,
     );
   });
 });

@@ -34,6 +34,7 @@
  *      a mailbox stores) bound it.
  */
 
+import { DoorPoolEmptyError } from "./doorKeeper";
 import { DEPOSITS_WAITING } from "@/config/deliveryTiming";
 import { HistoryLockedError } from "@/data/crypto/v2/historyVault";
 import { REOPEN_JOBS, armReopenJob } from "@/infrastructure/db/historyReopenWork";
@@ -472,6 +473,13 @@ export interface DepositPipelineDeps {
    * held rows remain, and that the passes ended. Absent where nothing shows it (a headless pull).
    */
   catchUp?: Pick<MailboxCatchUp, "heldWoken">;
+  /**
+   * The device's first doors are on their way (a fill in flight or due: `DoorKeeper.doorsComing`).
+   * A deposit that takes a door and finds the pool empty then stops its page by its own name,
+   * and the doors' landing pulls again (`takeStoppedForDoors`). Nothing waits for it. Absent:
+   * none coming.
+   */
+  doorsComing?: () => boolean;
 }
 
 /** The bound a position must keep: not after its deposit's minute and the window. */
@@ -590,6 +598,16 @@ const MAILBOX_TX: TxOptions = { origin: MAILBOX_ORIGIN };
 
 export class DepositPipeline {
   private readonly now: () => number;
+  /** A page stopped at a deposit that found the pool empty while the first doors were coming. */
+  private stoppedForDoors = false;
+
+  /** Whether a page stopped for the first doors since the last ask; asking clears it. */
+  takeStoppedForDoors(): boolean {
+    const stopped = this.stoppedForDoors;
+    this.stoppedForDoors = false;
+    return stopped;
+  }
+
   /** The retry pass running, if any (`retryWaiting`), and whether one more round was asked. */
   private retrying: Promise<void> | null = null;
   private retryAgain = false;
@@ -819,6 +837,14 @@ export class DepositPipeline {
               seq: d.seq,
               error: err instanceof Error ? err.message : String(err),
             });
+          } else if (err instanceof DoorPoolEmptyError && this.deps.doorsComing?.()) {
+            // The account's first doors are on their way: the page stops here, as for any
+            // failed deposit, by its own name, and their landing pulls again at once
+            // (`takeStoppedForDoors`) instead of at the next wake.
+            // MUTATION: not remembered — the deposit and the page behind it wait for the next
+            //   pull, a minute or a wake away.
+            this.stoppedForDoors = true;
+            logger.info("mailbox.page_waits_for_doors", { seq: d.seq });
           } else {
             logger.error(
               "mailbox.deposit_failed",

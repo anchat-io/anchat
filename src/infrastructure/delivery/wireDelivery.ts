@@ -28,7 +28,7 @@ import {
 import { GROUP_MESSAGE_LANDED } from "./groupEventApplier";
 import { CONTACT_WAITS_DUE } from "@/data/repositories/DepositWaitingRepository";
 import { SENDER_KEY_LANDED, senderKeyLandedOf } from "@/infrastructure/delivery/senderKeyLanded";
-import { DoorSocketPool, type DoorSocketLike } from "./DoorSocketPool";
+import { DoorSocketPool, type DoorSocketLike, type DoorSocketPoolDeps } from "./DoorSocketPool";
 import {
   NotWiredError,
   resetDeliveryRegistry,
@@ -225,6 +225,16 @@ export interface WireDeliveryInput {
   readClock: () => number;
   /** The app's state, said with each page read (`MailboxPullerDeps.appState`). */
   appState?: () => string;
+  /** The device's first doors are on their way (`DepositPipelineDeps.doorsComing`). */
+  doorsComing?: () => boolean;
+  /** Start-up upkeep's order: the pulls people wait on hold it (`MailboxPullerDeps.arrivals`). */
+  arrivals?: NonNullable<MailboxPullerDeps["arrivals"]>;
+  /** The register's pull stored its first page (`MailboxPullerDeps.firstRoundEnded`). */
+  firstRoundEnded?: () => void;
+  /** What this phone asks of its address, counted (`DoorSocketPoolDeps.count`). */
+  planeCount?: DoorSocketPoolDeps["count"];
+  /** The serving run's first pull ended (at the tip, stopped short or failed): the timeline. */
+  firstPullEnded?: () => void;
 }
 
 export interface WiredDelivery {
@@ -234,8 +244,15 @@ export interface WiredDelivery {
   pool: DoorSocketPool;
   /** The account topic deposits wake (subscribe it, route its wakes to the puller). */
   wakeTopic: string;
-  /** The device serves the account: register its mailbox, then pull. */
-  serving(): Promise<void>;
+  /** The device serves the account: its own roster read started, its mailbox registered. */
+  register(): Promise<void>;
+  /** The registered mailbox's first pull, then the held deposits asked again. */
+  firstPull(): Promise<void>;
+  /**
+   * Upkeep of local rows nobody waits on: a group row's jobs for a door that never came past
+   * their month, and the seen events past their retention. Neither is read by a pull.
+   */
+  localUpkeep(): Promise<void>;
   /** Ask what waits again (every ten minutes, and when a sender's doors change). */
   retryWaiting(): Promise<void>;
   /** Apply the parked opened events now, on their own lane (`DepositPipeline.applyParked`). */
@@ -286,6 +303,7 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
     socketUrl: input.socketUrl,
     namespace: input.namespace,
     open: input.openSocket,
+    count: input.planeCount,
   });
   const scheduler = new DepositScheduler({
     db,
@@ -332,6 +350,7 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
     // This account's own deposits settle first in a page, and its roster is read at the start.
     selfUserId: input.selfUserId,
     catchUp,
+    doorsComing: input.doorsComing,
     // A carried roster proof that moved a sender's roster is that sender's review: the
     // listener below asks again what waited for it, as for any other review.
     rosterReviewed: (senderUserId, rosterVersion) =>
@@ -362,6 +381,8 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
     drained: input.drained,
     appState: input.appState,
     catchUp,
+    arrivals: input.arrivals,
+    firstRoundEnded: input.firstRoundEnded,
     // Bound late: defined below with the passes it waits for.
     passesSettled: () => passesSettled(),
   });
@@ -599,20 +620,28 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
     pipeline,
     pool,
     wakeTopic: mailboxWakeTopic(input.selfUserId),
-    async serving() {
+    async register() {
       // This account's own roster is read now, through its own door, beside everything below and
       // without waiting for it: the first page's sibling deposits (a read on another device) are
       // judged by it instead of filed roster-stale behind a read the page would start.
       // MUTATION: not started here — a sibling's read waits behind the peer's message it reads.
       pipeline.readOwnRoster();
-      // A group row left SYNCED with jobs for a door that never came: past a month
-      // they are refused, and what is settled goes.
-      await scheduler.sweepAwaiting();
       await puller.register();
+    },
+    async firstPull() {
+      try {
+        await puller.pull("register");
+      } finally {
+        input.firstPullEnded?.();
+      }
+      await retryWaiting();
+    },
+    async localUpkeep() {
+      // A group row left SYNCED with jobs for a door that never came: past a month they are
+      // refused, and what is settled goes.
+      await scheduler.sweepAwaiting();
       const pruned = await seen.prune(Date.now() - DM_EVENTS_SEEN_RETENTION_MS);
       if (pruned > 0) logger.info("delivery.events_seen_pruned", { pruned });
-      await puller.pull("register");
-      await retryWaiting();
     },
     retryWaiting,
     applyParked,

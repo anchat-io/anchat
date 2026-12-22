@@ -436,7 +436,7 @@ describe("the own roster is read at the stack's start", () => {
       join(__dirname, "..", "..", "src", "infrastructure", "delivery", "wireDelivery.ts"),
       "utf8",
     );
-    const serving = src.slice(src.indexOf("async serving() {"));
+    const serving = src.slice(src.indexOf("async register() {"));
     // MUTATION (wireDelivery: the call removed): the first page files the sibling's read stale.
     expect(serving.indexOf("pipeline.readOwnRoster();")).toBeGreaterThan(-1);
     expect(serving.indexOf("pipeline.readOwnRoster();")).toBeLessThan(

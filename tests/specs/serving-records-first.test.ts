@@ -1,9 +1,10 @@
 /**
  * A device starts serving its account with the account records' first listing
- * COMMITTED, and only then registers and pulls its mailbox.
+ * COMMITTED, and only then registers and pulls its mailbox. The door pool's fill starts once the
+ * mailbox is registered, beside the first pull and never awaited by it.
  *
  * The XR, admitted as a new device of the Pixel's account, pulled its
- * waiting deposits (`delivery.serving()`: register, then `puller.pull("register")`) before
+ * waiting deposits (register, then `puller.pull("register")`) before
  * `accountRecords.start()` listed the records that lay its DM chats. A receipt for a DM it did
  * not hold yet was dropped for good (`dm.event_dropped {type: receipt, reason:
  * DM_UNKNOWN_CONVERSATION}`); the chats came minutes later.
@@ -11,7 +12,7 @@
  * STANDING IN (stated): the records server (a map, as in new-own-device-relations.test.ts);
  * the mailbox's serving, a double that reads, at the moment it would pull, what the DM event
  * applier asks (`heldDm`: a DIRECT conversation with its other party). The records are the
- * real `AccountRecordSync` over a real LocalDb; the order is the real `listRecordsThenServe`,
+ * real `AccountRecordSync` over a real LocalDb; the order is the real `serveInOrder`,
  * which the composition root's serving job calls (held by reading the source, below).
  */
 import { readFileSync } from "node:fs";
@@ -19,7 +20,7 @@ import { join } from "node:path";
 import type { ContactBody } from "@/data/crypto/v2/accountRecord";
 import { projectDm } from "@/core/use-cases/dm/dmRelation";
 import type { Tx } from "@/infrastructure/db";
-import { listRecordsThenServe } from "@/infrastructure/delivery/servingOrder";
+import { serveInOrder } from "@/infrastructure/delivery/servingOrder";
 import { RpcError, type OutboxRow, type RpcClient } from "@/infrastructure/sync/types";
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 import { makeRecords, type RecordsHarness } from "../helpers/accountRecords";
@@ -109,15 +110,38 @@ async function pixelWithDm(server: Pick<RpcClient, "invoke">): Promise<LocalDbFi
   return f1;
 }
 
-/** The mailbox's serving: what the first pull would find, read when it would pull. */
+/**
+ * The mailbox's serving: what the first pull would find, read when it would pull, and the order
+ * of the register, the pool's fill and the pull. `failRegister`: the register refuses once.
+ */
 function mailboxDouble(f: LocalDbFixture) {
   const pulls: unknown[] = [];
-  return {
+  const steps: string[] = [];
+  const mailbox = {
     pulls,
-    serving: async () => {
+    steps,
+    failRegister: false,
+    register: async () => {
+      steps.push("register asked");
+      // An answer of the server: the fill must wait for it, not only for the ask.
+      await Promise.resolve();
+      if (mailbox.failRegister) {
+        mailbox.failRegister = false;
+        throw new RpcError({
+          code: "SERVER_ERROR",
+          message: "register unavailable",
+          retryable: true,
+        });
+      }
+      steps.push("registered");
+    },
+    firstPull: async () => {
+      steps.push("pull");
       pulls.push(heldDmPeer(f));
     },
   };
+  const doors = { fill: () => void steps.push("fill") };
+  return { mailbox, doors };
 }
 
 describe("serving lists the account records before the first mailbox pull", () => {
@@ -126,9 +150,9 @@ describe("serving lists the account records before the first mailbox pull", () =
     const f1 = await pixelWithDm(server);
     const f2 = await makeLocalDb();
     const xr = makeRecords(f2, { userId: A, deviceId: "device-xr", rpc: server });
-    const mailbox = mailboxDouble(f2);
+    const { mailbox, doors } = mailboxDouble(f2);
 
-    await listRecordsThenServe({ records: xr.sync, delivery: mailbox });
+    await serveInOrder({ records: xr.sync, delivery: mailbox, doors });
 
     // MUTATION (pull first, as before): the pull finds no conversation, and the receipt for
     // it is DM_UNKNOWN_CONVERSATION — dropped for good.
@@ -142,19 +166,44 @@ describe("serving lists the account records before the first mailbox pull", () =
     const f1 = await pixelWithDm(server);
     const f2 = await makeLocalDb();
     const xr = makeRecords(f2, { userId: A, deviceId: "device-xr", rpc: server });
-    const mailbox = mailboxDouble(f2);
+    const { mailbox, doors } = mailboxDouble(f2);
 
     server.failLists = 1;
     // MUTATION (the listing's failure swallowed): the run goes on to a pull with no DM held.
-    await expect(listRecordsThenServe({ records: xr.sync, delivery: mailbox })).rejects.toThrow(
+    await expect(serveInOrder({ records: xr.sync, delivery: mailbox, doors })).rejects.toThrow(
       "unavailable",
     );
     expect(mailbox.pulls).toEqual([]);
+    expect(mailbox.steps).toEqual([]);
     expect(heldDmPeer(f2)).toBeNull();
 
     // The next admitted run: the failed listing was forgotten (`ensureListed`), so it lists.
-    await listRecordsThenServe({ records: xr.sync, delivery: mailbox });
+    await serveInOrder({ records: xr.sync, delivery: mailbox, doors });
     expect(mailbox.pulls).toEqual([{ type: "DIRECT", peer: B }]);
+    await f1.close();
+    await f2.close();
+  });
+});
+
+describe("the pool's fill at the start", () => {
+  it("starts once the register is answered, before the first pull, and never after a failed register", async () => {
+    const server = recordServer();
+    const f1 = await pixelWithDm(server);
+    const f2 = await makeLocalDb();
+    const xr = makeRecords(f2, { userId: A, deviceId: "device-xr", rpc: server });
+    const { mailbox, doors } = mailboxDouble(f2);
+
+    mailbox.failRegister = true;
+    // MUTATION (the fill started with the register's ask): a new device's pool record reaches
+    // its siblings before its mailbox exists, and the failed register still filled.
+    await expect(serveInOrder({ records: xr.sync, delivery: mailbox, doors })).rejects.toThrow(
+      "register unavailable",
+    );
+    expect(mailbox.steps).toEqual(["register asked"]);
+
+    mailbox.steps.length = 0;
+    await serveInOrder({ records: xr.sync, delivery: mailbox, doors });
+    expect(mailbox.steps).toEqual(["register asked", "registered", "fill", "pull"]);
     await f1.close();
     await f2.close();
   });
@@ -173,9 +222,7 @@ describe("the composition root's serving job", () => {
   it("builds the relations, then lists the records and serves the mailbox through the one order", () => {
     expect(serving.length).toBeGreaterThan(0);
     const relations = serving.indexOf("await buildRelations()");
-    const ordered = serving.indexOf(
-      "await listRecordsThenServe({ records: accountRecords, delivery })",
-    );
+    const ordered = serving.indexOf("await serveInOrder({\n          records: accountRecords,");
     expect(relations).toBeGreaterThan(-1);
     expect(ordered).toBeGreaterThan(relations);
     // MUTATION: `await delivery.serving()` called here again, ahead of the listing.
@@ -187,5 +234,18 @@ describe("the composition root's serving job", () => {
   it("a failed run says so and hands the waiting DM rows back", () => {
     expect(serving).toContain('logStepFailure("mailbox.serving_failed"');
     expect(serving).toContain("settleRelationsWaiters(false)");
+    // No fill comes from a failed run: a person's gate stops waiting for one.
+    expect(serving).toContain("poolFill.servingFailed()");
+  });
+
+  it("says a fill is coming as the run's first step, before the relations are built", () => {
+    // MUTATION: the flag set when the relations are built — a push wake's own pull builds them
+    // with no serving run behind it, and its first page waits for a fill nobody starts.
+    const started = serving.indexOf("poolFill.servingStarted();");
+    expect(started).toBeGreaterThan(-1);
+    expect(started).toBeLessThan(serving.indexOf("await buildRelations()"));
+    expect(
+      root.slice(root.indexOf("const buildRelations"), root.indexOf("const unwireDirectory")),
+    ).not.toContain("poolFill.servingStarted");
   });
 });

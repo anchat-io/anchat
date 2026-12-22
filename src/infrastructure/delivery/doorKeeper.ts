@@ -70,7 +70,10 @@ import {
   NON_PRIMARY_DUTY_DELAY_MS,
   STAND_IN_DOOR_MARGIN_MS,
   STATED_DOOR_MARGIN_MS,
+  DOOR_READY_WAIT_MS,
+  POOL_FILL_RETRY_MS,
 } from "@/config/deliveryTiming";
+import { DomainError } from "@/core/use-cases/messages/sendMessage";
 import { FIRST_OF_RELATION_FIELD, HANDOVER_DOOR_REVOKED, type HandoverSeal } from "./interfaces";
 // A value read at call time only (`handoverRefused`): the module cycle with rosterProofSource
 // (which reads contacts through this module) resolves before either is called.
@@ -1101,6 +1104,22 @@ export class DoorPoolEmptyError extends Error {
   }
 }
 
+/**
+ * A person's request, accept or unblock found this device's pool empty while its first doors
+ * were on their way, and none landed (they stopped coming, or not within `DOOR_READY_WAIT_MS`):
+ * the account is still getting ready. Nothing was written or sent. A `DomainError` code, as the
+ * screens read refusals.
+ */
+export const DOORS_NOT_READY = "DOORS_NOT_READY";
+
+/**
+ * How near a fill's next try must be for a person's act to wait for it: the schedule's first
+ * step. The gate waits for a mint that is out, the serving run's fill about to start, and one
+ * retry; a fill tried later than that (a second failure, a long server wait) is not waited
+ * for, and the person is told at once.
+ */
+export const DOOR_READY_SOON_MS = POOL_FILL_RETRY_MS[0];
+
 export class ContactRecordMalformedError extends Error {
   constructor(
     public readonly kind: RecordKind,
@@ -1876,6 +1895,25 @@ export interface DoorKeeperDeps {
    * `serverNowMs` is the device clock itself: a friend code's minutes are never judged on it.
    */
   serverTimeMeasured: () => boolean;
+  /**
+   * When the next fill of this device's pool runs (the serving run's own fill and its retries,
+   * held by the composition root in memory, `PoolFill.dueInMs`): null when none is coming, 0
+   * when one is about to run, else the time until its next try. What a person's gate waits on
+   * while no fill is in flight; `poolChanged()` wakes it when this changes. Absent: none.
+   */
+  fillDueInMs?: () => number | null;
+  /**
+   * The account's socket is open. No fill lands without it (a listing, a register and a mint all
+   * ride it): with it down, no doors are on their way, whatever is owed. Absent: always open.
+   */
+  connected?: () => boolean;
+  /**
+   * Waits until `arm`'s callback fires or `timeoutMs` passes, and ends at once when the stack
+   * closes (`InfraLifetime.wait`). Absent: a plain timer.
+   */
+  wait?: (arm: (done: () => void) => () => void, timeoutMs: number) => Promise<void>;
+  /** The stack is closing (`InfraLifetime.closing`): a gate's wait ends. Absent: never. */
+  closing?: () => boolean;
 }
 
 export const DM_CONTROL_OP = "dm.control" as const;
@@ -2292,6 +2330,149 @@ export class DoorKeeper implements DoorSource {
    * threw: the caller is a pass that runs again.
    */
   async ensurePool(opts: { pending?: number } = {}): Promise<"full" | "minted"> {
+    const pending = opts.pending ?? 0;
+    const flight = this.poolFlight;
+    if (flight) {
+      // One fill at a time: two passes reading the same short pool would each mint a batch
+      // (the account start, the door pass and a person's hand-over all ask). A joiner shares
+      // the flight's answer, and one that needs more than the flight was asked for runs once
+      // more after it: the flight's own low-water mark may have left its count short.
+      const answer = await flight.promise;
+      return pending > flight.pending ? this.ensurePool(opts) : answer;
+    }
+    const promise = this.fillPool(opts).finally(() => {
+      this.poolFlight = null;
+      this.poolChanged();
+    });
+    this.poolFlight = { promise, pending };
+    return promise;
+  }
+
+  /** Whoever waits for the pool to change (`doorReady`). */
+  private readonly poolWaiters = new Set<() => void>();
+
+  /**
+   * The pool, or when its next fill runs, may have changed: every gate waiting reads again.
+   * A flight settling calls it; the composition root calls it when the fill's schedule moves.
+   */
+  poolChanged(): void {
+    for (const wake of [...this.poolWaiters]) wake();
+  }
+
+  /** Until the pool changes, or `ms` passes, or the stack closes. */
+  private nextPoolChange(ms: number): Promise<void> {
+    const arm = (done: () => void) => {
+      this.poolWaiters.add(done);
+      return () => this.poolWaiters.delete(done);
+    };
+    if (this.deps.wait) return this.deps.wait(arm, ms);
+    return new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        disarm();
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      const disarm = arm(finish);
+    });
+  }
+
+  /** Whether this device's pool holds a door that may be taken now: one fresh read, nothing kept. */
+  private async poolHolds(): Promise<boolean> {
+    const pool = await readPool(this.freshReader, "door-pool", this.deps.deviceId);
+    const nowMin = this.nowMin();
+    return pool.some(d => d.expires_min > nowMin);
+  }
+
+  /**
+   * When the first doors land: none with the socket down, 0 while a fill is in flight, else the
+   * schedule's answer.
+   */
+  private fillDue(): number | null {
+    // MUTATION: the socket not asked — offline, a fill owed by the serving run (its listing and
+    //   register hang on the socket) holds the person's act its whole fifteen seconds.
+    if (this.deps.connected && !this.deps.connected()) return null;
+    if (this.poolFlight !== null) return 0;
+    return this.deps.fillDueInMs?.() ?? null;
+  }
+
+  /**
+   * This device's first doors are on their way: a fill is in flight, or one is due, however far
+   * off its next try. In memory, no read: what a page that stopped at an empty pool asks
+   * (`DepositPipelineDeps.doorsComing`), so the doors' landing pulls again. Nobody waits on it:
+   * the person's own wait keeps its `DOOR_READY_SOON_MS` rule (`doorReady`).
+   * MUTATION: only a fill at most `DOOR_READY_SOON_MS` away — with a slow mint's retry further
+   *   off, the page that stopped is not read again when the doors land.
+   */
+  doorsComing(): boolean {
+    return this.fillDue() !== null;
+  }
+
+  /**
+   * Waits, at most `DOOR_READY_WAIT_MS`, for this device's pool to hold a door, while its first
+   * doors are really on their way: a fill in flight, one about to run, or a retry at most
+   * `DOOR_READY_SOON_MS` away. With none coming it returns at once and reads nothing (the take
+   * says what the pool holds, as before); when the doors stop coming (no connection, a refusal,
+   * a retry further off) or the limit passes, `DOORS_NOT_READY`.
+   *
+   * It never fills the pool and never asks the server: a mint caused by the person's tap would
+   * tell the server when they acted. It only waits for the fill the account's start (or a retry
+   * of it) runs on its own. `untilMs` (the keeper's clock): a caller's own deadline that the
+   * wait shares (a scan's, which waited for the relations first).
+   */
+  async doorReady(untilMs?: number): Promise<void> {
+    // MUTATION: a read in front of every act — the person's request pays a database turn always.
+    if (this.fillDue() === null) return;
+    // MUTATION: no bound — a fill that never settles holds the person for ever.
+    const deadline = Math.min(this.now() + DOOR_READY_WAIT_MS, untilMs ?? Infinity);
+    for (;;) {
+      if (await this.poolHolds()) return;
+      const left = deadline - this.now();
+      const due = this.fillDue();
+      // MUTATION: every owed fill waited for — a phone with no connection shows a 15 s spinner.
+      if (due === null || due > DOOR_READY_SOON_MS || due > left || left <= 0) {
+        throw new DomainError(DOORS_NOT_READY);
+      }
+      if (this.deps.closing?.()) throw new DomainError(DOORS_NOT_READY);
+      await this.nextPoolChange(left);
+      if (this.deps.closing?.()) throw new DomainError(DOORS_NOT_READY);
+    }
+  }
+
+  /**
+   * A person's act that may hand a door from this device's pool (a request, an accept, an
+   * unblock), run first as it always ran. Only when its own take found the pool empty
+   * (`DoorPoolEmptyError`, its transaction rolled back: nothing was written) while the first
+   * doors are on their way, the wait (`doorReady`) and one more run: what the person's own second
+   * tap would be. A second empty pool, or none coming, is `DOORS_NOT_READY`. An act that takes no
+   * door, or finds one, never waits and never reads anything more.
+   * MUTATION: the gate in front of the act — an unblock that hands no door waits for the mint.
+   */
+  async withFirstDoors<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (err) {
+      if (!(err instanceof DoorPoolEmptyError)) throw err;
+      // No doors on their way (a running account that used its pool up): the take's own error,
+      // as before; "still getting ready" is only for a wait that was entered.
+      // MUTATION: `DOORS_NOT_READY` here — hours after launch the person reads "still getting
+      //   ready" for a pool the door pass refills.
+      if (this.fillDue() === null) throw err;
+      await this.doorReady();
+      try {
+        return await run();
+      } catch (again) {
+        if (again instanceof DoorPoolEmptyError) throw new DomainError(DOORS_NOT_READY);
+        throw again;
+      }
+    }
+  }
+
+  /** The pool fill in flight now, and the introductions it was asked for. */
+  private poolFlight: { promise: Promise<"full" | "minted">; pending: number } | null = null;
+
+  /** `ensurePool`'s body: one fill. */
+  private async fillPool(opts: { pending?: number }): Promise<"full" | "minted"> {
     await this.expireQrDoors();
     // Max(8, the introductions owed), never past what the record holds.
     const lowWater = Math.max(POOL_LOW_WATER, Math.min(opts.pending ?? 0, POOL_PENDING_CAP));
@@ -3690,9 +3871,32 @@ export class DoorKeeper implements DoorSource {
       // Thrown by the pool's read, before anything was written.
       if (!(err instanceof DoorPoolEmptyError)) throw err;
       logger.info("dm_accept.requeue_deferred", { reason: "pool-empty" });
+      // Asked again when the pool lands (`retryDeferredAccepts`), not only at the peer's next
+      // door: in an account's first seconds that door may be days away.
+      // MUTATION: not remembered — the accept waits for the peer's next door or doorless reach.
+      this.acceptsDeferred.add(peerUserId);
       return;
     }
     await this.resendAccept(tx, peerUserId, contact, handed, "door_arrived");
+  }
+
+  /** Peers whose accept's requeue met an empty pool (`resendAcceptOnDoor`). */
+  private readonly acceptsDeferred = new Set<string>();
+
+  /**
+   * The pool landed: each accept whose requeue met it empty is asked again, in a transaction of
+   * its own, if its relation still holds it unconfirmed. A pool short again defers it again.
+   */
+  async retryDeferredAccepts(): Promise<void> {
+    const peers = [...this.acceptsDeferred];
+    this.acceptsDeferred.clear();
+    for (const peer of peers) {
+      await this.deps.db.runInTransaction(async tx => {
+        const held = await readContact(tx, peer);
+        if (!held || held.state !== "active" || !acceptUnconfirmed(held)) return;
+        await this.resendAcceptOnDoor(tx, peer, held);
+      });
+    }
   }
 
   /**

@@ -10,6 +10,8 @@ import { handedRingKey } from "@/data/crypto/v2/ringKey";
 import { toBase64 } from "@/data/crypto/utils/encoding";
 import { MAX_RECORD_BLOB_BASE64, sealRecord } from "@/data/crypto/v2/accountRecord";
 import {
+  DOOR_READY_SOON_MS,
+  DOORS_NOT_READY,
   DoorPoolEmptyError,
   doorOutlivesTtl,
   DOORS_CHANGED,
@@ -17,11 +19,14 @@ import {
   mergeDoorsFromPeer,
   POOL_LOW_WATER,
   POOL_MINT_COUNT,
+  POOL_PENDING_CAP,
   QR_MAX_HELD,
   readContact,
   type HandedDoor,
 } from "@/infrastructure/delivery/doorKeeper";
 import { RpcError } from "@/infrastructure/sync/types";
+import { InfraLifetime } from "@/infrastructure/infraLifetime";
+import { DOOR_READY_WAIT_MS } from "@/config/deliveryTiming";
 import { PresenceByDoor, readPresenceAnswer } from "@/infrastructure/delivery/presenceByDoor";
 import {
   makeIntroDoorReader,
@@ -64,6 +69,26 @@ describe("the pool", () => {
     });
     // MUTATION: a taken door left in the pool → "full", and the pool runs dry.
     expect(await A.doors.ensurePool()).toBe("minted");
+  });
+
+  it("two fills asked at once mint one batch, and a joiner that needs more runs once more", async () => {
+    const A = makeParty("alice");
+    // MUTATION: the flight not joined — both read the empty pool and each mints a batch.
+    expect(await Promise.all([A.doors.ensurePool(), A.doors.ensurePool()])).toEqual([
+      "minted",
+      "minted",
+    ]);
+    expect(A.mints).toHaveLength(1);
+
+    // Ten usable doors: enough for a plain fill, short of sixteen introductions.
+    await A.db.runInTransaction(async tx => {
+      await A.doors.takeFromPool(tx as never, POOL_MINT_COUNT - 10);
+    });
+    // MUTATION: a joiner takes the flight's answer whatever it asked for — "full", no mint.
+    expect(
+      await Promise.all([A.doors.ensurePool(), A.doors.ensurePool({ pending: POOL_PENDING_CAP })]),
+    ).toEqual(["full", "minted"]);
+    expect(A.mints).toHaveLength(2);
   });
 
   it("a taken door leaves the pool record in the taking transaction", async () => {
@@ -133,6 +158,282 @@ describe("the pool", () => {
     // MUTATION: POOL_MINT_COUNT = 16 → VALIDATION_FAILED door_batch.
     expect(await A.doors.ensurePool()).toBe("minted");
     expect(POOL_MINT_COUNT).toBe(32);
+  });
+});
+
+describe("the gate in front of a person's act", () => {
+  /**
+   * A party whose every mint waits until `release()`, on a stack `lifetime` can close; `due` is
+   * what the fill's schedule answers (null: no fill coming).
+   */
+  function heldFill(due: { ms: number | null } = { ms: null }, socket = { up: true }) {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(r => {
+      release = r;
+    });
+    const lifetime = new InfraLifetime();
+    const A = makeParty("alice", {
+      mintHeld: () => held,
+      gate: {
+        fillDueInMs: () => due.ms,
+        connected: () => socket.up,
+        wait: (arm, ms) => lifetime.wait(arm, ms),
+        closing: () => lifetime.closing,
+      },
+    });
+    // Whether the gate read the pool (one fresh read of the record each time).
+    const reads = jest.spyOn(A.doors as unknown as { poolHolds(): Promise<boolean> }, "poolHolds");
+    return { A, lifetime, release, due, reads, socket };
+  }
+  const notReady = expect.objectContaining({ code: DOORS_NOT_READY });
+  const tick = () => new Promise(r => setImmediate(r));
+
+  afterEach(() => jest.useRealTimers());
+
+  it("waits for a fill in flight and returns once it landed, asking the server nothing", async () => {
+    const { A, release } = heldFill();
+    const filling = A.doors.ensurePool();
+    let ready = false;
+    const gate = A.doors.doorReady().then(() => {
+      ready = true;
+    });
+    await tick();
+    expect(ready).toBe(false);
+    release();
+    await filling;
+    await gate;
+    expect(ready).toBe(true);
+    // The fill's own mint, and nothing of the gate's.
+    expect(A.rpcCalls.n).toBe(1);
+  });
+
+  it("a fill that never settles is not ready at the bound", async () => {
+    jest.useFakeTimers();
+    const { A } = heldFill();
+    void A.doors.ensurePool();
+    const gate = A.doors.doorReady();
+    const settled = jest.fn();
+    gate.then(settled, settled);
+    await jest.advanceTimersByTimeAsync(DOOR_READY_WAIT_MS - 1_000);
+    A.clock.now += DOOR_READY_WAIT_MS - 1_000;
+    expect(settled).not.toHaveBeenCalled();
+    // MUTATION: no bound — the wait starts again and never settles.
+    A.clock.now += 1_000;
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(settled).toHaveBeenCalled();
+    await expect(gate).rejects.toEqual(notReady);
+    expect(A.rpcCalls.n).toBe(1);
+  });
+
+  it("the stack's end ends the wait", async () => {
+    const { A, lifetime } = heldFill({ ms: 0 });
+    const gate = A.doors.doorReady();
+    const settled = jest.fn();
+    gate.then(settled, settled);
+    await tick();
+    expect(settled).not.toHaveBeenCalled();
+    lifetime.close();
+    await tick();
+    // MUTATION: the stack's wait not used — the gate outlives the stack by its fifteen seconds.
+    expect(settled).toHaveBeenCalled();
+    await expect(gate).rejects.toEqual(notReady);
+  });
+
+  it("with no fill coming it returns at once, reading nothing and asking nothing", async () => {
+    const { A, reads } = heldFill();
+    // MUTATION: the pool read first — every act pays a database turn.
+    await expect(A.doors.doorReady()).resolves.toBeUndefined();
+    expect(reads).not.toHaveBeenCalled();
+    // MUTATION: the gate fills the pool itself — a mint caused by the person's tap.
+    expect(A.rpcCalls.n).toBe(0);
+  });
+
+  it("a fill due further off than its first retry step is not waited for: not ready at once", async () => {
+    const { A } = heldFill({ ms: DOOR_READY_SOON_MS + 1 });
+    // MUTATION: every owed fill waited for — offline, a 15 s spinner.
+    await expect(A.doors.doorReady()).rejects.toEqual(notReady);
+    expect(A.rpcCalls.n).toBe(0);
+  });
+
+  it("a fill due within its first retry step is waited for, and ends not ready when it stops coming", async () => {
+    const { A, due } = heldFill({ ms: DOOR_READY_SOON_MS });
+    const settled = jest.fn();
+    const gate = A.doors.doorReady();
+    gate.then(settled, settled);
+    await tick();
+    expect(settled).not.toHaveBeenCalled();
+    due.ms = null;
+    A.doors.poolChanged();
+    await expect(gate).rejects.toEqual(notReady);
+    expect(A.rpcCalls.n).toBe(0);
+  });
+
+  it("offline, a fill the serving run owes is not waited for: not ready at once", async () => {
+    // The serving run began (its fill owed, about to run) but its listing and register hang on a
+    // socket that is down.
+    const { A, reads } = heldFill({ ms: 0 }, { up: false });
+    const settled = jest.fn();
+    A.doors.doorReady().then(settled, settled);
+    await tick();
+    // MUTATION: the socket not asked — the person waits out the whole fifteen seconds.
+    expect(settled).toHaveBeenCalled();
+    await expect(A.doors.doorReady()).resolves.toBeUndefined();
+    expect(reads).not.toHaveBeenCalled();
+    expect(A.rpcCalls.n).toBe(0);
+  });
+
+  it("the socket drops while the gate waits: not ready at once", async () => {
+    const { A, socket } = heldFill({ ms: 0 });
+    const settled = jest.fn();
+    const gate = A.doors.doorReady();
+    gate.then(settled, settled);
+    await tick();
+    expect(settled).not.toHaveBeenCalled();
+    socket.up = false;
+    // What the composition root does on every change of the socket's state.
+    A.doors.poolChanged();
+    await tick();
+    expect(settled).toHaveBeenCalled();
+    await expect(gate).rejects.toEqual(notReady);
+  });
+
+  it("a page's stop counts any fill on its way, however far off its next try", async () => {
+    const { A, due, socket, release } = heldFill();
+    expect(A.doors.doorsComing()).toBe(false);
+    // A slow mint's retry, a minute away: not waited for by a person, but coming for a page.
+    due.ms = 60_000;
+    // MUTATION: only a fill at most its first retry step away — the landing does not pull again.
+    expect(A.doors.doorsComing()).toBe(true);
+    due.ms = null;
+    const filling = A.doors.ensurePool();
+    expect(A.doors.doorsComing()).toBe(true);
+    socket.up = false;
+    expect(A.doors.doorsComing()).toBe(false);
+    release();
+    await filling;
+  });
+
+  it("a scan's own deadline is shared: past it, not ready", async () => {
+    jest.useFakeTimers();
+    const { A } = heldFill({ ms: 0 });
+    const gate = A.doors.doorReady(A.clock.now + 2_000);
+    const settled = jest.fn();
+    gate.then(settled, settled);
+    A.clock.now += 2_000;
+    await jest.advanceTimersByTimeAsync(2_000);
+    await expect(gate).rejects.toEqual(notReady);
+  });
+});
+
+describe("an act run first, waiting only for the first doors", () => {
+  function party(due: { ms: number | null } = { ms: null }, socket = { up: true }) {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(r => {
+      release = r;
+    });
+    const lifetime = new InfraLifetime();
+    const A = makeParty("alice", {
+      mintHeld: () => held,
+      gate: {
+        fillDueInMs: () => due.ms,
+        connected: () => socket.up,
+        wait: (arm, ms) => lifetime.wait(arm, ms),
+        closing: () => lifetime.closing,
+      },
+    });
+    const gate = jest.spyOn(A.doors, "doorReady");
+    return { A, release, due, gate };
+  }
+  const takeOne = (A: ReturnType<typeof makeParty>) => () =>
+    A.db.runInTransaction(async tx => {
+      await A.doors.takeFromPool(tx as never, 1);
+      return "took";
+    });
+
+  it("a pool that holds a door runs the act once, with no gate and no call", async () => {
+    const { A, release, gate } = party();
+    release();
+    await A.doors.ensurePool();
+    const calls = A.rpcCalls.n;
+    const act = jest.fn(takeOne(A));
+    await expect(A.doors.withFirstDoors(act)).resolves.toBe("took");
+    expect(act).toHaveBeenCalledTimes(1);
+    // MUTATION: the gate in front of the act — every act reads the pool first.
+    expect(gate).not.toHaveBeenCalled();
+    expect(A.rpcCalls.n).toBe(calls);
+  });
+
+  it("an empty pool while a fill is in flight: waited out once, the act run again", async () => {
+    const { A, release } = party();
+    const filling = A.doors.ensurePool();
+    // The fill is out (its mint unanswered) when the act runs.
+    await new Promise(r => setImmediate(r));
+    const act = jest.fn(takeOne(A));
+    const done = A.doors.withFirstDoors(act);
+    await new Promise(r => setImmediate(r));
+    release();
+    await filling;
+    await expect(done).resolves.toBe("took");
+    expect(act).toHaveBeenCalledTimes(2);
+    // The fill's own mint only.
+    expect(A.rpcCalls.n).toBe(1);
+  });
+
+  it("an empty pool with no fill coming throws the take's own error: never 'still getting ready'", async () => {
+    const { A, gate } = party();
+    const act = jest.fn(takeOne(A));
+    // MUTATION: `DOORS_NOT_READY` there — hours after launch the person reads it for a pool the
+    //   door pass refills.
+    await expect(A.doors.withFirstDoors(act)).rejects.toBeInstanceOf(DoorPoolEmptyError);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(gate).not.toHaveBeenCalled();
+    expect(A.rpcCalls.n).toBe(0);
+  });
+
+  it("offline with the serving run's fill owed: the take's own error at once", async () => {
+    const { A, gate } = party({ ms: 0 }, { up: false });
+    const act = jest.fn(takeOne(A));
+    const settled = jest.fn();
+    const done = A.doors.withFirstDoors(act);
+    done.then(settled, settled);
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    // MUTATION: the socket not asked — the act waits its fifteen seconds for a fill that hangs.
+    expect(settled).toHaveBeenCalled();
+    await expect(done).rejects.toBeInstanceOf(DoorPoolEmptyError);
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(gate).not.toHaveBeenCalled();
+  });
+
+  it("a second empty pool is not ready, and the act is never run a third time", async () => {
+    const { A, due } = party({ ms: 0 });
+    const act = jest.fn(async () => {
+      // The fill lands empty-handed for this act: the pool changed, still nothing to take.
+      if (act.mock.calls.length === 1) {
+        setImmediate(() => {
+          due.ms = 0;
+          A.doors.poolChanged();
+        });
+      }
+      throw new DoorPoolEmptyError();
+    });
+    // The wait sees a door once (a fresh read) so the act runs again, and finds none again.
+    jest
+      .spyOn(A.doors as unknown as { poolHolds(): Promise<boolean> }, "poolHolds")
+      .mockResolvedValue(true);
+    await expect(A.doors.withFirstDoors(act)).rejects.toEqual(
+      expect.objectContaining({ code: DOORS_NOT_READY }),
+    );
+    // MUTATION: a third run — the act loops while the pool stays short.
+    expect(act).toHaveBeenCalledTimes(2);
+    expect(A.rpcCalls.n).toBe(0);
+  });
+
+  it("any other failure of the act is thrown as it came, with no wait", async () => {
+    const { A, gate } = party({ ms: 0 });
+    const boom = new Error("refused for its own reason");
+    await expect(A.doors.withFirstDoors(() => Promise.reject(boom))).rejects.toBe(boom);
+    expect(gate).not.toHaveBeenCalled();
   });
 });
 
