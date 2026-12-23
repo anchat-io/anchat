@@ -11,6 +11,7 @@ import { SeedStorage } from "@/data/crypto";
 import { hasAccountIdentity } from "@/data/crypto/v2/accountIdentityStore";
 import { keyStore } from "@/data/crypto/keys/KeyStore";
 import { sweepDeviceKeysOfUnknownAccounts } from "@/infrastructure/auth/deviceSessionKey";
+import { runLaunchSweeps } from "./launchSweeps";
 import { getLocalFirstInfra, tryGetLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { updateProfile } from "@/core/use-cases/settings";
 import { authStore } from "@/state/stores/authStore";
@@ -246,17 +247,17 @@ async function syncEncryptionToNetwork(
       console.warn("[AuthProvider] user.snapshot backfill failed:", snapErr);
     }
 
-    // Initial chat backfill — now resumable + account-switch-safe. A fresh device only replays the trailing 7-day events
+    // Initial chat backfill — resumable + account-switch-safe. A fresh device only replays the trailing 7-day events
     // window (prune-events-log), so older conversations never materialize — the
     // "5 pending requests instead of my chats" symptom on a second device.
     // `runInitialBackfill` applies the durable current state via the same
     // idempotent upsertFromSync primitives the live sync uses (LWW on server_seq),
-    // once to completion per account. Crucially it persists a per-account page
-    // cursor + an `incomplete` flag, so a run cancelled by a fast account-switch
-    // (bailIfStale below) RESUMES from the last applied page on the next connect
-    // instead of restarting — and never marks an interrupted/partial run done (the
-    // G1/G2 root cause of "a group missing on a switched-away account"). Emits are
-    // coalesced so a re-login lands the chat list in one paint, not a flash.
+    // once to completion per database. Its marks are rows of the account's own
+    // database: a sign-in on a kept database finds it done and runs nothing, and a
+    // run cancelled by a fast account-switch (bailIfStale below) RESUMES from the
+    // last applied page on the next connect instead of restarting — never marking
+    // an interrupted/partial run done. Emits are coalesced so a first sign-in lands
+    // the chat list in one paint, not a flash.
     try {
       if (bailIfStale()) return;
       const { getLocalFirstInfra } = await import("@/infrastructure/CompositionRoot");
@@ -264,8 +265,8 @@ async function syncEncryptionToNetwork(
       const { runInitialBackfill } = await import("@/infrastructure/sync/backfillSnapshot");
       await runInitialBackfill(infra, userId, shouldContinue);
     } catch (bfErr) {
-      // Non-fatal: live sync.deltas still fills the trailing window; the incomplete
-      // flag stays set so the next connect resumes the backfill.
+      // Non-fatal: live sync.deltas still fills the trailing window; the resume
+      // point stays in the database so the next connect resumes the backfill.
       console.warn("[AuthProvider] initial backfill failed:", bfErr);
     }
 
@@ -396,35 +397,33 @@ export function AuthProvider({ children }: AuthProviderProps) {
     // MUTATION: run per mount — a second chain deletes what a sign-up just made.
     if (launchSweepsStarted) return;
     launchSweepsStarted = true;
-    void (async () => {
-      try {
-        // Databases and files of accounts no longer on this device — what a
-        // Forget, Vanish or destruct could not finish. Every launch.
-        // Both read the accounts STRICTLY (readAccountsOnDevice): a registry
-        // that cannot be read stops both sweeps, never reads as "no accounts".
-        // By the ids alone (readAccountIdsOnDevice): no sealed name is opened, so the
-        // login screen's own read of the accounts never queues behind these.
-        await sweepFilesOfUnknownAccounts(async () => (await readAccountIdsOnDevice()).userIds);
-        // The notification directories: all but the signed-in account's.
-        await sweepNotificationDirectories(() => authStore.getState().userId);
-        // The picker's copies of avatars, named by root id.
-        await sweepPickerAvatarsOfUnknownAccounts(
-          async () => (await readAccountIdsOnDevice()).rootIds,
-        );
-        // The seeds no registered account owns and no import here is writing:
-        // an import whose sign-in never landed. Launch
-        // only, before anything of this run imports.
-        await sweepOrphanSeeds(async () => (await readAccountIdsOnDevice()).rootIds);
-        const { rootIds } = await readAccountIdsOnDevice();
-        await keyStore.sweepKeysForUnknownAccounts(rootIds);
-        // The device key each account's session is bound to.
-        await sweepDeviceKeysOfUnknownAccounts(
-          async () => (await readAccountsOnDevice()).solAddresses,
-        );
-      } catch {
-        // Best effort, and silent by design — the next launch tries again.
-      }
-    })();
+    // The old snapshot marks first and apart: they need no registry, so a registry that
+    // cannot be read never keeps them (runLaunchSweeps).
+    void runLaunchSweeps(async () => {
+      // Databases and files of accounts no longer on this device — what a
+      // Forget, Vanish or destruct could not finish. Every launch.
+      // Both read the accounts STRICTLY (readAccountsOnDevice): a registry
+      // that cannot be read stops both sweeps, never reads as "no accounts".
+      // By the ids alone (readAccountIdsOnDevice): no sealed name is opened, so the
+      // login screen's own read of the accounts never queues behind these.
+      await sweepFilesOfUnknownAccounts(async () => (await readAccountIdsOnDevice()).userIds);
+      // The notification directories: all but the signed-in account's.
+      await sweepNotificationDirectories(() => authStore.getState().userId);
+      // The picker's copies of avatars, named by root id.
+      await sweepPickerAvatarsOfUnknownAccounts(
+        async () => (await readAccountIdsOnDevice()).rootIds,
+      );
+      // The seeds no registered account owns and no import here is writing:
+      // an import whose sign-in never landed. Launch
+      // only, before anything of this run imports.
+      await sweepOrphanSeeds(async () => (await readAccountIdsOnDevice()).rootIds);
+      const { rootIds } = await readAccountIdsOnDevice();
+      await keyStore.sweepKeysForUnknownAccounts(rootIds);
+      // The device key each account's session is bound to.
+      await sweepDeviceKeysOfUnknownAccounts(
+        async () => (await readAccountsOnDevice()).solAddresses,
+      );
+    });
   }, []);
   const { setNeedsRecovery, setRecoveryUserId } = useEncryptionSetup();
   // const versionCheckResult = useVersionCheck();

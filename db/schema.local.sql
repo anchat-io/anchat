@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 21 migration(s) applied, through 0370_group_log_reach_mark_local.sql.
+-- 22 migration(s) applied, through 0371_snapshot_marks_local.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -1491,6 +1491,16 @@ CREATE TABLE signed_prekey_marks (
     spk_seq     INTEGER NOT NULL CHECK (spk_seq >= 1),
     accepted_at TEXT,
     PRIMARY KEY (user_id, device_id, spk_id)
+);
+
+CREATE TABLE snapshot_marks (
+  id             INTEGER PRIMARY KEY CHECK (id = 1),
+  done_ms        INTEGER,
+  resume_cursor  INTEGER CHECK (resume_cursor IS NULL OR resume_cursor > 0),
+  resume_tips    TEXT,
+  members_stated INTEGER NOT NULL DEFAULT 0 CHECK (members_stated IN (0, 1)),
+  CHECK ((resume_cursor IS NULL) = (resume_tips IS NULL)),
+  CHECK (done_ms IS NULL OR resume_cursor IS NULL)
 );
 
 CREATE TABLE space_mutes (

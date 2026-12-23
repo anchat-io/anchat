@@ -29,8 +29,8 @@ export const SYNC_APPLY_ORIGIN = "sync";
 /**
  * Which emits a coalescing batch buffers.
  *
- *   - `all`: every emit (the snapshot backfill: a whole-device replay at a re-login, under a
- *     cover, whose writers are many and not all the sync's).
+ *   - `all`: every emit (the snapshot backfill: the account's download into a new database,
+ *     or a gap run's pages, under a cover, whose writers are many and not all the sync's).
  *   - `sync`: only the emits of the sync's own apply transactions (origin `SYNC_APPLY_ORIGIN`).
  *     A sync pass holds its batch across other topics' network round trips (a message
  *     must not be drawn before the key and sender pages of the same pass land), and for that
@@ -257,9 +257,9 @@ export class ChangeEmitter {
 
   /**
    * Dispatch NOW, even inside an open coalescing batch. For CONTROL / lifecycle
-   * signals a waiter blocks on (e.g. "initial_backfill_seeded", which the boot
-   * fullSync awaits before pulling) — these must never be deferred to the batch
-   * flush or the waiter deadlocks until the batch closes. Render-invalidation
+   * signals a waiter may block on (e.g. "initial_backfill_seeded") — these must
+   * never be deferred to the batch flush, or a waiter would wait until the
+   * batch closes. Render-invalidation
    * emits ("*_changed") must use emit()/emitMany() so they DO coalesce.
    */
   emitImmediate<P = ChangePayload>(topic: string, payload?: P): void {

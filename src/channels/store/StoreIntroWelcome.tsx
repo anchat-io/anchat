@@ -19,6 +19,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { logger } from "@/infrastructure/logger";
 import { showAlert } from "@/shared/alert";
 import { isInitialBackfillDone } from "@/infrastructure/sync/backfillSnapshot";
+import type { SqlArg } from "@/infrastructure/db";
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
 import { TrialWelcomeSheet } from "@/features/subscription/components/TrialWelcomeSheet";
 import {
@@ -41,7 +42,7 @@ import { storeBilling } from "./session";
 import { useStorePurchase } from "./useStorePaywall";
 
 interface AccountDb {
-  get: <T>(sql: string, args?: readonly string[]) => Promise<T | null>;
+  get: <T>(sql: string, args?: readonly SqlArg[]) => Promise<T | null>;
 }
 
 /** Any line of any source, ended ones included: the same question the trial claim asks. */
@@ -80,7 +81,7 @@ export function makeStoreIntroWelcome(store: StoreKind) {
     const facts = {
       screenReady: true,
       seen: await readIntroOfferSeen(rootId, AsyncStorage),
-      snapshotIn: await isInitialBackfillDone(userId),
+      snapshotIn: await isInitialBackfillDone(db),
       holdsAnyLine: await holdsAnyLine(db, userId),
       store: null as StoreAnswer | null,
     };

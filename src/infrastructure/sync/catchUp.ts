@@ -22,10 +22,11 @@ import { logger } from "@/infrastructure/logger";
  * wait, which `admitted()` resumes through this same function.
  */
 export interface CatchUpDeps {
-  /** Runs or joins the account's initial backfill; returns when that run ends. */
-  backfill: () => Promise<void>;
-  /** True when the backfill ended without completing (cursor + flag persisted). */
-  backfillIncomplete: () => Promise<boolean>;
+  /**
+   * Runs or joins the account's initial backfill; settles when that run ends, with
+   * how it ended: "incomplete" when it stopped short (its resume point kept).
+   */
+  backfill: () => Promise<"done" | "incomplete">;
   /** The delta pass: `SyncEngine.fullSync`. */
   fullSync: () => Promise<void>;
   /** The stack is closing: a failure then is the job's owner's to report. */
@@ -35,8 +36,8 @@ export interface CatchUpDeps {
 export function makeCatchUp(deps: CatchUpDeps): () => Promise<void> {
   return async () => {
     try {
-      await deps.backfill();
-      if (await deps.backfillIncomplete()) {
+      // MUTATION: the run's answer ignored — a backfill that stopped short is never named.
+      if ((await deps.backfill()) === "incomplete") {
         logger.info("sync.catch_up_backfill_incomplete");
       }
     } catch (err) {

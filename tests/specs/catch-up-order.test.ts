@@ -39,15 +39,15 @@ function build(opts: { backfillIncomplete: boolean; failBackfill?: boolean }) {
     onCaughtUp: async () => undefined,
     catchUp: makeCatchUp({
       backfill: async () => {
-        if (!incomplete) return;
+        if (!incomplete) return "done" as const;
         backfillRuns += 1;
         order.push("backfill:start");
         await sleep(20);
         if (opts.failBackfill) throw new Error("refused");
         incomplete = false;
         order.push("backfill:end");
+        return "done" as const;
       },
-      backfillIncomplete: async () => incomplete,
       fullSync: async () => {
         order.push("fullSync");
         await engine.fullSync();
@@ -103,7 +103,6 @@ describe("a device that is admitted or bound with its backfill incomplete", () =
       backfill: async () => {
         throw new Error("DEVICE_PENDING");
       },
-      backfillIncomplete: async () => true,
       fullSync: async () => void order.push("fullSync"),
       closing: () => false,
     });
@@ -118,11 +117,11 @@ describe("a device that is admitted or bound with its backfill incomplete", () =
   it("names a backfill that ended incomplete", async () => {
     const info = jest.spyOn(require("@/infrastructure/logger").logger, "info");
     await makeCatchUp({
-      backfill: async () => undefined,
-      backfillIncomplete: async () => true,
+      backfill: async () => "incomplete" as const,
       fullSync: async () => undefined,
       closing: () => false,
     })();
+    // MUTATION: the run's answer ignored — the line is never logged.
     expect(info).toHaveBeenCalledWith("sync.catch_up_backfill_incomplete");
   });
 
@@ -133,7 +132,6 @@ describe("a device that is admitted or bound with its backfill incomplete", () =
         backfill: async () => {
           throw new Error("closed");
         },
-        backfillIncomplete: async () => true,
         fullSync: async () => void order.push("fullSync"),
         closing: () => true,
       })(),
@@ -145,9 +143,8 @@ describe("a device that is admitted or bound with its backfill incomplete", () =
 describe("two triggers at once", () => {
   it("run one backfill and each does its delta pass after it", async () => {
     const order: string[] = [];
-    let running: Promise<void> | null = null;
+    let running: Promise<"done" | "incomplete"> | null = null;
     let runs = 0;
-    let incomplete = true;
     // The shape of runInitialBackfill: the second caller JOINS the run in flight.
     const backfill = () => {
       if (running) return running;
@@ -155,14 +152,13 @@ describe("two triggers at once", () => {
       running = (async () => {
         order.push("backfill:start");
         await sleep(20);
-        incomplete = false;
         order.push("backfill:end");
+        return "done" as const;
       })().finally(() => (running = null));
       return running;
     };
     const catchUp = makeCatchUp({
       backfill,
-      backfillIncomplete: async () => incomplete,
       fullSync: async () => void order.push("fullSync"),
       closing: () => false,
     });

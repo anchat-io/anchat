@@ -28,14 +28,20 @@
  * the single write handle long enough to starve concurrent live `sync.deltas`.
  */
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { logger } from "@/infrastructure/logger";
-import type { Tx } from "@/infrastructure/db";
+import type { SqlArg, Tx } from "@/infrastructure/db";
 import type { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { isUserPurged } from "@/data/repositories/purgedUsers";
 import { PARTICIPANT_ROWS_PROJECTED } from "@/data/repositories/ParticipantRoomRepositories";
 import { isConversationClosed } from "@/data/repositories/conversationWipes";
 import { noteRestoreSnapshot } from "@/data/repositories/AccountRestoreRepository";
+import {
+  noteMembersStated,
+  noteSnapshotDone,
+  noteSnapshotResume,
+  readSnapshotMarks,
+  readSnapshotMarksFresh,
+} from "@/data/repositories/SnapshotMarksRepository";
 import { RpcError } from "@/infrastructure/sync/types";
 import { claimMessageRange, conversationOfTopic } from "@/data/repositories/messageRanges";
 import { addPageTips, emptyBackfillTips, seedsOf, type BackfillTips } from "./backfillTips";
@@ -1493,19 +1499,10 @@ async function closeMembersTheListLeftOut(
 }
 
 // ── Resumable backfill runner ───────────────────────────────
-// Per-account AsyncStorage keys — where the app's boot flags persist. All
-// three clear on reinstall → a genuinely fresh device re-runs the full backfill.
-const doneKey = (userId: string) => `@anchat:initial_backfill_done:${userId}`;
-const cursorKey = (userId: string) => `@anchat:backfill_cursor:${userId}`;
-const incompleteKey = (userId: string) => `@anchat:backfill_incomplete:${userId}`;
-/** What the pages of a run reported so far, kept with its resume cursor. */
-const tipsKey = (userId: string) => `@anchat:backfill_tips:${userId}`;
-/**
- * A whole run finished against a server that states which member lists are complete
- * (`participant_lists`): the group members this device holds were converged once. Not kept
- * across a sign-out: the sign-in's own initial run converges them, and writes it again.
- */
-const membersStatedKey = (userId: string) => `@anchat:members_stated_v1:${userId}`;
+// Where the initial snapshot stands is kept in the account's own database
+// (`SnapshotMarksRepository`): done, the resume point with what its pages
+// reported, and the members converged once. They are written in the
+// transactions that write what they say, and live as long as the database.
 
 /**
  * The reports of the pages an interrupted run already applied, for the run
@@ -1515,23 +1512,17 @@ const membersStatedKey = (userId: string) => `@anchat:members_stated_v1:${userId
  * at a LOWER tip, which no later page can know. So an unreadable report makes
  * the run seed nothing, rather than seed too far.
  */
-async function loadRunTips(userId: string, startCursor: number): Promise<BackfillTips> {
-  if (startCursor === 0) return emptyBackfillTips();
-  let raw: string | null = null;
+function loadRunTips(resume: { cursor: number; tips: string } | null): BackfillTips {
+  if (resume === null) return emptyBackfillTips();
   try {
-    raw = await AsyncStorage.getItem(tipsKey(userId));
-  } catch {
-    raw = null;
-  }
-  try {
-    const parsed = raw ? (JSON.parse(raw) as BackfillTips) : null;
+    const parsed = JSON.parse(resume.tips) as BackfillTips | null;
     if (parsed && typeof parsed.lowest === "object" && Array.isArray(parsed.unread)) {
       return parsed;
     }
   } catch {
     /* unreadable: below */
   }
-  logger.warn("backfill.resume_without_tips", { startCursor });
+  logger.warn("backfill.resume_without_tips", { startCursor: resume.cursor });
   return { lowest: {}, unread: [ALL_TOPICS_UNREAD] };
 }
 
@@ -1544,8 +1535,16 @@ const ALL_TOPICS_UNREAD = "*";
  * page reported — never a conversation erased from this device. Then the
  * conversations it wrote are subscribed, their catch-up starting from that
  * cursor, and the boot's initial sync is released.
+ *
+ * `settle` runs inside the seed's transaction, after the seeds: what the run
+ * states about itself (finished, done, members stated) commits or rolls back
+ * with the cursors it describes.
  */
-export async function finishSnapshotRun(infra: Infra, held: HeldRows): Promise<void> {
+export async function finishSnapshotRun(
+  infra: Infra,
+  held: HeldRows,
+  settle?: (tx: Tx) => Promise<void>,
+): Promise<void> {
   const everything = held.tips.unread.includes(ALL_TOPICS_UNREAD);
   const seeds = everything ? [] : seedsOf(held.tips);
   const closed = new Set<string>();
@@ -1558,6 +1557,7 @@ export async function finishSnapshotRun(infra: Infra, held: HeldRows): Promise<v
       }
       await infra.syncStateRepo.setLastSeq(topic, seq, tx);
     }
+    if (settle) await settle(tx);
   });
   logger.info("backfill.cursors_seeded", {
     seeded: seeds.length - closed.size,
@@ -1566,27 +1566,27 @@ export async function finishSnapshotRun(infra: Infra, held: HeldRows): Promise<v
   for (const cid of held.conversations) {
     if (!closed.has(cid)) infra.syncEngine.subscribeTopic(`conversation/${cid}`, { catchUp: true });
   }
-  // The boot's initial fullSync waits for this on a fresh device (feed cursor 0)
-  // so it pulls from the seeded cursors instead of replaying from 0.
-  // emitImmediate (NOT emit): the backfill runs inside a coalescing batch, and a
-  // plain emit would hold this control signal until the batch ended.
+  // The cursors are seeded. Nothing in the app waits on this signal today; it
+  // goes out with emitImmediate (NOT emit) so that a waiter is never held: the
+  // backfill runs inside a coalescing batch, and a plain emit would keep it
+  // until the batch ended.
   infra.emitter.emitImmediate("initial_backfill_seeded");
 }
 
 // Runaway guard on the page loop. Resumable, so even a pathological account past
 // this many pages completes ACROSS sessions instead of being silently truncated
-// (the G2 partial-backfill bug — the old hard 50-page cap set the done-marker on
-// a partial run and the remainder was lost beyond retention). On hitting the
-// bound we leave the account marked incomplete so the next connect resumes.
+// (a hard page cap once marked a partial run done, and the remainder was lost
+// beyond retention). On hitting the bound the resume point stays, so the next
+// connect resumes.
 const BACKFILL_PAGE_BOUND = 500;
 
 /**
- * Shared page loop: fetch `sync.backfill` from `startCursor`, apply each page,
- * optionally persisting the resume cursor after each committed page. The whole
- * run is wrapped in ONE coalescing batch so a re-login lands the
- * chat list in a single paint instead of flashing it in conversation-by-
- * conversation. `initial_backfill_seeded` uses emitImmediate, so the boot
- * fullSync gate is never trapped inside this batch.
+ * Shared page loop: fetch `sync.backfill` from `from.cursor`, apply each page,
+ * and for the initial run (`initial`) note the resume point after each committed
+ * page. The whole run is wrapped in ONE coalescing batch so a first sign-in lands
+ * the chat list in a single paint instead of flashing it in conversation-by-
+ * conversation. `initial_backfill_seeded` uses emitImmediate, so that signal
+ * is never trapped inside this batch.
  *
  * Returns the final cursor (null = fully drained), pages applied, and whether a
  * `shouldContinue` cancel interrupted it mid-flight.
@@ -1594,16 +1594,16 @@ const BACKFILL_PAGE_BOUND = 500;
 async function backfillFrom(
   infra: Infra,
   userId: string,
-  startCursor: number,
-  opts: { shouldContinue?: () => boolean; persist?: boolean } = {},
+  from: { cursor: number; tips: BackfillTips },
+  opts: { shouldContinue?: () => boolean; initial?: boolean } = {},
 ): Promise<{ cursor: number | null; pages: number; interrupted: boolean }> {
   const { authRpcInvoke } = await import("@/auth/authRpc");
-  let cursor: number | null = startCursor;
+  let cursor: number | null = from.cursor;
   let pages = 0;
   let interrupted = false;
   // Which device is asking: its history floor is part of the answer.
   const deviceId = await historyDeviceId(infra.devicePrekeySecretRepo);
-  const held = newHeldRows(opts.persist ? await loadRunTips(userId, startCursor) : undefined);
+  const held = newHeldRows(from.tips);
   await infra.emitter.runCoalesced(async () => {
     while (cursor !== null && pages < BACKFILL_PAGE_BOUND) {
       if (opts.shouldContinue && !opts.shouldContinue()) {
@@ -1621,18 +1621,18 @@ async function backfillFrom(
       }
       cursor = await applyBackfillPage(page, infra, userId, requestedAt, held);
       pages++;
-      if (opts.persist && cursor !== null) {
-        // Persist the resume point AFTER the page committed, so an interruption
-        // resumes from the last FULLY-applied page — never re-fetching from 0.
-        // Best-effort: a failed write only costs an idempotent re-apply.
-        try {
-          await AsyncStorage.setItem(cursorKey(userId), String(cursor));
-          // What the pages so far reported, with the resume point: a run that
-          // resumes must still seed at the lowest tip of EVERY page.
-          await AsyncStorage.setItem(tipsKey(userId), JSON.stringify(held.tips));
-        } catch {
-          /* idempotent re-apply on next resume */
-        }
+      if (opts.initial && cursor !== null) {
+        // The page's rows committed (one transaction per conversation); now the
+        // fact "the pages up to here are in, and this is what they reported",
+        // cursor and reports in ONE commit: a run that resumes seeds at the
+        // lowest tip of EVERY page. A kill between re-applies one page
+        // (idempotent). A failure fails the run by name; the next connect
+        // resumes from the last committed point.
+        // MUTATION: cursor and reports in two commits — a kill between resumes
+        //   past a page whose lower tip is lost, and seeds too far.
+        const resumeAt = cursor;
+        const tipsJson = JSON.stringify(held.tips);
+        await infra.db.runInTransaction(tx => noteSnapshotResume(tx, resumeAt, tipsJson));
       }
     }
   });
@@ -1640,71 +1640,51 @@ async function backfillFrom(
   // any page reported. An interrupted run seeds nothing; it
   // resumes with what its pages reported so far.
   if (!interrupted && cursor === null) {
-    await finishSnapshotRun(infra, held);
-    // The restore cover's fact: the snapshot finished on this device.
-    await infra.db.runInTransaction(tx =>
-      noteRestoreSnapshot(tx, userId, { atMs: Date.now(), error: null }),
-    );
-    if (held.membersStated) {
-      try {
-        await AsyncStorage.setItem(membersStatedKey(userId), "1");
-      } catch {
-        /* the next start runs the snapshot once more: idempotent */
-      }
-    }
-    if (opts.persist) {
-      try {
-        await AsyncStorage.removeItem(tipsKey(userId));
-      } catch {
-        /* a stale report is replaced by the next run's first page */
-      }
-    }
+    // With the seeds, in their transaction: the restore cover's fact, the members
+    // converged (a run that stated their lists), and — the initial run only —
+    // done. All commit with the cursors they describe, or none does.
+    // MUTATION: done written in its own commit after the seed — a failure between
+    //   leaves seeded cursors with no done, or done with no seeded cursors.
+    await finishSnapshotRun(infra, held, async tx => {
+      await noteRestoreSnapshot(tx, userId, { atMs: Date.now(), error: null });
+      if (held.membersStated) await noteMembersStated(tx);
+      if (opts.initial) await noteSnapshotDone(tx, Date.now());
+    });
   }
   return { cursor, pages, interrupted };
 }
 
 /**
  * Whether this account's initial snapshot has been applied in full on this
- * device (the done-marker `performInitialBackfill` writes after its last page).
- * Rejects when the mark cannot be read: "not read" is not "not done".
+ * device: the done mark the initial run's seed transaction writes, in the
+ * account's own database. Rejects when the mark cannot be read: "not read" is
+ * not "not done".
  */
-export async function isInitialBackfillDone(userId: string): Promise<boolean> {
-  return (await AsyncStorage.getItem(doneKey(userId))) !== null;
+export async function isInitialBackfillDone(db: {
+  get: <T>(sql: string, args?: readonly SqlArg[]) => Promise<T | null>;
+}): Promise<boolean> {
+  return (await readSnapshotMarks(db)).done;
 }
 
-/**
- * True when a prior initial backfill for this account STARTED but did not finish
- * — interrupted by a fast account-switch cancel, a crash, or a page-bound hit. The connect-time floor uses this to RESUME on the next connect
- * instead of leaving the account under-synced until the next clean logout/login
- * (the "missing group on a switched-away account" root cause).
- */
-export async function isInitialBackfillIncomplete(userId: string): Promise<boolean> {
-  try {
-    const [done, incomplete] = await AsyncStorage.multiGet([
-      doneKey(userId),
-      incompleteKey(userId),
-    ]);
-    if (done[1]) return false; // already complete
-    return incomplete[1] === "1";
-  } catch {
-    return false;
-  }
-}
+/** How the initial backfill this caller ran or joined ended. */
+export type InitialBackfillOutcome = "done" | "incomplete";
 
 /**
- * Initial device backfill — now RESUMABLE + account-switch-safe. Runs once to completion per account, but survives
- * interruption: it persists a per-account page cursor + an `incomplete` flag, so
- * a run cancelled by a fast account-switch (or a crash) RESUMES from the last
- * applied page rather than restarting at 0, and NEVER sets the done-marker on a
- * partial run (which would present an under-synced account as complete). Safe to
- * call repeatedly — the done-marker + module in-flight guard collapse duplicates.
+ * Initial device backfill — RESUMABLE and account-switch-safe. Runs once to
+ * completion per database, and survives interruption: after each applied page
+ * the resume point is committed in the database, so a run cancelled by a fast
+ * account-switch (or a crash) RESUMES from the last applied page rather than
+ * restarting at 0, and done is written only with the seed of a run that drained
+ * every page. Safe to call repeatedly — the done mark and the module in-flight
+ * guard collapse duplicates. Answers "done", or "incomplete" for a run that was
+ * interrupted, stopped at the page bound, or failed.
  */
-const initialBackfillRuns = new Map<string, Promise<void>>();
+const initialBackfillRuns = new Map<string, Promise<InitialBackfillOutcome>>();
 export function runInitialBackfill(
   infra: Infra,
   userId: string,
   shouldContinue: () => boolean = () => true,
-): Promise<void> {
+): Promise<InitialBackfillOutcome> {
   // A second caller JOINS the run in flight and settles with it. It
   // used to return at once, so a trigger that asked "is the snapshot in?" and
   // got a return while another trigger was still reading it went on to pull
@@ -1722,55 +1702,40 @@ async function performInitialBackfill(
   infra: Infra,
   userId: string,
   shouldContinue: () => boolean,
-): Promise<void> {
+): Promise<InitialBackfillOutcome> {
+  // The read connection first: a finished database answers without waiting on
+  // the write lane. "Not done" there is confirmed on the write connection, which
+  // sees what this process committed by now: the read connection can lag it.
+  // MUTATION: the read connection's "not done" trusted — a run that just finished
+  //   is read as not done, and the whole account downloaded again.
+  if ((await readSnapshotMarks(infra.db)).done) return "done";
+  const marks = await readSnapshotMarksFresh(infra.db);
+  if (marks.done) return "done";
   try {
-    if (await AsyncStorage.getItem(doneKey(userId))) return; // already complete
-  } catch {
-    /* fall through — attempt the backfill */
-  }
-  try {
-    // Resume from the persisted cursor if a prior run was interrupted, else 0.
-    let startCursor = 0;
-    try {
-      const saved = await AsyncStorage.getItem(cursorKey(userId));
-      const n = saved != null ? Number(saved) : 0;
-      if (Number.isFinite(n) && n > 0) startCursor = n;
-    } catch {
-      /* start at 0 */
-    }
-    try {
-      await AsyncStorage.setItem(incompleteKey(userId), "1");
-    } catch {
-      /* the run still proceeds; resume just can't detect an interruption */
-    }
-
-    const { cursor, pages, interrupted } = await backfillFrom(infra, userId, startCursor, {
-      shouldContinue,
-      persist: true,
-    });
+    // Resume from the committed resume point if a prior run was interrupted, else 0.
+    const { cursor, pages, interrupted } = await backfillFrom(
+      infra,
+      userId,
+      { cursor: marks.resume?.cursor ?? 0, tips: loadRunTips(marks.resume) },
+      { shouldContinue, initial: true },
+    );
 
     if (interrupted) {
-      // Account-switch / cancel mid-flight. Persisted cursor + incomplete flag
-      // remain → the connect-time floor (or next login) resumes from here.
+      // Account-switch / cancel mid-flight. The committed resume point stays →
+      // the next connect resumes from here.
       logger.info("backfill.interrupted", { pages, resumeCursor: cursor });
-      return;
+      return "incomplete";
     }
     if (cursor !== null) {
-      // Hit the page bound without draining (pathological account size). Leave it
-      // incomplete so the next connect resumes; NEVER set done on a partial run.
+      // Hit the page bound without draining (pathological account size). The
+      // resume point stays, so the next connect resumes; NEVER done on a partial run.
       logger.warn("backfill.page_bound_hit_resumable", { pages, cursor });
-      return;
-    }
-    // Fully drained → mark done, clear resume state.
-    try {
-      await AsyncStorage.setItem(doneKey(userId), "1");
-      await AsyncStorage.multiRemove([cursorKey(userId), incompleteKey(userId)]);
-    } catch {
-      /* the done-marker is best-effort; a failed clear just re-runs, idempotent */
+      return "incomplete";
     }
     logger.info("backfill.complete", { pages });
+    return "done";
   } catch (err) {
-    // Non-fatal: leave incomplete + cursor so the next connect resumes. Live
+    // Non-fatal: the resume point stays, so the next connect resumes. Live
     // sync.deltas still fills the trailing window in the meantime.
     logger.warn("backfill.failed", {
       error: err instanceof Error ? err.message : String(err),
@@ -1779,7 +1744,7 @@ async function performInitialBackfill(
     // not cure; offline or a timeout keeps the cover waiting for the network.
     // MUTATION: every throw recorded — an offline phone reads "not fully restored".
     const named = snapshotFailureOf(err);
-    if (named === null) return;
+    if (named === null) return "incomplete";
     await infra.db
       .runInTransaction(tx => noteRestoreSnapshot(tx, userId, { atMs: Date.now(), error: named }))
       .catch(noteErr =>
@@ -1787,6 +1752,7 @@ async function performInitialBackfill(
           error: noteErr instanceof Error ? noteErr.message : String(noteErr),
         }),
       );
+    return "incomplete";
   }
 }
 
@@ -1823,7 +1789,7 @@ export function runBackfill(infra: Infra, userId: string): Promise<void> {
   if (gapBackfillInFlight) return gapBackfillInFlight.catch(() => undefined);
   const run = (async () => {
     try {
-      await backfillFrom(infra, userId, 0, { persist: false });
+      await backfillFrom(infra, userId, { cursor: 0, tips: emptyBackfillTips() });
     } finally {
       gapBackfillInFlight = null;
     }
@@ -1849,8 +1815,13 @@ export async function runMembersSnapshotOnce(
   userId: string,
   reconcile: (conversationId: string) => Promise<void>,
 ): Promise<boolean> {
-  if ((await AsyncStorage.getItem(membersStatedKey(userId))) !== null) return false;
-  if (!(await isInitialBackfillDone(userId))) return false;
+  if ((await readSnapshotMarks(infra.db)).membersStated) return false;
+  // Confirmed on the write connection: the read connection can lag the commit of
+  // the run that just stated the lists, or finished the snapshot.
+  // MUTATION: the read connection's answer trusted — every group read again right
+  //   after a run that stated them.
+  const marks = await readSnapshotMarksFresh(infra.db);
+  if (marks.membersStated || !marks.done) return false;
   const groups = await infra.db.getAll<{ conversation_id: string }>(
     `SELECT c.conversation_id FROM conversations c
        JOIN conversation_participants me
@@ -1873,13 +1844,9 @@ export async function runMembersSnapshotOnce(
     }
   }
   // MUTATION: written whatever failed — a group read while offline is never converged.
-  if (failed === 0) {
-    try {
-      await AsyncStorage.setItem(membersStatedKey(userId), "1");
-    } catch {
-      /* asked again at the next start: idempotent */
-    }
-  }
+  // A failed write is not swallowed: the job's own failure handler names it, and
+  // the next start asks again.
+  if (failed === 0) await infra.db.runInTransaction(tx => noteMembersStated(tx));
   return true;
 }
 

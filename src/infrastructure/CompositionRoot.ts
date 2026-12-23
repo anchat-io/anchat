@@ -1401,14 +1401,7 @@ export async function createLocalFirstInfra(
       const userId = opts.currentUserId;
       if (!userId) throw new Error("[CompositionRoot] a catch-up needs an account");
       const { runInitialBackfill } = await import("@/infrastructure/sync/backfillSnapshot");
-      await runInitialBackfill(ownInfra(), userId, () => !lifetime.closing);
-    },
-    backfillIncomplete: async () => {
-      const userId = opts.currentUserId;
-      if (!userId) throw new Error("[CompositionRoot] a catch-up needs an account");
-      const { isInitialBackfillIncomplete } =
-        await import("@/infrastructure/sync/backfillSnapshot");
-      return isInitialBackfillIncomplete(userId);
+      return runInitialBackfill(ownInfra(), userId, () => !lifetime.closing);
     },
     fullSync: () => syncEngine.fullSync(),
     closing: () => lifetime.closing,
@@ -8909,9 +8902,9 @@ export async function createLocalFirstInfra(
         // Gated on `hasSyncedOnce` so a FRESH device (cursors still 0, boot backfill
         // possibly mid-flight) never replays the whole feed from 0 — the boot path
         // owns the first sync. Throttled so a flapping connection doesn't hammer the
-        // gateway. Also RESUMES an interrupted initial backfill from its persisted
-        // cursor, so a switched-away account that never finished its snapshot converges
-        // on this very connect rather than waiting for a clean logout/login.
+        // gateway. Also RESUMES an interrupted initial backfill from its resume point in
+        // the account's database, so an account that never finished its snapshot converges
+        // on this very connect.
         let lastFloorAt = 0;
         const FLOOR_THROTTLE_MS = 15_000;
         unwireReconnectFloor = rpc.onStateChange((state: string) => {

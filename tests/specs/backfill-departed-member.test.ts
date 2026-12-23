@@ -6,17 +6,19 @@
  * every other device counted. The server's snapshot states only who is in a group now and the
  * device applied it as upserts: a member who left had no row in the page, so the row this device
  * still held stayed active, and the cursor seeded past the departure never pulled it (a plain
- * sign-out re-runs the snapshot from 0 over the same database; a device a week behind runs the
- * same snapshot). A device that never held the row was seated by the admins' topic replaying a
- * week of approvals from 0.
+ * sign-out used to re-run the snapshot from 0 over the same database; a device a week behind
+ * runs the same snapshot). A device that never held the row was seated by the admins' topic
+ * replaying a week of approvals from 0. A sign-out now keeps the snapshot's marks with the
+ * database: the sign-in runs no snapshot, and the departure arrives as its own event.
  *
  * The REAL runner over real SQLite, the real participant, conversation and sync-state
  * repositories; the server's pages scripted.
  */
 jest.mock("@/infrastructure/CompositionRoot", () => ({ getLocalFirstInfra: () => ({}) }));
-const mockPages: { next: Array<Record<string, unknown>> } = { next: [] };
+const mockPages: { next: Array<Record<string, unknown>>; asked: number } = { next: [], asked: 0 };
 jest.mock("@/auth/authRpc", () => ({
   authRpcInvoke: async () => {
+    mockPages.asked += 1;
     const page = mockPages.next.shift();
     if (!page) throw new Error("no page scripted");
     return page;
@@ -47,6 +49,7 @@ import {
 import { GroupBanRepository } from "@/data/repositories/GroupBanRepository";
 import { SenderKeyRepository } from "@/data/repositories/SenderKeyRepository";
 import { PROFILE_WANTED } from "@/data/repositories/userStub";
+import { keptBySignOut } from "@/features/settings/services/logoutKeptStorage";
 
 const ME = "me";
 const G = "g1";
@@ -142,14 +145,27 @@ const floor = () =>
     }
   ).members_stated_seq;
 
+/** What `clearAllCaches` does to AsyncStorage on any sign-out. */
+async function signOutSweep(): Promise<void> {
+  const keys = (await AsyncStorage.getAllKeys()).filter(key => !keptBySignOut(key));
+  await AsyncStorage.multiRemove(keys);
+}
+
 /** What this device held before it signed out: me, a, b and se, all active at seq 5, cursor 5. */
 async function heldBefore() {
   mockPages.next = [page([member(ME, 2), member("a", 3), member("b", 4), member("se", 5)], 5)];
   await runInitialBackfill(infra(), ME);
   expect(await active()).toEqual(["a", "b", ME, "se"].sort());
-  // A plain sign-out keeps the database and sweeps the done-marker.
-  await AsyncStorage.clear();
+  // A plain sign-out keeps the database, and sweeps the settings store.
+  await signOutSweep();
 }
+
+const conversationCursor = () =>
+  (
+    db.raw
+      .prepare(`SELECT last_seq FROM local_sync_state WHERE topic = ?`)
+      .get(`conversation/${G}`) as { last_seq: number }
+  ).last_seq;
 
 beforeAll(() => {
   for (const m of ["warn", "info", "log"] as const) {
@@ -160,16 +176,34 @@ beforeEach(async () => {
   db = makeTestDb();
   participants = new ConversationParticipantRepository(db as never);
   mockPages.next = [];
+  mockPages.asked = 0;
   await AsyncStorage.clear();
 });
 afterEach(() => db.close());
 
 describe("the snapshot converges a departure this device missed", () => {
-  it("a sign-out across the departure: the member the list leaves out is closed, at the tip", async () => {
+  it("a sign-out across the departure: the sign-in runs no snapshot, and the departure lands as its event", async () => {
+    await heldBefore();
+    const asked = mockPages.asked;
+    // A sign-in: a new stack over the same database. No page is scripted.
+    // MUTATION: the done mark swept with the settings store — the sign-in asks a page again.
+    expect(await runInitialBackfill(infra(), ME)).toBe("done");
+    expect(mockPages.asked).toBe(asked);
+    // The cursor stands before the departure ("se" left at seq 7), so the delta pass pulls it.
+    expect(conversationCursor()).toBe(5);
+    await participants.upsertFromSync(
+      member("se", 7, { left_at: "t7" }) as ParticipantSyncInput,
+      db.tx() as never,
+    );
+    expect(await active()).toEqual(["a", "b", ME].sort());
+    expect(held("se")?.left_at).not.toBeNull();
+  });
+
+  it("a device a week behind: the gap's snapshot closes the member the list leaves out, at the tip", async () => {
     await heldBefore();
     // "se" left at seq 7; the page lists the three who remain, read at tip 9.
     mockPages.next = [page([member(ME, 2), member("a", 3), member("b", 4)], 9)];
-    await runInitialBackfill(infra(), ME);
+    await runBackfill(infra(), ME);
     // MUTATION: no sweep — "se" stays active, the count one too many, the alarm red.
     expect(await active()).toEqual(["a", "b", ME].sort());
     // Closed with the tip as its committed end: the sender-key retirement reads it.
@@ -177,13 +211,6 @@ describe("the snapshot converges a departure this device missed", () => {
     expect(held("se")).toMatchObject({ left_seq: 9, server_seq: 9 });
     expect(held("se")?.left_at).not.toBeNull();
     expect(floor()).toBe(9);
-  });
-
-  it("a device a week behind: the gap's snapshot converges the same way", async () => {
-    await heldBefore();
-    mockPages.next = [page([member(ME, 2), member("a", 3), member("b", 4)], 9)];
-    await runBackfill(infra(), ME);
-    expect(await active()).toEqual(["a", "b", ME].sort());
   });
 
   it("the closed member's sender-key chain reads as ended by the member leaving", async () => {
@@ -195,7 +222,7 @@ describe("the snapshot converges a departure this device missed", () => {
       )
       .run(G);
     mockPages.next = [page([member(ME, 2), member("a", 3), member("b", 4)], 9)];
-    await runInitialBackfill(infra(), ME);
+    await runBackfill(infra(), ME);
     const chains = await new SenderKeyRepository(db as never).listRetiredPeerChains(
       ME,
       "me-1",
@@ -412,7 +439,7 @@ describe("once per device after the update", () => {
       join(__dirname, "..", "..", "src/infrastructure/CompositionRoot.ts"),
       "utf8",
     );
-    // MUTATION: not wired — the stale rows wait for a gap or a sign-out.
+    // MUTATION: not wired — the stale rows wait for a gap.
     expect(root).toMatch(
       /await catchUp\(\);[\s\S]{0,1600}runMembersSnapshotOnce\(live, membersUser, cid =>\s*reconcileConversationParticipants\(live, cid\)/,
     );
