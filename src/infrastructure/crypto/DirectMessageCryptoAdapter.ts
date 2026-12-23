@@ -28,6 +28,7 @@ import type { OwnRosterRepository } from "@/data/repositories/OwnRosterRepositor
 import type { DevicePrekeySecretRepository } from "@/data/repositories/DevicePrekeySecretRepository";
 import type { HeldSessionStore, RatchetSessionStore } from "@/data/crypto/v2/ratchetSessionStore";
 import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
+import type { DepositStanding } from "@/data/repositories/depositStanding";
 import { HistoryLockedError, type HistoryVault } from "@/data/crypto/v2/historyVault";
 import { decodeMessageBody, encodeMessageBody } from "@/data/crypto/v2/messageBody";
 import type { SessionPlaintext } from "@/data/crypto/v2/boundPlaintext";
@@ -272,7 +273,8 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
    * The one opener of a single envelope here.
    *
    * `held`: the wrap key the caller's batch read before its transaction: the session is
-   * opened and saved with it, and no Keychain read waits inside `tx`.
+   * opened and saved with it, and no Keychain read waits inside `tx`. `standing`: the facts the
+   * deposit's transaction reads once (`DepositStanding`): the sender's purge is asked through it.
    */
   async openEnvelopeRaw(input: {
     envelope: Uint8Array;
@@ -280,16 +282,24 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
     nowMs: number;
     tx: Tx;
     held?: HeldWrapKey;
+    standing?: DepositStanding;
   }): Promise<RawOpenResult> {
     const config = await this.config();
-    const sessions = input.held ? config.sessions.holding(input.held) : config.sessions;
+    const sessions =
+      input.held || input.standing
+        ? config.sessions.holding(input.held, input.standing)
+        : config.sessions;
     const result = await openDirectEnvelope(
       input.envelope,
       { senderUserId: input.senderUserId, nowMs: input.nowMs, via: input.tx },
       {
         sessions,
         authenticateInitiator: config.authenticateInitiator,
-        judgeSendingDevice: config.judgeSendingDevice,
+        // A deposit's sender's roster, judged on the row the rest of its open reads.
+        judgeSendingDevice: input.standing
+          ? (userId, deviceId, via) =>
+              config.judgeSendingDevice(userId, deviceId, via, input.standing)
+          : config.judgeSendingDevice,
         prekeySecrets: config.prekeySecrets,
         selfDeviceId: config.selfDeviceId,
         wrapKey: config.wrapKey,

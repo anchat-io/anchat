@@ -29,6 +29,7 @@
 
 import type { Tx } from "@/infrastructure/db";
 import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
+import type { DepositStanding } from "@/data/repositories/depositStanding";
 import { RpcError } from "@/infrastructure/sync/types";
 import { logger } from "@/infrastructure/logger";
 import type { JobScope } from "@/infrastructure/infraLifetime";
@@ -1269,10 +1270,16 @@ export interface DepositOpenerDeps {
     nowMs: number;
     tx: Tx;
     held?: HeldWrapKey;
+    /** The facts the deposit's transaction reads once (`DepositStanding`, bound to `tx`). */
+    standing?: DepositStanding;
   }): Promise<RawOpenResult>;
   cache: ServedKeysCache;
-  /** The sender's roster version this device holds, read through `tx` (own or a peer's). */
-  heldRosterVersion(userId: string, tx: Tx): Promise<number | null>;
+  /**
+   * The sender's roster version this device holds, read through `tx` (own or a peer's); through
+   * the deposit's standing when one is handed (`DepositStanding.heldRoster`): the row its
+   * open's judge of the sending device read.
+   */
+  heldRosterVersion(userId: string, tx: Tx, standing?: DepositStanding): Promise<number | null>;
   /** The sender's roster is behind its certificate: read its door again, outside this transaction. */
   onRosterBehind(userId: string): void;
   /** Run `work` once `tx` has committed (never if it rolls back). */
@@ -1324,6 +1331,8 @@ interface Judged {
    * standing is the served credential's.
    */
   initiatorCredential?: SignedDeviceCredential;
+  /** The facts the deposit's transaction reads once (`DepositStanding`), for a deposit read now. */
+  standing?: DepositStanding;
 }
 
 /** The standing of a sender device by its served credential, at open. */
@@ -1527,7 +1536,7 @@ export function makeDepositOpener(deps: DepositOpenerDeps): DepositOpener {
         self: { userId: deps.selfUserId, deviceId: deps.selfDeviceId },
         depositedMin: j.depositedMin,
         senderRoster: {
-          heldVersion: () => deps.heldRosterVersion(j.senderUserId, tx),
+          heldVersion: () => deps.heldRosterVersion(j.senderUserId, tx, j.standing),
           // No network inside the transaction: a roster behind the certificate
           // is read outside it, and the plaintext kept meanwhile.
           refresh: async () => undefined,
@@ -1629,7 +1638,7 @@ export function makeDepositOpener(deps: DepositOpenerDeps): DepositOpener {
   };
 
   return {
-    async open({ deposit, mailboxSeq, depositedMin, held }, tx) {
+    async open({ deposit, mailboxSeq, depositedMin, held, standing }, tx) {
       let envelope = deposit.body;
       if (deposit.kind === DEPOSIT_KIND.INTRO_HANDSHAKE) {
         envelope = readIntroHandshakeBody(deposit.body).envelope;
@@ -1640,6 +1649,7 @@ export function makeDepositOpener(deps: DepositOpenerDeps): DepositOpener {
         nowMs: deps.clock.nowMs(),
         tx,
         ...(held ? { held } : {}),
+        ...(standing ? { standing } : {}),
       });
       if (!opened.ok) {
         // The failed confirmation's recovery, in the same transaction: a dead session is dropped so
@@ -1662,7 +1672,7 @@ export function makeDepositOpener(deps: DepositOpenerDeps): DepositOpener {
             senderUserId: deposit.senderUserId,
             // The roster this device judged it by: only a newer one can list the device, so a
             // review that read the same version does not open it again.
-            rosterVersion: (await deps.heldRosterVersion(deposit.senderUserId, tx)) ?? 0,
+            rosterVersion: (await deps.heldRosterVersion(deposit.senderUserId, tx, standing)) ?? 0,
             ...(opened.detail ? { detail: opened.detail } : {}),
           };
         }
@@ -1711,6 +1721,7 @@ export function makeDepositOpener(deps: DepositOpenerDeps): DepositOpener {
           ...(opened.initiatorCredential
             ? { initiatorCredential: opened.initiatorCredential }
             : {}),
+          ...(standing ? { standing } : {}),
         },
         tx,
       );

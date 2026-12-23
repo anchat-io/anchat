@@ -18,6 +18,7 @@
 import type { ReadVia } from "@/infrastructure/db";
 import type { OwnRosterRepository } from "@/data/repositories/OwnRosterRepository";
 import type { PeerTrustRepository } from "@/data/repositories/PeerTrustRepository";
+import type { DepositStanding } from "@/data/repositories/depositStanding";
 import { fromBase64 } from "@/data/crypto/utils/encoding";
 import { parseRosterBlob } from "@/data/crypto/v2/rosterWire";
 import type { MemberTrust } from "@/core/use-cases/groups/distributeSenderKey";
@@ -54,13 +55,23 @@ export async function localMemberTrust(
   userId: string,
   deps: LocalMemberTrustDeps,
   via?: ReadVia,
+  /**
+   * The facts a deposit's transaction reads once (`DepositStanding`): when `via` is its
+   * transaction, the roster row is the one every other reader of the deposit's open was given.
+   */
+  standing?: DepositStanding,
 ): Promise<MemberTrust | null> {
+  const once = <T>(whose: "own" | "peer", read: () => Promise<T>): Promise<T> =>
+    standing && via !== undefined && via !== "fresh" && standing.answersFor(via)
+      ? standing.heldRoster(via, whose, userId, read)
+      : read();
   if (userId === deps.selfUserId) {
-    return ownMemberTrust(await deps.ownRoster.find(userId, via), deps.selfAccountPublicKey);
+    const own = await once("own", () => deps.ownRoster.find(userId, via));
+    return ownMemberTrust(own, deps.selfAccountPublicKey);
   }
   const [anchor, rosterRow] = await Promise.all([
     deps.peerTrust.findAccountIdentity(userId, via),
-    deps.peerTrust.findRoster(userId, via),
+    once("peer", () => deps.peerTrust.findRoster(userId, via)),
   ]);
   if (!anchor || !rosterRow) return null;
   // Not re-verified here: a peer roster row exists only because

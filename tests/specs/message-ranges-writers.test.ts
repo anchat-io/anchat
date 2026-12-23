@@ -90,7 +90,9 @@ describe("every writer of message rows updates the ranges", () => {
     const mailbox = body(backfill, /\nasync function writeAuthorMessage\(/);
     expect(mailbox).toMatch(/upsertFromSync\(/);
     // MUTATION: the mailbox writer without [0, p] — a DM shows a gap nothing can fill.
-    expect(mailbox).toMatch(/claimMessageRange\(tx, row\.conversation_id, 0, row\.position\)/);
+    expect(mailbox).toMatch(
+      /claimMessageRange\(tx, row\.conversation_id, 0, row\.position(, standing)?\)/,
+    );
     // The one road a DM row comes in by from a deposit.
     // A private group's row comes in by the same writer, from its own applier
     // (the group writer): `[0, p]` is claimed in `writeAuthorMessage`

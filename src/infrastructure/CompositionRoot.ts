@@ -680,6 +680,7 @@ import {
   type DeliveryPorts,
 } from "@/infrastructure/delivery/wireDelivery";
 import type { WrapKeyHold } from "@/infrastructure/delivery/deliveryWriteBatch";
+import type { DepositStanding } from "@/data/repositories/depositStanding";
 import { doorCallerFor, type DoorSocketLike } from "@/infrastructure/delivery/DoorSocketPool";
 import { formatStrictTime, roundDownToStep } from "@/data/crypto/v2/strictTime";
 import { loadThisDeviceCosigner } from "@/core/use-cases/deviceIdentity/ownRosterChange";
@@ -5855,11 +5856,23 @@ export async function createLocalFirstInfra(
         accountVanished: (userId, proof) => peerVanished.vanished({ userId, proof }),
       });
       // The sender's roster version this device holds, read through the deposit's `tx`: the DM
-      // opener and the group opener judge a certificate against the same fact.
-      const heldRosterVersionOf = async (userId: string, tx: Tx): Promise<number | null> =>
-        userId === deliveryUserId
-          ? ((await ownRosterRepo.find(userId, tx))?.roster_version ?? null)
-          : ((await peerTrustRepo.findRoster(userId, tx))?.roster_version ?? null);
+      // opener and the group opener judge a certificate against the same fact. With the deposit's
+      // standing, the row its judge of the sending device read (`localMemberTrust`), not a
+      // second read of it.
+      const heldRosterVersionOf = async (
+        userId: string,
+        tx: Tx,
+        standing?: DepositStanding,
+      ): Promise<number | null> => {
+        if (userId === deliveryUserId) {
+          const read = () => ownRosterRepo.find(userId, tx);
+          const own = standing ? await standing.heldRoster(tx, "own", userId, read) : await read();
+          return own?.roster_version ?? null;
+        }
+        const read = () => peerTrustRepo.findRoster(userId, tx);
+        const peer = standing ? await standing.heldRoster(tx, "peer", userId, read) : await read();
+        return peer?.roster_version ?? null;
+      };
       // The sender's roster is behind its certificate: its door is read again outside the
       // deposit's transaction, and what waited on it is asked again (`DOORS_CHANGED`).
       const onSenderRosterBehind = (userId: string): void => {

@@ -22,7 +22,7 @@
 
 import type { Tx } from "@/infrastructure/db";
 import { mergeInto, subtract, type SeqRange } from "@/shared/seqRanges";
-import { isConversationClosed } from "./conversationWipes";
+import { conversationClosedIn, type DepositStanding } from "./depositStanding";
 
 /** One row of `message_ranges`. */
 export interface MessageRangeRow {
@@ -82,9 +82,11 @@ export async function claimMessageRange(
   conversationId: string,
   fromSeq: number,
   toSeq: number,
+  /** The facts the deposit's transaction already read (`DepositStanding`), when in one. */
+  standing?: DepositStanding,
 ): Promise<void> {
   assertInterval(conversationId, fromSeq, toSeq);
-  if (await isConversationClosed(tx, conversationId)) return;
+  if (await conversationClosedIn(tx, conversationId, standing)) return;
   await writeClaim(tx, conversationId, { from: fromSeq, to: toSeq });
 }
 

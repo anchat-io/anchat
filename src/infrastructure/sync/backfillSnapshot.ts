@@ -34,6 +34,11 @@ import type { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { isUserPurged } from "@/data/repositories/purgedUsers";
 import { PARTICIPANT_ROWS_PROJECTED } from "@/data/repositories/ParticipantRoomRepositories";
 import { isConversationClosed } from "@/data/repositories/conversationWipes";
+import {
+  conversationClosedIn,
+  DepositStanding,
+  userPurgedIn,
+} from "@/data/repositories/depositStanding";
 import { noteRestoreSnapshot } from "@/data/repositories/AccountRestoreRepository";
 import {
   noteMembersStated,
@@ -672,6 +677,8 @@ export function writeSyncedMessage(
   infra: Infra,
   row: AuthorSyncedMessage,
   tx: Tx,
+  /** The facts the deposit's transaction already read (`DepositStanding`), when in one. */
+  standing?: DepositStanding,
 ): Promise<boolean>;
 export function writeSyncedMessage(
   infra: Infra,
@@ -683,13 +690,15 @@ export async function writeSyncedMessage(
   infra: Infra,
   row: AuthorSyncedMessage | SyncedMessage,
   tx: Tx,
-  anchorRaises?: Array<() => Promise<void>>,
+  more?: Array<() => Promise<void>> | DepositStanding,
 ): Promise<boolean> {
-  if ("seqDomain" in row) return writeAuthorMessage(infra, row, tx);
-  if (!anchorRaises) {
+  if ("seqDomain" in row) {
+    return writeAuthorMessage(infra, row, tx, more instanceof DepositStanding ? more : undefined);
+  }
+  if (!Array.isArray(more)) {
     throw new Error("writeSyncedMessage: a server row raises its anchors");
   }
-  return writeServerMessage(infra, row, tx, anchorRaises);
+  return writeServerMessage(infra, row, tx, more);
 }
 
 /**
@@ -712,9 +721,12 @@ async function writeAuthorMessage(
   infra: Infra,
   row: AuthorSyncedMessage,
   tx: Tx,
+  standing?: DepositStanding,
 ): Promise<boolean> {
-  if (await isUserPurged(tx, row.sender_id)) return false;
-  if (await isConversationClosed(tx, row.conversation_id)) return false;
+  // Through the deposit's standing when there is one: the open and the pipeline asked the same
+  // two facts in this transaction already.
+  if (await userPurgedIn(tx, row.sender_id, standing)) return false;
+  if (await conversationClosedIn(tx, row.conversation_id, standing)) return false;
   const stored = await infra.messageRepo.findVersionById(row.message_id, tx);
   if (
     stored &&
@@ -749,8 +761,9 @@ async function writeAuthorMessage(
       ...(row.logRev !== undefined ? { log_rev: row.logRev } : {}),
     },
     tx,
+    standing,
   );
-  await claimMessageRange(tx, row.conversation_id, 0, row.position);
+  await claimMessageRange(tx, row.conversation_id, 0, row.position, standing);
   // A message this device did not hold yet brings its attachment rows; an edit
   // of one it holds keeps them (its descriptors are the message's).
   if (!stored) {

@@ -42,6 +42,7 @@
  */
 
 import type { ReadVia, Tx } from "@/infrastructure/db";
+import type { DepositStanding } from "@/data/repositories/depositStanding";
 import type {
   RatchetSessionRepository,
   RatchetSessionRow,
@@ -586,10 +587,12 @@ export class RatchetSessionStore {
   }
 
   /**
-   * This store as a batch that holds the wrap key sees it (`withWrapKeyHeld`): every open and
-   * save through it uses `held` instead of reading the Keychain inside the caller's transaction.
-   * Everything else is the store's own — its floors and its braid reserve are shared, never
-   * copied. Built per batch and dropped with it; a use after the batch's wipe throws.
+   * This store as a batch sees it: every open and save through it uses `held`, the wrap key the
+   * batch read before its transaction (`withWrapKeyHeld`), instead of reading the Keychain inside
+   * that transaction; and the sender's purge is asked through `standing`, the facts the deposit's
+   * transaction reads once (`DepositStanding`), when it is that transaction's. Everything else is
+   * the store's own — its floors and its braid reserve are shared, never copied. Built per batch
+   * and dropped with it; a use of the key after the batch's wipe throws.
    */
   /**
    * Run a batch with THIS store's account's wrap key held (`withWrapKeyHeld`): bound to the
@@ -600,8 +603,8 @@ export class RatchetSessionStore {
     return withWrapKeyHeld(this.rootId, work);
   }
 
-  holding(held: HeldWrapKey): HeldSessionStore {
-    if (held.rootId !== this.rootId) {
+  holding(held: HeldWrapKey | undefined, standing?: DepositStanding): HeldSessionStore {
+    if (held && held.rootId !== this.rootId) {
       throw new RatchetSessionStoreError("a wrap key held for another account");
     }
     return {
@@ -614,7 +617,10 @@ export class RatchetSessionStore {
       sessionForHandshake: (peerUserId, peerDeviceId, handshakeId, via) =>
         this.sessionForHandshake(peerUserId, peerDeviceId, handshakeId, via),
       answeredHandshake: (handshakeId, via) => this.answeredHandshake(handshakeId, via),
-      senderPurged: (userId, via) => this.senderPurged(userId, via),
+      senderPurged: (userId, via) =>
+        standing?.answersFor(via)
+          ? standing.userPurged(via as Tx, userId)
+          : this.senderPurged(userId, via),
       loadSession: (peerUserId, peerDeviceId, sessionId, via) =>
         this.loadSession(peerUserId, peerDeviceId, sessionId, via, held),
       loadVersioned: (peerUserId, peerDeviceId, via) =>
@@ -623,7 +629,7 @@ export class RatchetSessionStore {
         this.revokedSessionDevice(peerUserId, message, nowMs, via, held),
       forget: (peerUserId, peerDeviceId, sessionId, tx) =>
         this.forget(peerUserId, peerDeviceId, sessionId, tx),
-      sealInto: (tx, params) => this.sealInto(tx, { ...params, held }),
+      sealInto: (tx, params) => this.sealInto(tx, { ...params, held, standing }),
     };
   }
 
@@ -657,14 +663,24 @@ export class RatchetSessionStore {
       handshakes?: readonly AnsweredHandshake[];
       /** The wrap key the caller's batch holds (`withWrapKeyHeld`); else read here. */
       held?: HeldWrapKey;
+      /**
+       * The facts the deposit's transaction reads once (`DepositStanding`): when it is `tx`'s,
+       * the purge is the one the open asked in this same transaction — nothing can commit
+       * between the two.
+       */
+      standing?: DepositStanding;
     },
   ): Promise<PendingAnchor> {
     const { peerUserId, peerDeviceId, state, nowIso, write, handshakes = [], held } = params;
     // The backstop of the refusal in `openDirectEnvelope`: a purge
     // that committed between an open and its commit must not leave a session
     // for a vanished account. Thrown, so the whole commit — the message, the
-    // spent one-time prekey — rolls back with it.
-    if (await this.repo.peerPurged(peerUserId, tx)) {
+    // spent one-time prekey — rolls back with it. An open and a commit in ONE transaction
+    // share its answer (`standing`); a commit in a transaction of its own reads its own.
+    const purged = params.standing?.answersFor(tx)
+      ? await params.standing.userPurged(tx, peerUserId)
+      : await this.repo.peerPurged(peerUserId, tx);
+    if (purged) {
       throw new RatchetSessionStoreError(
         "refusing to store a session for an account on the vanish tombstone",
       );

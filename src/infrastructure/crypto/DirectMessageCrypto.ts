@@ -26,6 +26,7 @@ import type { ForSend } from "@/shared/sendCapsules";
 import type { Tx } from "@/infrastructure/db";
 import type { SessionPlaintext } from "@/data/crypto/v2/boundPlaintext";
 import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
+import type { DepositStanding } from "@/data/repositories/depositStanding";
 import type {
   SessionToSave,
   RefusedDevice,
@@ -231,6 +232,8 @@ export interface DirectMessageCrypto {
     tx: Tx;
     /** The wrap key the caller's batch read before `tx` (`withWrapKeyHeld`). */
     held?: HeldWrapKey;
+    /** The facts the deposit's transaction reads once (`DepositStanding`, bound to `tx`). */
+    standing?: DepositStanding;
   }): Promise<RawOpenResult>;
 
   /**

@@ -33,7 +33,7 @@ import {
   type DmContentEventType,
   type DmEventRead,
 } from "@/data/crypto/v2/dmEvent";
-import { isConversationClosed } from "@/data/repositories/conversationWipes";
+import { conversationClosedIn, type DepositStanding } from "@/data/repositories/depositStanding";
 import { writeSyncedMessage } from "@/infrastructure/sync/backfillSnapshot";
 import { isPositionAhead, observePosition, positionMs } from "./dmClock";
 import { applyReadThrough } from "./readThrough";
@@ -112,6 +112,8 @@ async function admit(
   e: OpenedDmEvent,
   tx: Tx,
   deps: DmApplierDeps,
+  /** The facts the deposit's transaction already read: its conversation's closure among them. */
+  standing?: DepositStanding,
 ): Promise<{ read: DmEventRead; conversationId: string; peer: string } | null> {
   // Decoded once by the pipeline (`decodeDmEvent`): a malformed body was
   // refused there and never routed here.
@@ -130,7 +132,7 @@ async function admit(
     drop(e, "DM_EVENT_MALFORMED", { detail: "names no conversation" });
     return null;
   }
-  if (await isConversationClosed(tx, conversationId)) {
+  if (await conversationClosedIn(tx, conversationId, standing)) {
     drop(e, "conversation-erased", { conversationId });
     return null;
   }
@@ -197,8 +199,8 @@ function messageApplier(
   type: "message.new" | "message.edited",
 ): DepositApplier {
   return {
-    async apply(e, tx) {
-      const admitted = await admit(e, tx, deps);
+    async apply(e, tx, standing) {
+      const admitted = await admit(e, tx, deps, standing);
       if (
         !admitted ||
         (admitted.read.type !== "message.new" && admitted.read.type !== "message.edited")
@@ -262,6 +264,7 @@ function messageApplier(
           ...(body.attachmentKeys ? { attachmentKeys: body.attachmentKeys } : {}),
         },
         tx,
+        standing,
       );
       await observePosition(tx, admitted.conversationId, body.position);
     },
@@ -270,8 +273,8 @@ function messageApplier(
 
 function deletedApplier(deps: DmApplierDeps): DepositApplier {
   return {
-    async apply(e, tx) {
-      const admitted = await admit(e, tx, deps);
+    async apply(e, tx, standing) {
+      const admitted = await admit(e, tx, deps, standing);
       if (!admitted || admitted.read.type !== "message.deleted") return;
       const { event } = admitted.read;
       const authors = await authorsOf(tx, admitted.conversationId, event.messageIds);
@@ -297,8 +300,8 @@ function deletedApplier(deps: DmApplierDeps): DepositApplier {
 
 function reactionApplier(deps: DmApplierDeps): DepositApplier {
   return {
-    async apply(e, tx) {
-      const admitted = await admit(e, tx, deps);
+    async apply(e, tx, standing) {
+      const admitted = await admit(e, tx, deps, standing);
       if (!admitted || admitted.read.type !== "reaction.set") return;
       const { event } = admitted.read;
       if (!permitted(e, "reaction.set", admitted.peer, deps.selfUserId(), [])) return;
@@ -335,8 +338,8 @@ function reactionApplier(deps: DmApplierDeps): DepositApplier {
 
 function pinApplier(deps: DmApplierDeps): DepositApplier {
   return {
-    async apply(e, tx) {
-      const admitted = await admit(e, tx, deps);
+    async apply(e, tx, standing) {
+      const admitted = await admit(e, tx, deps, standing);
       if (!admitted || admitted.read.type !== "pin.set") return;
       const { event } = admitted.read;
       if (!permitted(e, "pin.set", admitted.peer, deps.selfUserId(), [])) return;
@@ -373,12 +376,12 @@ function pinApplier(deps: DmApplierDeps): DepositApplier {
 
 function receiptApplier(deps: DmApplierDeps): DepositApplier {
   return {
-    async apply(e, tx) {
+    async apply(e, tx, standing) {
       // `admit` and `permitted` say their own drops (`dm.event_dropped`); every other way out of
       // here is said as `receipt.not_applied` by its reason (an own sibling's
       // receipt that moved nothing left no line, and a held read could not be told from it).
       // MUTATION: a silent return — a receipt that applied to no message reads as never opened.
-      const admitted = await admit(e, tx, deps);
+      const admitted = await admit(e, tx, deps, standing);
       if (!admitted) return;
       if (admitted.read.type !== "receipt") {
         notApplied(e, "not-a-receipt");

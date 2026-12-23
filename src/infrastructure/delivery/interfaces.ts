@@ -37,6 +37,7 @@ import type {
 } from "@/data/crypto/v2/groupEvent";
 import type { IntroToken } from "@/data/crypto/v2/introToken";
 import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
+import type { DepositStanding } from "@/data/repositories/depositStanding";
 import type { HeldTurn } from "@/shared/turns";
 import { DEPOSIT_TELL, type DepositTell } from "@/data/crypto/v2/deposit";
 
@@ -358,7 +359,11 @@ export interface OpenedGroupEvent {
 
 /** Registered by C2/C3/C4 per event type. Runs inside the open's transaction. */
 export interface DepositApplier {
-  apply(e: OpenedDmEvent, tx: Tx): Promise<void | DepositParked>;
+  /**
+   * `standing`: the facts the deposit's transaction already read (`DepositStanding`, bound to
+   * `tx`), asked through it instead of read again; absent outside a deposit's transaction.
+   */
+  apply(e: OpenedDmEvent, tx: Tx, standing?: DepositStanding): Promise<void | DepositParked>;
 }
 
 /**
@@ -1197,7 +1202,14 @@ export interface DepositOpener {
    * session's open and save; absent, the opener reads it itself.
    */
   open(
-    input: { deposit: OpenedDeposit; mailboxSeq: number; depositedMin: number; held?: HeldWrapKey },
+    input: {
+      deposit: OpenedDeposit;
+      mailboxSeq: number;
+      depositedMin: number;
+      held?: HeldWrapKey;
+      /** The facts the deposit's transaction reads once (`DepositStanding`, bound to `tx`). */
+      standing?: DepositStanding;
+    },
     tx: Tx,
   ): Promise<OpenOutcome>;
   /** Judge again a deposit kept opened; no session steps. */

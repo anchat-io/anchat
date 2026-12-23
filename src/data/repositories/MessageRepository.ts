@@ -6,12 +6,11 @@
  * flag-flip time). Repositories ARE the only place that writes to these columns.
  */
 
-import { isConversationClosed } from "./conversationWipes";
+import { conversationClosedIn, type DepositStanding, userPurgedIn } from "./depositStanding";
 import { eraseDeletedMessage } from "./deletedMessageErase";
 import { claimHeldPosition, claimMessageRange, releaseMessageSeqs } from "./messageRanges";
 import type { Tx } from "@/infrastructure/db";
 import { pastReadPositionSql } from "@/data/sql/unreadMessages";
-import { isUserPurged } from "./purgedUsers";
 import { ensureUserStubs } from "./userStub";
 import type { ReactionRow } from "./MessageReactionRepository";
 import type { AttachmentRow } from "./AttachmentRepository";
@@ -1940,16 +1939,24 @@ export class MessageRepository {
    * Status transition: PENDING → SENT (own send acked), FAILED → SENT (other
    * device retried), other states preserved.
    */
-  async upsertFromSync(row: ServerMessageInput, tx: Tx): Promise<void> {
+  async upsertFromSync(
+    row: ServerMessageInput,
+    tx: Tx,
+    /**
+     * The facts the deposit's transaction already read (`DepositStanding`, bound to `tx`):
+     * asked through it, never read a second time in the same transaction.
+     */
+    standing?: DepositStanding,
+  ): Promise<void> {
     // Vanish tombstone: never re-insert a purged user's message from a
     // replayed / catch-up delivery. This is the group re-learn we hit — a device
     // that was BACKGROUND during the vanish misses the sender's messages, then on
     // catch-up delivers them AFTER the purge, re-materialising them in the group
     // (DMs are hidden by the tombstoned conversation, so only groups showed it).
-    if (await isUserPurged(tx, row.sender_id)) return;
+    if (await userPurgedIn(tx, row.sender_id, standing)) return;
     // Tombstone: nothing is stored for a conversation erased from
     // this device — whichever writer (live apply, backfill) brings it.
-    if (await isConversationClosed(tx, row.conversation_id)) return;
+    if (await conversationClosedIn(tx, row.conversation_id, standing)) return;
     // The sender is an account this device now knows: a message's sender owes the stub as a
     // participant row does (userStub.ts). A public group's history holds messages of members who
     // have left, and a device that joined later never gets their participant rows (the server's

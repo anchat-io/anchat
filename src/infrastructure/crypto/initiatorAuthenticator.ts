@@ -18,6 +18,7 @@
  */
 
 import type { ReadVia } from "@/infrastructure/db";
+import type { DepositStanding } from "@/data/repositories/depositStanding";
 import type { SignedDeviceCredential } from "@/data/crypto/v2/deviceIdentity";
 import { verifyDeviceCredential } from "@/data/crypto/v2/prekeyBundle";
 import { entryValidAt } from "@/data/crypto/v2/roster";
@@ -114,9 +115,15 @@ export function makeInitiatorAuthenticator(
  */
 export function makeSendingDeviceJudge(
   deps: JudgeDeps,
-): (userId: string, deviceId: string, via: ReadVia) => Promise<InitiatorVerdict> {
-  return async (userId, deviceId, via) => {
-    const trust = await localMemberTrust(userId, deps, via);
+): (
+  userId: string,
+  deviceId: string,
+  via: ReadVia,
+  standing?: DepositStanding,
+) => Promise<InitiatorVerdict> {
+  return async (userId, deviceId, via, standing) => {
+    // In a deposit's transaction, the roster row the rest of its open reads (`DepositStanding`).
+    const trust = await localMemberTrust(userId, deps, via, standing);
     if (!trust) {
       const revoked = await revokedEver(deps, userId, deviceId, via);
       if (revoked) return revoked;

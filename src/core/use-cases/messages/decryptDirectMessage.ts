@@ -34,6 +34,7 @@
  */
 
 import type { DevicePrekeySecretRepository } from "@/data/repositories/DevicePrekeySecretRepository";
+import type { DepositStanding } from "@/data/repositories/depositStanding";
 import type { OpenedSession, SessionReader } from "@/data/crypto/v2/sessionBatch";
 import type { AnsweredHandshake } from "@/data/crypto/v2/ratchetSessionStore";
 import { openDeviceIdentitySecret, openPrekeySecret } from "@/data/crypto/v2/secretStore";
@@ -146,7 +147,13 @@ interface DecryptDirectMessageDepsBase {
    * device an established session belongs to, on every message it opens.
    * Required, for the same reason as the check above.
    */
-  judgeSendingDevice: (userId: string, deviceId: string, via: ReadVia) => Promise<InitiatorVerdict>;
+  judgeSendingDevice: (
+    userId: string,
+    deviceId: string,
+    via: ReadVia,
+    /** A deposit's transaction's facts read once (`DepositStanding`): its sender's roster. */
+    standing?: DepositStanding,
+  ) => Promise<InitiatorVerdict>;
   prekeySecrets: Pick<
     DevicePrekeySecretRepository,
     "findOne" | "findIdentity" | "openableSignedPrekey"

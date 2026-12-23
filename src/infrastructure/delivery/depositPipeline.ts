@@ -67,6 +67,7 @@ import type {
 import { takeContactSlot } from "@/data/repositories/DepositWaitingRepository";
 import type { DmEventsSeenRepository } from "@/data/repositories/DmEventsSeenRepository";
 import { isConversationClosed } from "@/data/repositories/conversationWipes";
+import { conversationClosedIn, DepositStanding } from "@/data/repositories/depositStanding";
 import type { Tx, TxOptions } from "@/infrastructure/db";
 import { isStackEnd } from "@/infrastructure/infraLifetime";
 import { logger } from "@/infrastructure/logger";
@@ -1092,10 +1093,14 @@ export class DepositPipeline {
       return;
     }
 
-    // 3. One transaction: the open, the transport's rules, the applier.
+    // 3. One transaction: the open, the transport's rules, the applier. The deposit's standing
+    //    facts (its conversation closed, its sender purged) are read once in it and handed down,
+    //    never kept for the next deposit: a wipe may commit between the two.
+    // MUTATION: one standing for the page — a deposit after a wipe writes its rows back.
     const landed = await this.pageTx(async tx => {
+      const standing = new DepositStanding(tx);
       const outcome = await this.openerFor(opened.kind).open(
-        { deposit: opened, mailboxSeq: d.seq, depositedMin: d.deposited_min, held },
+        { deposit: opened, mailboxSeq: d.seq, depositedMin: d.deposited_min, held, standing },
         tx,
       );
       return this.land(
@@ -1108,6 +1113,7 @@ export class DepositPipeline {
           doorKind: d.door_kind,
           held: { mailboxId, tries: 1 },
           reviewMark: mark,
+          standing,
         },
         tx,
       );
@@ -1602,6 +1608,8 @@ export class DepositPipeline {
        * Absent for a deposit read now: this pass's own reply-door read says it.
        */
       replyRosterCurrent?: boolean;
+      /** The facts this deposit's transaction already read (`DepositStanding`), for the applier. */
+      standing?: DepositStanding;
     },
     tx: Tx,
   ): Promise<Landed> {
@@ -1770,6 +1778,7 @@ export class DepositPipeline {
             replyCurrent ? { ...event, replyRosterCurrent: true } : event,
             tx,
             at.createdMs,
+            at.standing,
           ),
         );
       }
@@ -1823,7 +1832,12 @@ export class DepositPipeline {
    * The transport's rules over an opened, proved event, then its applier. Answers whether the
    * applier took it, or it was dropped by name, or parked again.
    */
-  private async apply(event: OpenedDmEvent, tx: Tx, createdMs?: number): Promise<Applied> {
+  private async apply(
+    event: OpenedDmEvent,
+    tx: Tx,
+    createdMs?: number,
+    standing?: DepositStanding,
+  ): Promise<Applied> {
     try {
       requireDepositPlacement(event.depositKind, event.type);
     } catch (err) {
@@ -1844,7 +1858,7 @@ export class DepositPipeline {
     if (
       event.conversationId &&
       !EVENTS_JUDGED_ON_ERASED.has(event.type) &&
-      (await isConversationClosed(tx, event.conversationId))
+      (await conversationClosedIn(tx, event.conversationId, standing))
     ) {
       this.drop(event.mailboxSeq, "conversation-erased", event.type);
       return "dropped";
@@ -1853,7 +1867,7 @@ export class DepositPipeline {
       this.drop(event.mailboxSeq, "replay", event.type);
       return "dropped";
     }
-    const result = await applierOf(event.type).apply(event, tx);
+    const result = await applierOf(event.type).apply(event, tx, standing);
     if (result?.park) {
       if (result.park === "contact-pending") {
         // One kept event per sender and type (`takeContactSlot`): a newer one kept already
@@ -2717,12 +2731,16 @@ export class DepositPipeline {
             // Released first: a wait filed again below (the same seq, still held) takes it back.
             await this.deps.waiting.release(tx, row, "settled", this.now());
             if (sender === "dropped") return { landed: "dropped", why: "sender-refused" };
+            // Its standing facts read once in this transaction, as a page's deposit's are.
+            // MUTATION: none handed — the open and the applier read each fact again at each layer.
+            const standing = new DepositStanding(tx);
             const outcome = await this.openerFor(opened.kind).open(
               {
                 deposit: opened,
                 mailboxSeq: row.mailbox_seq,
                 depositedMin: row.deposited_min,
                 held,
+                standing,
               },
               tx,
             );
@@ -2737,6 +2755,7 @@ export class DepositPipeline {
                 createdMs: row.created_ms,
                 held: { mailboxId, tries: row.tries + 1, spk },
                 reviewMark: mark,
+                standing,
               },
               tx,
             );
