@@ -185,6 +185,12 @@ interface SyncEngineDeps {
    */
   onCaughtUp: (startedAtIso: string) => Promise<void>;
   /**
+   * `topic` was read to its end in this stack (a pass's or a wake's pull answered with nothing
+   * left, and not refused), whatever the other topics did. A reader whose fact is about one topic
+   * judges it here, never on `onCaughtUp`: one topic stuck behind would hold it for the session.
+   */
+  onTopicReachedEnd?: (topic: string) => void;
+  /**
    * A page of `topic` applied, in the transaction that applied it, with the
    * interval of seqs it proves complete (`pageCoverage`). Where a conversation
    * topic's page claims the message range it covers: the live sync is
@@ -1116,6 +1122,9 @@ export class SyncEngine {
         }),
       );
     }
+
+    // MUTATION: not said — the account records count current only once every topic is.
+    if (reachedEnd && !refused && this.running) this.deps.onTopicReachedEnd?.(topic);
 
     return { applied: totalApplied, latest_seq: latestSeq, complete: reachedEnd };
   }

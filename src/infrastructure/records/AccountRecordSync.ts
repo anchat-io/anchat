@@ -204,7 +204,7 @@ export class AccountRecordSync implements AccountRecords {
   private listing: Promise<void> | null = null;
   private draining = false;
   private rerun = false;
-  /** The sync engine caught up in this stack (`noteCaughtUp`). */
+  /** The records topic reached its tip in this stack (`noteCaughtUp`). */
   private caughtUp = false;
   /** A whole listing committed (read once per stack by `ensureListed`). */
   private listed = false;
@@ -571,17 +571,21 @@ export class AccountRecordSync implements AccountRecords {
   // ---------------------------------------------------------------------------
 
   /**
-   * The account's records are current on this device: the sync caught up in this stack, a whole
-   * listing committed, and no fetch is owed or in flight. A device that is not the primary does
-   * the account's door duties only then (`dutyHere`): one back after days would otherwise judge
-   * every renewal by records its siblings have since changed.
+   * The account's records are current on this device: the records topic caught up in this
+   * stack, a whole listing committed, and no fetch is owed or in flight. A device that is not the
+   * primary does the account's door duties only then (`dutyHere`): one back after days would
+   * otherwise judge every renewal by records its siblings have since changed.
    * MUTATION: always true — a device opened after a week hands every contact a door.
    */
   current(): boolean {
     return this.caughtUp && this.listed && this.nothingOwed && !this.draining;
   }
 
-  /** The sync engine reached the tip of every topic in this stack. */
+  /**
+   * The sync engine read the records topic to its tip in this stack (`onTopicReachedEnd`): what
+   * the account's siblings changed has been heard. The other topics of the account are not this
+   * fact's: one of them behind says nothing of the records.
+   */
   noteCaughtUp(): void {
     this.caughtUp = true;
     this.sayCurrentChanged();

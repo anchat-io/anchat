@@ -26,6 +26,7 @@ function build(
     deltas?: (topic: string, since: number) => Promise<unknown>;
     watch?: string[];
     onGap?: (topic: string, prunedThroughSeq: number | null) => Promise<void> | void;
+    onTopicReachedEnd?: (topic: string) => void;
   } = {},
 ) {
   const syncState = makeSyncState(opts.initialSeq ?? {});
@@ -49,6 +50,7 @@ function build(
       caughtUp.push(startedAtIso);
     },
     onGap: opts.onGap,
+    onTopicReachedEnd: opts.onTopicReachedEnd,
   } as never);
   return { engine, syncState, db, emitter, delivered, rpc, caughtUp };
 }
@@ -2054,5 +2056,45 @@ describe("a gap whose snapshot brought the cursor to the pruned mark", () => {
     answer(3);
     await stopping;
     expect(stopped).toBe(true);
+  });
+});
+
+describe("a topic read to its end is said for that topic alone", () => {
+  it("the records topic at its tip is said while another topic of the account stays behind; caught up is not", async () => {
+    const reached: string[] = [];
+    const { engine, caughtUp } = build({
+      deltas: async topic => {
+        if (topic === "user/u1/requests") throw new Error("the requests feed did not answer");
+        return { events: [], latest_seq: 4, has_more: false };
+      },
+      onTopicReachedEnd: topic => void reached.push(topic),
+    });
+    await engine.start();
+    engine.subscribeTopic("user/u1/records");
+    engine.subscribeTopic("user/u1/requests");
+    await engine.fullSync();
+    await engine.stop();
+    // A whole pass with one topic behind is no catch-up...
+    expect(caughtUp).toEqual([]);
+    // ...but the records topic was read to its tip, and is said so.
+    // MUTATION (fed by the whole pass): the records never count current in this session.
+    expect(reached).toEqual(["user/u1/records"]);
+  });
+
+  it("a topic refused (`authorized: false`) or left with more to read is not said", async () => {
+    const reached: string[] = [];
+    const { engine } = build({
+      deltas: async topic =>
+        topic === "user/u1/records"
+          ? { events: [], latest_seq: 0, has_more: false, authorized: false }
+          : { events: [], latest_seq: 0, has_more: false },
+      onTopicReachedEnd: topic => void reached.push(topic),
+    });
+    await engine.start();
+    engine.subscribeTopic("user/u1/records");
+    engine.subscribeTopic("conversation/c1");
+    await engine.fullSync();
+    await engine.stop();
+    expect(reached).toEqual(["conversation/c1"]);
   });
 });

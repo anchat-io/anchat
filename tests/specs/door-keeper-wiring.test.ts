@@ -150,7 +150,18 @@ describe("the door keeper is wired", () => {
       );
       expect(sender).not.toContain("emit(DOORS_CHANGED");
       expect(root).toContain("onCurrent: () => emitter.emit(ACCOUNT_RECORDS_CURRENT)");
-      expect(root).toContain("accountRecords.noteCaughtUp()");
+      // The records are judged on their own topic, never on the whole pass (`onCaughtUp`).
+      // MUTATION: on `onCaughtUp` — one feed behind keeps every stand-in duty off all session.
+      const caught = root.slice(
+        root.indexOf("onCaughtUp: async startedAtIso =>"),
+        root.indexOf("onCaughtUp: async startedAtIso =>") + 1_200,
+      );
+      expect(caught.slice(0, caught.indexOf("onTopicReachedEnd"))).not.toContain(
+        "accountRecords.noteCaughtUp()",
+      );
+      expect(caught).toContain(
+        "if (selfUserId && topic === recordsTopic(selfUserId)) accountRecords.noteCaughtUp();",
+      );
       expect(root).toContain("doorPassOnWait: unwireDoorPassOnWait,");
       expect(root).toContain("doorPassOnRecords: unwireDoorPassOnRecords,");
       // The keeper is told whether the records are current, and what waits on a door.

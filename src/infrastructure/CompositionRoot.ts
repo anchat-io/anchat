@@ -3735,7 +3735,15 @@ export async function createLocalFirstInfra(
     catchUp,
     onCaughtUp: async startedAtIso => {
       await noteRetryFact(SELF, "synced", startedAtIso);
-      accountRecords.noteCaughtUp();
+    },
+    // The account records are judged on their own topic: a device back after days waits for the
+    // records its siblings changed, never for every other feed of the account. One feed stuck
+    // behind (a gap the snapshot cannot heal) kept a sibling of a closed primary from every door
+    // duty for the whole session.
+    // MUTATION: on `onCaughtUp` — one topic behind and no stand-in duty runs in the session.
+    onTopicReachedEnd: topic => {
+      const selfUserId = opts.currentUserId;
+      if (selfUserId && topic === recordsTopic(selfUserId)) accountRecords.noteCaughtUp();
     },
     // "" before provisioning: the server floors a device it does not know yet at
     // now, which is right — nothing written before it exists was sealed to it.
