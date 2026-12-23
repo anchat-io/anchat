@@ -27,6 +27,7 @@ import { PAIR_CODE_ORDER_KEY, orderKeyOf } from "@/infrastructure/sync/outboxOrd
 import { LANE_SQL } from "@/infrastructure/sync/outboxLanes";
 import { DELIVERY_OPS, GRP_OPS } from "@/infrastructure/delivery/interfaces";
 import { AWAITING_DOOR_PARK_MS } from "@/config/deliveryTiming";
+import { OWN_COPIES_ENDED, OWN_COPY_APART } from "@/data/repositories/DepositJobRepository";
 import { baseSeqOf } from "@/infrastructure/sync/outboxVersion";
 import { logger } from "@/infrastructure/logger";
 
@@ -568,6 +569,10 @@ async function closeIfSupersededInflight(
   return true;
 }
 
+/** Row `outbox` has no job still to be sealed or sent (a `forgetSendCapsulesOf` condition). */
+const OPEN_TO_SEND_NONE = `NOT EXISTS (SELECT 1 FROM deposit_jobs j
+    WHERE j.outbox_id = outbox.outbox_id AND j.state IN ('PLANNED', 'SEALED'))`;
+
 /**
  * Rows settle (sent, or refused for good): what the sends on their way kept in memory of what
  * they carry goes with them (`sendCapsules.ts`), read from their payloads before the settle
@@ -728,14 +733,18 @@ const BODY_ERASED_PAYLOAD = (r: string) =>
             '$.body_erased', json('true'))`;
 
 /**
- * Row `r` may lose its body: a body row with valid JSON that no job waits on for a door. A
+ * Row `r` may lose its body: a body row with valid JSON none of whose jobs is still open. A
  * group row SYNCED with jobs waiting for a door is revived when the door arrives
- * (`reviveSynced`) and seals from its plan again; it keeps its body until it settles for good.
+ * (`reviveSynced`) and seals from its plan again, and a pairwise row is SYNCED on its recipient's
+ * copies while its own copies are still to be sealed and sent (`OWN_COPY_APART`); each keeps its
+ * body until its last job ends (`forgetSettledBody`).
+ * MUTATION: `AWAITING_DOOR` alone — an own copy still to be sealed finds its planned event gone.
  */
 const BODY_ERASABLE = (r: string) =>
   `${BODY_ROW(r)} AND json_valid(${r}.payload)
    AND NOT EXISTS (SELECT 1 FROM deposit_jobs j
-                    WHERE j.outbox_id = ${r}.outbox_id AND j.state = 'AWAITING_DOOR')`;
+                    WHERE j.outbox_id = ${r}.outbox_id
+                      AND j.state IN ('PLANNED', 'SEALED', 'AWAITING_DOOR'))`;
 
 /** A settled row's payload: without its body when it may lose it (`BODY_ERASABLE`). */
 const SETTLED_PAYLOAD_SQL = `CASE WHEN ${BODY_ERASABLE("outbox")} THEN ${BODY_ERASED_PAYLOAD("outbox")} ELSE payload END`;
@@ -768,13 +777,29 @@ export async function eraseSettledBodiesOfMessage(tx: Tx, messageId: string): Pr
        AND CASE WHEN json_valid(outbox.payload) THEN json_extract(outbox.payload, '$.body.message_id') END = ?))
    AND (outbox.status = 'SYNCED' OR (outbox.status = 'FAILED' AND outbox.terminal = 1))`;
   const ownedArgs = [messageId, editFrom, editTo, readdressFrom, readdressTo, messageId];
-  // A SYNCED row keeps jobs only while one waits for a door (`DepositScheduler`: the settle
-  // deletes them otherwise); all of them go, or the row would never be pruned.
-  await tx.execute(
+  // A SYNCED row keeps jobs only while one is open (`DepositScheduler`: a group's copy waiting
+  // for a door, a pairwise act's own copies); all of them go, or the row would never be pruned,
+  // and an own copy still to go would deliver a deleted message.
+  const ended = await tx.execute(
     `DELETE FROM deposit_jobs
       WHERE outbox_id IN (SELECT outbox_id FROM outbox WHERE outbox.status = 'SYNCED' AND ${owned})`,
     ownedArgs,
   );
+  // A later act's own copy may have waited behind these (`OWN_COPY_BEHIND_OLDER`): looked at again.
+  // MUTATION: not said — an edit's own copy behind the erased send waits for an unrelated wake.
+  if (ended.rowsAffected > 0) tx.emit(OWN_COPIES_ENDED);
+  // What the sends kept in memory of the bodies erased below goes with them, in this transaction.
+  // MUTATION: not forgotten — a deleted message's text stays in memory until the background ends.
+  if (sendCapsulesHeld() > 0) {
+    const erased = await tx.getAll<{ outbox_id: string }>(
+      `SELECT outbox_id FROM outbox WHERE ${owned} AND ${BODY_ERASABLE("outbox")}`,
+      ownedArgs,
+    );
+    await forgetSendCapsulesOf(
+      tx,
+      erased.map(r => r.outbox_id),
+    );
+  }
   const res = await tx.execute(
     `UPDATE outbox SET payload = ${BODY_ERASED_PAYLOAD("outbox")}
       WHERE ${owned} AND ${BODY_ERASABLE("outbox")}
@@ -884,9 +909,15 @@ export async function releaseDeadlineWait(
 const WAITS_ONLY_FOR_DOOR = (o: string) =>
   `${o}.op IN (${DM_OPS_SQL})
    AND EXISTS (SELECT 1 FROM deposit_jobs dj
-                WHERE dj.outbox_id = ${o}.outbox_id AND dj.state = 'AWAITING_DOOR')
+                WHERE dj.outbox_id = ${o}.outbox_id AND dj.state = 'AWAITING_DOOR'
+                  AND NOT ${OWN_COPY_APART("dj", o)})
+   -- An own copy apart from its row (stepped by the own-copy runner) is not the row's to do:
+   -- counted, a row whose recipient copy waits for a door is selected, finds nothing to do
+   -- and is handed back, again and again.
+   -- MUTATION: counted — the row spins between the selector and the scheduler.
    AND NOT EXISTS (SELECT 1 FROM deposit_jobs dj
-                    WHERE dj.outbox_id = ${o}.outbox_id AND dj.state IN ('PLANNED', 'SEALED'))`;
+                    WHERE dj.outbox_id = ${o}.outbox_id AND dj.state IN ('PLANNED', 'SEALED')
+                      AND NOT ${OWN_COPY_APART("dj", o)})`;
 
 /**
  * Row `o` is a delivery-plane row with nothing to do but wait for a door: its
@@ -907,7 +938,8 @@ const AWAITS_DOOR = (o: string) =>
    -- MUTATION: dropped — a pairwise row waiting a month is never selected, so never parked.
    AND NOT EXISTS (SELECT 1 FROM deposit_jobs dj
                     WHERE dj.outbox_id = ${o}.outbox_id AND dj.state = 'AWAITING_DOOR'
-                      AND dj.awaiting_since_ms <= ?)`;
+                      AND dj.awaiting_since_ms <= ?
+                      AND NOT ${OWN_COPY_APART("dj", o)})`;
 
 /** The `?` of `AWAITS_DOOR`: a copy waiting since then or earlier has waited long enough. */
 const awaitsDoorCutoff = (): number => Date.now() - AWAITING_DOOR_PARK_MS;
@@ -1495,13 +1527,31 @@ export class OutboxRepository implements IOutboxRepository {
    */
   async markSynced(outboxId: string, tx?: Tx, opts?: TxOptions): Promise<void> {
     await this.settle(tx, opts, async t => {
-      await forgetSendCapsulesOf(t, [outboxId]);
+      // An own copy still to be sealed or sent is a send on its way: what it opens stays in
+      // memory until its last job ends (`forgetSettledBody`), as it did while the row waited.
+      // MUTATION: forgotten here — a phone locked right after the tick holds its own copies to
+      //   the unlock.
+      await forgetSendCapsulesOf(t, [outboxId], OPEN_TO_SEND_NONE);
       return t.execute(
         `UPDATE outbox SET status = 'SYNCED', synced_at = ?, payload = ${SETTLED_PAYLOAD_SQL}
           WHERE outbox_id = ?`,
         [new Date().toISOString(), outboxId],
       );
     });
+  }
+
+  /**
+   * A SYNCED row whose last job ended (an own copy that outlived the row's settle): what the
+   * jobs needed of it goes now — its body, as `markSynced` would have taken it then, and what
+   * its send kept in memory. Nothing for a row that is not SYNCED, or one with a job still open.
+   */
+  async forgetSettledBody(outboxId: string, tx: Tx): Promise<void> {
+    await forgetSendCapsulesOf(tx, [outboxId], `status = 'SYNCED' AND ${OPEN_TO_SEND_NONE}`);
+    await tx.execute(
+      `UPDATE outbox SET payload = ${SETTLED_PAYLOAD_SQL}
+        WHERE outbox_id = ? AND status = 'SYNCED'`,
+      [outboxId],
+    );
   }
 
   /**

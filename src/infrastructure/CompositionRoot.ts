@@ -5140,6 +5140,8 @@ export async function createLocalFirstInfra(
     backoffMs: OUTBOX_BACKOFF_MS,
     // Bound late: the flusher is built below and kicked only once it runs.
     kickOutbox: () => outboxFlusher.kick(),
+    // The own-copy runner steps nothing while the account's socket is down.
+    connected: () => rpc.getConnectionState() === "connected",
     // A message version records the device and session each copy was sealed
     // on, in the seal's transaction: a contact's retry is answered from it.
     addressed: messageAddressedDeviceRepo,
@@ -5192,7 +5194,11 @@ export async function createLocalFirstInfra(
     armed: true,
   });
   const offHistoryWaits = registerReopenJob(REOPEN_JOBS.historyWaits, {
-    run: () => outboxFlusher.releaseOnNextPass({ reason: HISTORY_LOCKED_REASON }),
+    run: () => {
+      // The own copies apart from their rows that met the closed vault, beside the rows.
+      delivery.scheduler.historyUnlocked();
+      return outboxFlusher.releaseOnNextPass({ reason: HISTORY_LOCKED_REASON });
+    },
     stillOpen: () => deliveryVault.isOpen(),
     armed: true,
   });
@@ -7255,6 +7261,10 @@ export async function createLocalFirstInfra(
     ),
   );
   const unwireMailboxConnect = rpc.onStateChange(state => {
+    // The own copies held while the socket was down go on now, whatever the session's standing
+    // (a no-op before the runner started): a session briefly unbound held them too.
+    // MUTATION: not woken, or only while acting — they wait for their next due time.
+    if (state === "connected") delivery.scheduler.connectionBack();
     // `acting`: a push wake pulls by its own way; the door and group-log passes wait
     // for its release, whose serving run pulls and asks again.
     if (state === "connected" && membership.acting()) {
@@ -7337,6 +7347,10 @@ export async function createLocalFirstInfra(
             );
           }
         },
+        // The own copies apart from their settled rows count as work in the drain before the
+        // app is suspended (`DepositScheduler.ownCopiesGoing`).
+        // MUTATION: not passed — leaving the app right after a send suspends it before they go.
+        ownCopiesGoing: () => delivery.scheduler.ownCopiesGoing(),
         stop: () => {
           deliveriesStopped = true;
           settleRelationsWaiters(false);
@@ -8619,6 +8633,18 @@ export async function createLocalFirstInfra(
       );
       // What onboarding queued goes now, in its order (see the bootstrap above).
       await outboxFlusher.start();
+      // This account's own copies that outlived their rows' settle go on beside the outbox, once
+      // the relations (the doors they go through) stand: never behind the arrivals, a second
+      // phone's copy is something a person sees.
+      // MUTATION: not started — a copy left by a kill reaches the other phone only when a door
+      //   arrives.
+      lifetime.run(
+        "delivery.own_copies_start",
+        async () => {
+          if (await whenRelationsWired()) await delivery.scheduler.startOwnCopies();
+        },
+        err => logStepFailure("delivery.own_copies_start_failed", err),
+      );
       await syncEngine.start();
       // What the account's signature owed the unlock in an earlier process (a lost roster
       // change, re-keys, departures, session ends, migration 0322): the account is live now.

@@ -363,7 +363,15 @@ interface OutboxFlusherDeps {
    * it beside the pass — its copies wait out their jitter and their doors —
    * and settles the row itself. `stop` waits for what it runs.
    */
-  deliveries: { run(row: OutboxRow): Promise<void>; stop(): Promise<void> };
+  deliveries: {
+    run(row: OutboxRow): Promise<void>;
+    stop(): Promise<void>;
+    /**
+     * Whether the delivery plane's own copies, apart from their settled rows, are still going (a
+     * pass or a copy in flight, or one due now): the drain counts them as work (`drainDue`).
+     */
+    ownCopiesGoing?(): Promise<boolean>;
+  };
   /**
    * The group log's write loop: a `grp.log-append` row is never sent as an
    * RPC. The flusher claims it and runs `GroupLogWriter.run` beside the pass; the writer
@@ -1238,6 +1246,11 @@ export class OutboxFlusher {
       ) {
         return 1;
       }
+      // This account's own copies of a message SYNCED at its recipient's copies: what the same
+      // drain covered while they held their row. Waiting for a door, a backoff or the connection,
+      // they are not counted (nothing would land in the window).
+      // MUTATION: not counted — leaving the app right after a send suspends it before they go.
+      if (await this.deps.deliveries.ownCopiesGoing?.()) return 1;
       // While this build is refused, what is due is held — but a way out the
       // pass is sending (above). Counted, the held rows kept the background
       // task to its deadline on every backgrounding, sending nothing.

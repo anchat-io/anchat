@@ -220,7 +220,7 @@ export class AccountRecordSync implements AccountRecords {
   /** A gap of the records topic seen before the device served: listed whole once it does. */
   private gapOwed = false;
   private wasCurrent = false;
-  /** What `records.current_changed` said last (a development build's line): not current at the start. */
+  /** What `records.current_changed` said last (a development build's line): false at first. */
   private currentSaid = false;
   /** This device's id once read (`ownDeviceId`), for the lines a laid record writes. */
   private deviceId: string | null = null;

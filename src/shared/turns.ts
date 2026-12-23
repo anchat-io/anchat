@@ -113,7 +113,7 @@ export class Turns {
   /**
    * Hand free turns to waiters: a step that is not `behind` first, in the order they came,
    * then `behind` ones while their bound allows.
-   * MUTATION: one queue in arrival order — a person's step waits behind an own copy that came first.
+   * MUTATION: one queue in arrival order — a person's step waits behind an earlier own copy.
    */
   private pass(): void {
     for (;;) {

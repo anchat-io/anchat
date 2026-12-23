@@ -20,7 +20,7 @@
  * scheduler reads a job right after writing it, and the read connection lags.
  */
 
-import { GROUP_CONTENT_EVENT_TYPES } from "@/data/crypto/v2/groupEvent";
+import { GROUP_CONTENT_EVENT_TYPES, GROUP_CONTROL_EVENT_TYPES } from "@/data/crypto/v2/groupEvent";
 import type { ReadVia, Tx } from "@/infrastructure/db";
 import { JOB_REFUSAL_NOT_A_MEMBER } from "@/shared/sendFailure";
 
@@ -62,6 +62,113 @@ interface DbHandle {
 export function isTerminalJob(job: Pick<DepositJobRow, "state">): boolean {
   return job.state === "DEPOSITED" || job.state === "REFUSED";
 }
+
+/** Whether a job is still open: to be sealed, to be sent, or waiting for a door. */
+export function isOpenJob(job: Pick<DepositJobRow, "state">): boolean {
+  return !isTerminalJob(job);
+}
+
+/**
+ * Said after a commit that ended jobs another act's own copy may wait behind (a deleted message's
+ * erase, `eraseSettledBodiesOfMessage`): the own-copy runner looks again (`DepositScheduler`).
+ */
+export const OWN_COPIES_ENDED = "own_copies_ended";
+
+/** Every group event type, as SQL: a row whose planned event is one is a group's. */
+const GROUP_EVENT_TYPES_SQL = [...GROUP_CONTENT_EVENT_TYPES, ...GROUP_CONTROL_EVENT_TYPES]
+  .map(t => `'${t}'`)
+  .join(", ");
+
+/**
+ * Job `j` of outbox row `o` is an own copy that runs APART from its row: this account's own copy
+ * of a pairwise act that has a recipient's copy (a job with `own_copy = 0`). The act is the
+ * recipient's: its row is settled on the recipient's copies alone, and the own copies are stepped
+ * beside it, one at a time per own device (`DepositScheduler`'s own-copy runner). Such a job
+ * never holds its row in the selector, never parks it, and a door that wakes it revives no row.
+ * A group row's own copies and a row with no recipient's copy (an own-devices control, a copy
+ * for ONE own device) are their row's, as before. The ONE statement of the rule: the job
+ * repository and the outbox's selector both read it, as the scheduler's `ownCopiesApart` does.
+ */
+export const OWN_COPY_APART = (j: string, o: string): string =>
+  `(${j}.own_copy = 1
+   AND COALESCE(CASE WHEN json_valid(${o}.payload)
+                     THEN json_extract(${o}.payload, '$.planned.type') END, '')
+       NOT IN (${GROUP_EVENT_TYPES_SQL})
+   AND EXISTS (SELECT 1 FROM deposit_jobs apart_peer
+                WHERE apart_peer.outbox_id = ${j}.outbox_id AND apart_peer.own_copy = 0))`;
+
+/**
+ * The ops that act on a message of a DM by its id (`message_id`, a delete's `message_ids`).
+ * Their row has no parent once the message's send is SYNCED (`pendingCreateJobOf` links only to
+ * an unsettled send), and the send is SYNCED at its recipient's copies: so its own copies are
+ * found by the message they act on, never by the link.
+ */
+const OPS_ON_A_DM_MESSAGE_SQL = `'dm.edit', 'dm.delete', 'dm.pin', 'dm.react'`;
+
+/**
+ * Job `j` of row `o` waits behind an older act's own copy to the same own device: an older row
+ * (insertion order) that `o` depends on still has an own copy open for that device, or a
+ * placeholder not yet read into devices (it may be for that device). `o` depends on an older row
+ * of the same `order_key` of the same account, on its parent, and — for an edit, a delete, a pin
+ * or a reaction of a DM's message — on that message's send (`dm.send`, keyed by the message id):
+ * the send is SYNCED at its recipient's copies, so a later act on it carries no parent while its
+ * own copies may still be on their way, and an own device given the act first drops it. So a
+ * second phone receives a reaction after the reaction it replaces, and an edit or a delete after
+ * its message; rows with no key, no parent and no message of their own (messages) do not wait
+ * for each other. A placeholder (`recipient_device = ''`) never waits: reading the own list
+ * delivers nothing.
+ * Driven from the open own jobs (`idx_deposit_jobs_awaiting`: this account's own copies still to
+ * go), never from the outbox's settled rows.
+ * MUTATION: the device not matched — one own device away holds every later copy to every other.
+ * MUTATION: the message's send not asked — an edit's own copy passes the send's in backoff.
+ */
+const OWN_COPY_BEHIND_OLDER = (j: string, o: string): string =>
+  `(${j}.recipient_device <> ''
+   AND EXISTS (SELECT 1 FROM deposit_jobs older_job JOIN outbox older
+                 ON older.outbox_id = older_job.outbox_id
+                WHERE older_job.recipient_user_id = ${j}.recipient_user_id
+                  AND older_job.state IN ('PLANNED', 'SEALED', 'AWAITING_DOOR')
+                  AND older_job.own_copy = 1
+                  AND (older_job.recipient_device = ${j}.recipient_device
+                       OR older_job.recipient_device = '')
+                  AND older.rowid < ${o}.rowid
+                  AND ((${o}.order_key IS NOT NULL AND older.user_id = ${o}.user_id
+                        AND older.order_key = ${o}.order_key)
+                       OR older.outbox_id = ${o}.parent_outbox_id
+                       OR (older.op = 'dm.send' AND older.user_id = ${o}.user_id
+                           AND ${o}.op IN (${OPS_ON_A_DM_MESSAGE_SQL})
+                           AND older.idempotency_key IN (
+                             SELECT CASE WHEN json_valid(${o}.payload)
+                                         THEN json_extract(${o}.payload, '$.message_id') END
+                              UNION ALL
+                             SELECT value FROM json_each(
+                               CASE WHEN json_valid(${o}.payload) THEN ${o}.payload ELSE '{}' END,
+                               '$.message_ids'))))))`;
+
+/**
+ * Job `j` of row `o` is an own copy apart from its row that may be stepped, of this account's open
+ * jobs (`?` the account, then the attempt bound): open, attempts left, not behind an older one.
+ */
+const OWN_COPY_STEPPABLE = `j.recipient_user_id = ? AND j.state IN ('PLANNED', 'SEALED')
+    AND j.own_copy = 1 AND j.attempts < ?
+    AND ${OWN_COPY_APART("j", "o")}
+    AND NOT ${OWN_COPY_BEHIND_OLDER("j", "o")}`;
+
+/**
+ * What the own-copy runner may step at `?` (after the account and the attempt bound): for each
+ * own device, its earliest due copy in the order the acts were made, and every due placeholder
+ * (one read of the own list expands them all). Exported for the plan check of its spec.
+ * MUTATION: every due copy answered — each pass reads and hands over thousands of rows.
+ */
+export const OWN_COPIES_DUE_SQL = `SELECT * FROM (
+    SELECT j.*, o.rowid AS act_seq,
+           ROW_NUMBER() OVER (PARTITION BY j.recipient_device ORDER BY o.rowid, j.job_id)
+             AS device_rank
+      FROM deposit_jobs j JOIN outbox o ON o.outbox_id = j.outbox_id
+     WHERE ${OWN_COPY_STEPPABLE}
+       AND MAX(j.not_before_ms, COALESCE(j.next_attempt_ms, 0)) <= ?)
+   WHERE recipient_device = '' OR device_rank = 1
+   ORDER BY act_seq, job_id`;
 
 /** A copy to an account this device erased under its verified vanish (`erasePeerVanished`). */
 export const JOB_REFUSAL_ACCOUNT_VANISHED = "account-vanished";
@@ -443,20 +550,77 @@ export class DepositJobRepository {
    * outbox rows they belong to.
    */
   async wakeAwaiting(recipientUserId: string): Promise<string[]> {
+    // The rows to select again: not those whose woken jobs are only own copies apart from them
+    // (`OWN_COPY_APART`): the own-copy runner steps those, and their row stays as it is.
+    // MUTATION: every row answered — a settled message is revived by each own door that arrives.
     const rows = await this.db.getAllFresh<{ outbox_id: string }>(
-      `SELECT DISTINCT outbox_id FROM deposit_jobs
-        WHERE recipient_user_id = ? AND state = 'AWAITING_DOOR'`,
+      `SELECT DISTINCT j.outbox_id FROM deposit_jobs j JOIN outbox o ON o.outbox_id = j.outbox_id
+        WHERE j.recipient_user_id = ? AND j.state = 'AWAITING_DOOR'
+          AND NOT ${OWN_COPY_APART("j", "o")}`,
       [recipientUserId],
     );
-    if (rows.length === 0) return [];
-    await this.db.execute(
+    const woken = await this.db.execute(
       `UPDATE deposit_jobs
           SET state = CASE WHEN blob IS NOT NULL THEN 'SEALED' ELSE 'PLANNED' END,
               awaiting_since_ms = NULL, next_attempt_ms = NULL
         WHERE recipient_user_id = ? AND state = 'AWAITING_DOOR'`,
       [recipientUserId],
     );
+    if (woken.rowsAffected === 0) return [];
     return rows.map(r => r.outbox_id);
+  }
+
+  /**
+   * The own copies apart from their rows (`OWN_COPY_APART`) of `selfUserId` that may be stepped
+   * at `nowMs` (`OWN_COPIES_DUE_SQL`): open, due, with attempts left, and behind no older act's
+   * own copy they depend on (`OWN_COPY_BEHIND_OLDER`) — the earliest per own device, in the
+   * order the acts were made, and every due placeholder.
+   */
+  async ownCopiesDue(
+    selfUserId: string,
+    nowMs: number,
+    maxAttempts: number,
+  ): Promise<DepositJobRow[]> {
+    return this.db.getAllFresh<DepositJobRow>(OWN_COPIES_DUE_SQL, [selfUserId, maxAttempts, nowMs]);
+  }
+
+  /**
+   * When the next own copy apart from its row comes due strictly AFTER `afterMs` (the instant the
+   * runner read what is due), or null when none does without something else happening first (a
+   * door, an older copy answered, the next stack). Read with the rule `ownCopiesDue` reads, so a
+   * copy held behind an older one is never counted here. A copy due at or before `afterMs` is the
+   * due read's: stepped then, or woken by its device's work in flight ending.
+   * MUTATION: copies due now counted — a copy in flight arms a wake at once, again and again.
+   */
+  async ownCopiesNextDueMs(
+    selfUserId: string,
+    maxAttempts: number,
+    afterMs: number,
+  ): Promise<number | null> {
+    const rows = await this.db.getAllFresh<{ at: number | null }>(
+      `SELECT MIN(MAX(j.not_before_ms, COALESCE(j.next_attempt_ms, 0))) AS at
+         FROM deposit_jobs j JOIN outbox o ON o.outbox_id = j.outbox_id
+        WHERE ${OWN_COPY_STEPPABLE}
+          AND MAX(j.not_before_ms, COALESCE(j.next_attempt_ms, 0)) > ?`,
+      [selfUserId, maxAttempts, afterMs],
+    );
+    return rows[0]?.at ?? null;
+  }
+
+  /**
+   * At a stack's start: the own copies apart from their rows that ran out of attempts in an
+   * earlier one try afresh, as a parked row's do when the boot sends it again.
+   */
+  async restartExhaustedOwn(maxAttempts: number): Promise<number> {
+    const res = await this.db.execute(
+      `UPDATE deposit_jobs SET attempts = 0, next_attempt_ms = NULL
+        WHERE job_id IN (
+          SELECT j.job_id FROM deposit_jobs j JOIN outbox o ON o.outbox_id = j.outbox_id
+           WHERE j.state IN ('PLANNED', 'SEALED') AND j.attempts >= ?
+             AND ${OWN_COPY_APART("j", "o")})`,
+      [maxAttempts],
+    );
+    return res.rowsAffected;
   }
 
   /**
@@ -487,32 +651,38 @@ export class DepositJobRepository {
   }
 
   /**
-   * Jobs of a SYNCED row (a group row whose waiting jobs outlived it) that waited
-   * for a door longer than `parkMs` are refused, by name: the member has been away
-   * a month. Only those: a row not yet SYNCED (a pairwise copy
-   * waiting for its hand-over) is decided by the scheduler's settle, which PARKS
-   * it — refused here, its row would be refused and the send compensated.
+   * Jobs that waited for a door longer than `parkMs` are refused, by name: the member has been
+   * away a month. Only those of a SYNCED row (a group row whose waiting jobs outlived it, a
+   * pairwise row's own copies), and own copies apart from their row whatever its state
+   * (`OWN_COPY_APART`: the copy alone ends, the act was the recipient's). A pairwise row's
+   * recipient copy not yet SYNCED (waiting for its hand-over) is decided by the scheduler's
+   * settle, which PARKS it — refused here, its row would be refused and the send compensated.
    */
   async expireStaleAwaiting(
     nowMs: number,
     parkMs: number,
     tx: Tx,
-  ): Promise<Array<{ outbox_id: string; recipient_user_id: string }>> {
+  ): Promise<Array<{ outbox_id: string; recipient_user_id: string; own_copy: number }>> {
     // The jobs this refuses, read first in the same transaction (the same predicate): each one's
     // planner is told in it (`onWaitingCopyExpired`), never pruned in silence.
-    const rows = await tx.getAll<{ outbox_id: string; recipient_user_id: string }>(
-      `SELECT outbox_id, recipient_user_id FROM deposit_jobs
-        WHERE state = 'AWAITING_DOOR' AND awaiting_since_ms <= ?
-          AND outbox_id IN (SELECT outbox_id FROM outbox WHERE status = 'SYNCED')`,
+    // MUTATION: own copies apart left out — one waiting on an unsettled row is tried for ever.
+    const stale = `SELECT j.job_id FROM deposit_jobs j JOIN outbox o ON o.outbox_id = j.outbox_id
+        WHERE j.state = 'AWAITING_DOOR' AND j.awaiting_since_ms <= ?
+          -- MUTATION: unscoped — a pairwise row's placeholder is refused and its send undone.
+          AND (o.status = 'SYNCED' OR ${OWN_COPY_APART("j", "o")})`;
+    const rows = await tx.getAll<{
+      outbox_id: string;
+      recipient_user_id: string;
+      own_copy: number;
+    }>(
+      `SELECT outbox_id, recipient_user_id, own_copy FROM deposit_jobs WHERE job_id IN (${stale})`,
       [nowMs - parkMs],
     );
     await tx.execute(
       `UPDATE deposit_jobs
           SET state = 'REFUSED', refusal = 'awaiting-door-expired', awaiting_since_ms = NULL,
               next_attempt_ms = NULL
-        WHERE state = 'AWAITING_DOOR' AND awaiting_since_ms <= ?
-          -- MUTATION: unscoped — a pairwise row's placeholder is refused and its send undone.
-          AND outbox_id IN (SELECT outbox_id FROM outbox WHERE status = 'SYNCED')`,
+        WHERE job_id IN (${stale})`,
       [nowMs - parkMs],
     );
     return rows;

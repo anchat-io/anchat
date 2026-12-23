@@ -52,6 +52,7 @@ import { RpcError, type OutboxRow } from "@/infrastructure/sync/types";
 import { refusalOfCopies } from "@/shared/sendFailure";
 import { TokensExhaustedError } from "@/infrastructure/tokens/TokenWallet";
 import { StackClosedError } from "@/infrastructure/infraLifetime";
+import { HistoryLockedError } from "@/data/crypto/v2/historyVault";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const BOB = "22222222-2222-4222-8222-222222222222";
@@ -172,6 +173,12 @@ interface Script {
   /** The doors held as the person's (`pool.raise`), and released. */
   raised?: string[];
   released?: string[];
+  /** Each seal's device and the event body it sealed, in the order sealed. */
+  sealedBodies?: Array<{ deviceId: string; body: number }>;
+  /** Whether the account's connection is up (absent: up). */
+  connected?: () => boolean;
+  /** Thrown by the own seal's open (the vault closed), when it answers one. */
+  openThrows?: () => Error | null;
 }
 
 function build(s: Script): DepositScheduler {
@@ -180,7 +187,7 @@ function build(s: Script): DepositScheduler {
   s.how ??= [];
   s.claims ??= [];
   let doorReads = 0;
-  return new DepositScheduler({
+  const built = new DepositScheduler({
     db: f.db,
     outbox,
     jobs,
@@ -266,8 +273,9 @@ function build(s: Script): DepositScheduler {
       },
     },
     sealer: {
-      sealDepositFor: async (_tx, _body, target, _self, how) => {
+      sealDepositFor: async (_tx, body, target, _self, how) => {
         s.sealed!.push(target.deviceId);
+        s.sealedBodies?.push({ deviceId: target.deviceId, body: body[0] });
         s.how!.push({
           deviceId: target.deviceId,
           tell: how.tell,
@@ -337,7 +345,11 @@ function build(s: Script): DepositScheduler {
     },
     ownSeal: {
       seal: async bytes => Buffer.from(bytes).toString("base64"),
-      open: async sealed => new Uint8Array(Buffer.from(sealed, "base64")),
+      open: async sealed => {
+        const thrown = s.openThrows?.();
+        if (thrown) throw thrown;
+        return new Uint8Array(Buffer.from(sealed, "base64"));
+      },
     },
     selfUserId: ME,
     selfDeviceId: async () => "me-this",
@@ -346,7 +358,25 @@ function build(s: Script): DepositScheduler {
     kick: () => {},
     peerCopyAwaitsDoor: userId => void (s.awaited ??= []).push(userId),
     uniform: s.uniform ?? (() => 0),
+    ...(s.connected ? { connected: s.connected } : {}),
   });
+  // The stack's start: the own copies apart from their rows are stepped from now on. A restart
+  // that failed is the caller's to say (the composition root's job); the runner runs anyway.
+  built.startOwnCopies().catch(() => undefined);
+  return built;
+}
+
+/** Every own copy of `outboxId` answered: none open (or its jobs gone with the row). */
+async function ownCopiesAnswered(outboxId: string): Promise<void> {
+  await until(async () =>
+    (await jobs.ofOutbox(outboxId, "fresh")).every(
+      j =>
+        j.own_copy === 0 ||
+        j.state === "DEPOSITED" ||
+        j.state === "REFUSED" ||
+        j.state === "AWAITING_DOOR",
+    ),
+  );
 }
 
 const mailbox = (n: number) => n.toString(16).padStart(32, "0");
@@ -477,7 +507,7 @@ describe("jitter", () => {
 });
 
 describe("what the jobs make of the row", () => {
-  it("sent once every PEER copy landed; SYNCED once the own copies did too", async () => {
+  it("sent and SYNCED once every PEER copy landed; the own copy lands beside it, and the jobs go with the last", async () => {
     scheduler = build({
       peerDoors: [door("d1")],
       ownDoor: door("own"),
@@ -488,8 +518,9 @@ describe("what the jobs make of the row", () => {
     await scheduler.run(row);
     expect(heard).toEqual([{ op: "dm.send", outcome: "sent" }]);
     expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    await until(async () => (await jobsOf(row.outbox_id)).length === 0);
     expect(deposits.map(d => d.mailbox_id).sort()).toEqual([mailbox(1), mailbox(2), mailbox(3)]);
-    // The jobs go with the settled row.
+    // The jobs go with the last copy of the settled row.
     expect(await jobsOf(row.outbox_id)).toEqual([]);
   });
 
@@ -515,9 +546,7 @@ describe("what the jobs make of the row", () => {
     // MUTATION: the own list read in the plan — no job is written until it answers.
     await until(async () => (await jobsOf(row.outbox_id)).length >= 3);
     const planned = await jobsOf(row.outbox_id);
-    expect(
-      planned.map(j => [j.recipient_user_id, j.recipient_device, j.own_copy]).sort(),
-    ).toEqual(
+    expect(planned.map(j => [j.recipient_user_id, j.recipient_device, j.own_copy]).sort()).toEqual(
       [
         [BOB, "bob-1", 0],
         [BOB, "bob-2", 0],
@@ -529,6 +558,7 @@ describe("what the jobs make of the row", () => {
     ownRead();
     await run;
     expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    await until(() => deposits.length === 3);
     expect(deposits.map(d => d.mailbox_id).sort()).toEqual([mailbox(1), mailbox(2), mailbox(3)]);
   });
 
@@ -674,6 +704,7 @@ describe("what the jobs make of the row", () => {
     scheduler = build(s);
     const row = await queueSend();
     await scheduler.run(row);
+    await until(() => s.claims!.length === 3);
     const byDevice = Object.fromEntries(s.claims!.map(c => [c.deviceId, c.claim]));
     // MUTATION: every copy claims — twenty acts an hour spend the door's claim
     // budget and the chat's deposits stop (RATE_LIMITED door_key_claim_budget).
@@ -731,6 +762,9 @@ describe("what the jobs make of the row", () => {
     scheduler = build(script);
     const row = await queueSend();
     await scheduler.run(row);
+    await until(async () =>
+      (await jobsOf(row.outbox_id)).some(j => j.own_copy === 1 && j.state === "AWAITING_DOOR"),
+    );
     // MUTATION (`own ||` rethrow): the row fails and nobody gets the message.
     expect(script.closed).toEqual(["own"]);
     expect(script.replenished).toBe(1);
@@ -750,6 +784,9 @@ describe("what the jobs make of the row", () => {
     scheduler = build(script);
     const row = await queueSend();
     await scheduler.run(row);
+    await until(async () =>
+      (await jobsOf(row.outbox_id)).some(j => j.own_copy === 1 && j.state === "AWAITING_DOOR"),
+    );
     const own = (await jobsOf(row.outbox_id)).filter(j => j.own_copy === 1);
     // MUTATION (`job.own_copy === 0` on the seal's DOOR_CLOSED): refused, the door never marked.
     expect(own.map(j => j.state)).toEqual(["AWAITING_DOOR"]);
@@ -799,7 +836,7 @@ describe("what the jobs make of the row", () => {
   });
 
   it("an own list that cannot be read never holds the peers' copies: named, the own copy waits", async () => {
-    const warn = jest.spyOn(logger, "warn");
+    const info = jest.spyOn(logger, "info");
     const script: Script = {
       peerDoors: [door("d1")],
       ownDoor: door("own"),
@@ -810,17 +847,22 @@ describe("what the jobs make of the row", () => {
     scheduler = build(script);
     const row = await queueSend();
     await scheduler.run(row);
+    await until(() => info.mock.calls.some(c => c[0] === "delivery.own_list_unread"));
     // MUTATION (rethrown): one unreadable own door holds every message to every contact.
     expect(heard).toEqual([{ op: "dm.send", outcome: "sent" }]);
-    expect(warn).toHaveBeenCalledWith(
+    // Said in a development build (the runner's course), with the socket's failure.
+    expect(info).toHaveBeenCalledWith(
       "delivery.own_list_unread",
       expect.objectContaining({ failure: "unopened" }),
     );
     const own = (await jobsOf(row.outbox_id)).filter(j => j.own_copy === 1);
     expect(own.map(j => j.recipient_device)).toEqual([""]);
+    // Waiting for the connection is no attempt of the copy's.
+    expect(own[0].attempts).toBe(0);
+    info.mockRestore();
   });
 
-  it("own copies do not gate sent: an own copy with no door leaves the row waiting, the act sent", async () => {
+  it("own copies do not gate the act: an own copy with no door leaves the row SYNCED, the copy and its event kept", async () => {
     scheduler = build({
       peerDoors: [door("d1")],
       ownDoor: null,
@@ -831,7 +873,16 @@ describe("what the jobs make of the row", () => {
     await scheduler.run(row);
     // MUTATION: own copies counted in the deciding set — "sent" never heard.
     expect(heard).toEqual([{ op: "dm.send", outcome: "sent" }]);
-    expect(await rowStatus(row.outbox_id)).toBe("PENDING");
+    // MUTATION: SYNCED only once the own copies are answered — the row waits for an own door.
+    expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    await until(async () =>
+      (await jobsOf(row.outbox_id)).some(j => j.own_copy === 1 && j.state === "AWAITING_DOOR"),
+    );
+    const own = (await jobsOf(row.outbox_id)).filter(j => j.own_copy === 1);
+    expect(own.map(j => j.state)).toEqual(["AWAITING_DOOR"]);
+    // The planned event is kept on the settled row while its own copy waits.
+    const payload = JSON.parse((await outbox.findById(row.outbox_id))!.payload);
+    expect(typeof payload.planned.body_sealed).toBe("string");
   });
 
   it("every peer copy refused: the row is refused for good and the planner told", async () => {
@@ -1123,6 +1174,7 @@ describe("what each copy tells, and its urgent bit", () => {
     };
     scheduler = build(script);
     await scheduler.run(await queueSend());
+    await until(() => deposits.length === 3);
     // MUTATION: a fixed tell in `sealJob` (MESSAGE: this account's other phone
     // rings for what its own person wrote; NOTHING: no message rings anywhere),
     // or `toOwnDevice` read from anything but the job's recipient account.
@@ -1174,6 +1226,7 @@ describe("what each copy tells, and its urgent bit", () => {
     );
     await outbox.claimForStart(outbox_id);
     await scheduler.run((await outbox.findById(outbox_id)) as OutboxRow);
+    await until(() => deposits.length === 3);
     expect(heard).toEqual([{ op: "dm.close", outcome: "sent" }]);
     // MUTATION: the tell taken from the op or the row, not the event's type — a
     // declined or closed conversation rings the other person's phone.
@@ -1224,6 +1277,7 @@ describe("what each copy tells, and its urgent bit", () => {
     );
     await outbox.claimForStart(outbox_id);
     await scheduler.run((await outbox.findById(outbox_id)) as OutboxRow);
+    await until(() => deposits.length === 3);
     // A receipt tells nobody anything: never urgent.
     expect(urgentByMailbox()).toEqual({
       [mailbox(1)]: false,
@@ -1321,6 +1375,7 @@ describe("sending", () => {
     scheduler = build(script);
     const row = await queueSend();
     await scheduler.run(row);
+    await until(() => script.sealed!.length === 2);
     // MUTATION: DOOR_CLOSED treated as a refusal — the copy is never sent.
     expect(script.closed).toEqual(["d1"]);
     expect(deposits.filter(d => d.mailbox_id === mailbox(1)).map(d => d.door)).toEqual(["d2"]);
@@ -1335,6 +1390,8 @@ describe("sending", () => {
       ownDoor: door("own"),
       peerDevices: [bobDevices[0]],
       ownDevices: [],
+      // This device alone on the own roster: the recipient's copy is the row's only job.
+      ownRoster: ["me-this"],
     };
     scheduler = build(script);
     const row = await queueSend();
@@ -2299,6 +2356,8 @@ describe("a burst of rows runs a bounded pipeline", () => {
     });
     const rows = await queueSends(10);
     await Promise.all(rows.map(r => scheduler!.run(r)));
+    // The own copies, apart from their rows, end after them.
+    await until(() => deposits.length >= rows.length * 2);
     // MUTATION: no turns — every row's reads and deposits run at once (most = 20).
     expect(most).toBe(PAIRWISE_STEPS_IN_FLIGHT);
     for (const r of rows) expect(await rowStatus(r.outbox_id)).toBe("SYNCED");
@@ -2726,10 +2785,18 @@ describe("what a row's door requests are for", () => {
     const row = await queueSend();
     await scheduler.run(row);
     expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
-    expect(s.asks!.length).toBeGreaterThanOrEqual(3);
+    // The row's own run asked only for the recipient's copy: every ask is the person's. The own
+    // placeholder (no sibling listed) is the runner's, read in the background.
+    await ownCopiesAnswered(row.outbox_id);
+    const person = s.asks!.filter(a => a.cls === "interactive");
+    expect(person.length).toBeGreaterThanOrEqual(3);
     // MUTATION: the row's class not passed (every request background) — it waits behind them.
-    for (const a of s.asks!) expect(a).toMatchObject({ cls: "interactive", turn: true });
-    expect(new Set(s.asks!.map(a => a.step))).toEqual(new Set(["plan", "seal", "deposit"]));
+    for (const a of person) expect(a).toMatchObject({ cls: "interactive", turn: true });
+    expect(new Set(person.map(a => a.step))).toEqual(new Set(["plan", "seal", "deposit"]));
+    // MUTATION: the act's class for an own copy — its read queues beside the person's.
+    expect(s.asks!.filter(a => a.cls !== "interactive")).toEqual([
+      { step: "plan", cls: "background", turn: true },
+    ]);
     // Its door is held as the person's from before its device's seal queue to its deposit.
     // MUTATION: not raised — a background seal ahead of it for the device waits the background line.
     expect(s.raised).toEqual(["d1"]);
@@ -2948,7 +3015,7 @@ describe("whose copy each delivery line is about (a development build)", () => {
         .filter(([msg]) => msg === line)
         .map(([, fields]) => (fields as { own?: unknown }).own)
         .sort();
-    // MUTATION: `own` not said — a recipient's copy behind an own one reads the same as before it.
+    // MUTATION: `own` not said — a recipient's copy behind an own one reads as one before it.
     expect(said("delivery.sealed")).toEqual([false, true]);
     expect(said("delivery.deposited")).toEqual([false, true]);
     info.mockRestore();
@@ -2983,5 +3050,560 @@ describe("whose copy each delivery line is about (a development build)", () => {
     const unread = info.mock.calls.find(([msg]) => msg === "delivery.target_unread");
     expect((unread?.[1] as { own?: unknown }).own).toBe(false);
     info.mockRestore();
+  });
+});
+
+describe("the recipient's copies never wait for an own copy", () => {
+  /** Resolves `p`, or "timeout" after `ms`: a run that waits for an own copy must not hang the spec. */
+  const within = <T>(p: Promise<T>, ms = 2_000): Promise<T | "timeout"> =>
+    Promise.race([p, sleep(ms).then(() => "timeout" as const)]);
+  const payloadOf = async (id: string) =>
+    JSON.parse((await outbox.findById(id))!.payload) as {
+      planned?: { body_sealed?: string };
+      body_erased?: boolean;
+    };
+
+  it("an own device that never answers: the recipient's copy lands, sent and SYNCED; the own copy stays open, the event kept", async () => {
+    let ownAnswer!: () => void;
+    const ownHeld = new Promise<void>(r => (ownAnswer = r));
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      // The own device's deposit is never answered until released.
+      beforeCall: async payload => {
+        if (payload?.mailbox_id === mailbox(3)) await ownHeld;
+      },
+    });
+    const row = await queueSend();
+    // MUTATION (one queue for both; SYNCED only when own done): the run waits for the own copy.
+    expect(await within(scheduler.run(row))).toBeUndefined();
+    expect(heard).toEqual([{ op: "dm.send", outcome: "sent" }]);
+    expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    expect(deposits.map(d => d.mailbox_id)).toEqual([mailbox(1)]);
+    await until(async () =>
+      (await jobsOf(row.outbox_id)).some(j => j.own_copy === 1 && j.state === "SEALED"),
+    );
+    const open = (await jobsOf(row.outbox_id)).filter(j => j.own_copy === 1);
+    expect(open.map(j => [j.recipient_device, j.state])).toEqual([["me-2", "SEALED"]]);
+    // MUTATION (`BODY_ERASABLE` on AWAITING_DOOR alone): the settle erases the event the own
+    //   copy still seals from.
+    expect(typeof (await payloadOf(row.outbox_id)).planned?.body_sealed).toBe("string");
+    // The own copy lands: its jobs and the kept event go with it.
+    ownAnswer();
+    await until(async () => (await jobsOf(row.outbox_id)).length === 0);
+    expect(deposits.map(d => d.mailbox_id)).toEqual([mailbox(1), mailbox(3)]);
+    // MUTATION (no `endIfSettled`): the event stays on the settled row after its last copy.
+    await until(async () => (await payloadOf(row.outbox_id)).body_erased === true);
+    expect((await payloadOf(row.outbox_id)).planned?.body_sealed).toBeUndefined();
+    expect(heard).toEqual([{ op: "dm.send", outcome: "sent" }]);
+  });
+
+  it("a row with no recipient's copy (an own-devices control) is stepped by its own run and settles on its own copies", async () => {
+    registerDmOp("dm.control", {
+      plan: async () => ({
+        event: { type: "calls.seen", eventId: "e-seen", body: new Uint8Array([4]) },
+        peers: [],
+        ownCopy: true,
+      }),
+      onPeerJobsSettled: async (r, outcome) => void heard.push({ op: r.op, outcome }),
+    });
+    const s: Script = {
+      peerDoors: [],
+      ownDoor: door("own"),
+      peerDevices: [],
+      ownDevices: myDevices,
+      asks: [],
+    };
+    scheduler = build(s);
+    const { outbox_id } = await f.db.runInTransaction(tx =>
+      outbox.enqueue(tx, {
+        op: "dm.control",
+        idempotency_key: "seen-1",
+        payload: { type: "calls.seen" },
+      }),
+    );
+    await outbox.claimForStart(outbox_id);
+    await scheduler.run((await outbox.findById(outbox_id)) as OutboxRow);
+    // Settled by its own run, the own copy landed before it (no wait here).
+    // MUTATION (own-only rows handed to the runner): settled "sent" with nothing delivered.
+    expect(deposits.map(d => d.mailbox_id)).toEqual([mailbox(3)]);
+    expect(heard).toEqual([{ op: "dm.control", outcome: "sent" }]);
+    expect(await rowStatus(outbox_id)).toBe("SYNCED");
+    expect(await jobsOf(outbox_id)).toEqual([]);
+  });
+
+  it("a recipient's copy waiting for a door with its own copy open: the row is not selected again and again", async () => {
+    let ownAnswer!: () => void;
+    const ownHeld = new Promise<void>(r => (ownAnswer = r));
+    scheduler = build({
+      peerDoors: [],
+      awaitsHandover: true,
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      beforeCall: async () => ownHeld,
+    });
+    const row = await queueSend();
+    expect(await within(scheduler.run(row))).toBeUndefined();
+    await until(async () =>
+      (await jobsOf(row.outbox_id)).some(j => j.own_copy === 1 && j.state === "SEALED"),
+    );
+    // The recipient's placeholder waits for its hand-over; the own copy is the runner's.
+    expect(await rowStatus(row.outbox_id)).toBe("PENDING");
+    // MUTATION (own copies apart counted in `AWAITS_DOOR`): the row is selected, finds nothing
+    //   to do, and is handed back, again and again.
+    expect(await outbox.peekDue(10)).toEqual([]);
+    ownAnswer();
+    await until(async () =>
+      (await jobsOf(row.outbox_id)).every(j => j.own_copy === 0 || j.state === "DEPOSITED"),
+    );
+    // Still waiting for the recipient's door: not selected, nothing sent to them.
+    expect(await outbox.peekDue(10)).toEqual([]);
+    expect(heard).toEqual([]);
+  });
+
+  it("a newer act of the same thing and a child of an act are not held by its own copy", async () => {
+    registerDmOp("dm.react", {
+      plan: async r => ({
+        event: {
+          type: "reaction.set",
+          eventId: `react-${r.idempotency_key}`,
+          conversationId: "c1",
+          body: new Uint8Array([5]),
+        },
+        peers: [BOB],
+        ownCopy: true,
+      }),
+      onPeerJobsSettled: async (r, outcome) => void heard.push({ op: r.op, outcome }),
+    });
+    let ownAnswer!: () => void;
+    const ownHeld = new Promise<void>(r => (ownAnswer = r));
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      beforeCall: async payload => {
+        if (payload?.mailbox_id === mailbox(3)) await ownHeld;
+      },
+    });
+    const react = (key: string, parent?: string) =>
+      f.db.runInTransaction(tx =>
+        outbox.enqueue(tx, {
+          op: "dm.react",
+          idempotency_key: key,
+          payload: { message_id: "m1", conversation_id: "c1", peer_user_id: BOB },
+          conversation_id: "c1",
+          ...(parent ? { parent_outbox_id: parent } : {}),
+        }),
+      );
+    const first = await react("r-on");
+    await outbox.claimForStart(first.outbox_id);
+    expect(
+      await within(scheduler.run((await outbox.findById(first.outbox_id)) as OutboxRow)),
+    ).toBeUndefined();
+    const second = await react("r-off");
+    const child = await react("r-child", first.outbox_id);
+    // MUTATION (a row with open own copies still holds its key): the newer reaction waits.
+    expect(await rowStatus(first.outbox_id)).toBe("SYNCED");
+    expect((await outbox.peekDue(10)).map(r => r.outbox_id)).toContain(second.outbox_id);
+    // MUTATION (SYNCED only when the own copies are answered): the child is never claimed.
+    expect((await outbox.claimForStart(child.outbox_id)).kind).toBe("claimed");
+    ownAnswer();
+  });
+
+  it("an own door with twenty copies waiting for it: one in flight at a time, in the order of the acts, no row revived", async () => {
+    resetDeliveryRegistry();
+    registerDmOp("dm.send", {
+      plan: async r => ({
+        event: {
+          type: "message.new",
+          eventId: `${r.idempotency_key}:v1`,
+          conversationId: "c1",
+          body: new Uint8Array([Number(r.idempotency_key.slice(1))]),
+        },
+        peers: [BOB],
+        ownCopy: true,
+        position: 1,
+      }),
+      onPeerJobsSettled: async (r, outcome) => void heard.push({ op: r.op, outcome }),
+    });
+    let inFlight = 0;
+    let most = 0;
+    const s: Script = {
+      peerDoors: [door("d1")],
+      ownDoor: null,
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      sealedBodies: [],
+      beforeCall: async payload => {
+        if (payload?.mailbox_id !== mailbox(3)) return;
+        most = Math.max(most, ++inFlight);
+        await sleep(2);
+        inFlight -= 1;
+      },
+    };
+    scheduler = build(s);
+    const rows: OutboxRow[] = [];
+    for (let i = 0; i < 20; i++) rows.push(await queueSend(`m${i}`));
+    for (const r of rows) await scheduler.run(r);
+    await until(async () => {
+      const all = await Promise.all(rows.map(r => jobsOf(r.outbox_id)));
+      return all.every(js => js.some(j => j.own_copy === 1 && j.state === "AWAITING_DOOR"));
+    });
+    for (const r of rows) expect(await rowStatus(r.outbox_id)).toBe("SYNCED");
+    // The own door arrives.
+    s.ownDoor = door("own");
+    await scheduler.doorsChanged(ME);
+    await until(() => deposits.filter(d => d.mailbox_id === mailbox(3)).length === 20, 10_000);
+    // MUTATION (rows revived): every settled message is selected again by the own door.
+    for (const r of rows) expect(await rowStatus(r.outbox_id)).toBe("SYNCED");
+    // MUTATION (all stepped at once): twenty deposits to one own device in the air together.
+    expect(most).toBe(1);
+    // In the order the acts were made.
+    expect(s.sealedBodies!.filter(b => b.deviceId === "me-2").map(b => b.body)).toEqual(
+      rows.map((_, i) => i),
+    );
+  });
+
+  it("an own copy out of attempts parks no row, is said, and tries afresh with the next stack", async () => {
+    const warn = jest.spyOn(logger, "warn");
+    const failing: Script = {
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      answer: d =>
+        d === "own"
+          ? new RpcError({ code: "SERVICE_UNAVAILABLE", message: "down", retryable: true })
+          : undefined,
+    };
+    scheduler = build(failing);
+    const row = await queueSend();
+    await scheduler.run(row);
+    await until(() => warn.mock.calls.some(c => c[0] === "delivery.own_copy_parked"));
+    // MUTATION (`exhausted` over every job): the message its recipient holds is parked.
+    expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    expect(heard).toEqual([{ op: "dm.send", outcome: "sent" }]);
+    const [own] = (await jobsOf(row.outbox_id)).filter(j => j.own_copy === 1);
+    expect(own.attempts).toBe(3);
+    await scheduler.stop();
+    // The next stack: tried afresh, and the row's jobs and event go with it.
+    scheduler = build({ ...failing, answer: undefined });
+    await until(async () => (await jobsOf(row.outbox_id)).length === 0);
+    expect(deposits.filter(d => d.mailbox_id === mailbox(3))).toHaveLength(1);
+    expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    warn.mockRestore();
+  });
+
+  it("an own copy that waited 30 days for an own door is refused, and the row's jobs and kept event go with it", async () => {
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: null,
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+    });
+    const row = await queueSend();
+    await scheduler.run(row);
+    await until(async () =>
+      (await jobsOf(row.outbox_id)).some(j => j.own_copy === 1 && j.state === "AWAITING_DOOR"),
+    );
+    expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    f.raw
+      .prepare(`UPDATE deposit_jobs SET awaiting_since_ms = ? WHERE outbox_id = ? AND own_copy = 1`)
+      .run(Date.now() - AWAITING_DOOR_PARK_MS - 1, row.outbox_id);
+    await scheduler.sweepAwaiting();
+    // The copy alone ends: the act stays sent.
+    expect(heard).toEqual([{ op: "dm.send", outcome: "sent" }]);
+    expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    expect(await jobsOf(row.outbox_id)).toEqual([]);
+    // MUTATION (not ended at the expiry): the planned event stays on the row for its week.
+    expect((await payloadOf(row.outbox_id)).body_erased).toBe(true);
+  });
+});
+
+describe("the own-copy runner keeps going, and is held by what it waits for", () => {
+  afterEach(() => jest.restoreAllMocks());
+  const ownJob = async (id: string) =>
+    (await jobsOf(id)).find(j => j.own_copy === 1 && j.recipient_device === "me-2");
+  const ownLanded = () => deposits.filter(d => d.mailbox_id === mailbox(3)).length;
+
+  it("a restart of the earlier stack's copies that fails still starts the runner", async () => {
+    jest
+      .spyOn(DepositJobRepository.prototype, "restartExhaustedOwn")
+      .mockRejectedValueOnce(new Error("the database's turn"));
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+    });
+    await scheduler.run(await queueSend());
+    // MUTATION (started only after the restart): every wake is dropped for the stack's life.
+    await until(() => ownLanded() === 1);
+    expect(ownLanded()).toBe(1);
+  });
+
+  it("a pass that failed leaves a wake behind it", async () => {
+    const real = DepositJobRepository.prototype.ownCopiesDue;
+    let failUntil = 0;
+    jest.spyOn(DepositJobRepository.prototype, "ownCopiesDue").mockImplementation(async function (
+      this: DepositJobRepository,
+      ...args
+    ) {
+      if (Date.now() < failUntil) throw new Error("the database's turn");
+      return real.apply(this, args);
+    });
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+    });
+    // Every pass the send's own wakes start fails, for a while.
+    failUntil = Date.now() + 150;
+    await scheduler.run(await queueSend());
+    // MUTATION (no wake after a failed pass): nothing looks again, the copy never goes.
+    await until(() => ownLanded() === 1);
+    expect(ownLanded()).toBe(1);
+  });
+
+  it("nothing is stepped while the connection is down; its return sends at once", async () => {
+    let up = false;
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      connected: () => up,
+    });
+    const row = await queueSend();
+    await scheduler.run(row);
+    await sleep(150);
+    // MUTATION (stepped while down): the copy is tried, fails and backs off every few seconds.
+    expect(ownLanded()).toBe(0);
+    expect(
+      (await jobsOf(row.outbox_id)).filter(j => j.own_copy === 1).map(j => j.attempts),
+    ).toEqual([0]);
+    up = true;
+    scheduler.connectionBack();
+    await until(() => ownLanded() === 1);
+    expect(ownLanded()).toBe(1);
+  });
+
+  it("waiting failures in a row wait longer each time, spending no attempt", async () => {
+    const waits: number[] = [];
+    const deferTo = DepositJobRepository.prototype.deferTo;
+    jest.spyOn(DepositJobRepository.prototype, "deferTo").mockImplementation(async function (
+      this: DepositJobRepository,
+      jobId,
+      at,
+    ) {
+      waits.push(at - Date.now());
+      return deferTo.call(this, jobId, at);
+    });
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      ownKeysThrow: () => new DoorSocketError("unopened", "the socket failed"),
+    });
+    await scheduler.run(await queueSend());
+    await until(() => waits.length >= 3);
+    // MUTATION (a fixed backoff): an own device away is asked every few seconds for ever.
+    expect(waits[2]).toBeGreaterThan(waits[0] + 5);
+  });
+
+  it("a copy whose event meets the closed vault waits for the unlock, spending no attempt", async () => {
+    let locked = false;
+    const s: Script = {
+      peerDoors: [door("d1")],
+      ownDoor: null,
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      openThrows: () => (locked ? new HistoryLockedError("history") : null),
+    };
+    scheduler = build(s);
+    const row = await queueSend();
+    await scheduler.run(row);
+    expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    // The vault closes; the own door arrives.
+    locked = true;
+    s.ownDoor = door("own");
+    await scheduler.doorsChanged(ME);
+    await until(
+      async () => ((await ownJob(row.outbox_id))?.next_attempt_ms ?? 0) > Date.now() + 60_000,
+    );
+    // MUTATION (an attempt spent): a locked phone parks its own copies.
+    expect((await ownJob(row.outbox_id))!.attempts).toBe(0);
+    expect(ownLanded()).toBe(0);
+    locked = false;
+    // MUTATION (not made due at the unlock): the copy waits out its recheck.
+    scheduler.historyUnlocked();
+    await until(() => ownLanded() === 1);
+    expect(ownLanded()).toBe(1);
+  });
+
+  it("a copy in its backoff goes when its due time comes, with no other wake", async () => {
+    let failed = false;
+    const s: Script = {
+      peerDoors: [door("d1")],
+      ownDoor: null,
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      answer: d => {
+        if (d !== "own" || failed) return undefined;
+        failed = true;
+        return new RpcError({ code: "SERVICE_UNAVAILABLE", message: "down", retryable: true });
+      },
+    };
+    scheduler = build(s);
+    const row = await queueSend();
+    await scheduler.run(row);
+    s.ownDoor = door("own");
+    await scheduler.doorsChanged(ME);
+    // MUTATION (no due-time wake): the copy waits for an unrelated event after its backoff.
+    await until(() => ownLanded() === 1);
+    expect(failed).toBe(true);
+    expect(ownLanded()).toBe(1);
+  });
+
+  it("the drain before the app sleeps counts a copy due or in flight, never one waiting for a door", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(r => (release = r));
+    const s: Script = {
+      peerDoors: [door("d1")],
+      ownDoor: null,
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      beforeCall: async payload => {
+        if (payload?.mailbox_id === mailbox(3)) await held;
+      },
+    };
+    scheduler = build(s);
+    const row = await queueSend();
+    await scheduler.run(row);
+    await until(async () => (await jobsOf(row.outbox_id)).some(j => j.state === "AWAITING_DOOR"));
+    // Waiting for an own door: nothing would land in the window (once the passes ended).
+    // MUTATION (a copy waiting for a door counted): the drain holds the app to its deadline.
+    await until(async () => !(await scheduler!.ownCopiesGoing()));
+    expect(await scheduler.ownCopiesGoing()).toBe(false);
+    s.ownDoor = door("own");
+    await scheduler.doorsChanged(ME);
+    // Due, then in flight: still going.
+    // MUTATION (not counted): the app is suspended with the copy on its way.
+    expect(await scheduler.ownCopiesGoing()).toBe(true);
+    release();
+    await until(() => ownLanded() === 1);
+    await until(async () => !(await scheduler!.ownCopiesGoing()));
+    expect(await scheduler.ownCopiesGoing()).toBe(false);
+  });
+
+  it("an own copy of a live row that lost its body ends nothing of the recipient's", async () => {
+    scheduler = build({
+      peerDoors: [],
+      awaitsHandover: true,
+      ownDoor: null,
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+    });
+    const row = await queueSend();
+    await scheduler.run(row);
+    await until(async () => (await jobsOf(row.outbox_id)).every(j => j.state === "AWAITING_DOOR"));
+    // A live (unsettled) row whose payload says its body went.
+    f.raw
+      .prepare(
+        `UPDATE outbox SET payload = json_set(payload, '$.body_erased', json('true')) WHERE outbox_id = ?`,
+      )
+      .run(row.outbox_id);
+    await scheduler.doorsChanged(ME);
+    await sleep(100);
+    // MUTATION (the row's jobs deleted whatever its state): the recipient's copy is gone.
+    expect((await jobsOf(row.outbox_id)).filter(j => j.own_copy === 0)).toHaveLength(1);
+  });
+
+  it("a message refused while its own copy is still on its way keeps no body", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(r => (release = r));
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      answer: d =>
+        d === "d1"
+          ? new RpcError({ code: "RECIPIENT_REFUSED" as never, message: "no", retryable: false })
+          : undefined,
+      beforeCall: async payload => {
+        if (payload?.mailbox_id === mailbox(3)) await held;
+      },
+    });
+    const row = await queueSend();
+    await scheduler.run(row);
+    expect(await rowStatus(row.outbox_id)).toBe("FAILED");
+    // MUTATION (jobs deleted after `markFailed`): the refused message's text stays on the row.
+    const payload = JSON.parse((await outbox.findById(row.outbox_id))!.payload);
+    expect(payload.body_erased).toBe(true);
+    release();
+  });
+
+  it("a copy in flight arms no wake that spins: the due read waits for it to end", async () => {
+    let release!: () => void;
+    const held = new Promise<void>(r => (release = r));
+    const reads = jest.spyOn(DepositJobRepository.prototype, "ownCopiesDue");
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      beforeCall: async payload => {
+        if (payload?.mailbox_id === mailbox(3)) await held;
+      },
+    });
+    const row = await queueSend();
+    await scheduler.run(row);
+    await until(async () => (await ownJob(row.outbox_id))?.state === "SEALED");
+    await sleep(50);
+    const atHold = reads.mock.calls.length;
+    await sleep(300);
+    // MUTATION (copies due now counted in the next due time): a wake at 0 ms, a pass, again —
+    //   hundreds of reads of the write connection while one copy is in the air.
+    expect(reads.mock.calls.length - atHold).toBeLessThanOrEqual(1);
+    release();
+    await until(() => ownLanded() === 1);
+  });
+
+  it("an own list read refused for good spends an attempt of each placeholder, on the backoff", async () => {
+    const s: Script = {
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      devicesReads: [],
+      // A read takes a turn of the event loop, as a network read does: a loop of reads with no
+      // delay then lets the timers run and fails on the count instead of hanging the run.
+      duringDevicesRead: async () => {
+        await new Promise<void>(r => setTimeout(r, 1));
+      },
+      ownKeysThrow: () =>
+        new RpcError({ code: "VALIDATION_FAILED" as never, message: "no", retryable: false }),
+    };
+    scheduler = build(s);
+    const row = await queueSend();
+    await scheduler.run(row);
+    await until(async () =>
+      (await jobsOf(row.outbox_id)).some(j => j.own_copy === 1 && j.attempts >= 1),
+    );
+    const [placeholder] = (await jobsOf(row.outbox_id)).filter(j => j.own_copy === 1);
+    expect(placeholder.recipient_device).toBe("");
+    expect(placeholder.next_attempt_ms).not.toBeNull();
+    await sleep(300);
+    // MUTATION (rethrown): the own list is read again and again with no delay, for ever.
+    // Read once per attempt, then left for the next stack.
+    expect(s.devicesReads!.filter(r => r.userId === ME).length).toBeLessThanOrEqual(3);
+    expect((await jobsOf(row.outbox_id)).find(j => j.own_copy === 1)!.attempts).toBe(3);
   });
 });

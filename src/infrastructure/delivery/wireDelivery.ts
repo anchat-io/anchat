@@ -11,7 +11,7 @@
 
 import { DEPOSITS_WAITING, DM_EVENTS_SEEN_RETENTION_MS } from "@/config/deliveryTiming";
 import type { DeliveryKeyRing } from "@/data/crypto/v2/deliveryKey";
-import { DepositJobRepository } from "@/data/repositories/DepositJobRepository";
+import { DepositJobRepository, OWN_COPIES_ENDED } from "@/data/repositories/DepositJobRepository";
 import { DepositWaitingRepository } from "@/data/repositories/DepositWaitingRepository";
 import { DmEventsSeenRepository } from "@/data/repositories/DmEventsSeenRepository";
 import { MailboxStateRepository } from "@/data/repositories/MailboxStateRepository";
@@ -171,6 +171,8 @@ export interface WireDeliveryInput {
   backoffMs: readonly number[];
   /** Kick the outbox flusher (bound late: the flusher is built after this). */
   kickOutbox: () => void;
+  /** Whether the account's connection is up (`DepositSchedulerDeps.connected`). */
+  connected?: () => boolean;
   /** Where a sealed message version records its device and session. */
   addressed: ConstructorParameters<typeof DepositScheduler>[0]["addressed"];
   /** C5's wallet, intro purpose: what a first contact through an intro door pays with. */
@@ -326,7 +328,11 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
     backoffMs: input.backoffMs,
     kick: input.kickOutbox,
     peerCopyAwaitsDoor: input.peerCopyAwaitsDoor,
+    connected: input.connected,
   });
+  // A deleted message's erase ended own copies another act's may wait behind: looked at again.
+  // MUTATION: not listened to — an edit's own copy behind an erased send waits for another wake.
+  const offOwnCopiesEnded = input.emitter.on(OWN_COPIES_ENDED, () => scheduler.kickOwnCopies());
   // The mailbox is catching up: the puller says the tip, the pipeline the woken held rows.
   const catchUp = new MailboxCatchUp(input.emitter);
   const pipeline: DepositPipeline = new DepositPipeline({
@@ -656,6 +662,7 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
       offLanded();
       offContact();
       offKey();
+      offOwnCopiesEnded();
       // The scheduler is told first (its waits end, its rows stop at their next
       // step), then the sockets close under what is in flight, then both are
       // waited for: a row never spends an attempt on the teardown.

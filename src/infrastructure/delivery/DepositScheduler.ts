@@ -29,13 +29,21 @@
  * the copy.
  *
  * WHAT THE JOBS MEAN FOR THE ROW. The PEER jobs decide the act: all
- * answered with one landed → "sent" (own copies do not gate it); all refused →
- * the row is refused; one out of attempts → parked. The row is SYNCED once the
- * own copies are answered too. A job with no open door is AWAITING_DOOR: a
+ * answered with one landed → "sent", and the row is SYNCED in that transaction; all refused →
+ * the row is refused; one out of attempts → parked. A job with no open door is AWAITING_DOOR: a
  * named wait, not an attempt, and a blocked sender sees exactly what a sender
  * whose peer went quiet for a week sees. When nothing but such waits is left the
  * row goes back to PENDING, where `AWAITS_DOOR` keeps the selector off it until
  * a door arrives (`doorsChanged`).
+ *
+ * OWN COPIES RUN APART. This account's own copies of a pairwise act that has a recipient
+ * (`OWN_COPY_APART`) are the account's own matter: the row's run never steps them and never waits
+ * for them, so the tick depends on the recipient's copies alone. They are durable jobs that
+ * outlive the settled row (its planned event kept until the last ends), stepped beside it by the
+ * own-copy runner (`kickOwnCopies`): one at a time per own device, in the order the acts were
+ * made, and a later act's copy never passes an earlier one it depends on (`ownCopiesDue`); behind
+ * the person's steps for a turn (`Turns`, `behind`). A group row's own copies, and a row with no
+ * recipient's copy (an own-devices control, a copy for ONE own device), are their row's, as before.
  *
  * The planner hears the outcome in the transaction that settles the row
  * (`onPeerJobsSettled`); "sent" can be heard again after a restart and must be
@@ -63,6 +71,7 @@ import { toBase64, toHex } from "@/data/crypto/utils/encoding";
 import { randomBytes } from "@/data/crypto/core";
 import {
   isMemberOnlyEventType,
+  isOpenJob,
   isTerminalJob,
   type DepositJobRepository,
   type DepositJobRow,
@@ -147,12 +156,26 @@ const isWrapped = (type: DeliveryEventType): boolean => isGroupContentEventType(
 const UNREACHED_DEVICE = "";
 
 /**
+ * Whether `job`, of a pairwise row whose jobs are `jobs`, is an own copy apart from its row: the
+ * scheduler's half of `OWN_COPY_APART` (the repository's statement of the same rule, which the
+ * selector reads). Asked of a pairwise row only.
+ */
+function ownCopyApart(job: DepositJobRow, jobs: readonly DepositJobRow[]): boolean {
+  return job.own_copy === 1 && jobs.some(j => j.own_copy === 0);
+}
+
+/**
  * Whose copy a delivery line is about, in a development build only: a copy for this account's
  * own devices or for the recipient's. A send's lines could not be told apart by device, so
  * whether a recipient's copy went first, or waited behind an own one, was not readable.
  */
 const whoseCopy = (job: Pick<DepositJobRow, "own_copy">): { own?: boolean } =>
   __DEV__ ? { own: job.own_copy === 1 } : {};
+
+/** A line of the own-copy runner's course, in a development build only (no new release lines). */
+function sayDev(msg: string, fields: Record<string, unknown> = {}): void {
+  if (__DEV__) logger.info(msg, fields);
+}
 
 /**
  * A plan that would leave a row with no job and no placeholder for an account it was not
@@ -186,6 +209,10 @@ export interface DepositSchedulerDeps {
     reviveSynced(outboxIds: readonly string[]): Promise<number>;
     /** `findById` in the caller's transaction. */
     findByIdIn(outboxId: string, tx: Tx): Promise<OutboxRow | null>;
+    /** The row as committed, read through the write connection. */
+    findById(outboxId: string): Promise<OutboxRow | null>;
+    /** A SYNCED row's last job ended: its body and what its send kept in memory go. */
+    forgetSettledBody(outboxId: string, tx: Tx): Promise<void>;
     updatePayload(outboxId: string, payload: Record<string, unknown>, tx?: Tx): Promise<number>;
   };
   jobs: DepositJobRepository;
@@ -251,6 +278,11 @@ export interface DepositSchedulerDeps {
    * or a return to the foreground (`askForWaitingPeers`). Absent: a build without the group log.
    */
   peerCopyAwaitsDoor?: (userId: string) => void;
+  /**
+   * Whether the account's connection is up: the own-copy runner steps nothing while it is down
+   * and goes on at `connectionBack`. Absent: taken as up.
+   */
+  connected?: () => boolean;
   now?: () => number;
   /** A uniform draw in [0, 1) from the OS CSPRNG; injected only by the specs. */
   uniform?: () => number;
@@ -491,10 +523,14 @@ function doorClassOf(type: string): DoorClass {
   return DOOR_CLASS_OF_EVENT[type as DeliveryEventType] ?? "background";
 }
 
-/** How a row's step asks the pool: its class, its lane, and the turn it holds, if any. */
-function askOf(type: string, turn: HeldTurn | undefined): DoorAsk {
+/**
+ * How a row's step asks the pool: its class, its lane, and the turn it holds, if any. An own
+ * copy apart from its row (`behind`) is nobody's to wait on: `background`, whatever the act.
+ * MUTATION: the act's class — an own copy's door request queues beside the person's message.
+ */
+function askOf(type: string, turn: HeldTurn | undefined, behind = false): DoorAsk {
   return {
-    cls: doorClassOf(type),
+    cls: behind ? "background" : doorClassOf(type),
     ...(isGroupFanout(type as DeliveryEventType) ? { lane: "group" as const } : {}),
     ...(turn ? { turn } : {}),
   };
@@ -521,6 +557,22 @@ export class DepositScheduler {
   private readonly deviceSeals = new KeyedLanes();
   private readonly now: () => number;
   private readonly uniform: () => number;
+  /** The own-copy runner started in this stack (`startOwnCopies`): a wake before it waits. */
+  private ownStarted = false;
+  /** The runner's pass running now, and whether a wake came while it ran. */
+  private ownPass: Promise<void> | null = null;
+  private ownRerun = false;
+  /** The own devices (by id; "" for a placeholder's read of the own list) with a copy in flight. */
+  private readonly ownInFlight = new Set<string>();
+  private readonly ownWorkers = new Set<Promise<void>>();
+  /** The runner's wake at its next own copy's due time. */
+  private ownTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Own copies deferred to the unlock (`HistoryLockedError`): made due by `historyUnlocked`. */
+  private readonly ownLocked = new Set<string>();
+  /** Own copies said out of attempts in this stack (`delivery.own_copy_parked`, once each). */
+  private readonly ownParkedSaid = new Set<string>();
+  /** Waiting failures in a row per own lane: the backoff a copy's next try waits grows with it. */
+  private readonly ownWaits = new Map<string, number>();
 
   constructor(private readonly deps: DepositSchedulerDeps) {
     this.now = deps.now ?? Date.now;
@@ -550,8 +602,9 @@ export class DepositScheduler {
           // find the same. Settled, not deferred for ever.
           logger.info("delivery.row_moot", { outbox_id: row.outbox_id, op: row.op });
           await this.deps.db.runInTransaction(async tx => {
-            await this.deps.outbox.markSynced(row.outbox_id, tx);
+            // The jobs first: a row settled with a job open keeps its body (`BODY_ERASABLE`).
             await this.deps.jobs.deleteOfOutbox(tx, row.outbox_id);
+            await this.deps.outbox.markSynced(row.outbox_id, tx);
           });
           return;
         }
@@ -605,8 +658,9 @@ export class DepositScheduler {
           });
           await this.deps.db.runInTransaction(async tx => {
             await this.releaseFilesOfRefusedSend(row, tx);
-            await this.deps.outbox.markFailed(row.outbox_id, `unsettleable: ${err.why}`, tx);
+            // The jobs first: a row settled with a job open keeps its body (`BODY_ERASABLE`).
             await this.deps.jobs.deleteOfOutbox(tx, row.outbox_id);
+            await this.deps.outbox.markFailed(row.outbox_id, `unsettleable: ${err.why}`, tx);
           });
           return;
         }
@@ -700,6 +754,412 @@ export class DepositScheduler {
     return done;
   }
 
+  // ── This account's own copies, apart from their rows ─────────────────────
+
+  /**
+   * The stack starts the own-copy runner, where the outbox starts (never behind the arrivals: a
+   * second phone's copies are something a person sees). What an earlier stack left out of
+   * attempts tries afresh, as a parked row's copies do when the boot sends it again. Started
+   * whatever that restart met: a failure there is said by the caller, and the runner still runs.
+   * MUTATION: started only after the restart succeeded — one failed statement drops every wake.
+   */
+  async startOwnCopies(): Promise<void> {
+    if (this.stopped) return;
+    try {
+      const restarted = await this.deps.jobs.restartExhaustedOwn(this.deps.maxAttempts);
+      if (restarted > 0) sayDev("delivery.own_copies_restarted", { jobs: restarted });
+    } finally {
+      this.ownStarted = true;
+      this.kickOwnCopies();
+    }
+  }
+
+  /**
+   * Wake the own-copy runner: a plan that wrote an own placeholder committed, a settle left own
+   * copies open, an own door arrived (`doorsChanged`), a copy ended, copies another act waited
+   * behind ended (a delete's erase, an expiry), its own next due time came, the connection came
+   * back, the vault opened, or the stack started. Single flight: a wake while a pass runs runs it
+   * again after. Before the stack's start it waits for it (`startOwnCopies` wakes it then).
+   */
+  kickOwnCopies(): void {
+    if (this.stopped || !this.ownStarted) return;
+    if (this.ownPass) {
+      this.ownRerun = true;
+      return;
+    }
+    this.ownRerun = false;
+    const pass = this.ownCopiesPass()
+      .catch(err => {
+        logger.error(
+          "delivery.own_copies_pass_failed",
+          err instanceof Error ? err : new Error(String(err)),
+        );
+        // A pass that failed (the database's turn, a statement) leaves a wake behind it, or
+        // nothing would look again until some unrelated event.
+        // MUTATION: no wake — one failed read strands every own copy until the next door.
+        this.armOwnWakeAt(this.now() + this.backoffFor(1));
+      })
+      .finally(() => {
+        this.ownPass = null;
+        if (this.ownRerun) this.kickOwnCopies();
+      });
+    this.ownPass = pass;
+  }
+
+  /**
+   * The connection is back (the account's socket says `connected`): the own copies held while it
+   * was down go on now, never at a polling interval.
+   */
+  connectionBack(): void {
+    this.kickOwnCopies();
+  }
+
+  /**
+   * The vault opened: the own copies that met it closed are due now (their row's planned event
+   * can be opened again).
+   */
+  historyUnlocked(): void {
+    if (this.ownLocked.size === 0) return;
+    const jobIds = [...this.ownLocked];
+    this.ownLocked.clear();
+    void Promise.all(jobIds.map(id => this.deps.jobs.deferTo(id, this.now())))
+      .then(() => this.kickOwnCopies())
+      .catch(err =>
+        logger.error(
+          "delivery.own_copies_unlock_failed",
+          err instanceof Error ? err : new Error(String(err)),
+        ),
+      );
+  }
+
+  /**
+   * Whether the own copies are still going: a pass or a copy in flight, or a copy due now (then
+   * the runner is woken). The outbox's drain before the app is suspended counts it as work: the
+   * row is SYNCED at its recipient's copies, and leaving the app right after a send gave the
+   * background time back before the own copies went (the same drain covered them while they held
+   * their row). A copy waiting for a door, in its backoff, out of attempts or for the connection
+   * is not going: nothing would land in the window.
+   */
+  async ownCopiesGoing(): Promise<boolean> {
+    if (this.stopped || !this.ownStarted) return false;
+    if (this.ownPass || this.ownWorkers.size > 0) return true;
+    if (this.deps.connected?.() === false) return false;
+    const due = await this.deps.jobs.ownCopiesDue(
+      this.deps.selfUserId,
+      this.now(),
+      this.deps.maxAttempts,
+    );
+    if (due.length === 0) return false;
+    this.kickOwnCopies();
+    return true;
+  }
+
+  /**
+   * One pass: every own device with a copy due and none in flight gets its earliest one stepped,
+   * devices side by side; a device's next copy waits for the one before it to end, from its seal
+   * to its deposit. Every due placeholder is expanded by ONE read of the own list. The pace is
+   * the work itself, never a clock: a door that wakes twenty copies for one device sends them
+   * one after another, and revives no row. While the connection is down nothing is stepped and
+   * no wake is armed: `connectionBack` wakes it.
+   * MUTATION: every due copy stepped at once — a burst at an own door's arrival, out of order.
+   * MUTATION: stepped while the connection is down — a copy fails and backs off every 2 s.
+   */
+  private async ownCopiesPass(): Promise<void> {
+    if (this.deps.connected?.() === false) return;
+    // One instant for the due read and the next-due read: a copy coming due between two
+    // instants would be in neither.
+    const readAt = this.now();
+    const due = await this.deps.jobs.ownCopiesDue(
+      this.deps.selfUserId,
+      readAt,
+      this.deps.maxAttempts,
+    );
+    const placeholders = due.filter(j => j.recipient_device === UNREACHED_DEVICE);
+    if (placeholders.length > 0)
+      this.startOwnWork(UNREACHED_DEVICE, () => this.expandOwnPlaceholders(placeholders));
+    for (const job of due) {
+      if (this.stopped) return;
+      if (job.recipient_device === UNREACHED_DEVICE) continue;
+      this.startOwnWork(job.recipient_device, () => this.stepOwnCopy(job));
+    }
+    // The next due time after this read, also while copies are in flight (another device's may
+    // come due first). A copy due now on a busy device is woken by that device's work ending.
+    // MUTATION: armed only when nothing is in flight — a copy for another device waits for them.
+    await this.armOwnWake(readAt);
+  }
+
+  /** One own device's work (or the placeholders'), unless that device has some in flight. */
+  private startOwnWork(lane: string, work: () => Promise<void>): void {
+    if (this.stopped || this.ownInFlight.has(lane)) return;
+    this.ownInFlight.add(lane);
+    const done: Promise<void> = work()
+      // A step catches what its copy met; what fails after it (a read, the end of a row) is said
+      // here and the copy is judged again by the next pass.
+      // MUTATION: not caught — an unhandled rejection, and the device's lane is never freed.
+      .catch(err =>
+        logger.error(
+          "delivery.own_copies_pass_failed",
+          err instanceof Error ? err : new Error(String(err)),
+        ),
+      )
+      .finally(() => {
+        this.ownInFlight.delete(lane);
+        this.ownWorkers.delete(done);
+        this.kickOwnCopies();
+      });
+    this.ownWorkers.add(done);
+  }
+
+  /** The runner's wake at the next own copy's due time, when one is known. */
+  private async armOwnWake(afterMs: number): Promise<void> {
+    const next = await this.deps.jobs.ownCopiesNextDueMs(
+      this.deps.selfUserId,
+      this.deps.maxAttempts,
+      afterMs,
+    );
+    if (next === null) {
+      if (this.ownTimer) clearTimeout(this.ownTimer);
+      this.ownTimer = null;
+      return;
+    }
+    this.armOwnWakeAt(next);
+  }
+
+  private armOwnWakeAt(atMs: number): void {
+    if (this.ownTimer) clearTimeout(this.ownTimer);
+    this.ownTimer = null;
+    if (this.stopped) return;
+    this.ownTimer = setTimeout(
+      () => {
+        this.ownTimer = null;
+        this.kickOwnCopies();
+      },
+      Math.max(0, atMs - this.now()),
+    );
+  }
+
+  /**
+   * Every due own placeholder, by ONE read of the own list through an own door, in the
+   * background: each becomes its row's own devices' jobs in one transaction. With no own door,
+   * each waits for one by name; an own list that could not be read waits its backoff, spending no
+   * attempt. A burst of sends reads the own list once, never once per send.
+   * MUTATION: one read per placeholder — a burst of twenty sends reads the own list twenty times.
+   */
+  private async expandOwnPlaceholders(placeholders: readonly DepositJobRow[]): Promise<void> {
+    const viaDoor = new Map<string, boolean>();
+    const askedAt = this.now();
+    let startedAt = askedAt;
+    let devices: Awaited<ReturnType<DepositScheduler["devicesToPlan"]>>;
+    try {
+      devices = await this.pairwiseTurns.run(
+        turn => {
+          startedAt = this.now();
+          return this.devicesToPlan(
+            this.deps.selfUserId,
+            true,
+            "message.new",
+            viaDoor,
+            undefined,
+            turn,
+            undefined,
+            true,
+          );
+        },
+        { behind: true },
+      );
+    } catch (err) {
+      if (isStackEnd(err) || this.stopped) return;
+      if (!isWaitingFailure(err)) {
+        // A fault of the read (a refusal, a build's bug): one attempt of each placeholder on the
+        // backoff, as a copy's fault spends, said once. Rethrown, the lane was freed and the
+        // placeholders, still due, were read again at once, for ever.
+        // MUTATION: rethrown — the own list is read again and again with no delay.
+        logger.error(
+          "delivery.own_list_failed",
+          err instanceof Error ? err : new Error(String(err)),
+        );
+        for (const job of placeholders) {
+          await this.deps.jobs.recordAttempt(
+            job.job_id,
+            this.now() + this.backoffFor(job.attempts + 1),
+          );
+        }
+        return;
+      }
+      sayDev("delivery.own_list_unread", {
+        error: err instanceof Error ? err.name : typeof err,
+        ...(err instanceof DoorSocketError ? { failure: err.failure } : {}),
+      });
+      const later = this.now() + this.backoffFor(this.ownWaited(UNREACHED_DEVICE));
+      for (const job of placeholders) await this.deps.jobs.deferTo(job.job_id, later);
+      return;
+    }
+    this.ownWaits.delete(UNREACHED_DEVICE);
+    // What a send's plan used to say of the own list: how long its read took (device steps).
+    sayDev("delivery.devices_read", {
+      own: true,
+      devices: Array.isArray(devices) ? devices.length : "awaits-handover",
+      placeholders: placeholders.length,
+      read_ms: this.now() - startedAt,
+      turn_wait_ms: startedAt - askedAt,
+    });
+    if (!Array.isArray(devices)) {
+      // No own door stands (or every one closed under the read): each waits for one.
+      for (const job of placeholders) {
+        await this.deps.jobs.markAwaitingDoor(job.job_id, this.now());
+      }
+      if (await this.deps.doors.ownDoor()) {
+        for (const job of placeholders) await this.deps.jobs.wakeJob(job.job_id);
+        return;
+      }
+      logger.info("delivery.own_copy_awaits_door", { copies: placeholders.length });
+      return;
+    }
+    const selfDevice = await this.deps.selfDeviceId();
+    const real = devices.filter(
+      (d): d is Extract<DeliveryDevice, { mailboxId: string }> =>
+        !("notPublished" in d) && d.deviceId !== selfDevice,
+    );
+    await this.deps.db.runInTransaction(async tx => {
+      for (const job of placeholders) {
+        // Only a placeholder still there: a row ended meanwhile took its jobs with it.
+        const res = await tx.execute(
+          `DELETE FROM deposit_jobs WHERE job_id = ? AND recipient_device = ''`,
+          [job.job_id],
+        );
+        if (res.rowsAffected === 0) continue;
+        await this.deps.jobs.insertPlanned(
+          tx,
+          real.map(d => ({
+            jobId: newJobId(),
+            outboxId: job.outbox_id,
+            recipientUserId: job.recipient_user_id,
+            recipientDevice: d.deviceId,
+            mailboxId: d.mailboxId,
+            ownCopy: true,
+            notBeforeMs: job.not_before_ms,
+          })),
+        );
+      }
+    });
+    // A row whose only open job was its placeholder, and nobody else on the own list: ended.
+    for (const outboxId of new Set(placeholders.map(j => j.outbox_id))) {
+      await this.endIfSettled(outboxId);
+    }
+  }
+
+  /** One more waiting failure of an own lane: the count its next backoff is drawn on. */
+  private ownWaited(lane: string): number {
+    const n = (this.ownWaits.get(lane) ?? 0) + 1;
+    this.ownWaits.set(lane, n);
+    return n;
+  }
+
+  /**
+   * One own copy apart from its row, by today's `step` (a closed door, a full mailbox, a refusal,
+   * a socket failure handled as for any copy), behind the person's steps. What fails: a waiting
+   * failure (the connection, a door socket, the database's turn) defers the copy, spending no
+   * attempt, on a backoff that grows with each one in a row; a fault spends one; out of attempts
+   * the copy is left as it is for the next stack (`startOwnCopies`). It never parks, refuses or
+   * holds its row.
+   */
+  private async stepOwnCopy(job: DepositJobRow): Promise<void> {
+    try {
+      const row = await this.deps.outbox.findById(job.outbox_id);
+      if (!row) {
+        // The act is gone from this device: nothing to deliver, its jobs with it.
+        sayDev("delivery.own_copy_moot", { why: "row-gone" });
+        await this.deps.db.runInTransaction(tx => this.deps.jobs.deleteOfOutbox(tx, job.outbox_id));
+        return;
+      }
+      if (isBodyErased(row)) {
+        // Settled with its body erased (its message deleted for everyone): the copy ends with the
+        // row's own copies, never a recipient's job — a settled row has none open.
+        // MUTATION: the row's jobs deleted whatever its state — a live row loses its recipient's.
+        if (!isSettledRow(row)) {
+          throw new Error(`delivery: row ${row.outbox_id} lost its body before it settled`);
+        }
+        sayDev("delivery.own_copy_moot", { why: "body-erased" });
+        await this.deps.db.runInTransaction(tx =>
+          tx.execute(`DELETE FROM deposit_jobs WHERE outbox_id = ? AND own_copy = 1`, [
+            job.outbox_id,
+          ]),
+        );
+        await this.endIfSettled(job.outbox_id);
+        return;
+      }
+      const planned = plannedOf(row);
+      if (!planned) throw new Error(`delivery: row ${row.outbox_id} has jobs and no planned event`);
+      await this.step(row, job, await this.eventOf(planned), true);
+      this.ownWaits.delete(job.recipient_device);
+    } catch (err) {
+      await this.ownCopyFailed(job, err);
+    }
+    if (this.stopped) return;
+    const now = await this.deps.jobs.byId(job.job_id, "fresh");
+    if (now === null || isTerminalJob(now)) {
+      await this.endIfSettled(job.outbox_id);
+      return;
+    }
+    if (
+      now.state !== "AWAITING_DOOR" &&
+      now.attempts >= this.deps.maxAttempts &&
+      !this.ownParkedSaid.has(now.job_id)
+    ) {
+      this.ownParkedSaid.add(now.job_id);
+      sayDev("delivery.own_copy_parked", { attempts: now.attempts });
+    }
+  }
+
+  /** What an own copy's step threw, judged as a copy's failure: never the row's. */
+  private async ownCopyFailed(job: DepositJobRow, err: unknown): Promise<void> {
+    // The stack's own end: nothing the copy did; it stays for the next stack.
+    if (isStackEnd(err) || this.stopped) return;
+    if (err instanceof HistoryLockedError) {
+      // Its planned event is history: the copy waits for the unlock (`historyUnlocked`), the
+      // recheck only bounds an unlock this process missed. No attempt spent.
+      sayDev("delivery.own_copy_waits_unlock");
+      this.ownLocked.add(job.job_id);
+      armReopenJob(REOPEN_JOBS.historyWaits);
+      await this.deps.jobs.deferTo(job.job_id, this.now() + HISTORY_LOCKED_RECHECK_MS);
+      return;
+    }
+    if (
+      err instanceof NotWiredError ||
+      isWaitingFailure(err) ||
+      err instanceof TokensExhaustedError
+    ) {
+      // MUTATION: an attempt spent — an hour offline parks every own copy until the next start.
+      // MUTATION: a fixed backoff — an own device away is asked every few seconds for ever.
+      if (err instanceof NotWiredError) logger.error("delivery.not_wired", err);
+      else
+        sayDev("delivery.own_copy_waits", {
+          error_name: err instanceof Error ? err.name : typeof err,
+        });
+      const later = this.now() + this.backoffFor(this.ownWaited(job.recipient_device));
+      await this.deps.jobs.deferTo(job.job_id, later);
+      return;
+    }
+    logger.error("delivery.own_copy_failed", err instanceof Error ? err : new Error(String(err)));
+    await this.deps.jobs.recordAttempt(job.job_id, this.now() + this.backoffFor(job.attempts + 1));
+  }
+
+  /**
+   * A SYNCED row whose last open job just ended (an own copy that outlived its settle): its jobs
+   * go, and its planned event with them (`forgetSettledBody`). One transaction, which re-reads
+   * both: a row the settle has not marked yet keeps everything, and that settle deletes them.
+   */
+  private async endIfSettled(outboxId: string): Promise<void> {
+    await this.deps.db.runInTransaction(async tx => {
+      const row = await this.deps.outbox.findByIdIn(outboxId, tx);
+      if (row && row.status !== "SYNCED") return;
+      const jobs = await this.deps.jobs.ofOutbox(outboxId, tx);
+      if (jobs.some(isOpenJob)) return;
+      await this.deps.jobs.deleteOfOutbox(tx, outboxId);
+      if (row) await this.deps.outbox.forgetSettledBody(outboxId, tx);
+    });
+  }
+
   /**
    * A door from `peerUserId` arrived (a hand-over, a re-hand-over): every job
    * waiting for one goes on, and the rows they belong to are selected again.
@@ -713,6 +1173,10 @@ export class DepositScheduler {
       logger.info("delivery.doors_arrived", { rows: rows.length });
       this.deps.kick();
     }
+    // An own door: the own copies apart from their rows go on, one at a time per own device and
+    // in order, and no row is revived (`wakeAwaiting` leaves theirs out).
+    // MUTATION: not kicked — the own copies a door woke wait for the next start.
+    if (peerUserId === this.deps.selfUserId) this.kickOwnCopies();
   }
 
   /**
@@ -761,6 +1225,14 @@ export class DepositScheduler {
       return jobs;
     });
     if (expired.length > 0) logger.info("delivery.awaiting_expired", { jobs: expired.length });
+    // A SYNCED row whose last open job was one of these: its jobs and its kept event go.
+    // MUTATION: not ended — a pairwise row keeps its planned event for the week after its last
+    //   own copy expired.
+    for (const outboxId of new Set(expired.map(j => j.outbox_id))) {
+      await this.endIfSettled(outboxId);
+    }
+    // A later act's own copy may have waited behind an expired one: looked at again.
+    if (expired.some(j => j.own_copy === 1)) this.kickOwnCopies();
     await this.deps.jobs.deleteSettledOfSynced();
     return new Set(expired.map(j => j.outbox_id)).size;
   }
@@ -772,8 +1244,12 @@ export class DepositScheduler {
    */
   async stop(): Promise<void> {
     this.stopped = true;
+    if (this.ownTimer) clearTimeout(this.ownTimer);
+    this.ownTimer = null;
     for (const wake of this.sleepers.splice(0)) wake();
     await Promise.all([...this.running.values()]);
+    await this.ownPass;
+    await Promise.all([...this.ownWorkers]);
   }
 
   /** A wait the stop ends early. */
@@ -827,6 +1303,9 @@ export class DepositScheduler {
     }
     const event = await this.eventOf(planned);
     const fanout = isGroupFanout(event.type);
+    // The own copies apart from the row (a pairwise act's, beside a recipient's copy) are the
+    // runner's: woken now, and never stepped or waited for here.
+    if (!fanout && jobs.some(j => ownCopyApart(j, jobs))) this.kickOwnCopies();
 
     for (;;) {
       if (this.stopped) return;
@@ -836,7 +1315,10 @@ export class DepositScheduler {
         return;
       }
       const now = this.now();
-      const due = jobs.filter(j => this.isDue(j, now, fanout));
+      // MUTATION: every job stepped — the recipient's copy waits behind an own copy's seal and
+      //   deposit, and an own device away holds the tick.
+      const mine = fanout ? jobs : jobs.filter(j => !ownCopyApart(j, jobs));
+      const due = mine.filter(j => this.isDue(j, now, fanout));
       if (due.length > 0) {
         if (fanout) {
           await this.stepAccounts(row, due, event);
@@ -849,7 +1331,7 @@ export class DepositScheduler {
         }
         continue;
       }
-      const next = this.nextDueMs(jobs, fanout);
+      const next = this.nextDueMs(mine, fanout);
       if (next === null) {
         // Nothing left to do now but wait for a door: back to the outbox,
         // where AWAITS_DOOR holds it until one arrives.
@@ -936,6 +1418,8 @@ export class DepositScheduler {
     turn?: HeldTurn,
     /** The row whose copy re-reads its devices (a placeholder's expansion), when there is one. */
     outboxId?: string,
+    /** An own copy apart from its row: its read is `background`, whatever the act. */
+    behind = false,
   ): Promise<DeliveryDevice[] | null | typeof VANISHED_AT_PLAN | typeof AWAITS_HANDOVER> {
     let door = own ? await this.deps.doors.ownDoor() : await this.peerDoorFor(userId, type);
     const triedDoors = new Set<string>();
@@ -980,7 +1464,7 @@ export class DepositScheduler {
       try {
         viaDoor.set(userId, door !== null);
         return await this.deps.targets.devicesOf(userId, door, {
-          cls: doorClassOf(type),
+          cls: behind ? "background" : doorClassOf(type),
           ...(lane ? { lane } : {}),
           ...(turn ? { turn } : {}),
         });
@@ -1231,6 +1715,9 @@ export class DepositScheduler {
       await this.deps.jobs.insertPlanned(tx, jobs);
       if (payload) await this.oweCopyKeys(tx, payload, jobs);
     });
+    // The own placeholder committed: the own list is asked now, beside the recipient's copies.
+    // MUTATION: not kicked — the own copies wait for a door or the next start.
+    if (ownCopy && !fanout) this.kickOwnCopies();
     return this.deps.jobs.ofOutbox(row.outbox_id, "fresh");
   }
 
@@ -1281,6 +1768,13 @@ export class DepositScheduler {
   /**
    * What the jobs say of the row, acted on. True: the row is settled
    * (or handed back) and this run ends.
+   *
+   * Two facts, two representations. The ACT is answered when its deciding copies are: the
+   * recipient's, or the own copies when the row has no recipient's copy at all (an own-devices
+   * control). The tick, the row's SYNCED, its children and its order key hang on that alone. The
+   * own copies of an act that has a recipient are the account's own matter: they never park the
+   * row and never hold it, and they outlive it as open jobs (`ownCopiesApart`), the row keeping
+   * its planned event until the last of them ends (`endIfSettled`).
    */
   private async settle(row: OutboxRow, jobs: readonly DepositJobRow[]): Promise<boolean> {
     // A copy refused `not-a-member` decides nothing (`copyDecidesRow`).
@@ -1288,9 +1782,10 @@ export class DepositScheduler {
     const peer = counted.filter(j => j.own_copy === 0);
     // A row with no peer (an own-devices-only control) is decided by its own copies.
     const deciding = peer.length > 0 ? peer : counted;
-    const own = jobs.filter(j => j.own_copy === 1);
 
-    const exhausted = jobs.find(
+    // MUTATION: judged over every job — an own copy out of attempts, or a month without an own
+    //   door, parks a message its recipient holds.
+    const exhausted = deciding.find(
       j => !isTerminalJob(j) && j.state !== "AWAITING_DOOR" && j.attempts >= this.deps.maxAttempts,
     );
     const decidedAll = deciding.every(isTerminalJob);
@@ -1302,7 +1797,7 @@ export class DepositScheduler {
       );
       return true;
     }
-    const overdue = jobs.find(
+    const overdue = deciding.find(
       j =>
         j.state === "AWAITING_DOOR" &&
         this.now() - (j.awaiting_since_ms ?? 0) >= AWAITING_DOOR_PARK_MS,
@@ -1315,23 +1810,28 @@ export class DepositScheduler {
       await this.refuseRow(row, refusalOfCopies(deciding.map(j => j.refusal)));
       return true;
     }
-    if (decidedAll) {
-      const ownDone = own.every(isTerminalJob);
-      const heard = this.sentHeard.has(row.outbox_id);
-      if (heard && !ownDone) return false;
-      await this.deps.db.runInTransaction(async tx => {
-        // "sent" is said once per run, the planner idempotent on it: a restart
-        // between this and SYNCED says it again, never not at all.
-        if (!heard) await plannerOf(row.op).onPeerJobsSettled(row, "sent", tx);
-        if (ownDone) {
-          await this.deps.outbox.markSynced(row.outbox_id, tx);
-          await this.deps.jobs.deleteOfOutbox(tx, row.outbox_id);
-        }
-      });
-      this.sentHeard.add(row.outbox_id);
-      if (ownDone) return true;
+    if (!decidedAll) return false;
+    const heard = this.sentHeard.has(row.outbox_id);
+    const ownOpen = await this.deps.db.runInTransaction(async tx => {
+      // "sent" is said once per run, the planner idempotent on it: a restart
+      // between this and SYNCED says it again, never not at all.
+      if (!heard) await plannerOf(row.op).onPeerJobsSettled(row, "sent", tx);
+      // The own copies still open, read in this transaction: the runner may have ended the last
+      // one since the read above. Those left stay, the row's planned event with them.
+      // MUTATION: SYNCED only once the own copies are answered — the tick, and every reaction,
+      //   edit and read behind it, wait for an own device that is away.
+      const open = (await this.deps.jobs.ofOutbox(row.outbox_id, tx)).some(isOpenJob);
+      // The jobs first when none is open: a row settled with a job open keeps its body.
+      if (!open) await this.deps.jobs.deleteOfOutbox(tx, row.outbox_id);
+      await this.deps.outbox.markSynced(row.outbox_id, tx);
+      return open;
+    });
+    this.sentHeard.add(row.outbox_id);
+    if (ownOpen) {
+      sayDev("delivery.row_settled_own_copies_open", { op: row.op });
+      this.kickOwnCopies();
     }
-    return false;
+    return true;
   }
 
   /**
@@ -1468,6 +1968,7 @@ export class DepositScheduler {
     job: DepositJobRow,
     event: DeliveryEvent,
     only: PlannedOnRow["to_device"],
+    behind = false,
   ): Promise<void> {
     // A group member's placeholder reads on the group lane; a contact's (a pairwise copy that
     // waited for its hand-over) on the DM's, and only the device a single-device row names. The
@@ -1487,23 +1988,26 @@ export class DepositScheduler {
         fanout ? "group" : undefined,
         turn,
         job.outbox_id,
+        behind,
       );
     let devices: Awaited<ReturnType<typeof read>>;
     try {
-      devices = fanout ? await read() : await this.pairwiseTurns.run(turn => read(turn));
+      devices = fanout
+        ? await read()
+        : await this.pairwiseTurns.run(turn => read(turn), { behind });
     } catch (err) {
       if (!own || !isWaitingFailure(err)) throw err;
-      // The own list still unreadable: this own copy waits its backoff, the peers' run on.
+      // The own list still unreadable: this own copy waits its backoff, the peers' run on. An own
+      // copy apart from its row spends no attempt on it (the connection's, not the copy's).
       // MUTATION: rethrown — the run ends at the own copy and the peers' copies wait with it.
       logger.warn("delivery.own_list_unread", {
         type: event.type,
         error: err instanceof Error ? err.name : typeof err,
         ...(err instanceof DoorSocketError ? { failure: err.failure } : {}),
       });
-      await this.deps.jobs.recordAttempt(
-        job.job_id,
-        this.now() + this.backoffFor(job.attempts + 1),
-      );
+      const later = this.now() + this.backoffFor(job.attempts + 1);
+      if (behind) await this.deps.jobs.deferTo(job.job_id, later);
+      else await this.deps.jobs.recordAttempt(job.job_id, later);
       return;
     }
     if (devices === VANISHED_AT_PLAN) {
@@ -1589,8 +2093,10 @@ export class DepositScheduler {
     logger.warn("delivery.row_refused", { outbox_id: row.outbox_id, op: row.op, reason });
     await plannerOf(row.op).onPeerJobsSettled(row, "refused", tx, reason);
     await this.releaseFilesOfRefusedSend(row, tx);
-    await this.deps.outbox.markFailed(row.outbox_id, reason, tx);
+    // The jobs first: a row settled with a job open (an own copy) keeps its body.
+    // MUTATION: after `markFailed` — a refused message keeps its text on the row for its week.
     await this.deps.jobs.deleteOfOutbox(tx, row.outbox_id);
+    await this.deps.outbox.markFailed(row.outbox_id, reason, tx);
   }
 
   /**
@@ -1644,7 +2150,16 @@ export class DepositScheduler {
     return next;
   }
 
-  private async step(row: OutboxRow, job: DepositJobRow, event: DeliveryEvent): Promise<void> {
+  /**
+   * One copy's step. `behind`: an own copy apart from its row, stepped by the own-copy runner —
+   * its turns and door requests come after the person's (`Turns`, `background`).
+   */
+  private async step(
+    row: OutboxRow,
+    job: DepositJobRow,
+    event: DeliveryEvent,
+    behind = false,
+  ): Promise<void> {
     // A member-only copy (content, sender keys) to someone no longer a member of the
     // group is refused before anything is sealed or sent for it. The jobs were planned once.
     // MUTATION: not asked — a copy to a member who left is sealed and sent.
@@ -1655,7 +2170,7 @@ export class DepositScheduler {
         await this.awaitDoor(job, event);
         return;
       }
-      await this.expandUnreached(job, event, plannedOf(row)?.to_device ?? null);
+      await this.expandUnreached(job, event, plannedOf(row)?.to_device ?? null, behind);
       return;
     }
     if (await this.refuseUndeliverableClose(job, event, door)) return;
@@ -1676,8 +2191,9 @@ export class DepositScheduler {
     // MUTATION: no turn — a burst seals and deposits every row at once.
     // The turn is handed to the step's door requests, which give it back while they wait for
     // an upgrade (`HeldTurn.aside`).
+    // MUTATION: `behind` not asked — four own copies take every turn and the person's waits.
     const turn = <T>(work: (held?: HeldTurn) => Promise<T>): Promise<T> =>
-      isGroupFanout(event.type) ? work() : this.pairwiseTurns.run(held => work(held));
+      isGroupFanout(event.type) ? work() : this.pairwiseTurns.run(held => work(held), { behind });
     // What a step took, apart from its wait for a turn: two facts, two numbers.
     let stepAt = 0;
     const timed = <T>(work: (held?: HeldTurn) => Promise<T>) =>
@@ -1685,7 +2201,7 @@ export class DepositScheduler {
         stepAt = this.now();
         return work(held);
       });
-    const interactive = doorClassOf(event.type) === "interactive";
+    const interactive = !behind && doorClassOf(event.type) === "interactive";
     for (;;) {
       triedDoors.add(door.doorId);
       let closed = false;
@@ -1716,7 +2232,8 @@ export class DepositScheduler {
           // MUTATION: no lane — a burst of first sends to one device has its third seal refused.
           // MUTATION: the device queue inside `timed` — a burst to one device holds every turn slot.
           // MUTATION: the shared lane outside `timed` — a confirm to the device waits for a slot.
-          const sealNow = (held?: HeldTurn) => this.sealJob(toSeal, event, at, handover, held);
+          const sealNow = (held?: HeldTurn) =>
+            this.sealJob(toSeal, event, at, handover, held, behind);
           const sealed = isWrapped(event.type)
             ? await timed(sealNow)
             : await this.deviceSeals.run(
@@ -1746,7 +2263,9 @@ export class DepositScheduler {
         }
         if (!closed) {
           const toDeposit = current;
-          closed = (await turn(held => this.deposit(toDeposit, at, event, held))) === "door-closed";
+          closed =
+            (await turn(held => this.deposit(toDeposit, at, event, held, behind))) ===
+            "door-closed";
         }
         if (!closed) return;
       } finally {
@@ -1943,6 +2462,7 @@ export class DepositScheduler {
     door: HeldDoor,
     handover: HandoverOnRow | null,
     turn?: HeldTurn,
+    behind = false,
   ): Promise<DepositJobRow | typeof DOOR_CLOSED | null> {
     const reseal = job.state === "SEALED";
     const jobId = reseal ? newJobId() : job.job_id;
@@ -2109,7 +2629,7 @@ export class DepositScheduler {
         job.recipient_user_id,
         job.recipient_device,
         door,
-        { claim, ...askOf(event.type, turn) },
+        { claim, ...askOf(event.type, turn, behind) },
       );
       if ("notPublished" in target) {
         logger.info("delivery.device_unpublished", {
@@ -2289,8 +2809,11 @@ export class DepositScheduler {
       // MUTATION: not re-read — `delivery.seal_failed` for a copy that is simply over.
       // MUTATION: the row's every job read — a failed seal in a group send reads them all.
       const now = await this.deps.jobs.byId(job.job_id, "fresh");
-      if (now?.state === "REFUSED") {
-        logger.info("delivery.seal_moot", { job_id: job.job_id, refusal: now.refusal });
+      // Gone: its row was settled or erased under the seal (a refusal, a message deleted while its
+      // own copy was being sealed). Over, by name, as a refused one is.
+      // MUTATION: `now?.state` alone — `seal_failed` for a copy whose message was deleted.
+      if (now === null || now.state === "REFUSED") {
+        logger.info("delivery.seal_moot", { job_id: job.job_id, refusal: now?.refusal ?? null });
         return null;
       }
       const refusal = this.deps.sealer.refusalOf(err);
@@ -2347,6 +2870,7 @@ export class DepositScheduler {
     door: HeldDoor,
     event: DeliveryEvent,
     turn?: HeldTurn,
+    behind = false,
   ): Promise<"done" | "door-closed"> {
     const blob = job.blob;
     if (blob === null) throw new Error(`delivery: job ${job.job_id} is SEALED with no blob`);
@@ -2374,13 +2898,13 @@ export class DepositScheduler {
             : {}),
           ...(introToken ? { intro_token: introToken } : {}),
         },
-        askOf(event.type, turn),
+        askOf(event.type, turn, behind),
       );
     } catch (err) {
       if (paid && err instanceof RpcError && err.code.startsWith("INTRO_TOKEN")) {
         this.deps.introTokens.refused(door.doorId, paid, err.code);
       }
-      return this.onDepositError(job, door, err, askOf(event.type, turn));
+      return this.onDepositError(job, door, err, askOf(event.type, turn, behind));
     }
     if (paid) this.deps.introTokens.landed(door.doorId);
     // The door socket's round trip, its upgrade included when this deposit opened it.
@@ -2682,6 +3206,16 @@ function handoverOf(row: OutboxRow): HandoverOnRow | null {
     throw new Error(`delivery: hand-over ${row.outbox_id} hands no one door`);
   }
   return { kind: "door", doorId: d.door_id, token: d.token, expiresMin: d.expires_min };
+}
+
+/** A row that is settled: SYNCED, or refused for good. */
+function isSettledRow(row: OutboxRow): boolean {
+  return row.status === "SYNCED" || (row.status === "FAILED" && row.terminal === 1);
+}
+
+/** A settled row whose body was erased (`markSynced`, a deleted message's erase): no event left. */
+function isBodyErased(row: OutboxRow): boolean {
+  return parsePayload(row).body_erased === true;
 }
 
 /** The planned event a row carries, or null before its plan. */
