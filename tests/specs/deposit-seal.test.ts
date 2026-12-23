@@ -27,6 +27,7 @@ import * as depositModule from "@/data/crypto/v2/deposit";
 import { parseCanonical } from "@/data/crypto/v2/canonical";
 import type { DepositTarget } from "@/infrastructure/crypto/DirectMessageCrypto";
 import { NoDeviceSealedError } from "@/infrastructure/crypto/directTargets";
+import { HeldWrapKey } from "@/data/crypto/v2/secretStore";
 import {
   encryptDirectMessage,
   type EncryptDirectMessageDeps,
@@ -86,10 +87,15 @@ const self = () => ({
 
 let sealedInto: unknown[];
 let rpcCalls: number;
+/** What the store's view for a held key (`holding`) was handed, and what was saved through it. */
+let heldViews: unknown[];
+let savedThroughView: unknown[];
 
 function adapter() {
   sealedInto = [];
   rpcCalls = 0;
+  heldViews = [];
+  savedThroughView = [];
   return new DirectMessageCryptoAdapter(
     async () =>
       ({
@@ -111,6 +117,16 @@ function adapter() {
           sealInto: async (tx: unknown) => {
             sealedInto.push(tx);
             return { raise: async () => {} };
+          },
+          holding: (held: unknown) => {
+            heldViews.push(held);
+            return {
+              view: held,
+              sealInto: async (tx: unknown) => {
+                savedThroughView.push(tx);
+                return { raise: async () => {} };
+              },
+            };
           },
         },
         loadDeviceSigningKey: async () => alice.deviceSigning.secretKey,
@@ -200,6 +216,17 @@ describe("sealDepositFor", () => {
     expect(verifyEd25519Strict(cert.signature, cert.body, alice.deviceSigning.publicKey)).toBe(
       true,
     );
+  });
+
+  it("loads and saves the session with the wrap key the seal's turn holds", async () => {
+    sealsAs(ENVELOPE_RATCHET);
+    const held = new HeldWrapKey("root", new Uint8Array(32).fill(3));
+    await adapter().sealDepositFor(TX, body, target(), self(), CONTROL, held);
+    // MUTATION (`held` ignored): the store itself, which reads the Keychain inside `tx`.
+    expect(heldViews).toEqual([held]);
+    expect((mockEncrypt.mock.calls[0][1].sessions as unknown as { view: unknown }).view).toBe(held);
+    expect(savedThroughView).toEqual([TX]);
+    expect(sealedInto).toEqual([]);
   });
 
   it("names the suite of the session it is sealed in, never the plan form's", async () => {

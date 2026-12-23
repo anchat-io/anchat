@@ -26,7 +26,8 @@ import type { PeerTrustRepository } from "@/data/repositories/PeerTrustRepositor
 import type { RefreshPeerTrustResult } from "@/core/use-cases/peerTrust/refreshPeerTrust";
 import type { OwnRosterRepository } from "@/data/repositories/OwnRosterRepository";
 import type { DevicePrekeySecretRepository } from "@/data/repositories/DevicePrekeySecretRepository";
-import type { RatchetSessionStore } from "@/data/crypto/v2/ratchetSessionStore";
+import type { HeldSessionStore, RatchetSessionStore } from "@/data/crypto/v2/ratchetSessionStore";
+import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
 import { HistoryLockedError, type HistoryVault } from "@/data/crypto/v2/historyVault";
 import { decodeMessageBody, encodeMessageBody } from "@/data/crypto/v2/messageBody";
 import type { SessionPlaintext } from "@/data/crypto/v2/boundPlaintext";
@@ -256,22 +257,37 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
   }
 
   /**
+   * Run a batch (a page of deposits, a turn of seals, a page of device mail) with the wrap key
+   * of the account these sessions are this stack's — the session store's own (`holdWrapKey`) —
+   * read once before it and wiped after it.
+   */
+  async holdWrapKey<T>(work: (held: HeldWrapKey) => Promise<T>): Promise<T> {
+    const config = await this.config();
+    return config.sessions.holdWrapKey(work);
+  }
+
+  /**
    * Open ONE envelope addressed to this device — not a fan-out — inside the
    * caller's transaction: a device's mail (`device-mail.fetch`).
    * The one opener of a single envelope here.
+   *
+   * `held`: the wrap key the caller's batch read before its transaction: the session is
+   * opened and saved with it, and no Keychain read waits inside `tx`.
    */
   async openEnvelopeRaw(input: {
     envelope: Uint8Array;
     senderUserId: string;
     nowMs: number;
     tx: Tx;
+    held?: HeldWrapKey;
   }): Promise<RawOpenResult> {
     const config = await this.config();
+    const sessions = input.held ? config.sessions.holding(input.held) : config.sessions;
     const result = await openDirectEnvelope(
       input.envelope,
       { senderUserId: input.senderUserId, nowMs: input.nowMs, via: input.tx },
       {
-        sessions: config.sessions,
+        sessions,
         authenticateInitiator: config.authenticateInitiator,
         judgeSendingDevice: config.judgeSendingDevice,
         prekeySecrets: config.prekeySecrets,
@@ -281,7 +297,7 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
         domain: "msg",
       },
     );
-    return this.rawResult(result, input.senderUserId, input.nowMs, config);
+    return this.rawResult(result, input.senderUserId, input.nowMs, config, sessions);
   }
 
   /** What an open becomes: the commit that saves its session, or the recovery a failure owes. */
@@ -290,6 +306,7 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
     senderUserId: string,
     nowMs: number,
     config: DirectMessageCryptoConfig,
+    sessions: Pick<HeldSessionStore, "sealInto" | "forget">,
   ): RawOpenResult {
     const input = { senderUserId, nowMs };
     if (!result.ok) {
@@ -297,8 +314,7 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
       const dead = result.forgetSession;
       return {
         ...result,
-        recover: (tx: Tx) =>
-          config.sessions.forget(input.senderUserId, dead.deviceId, dead.sessionId, tx),
+        recover: (tx: Tx) => sessions.forget(input.senderUserId, dead.deviceId, dead.sessionId, tx),
       };
     }
 
@@ -311,7 +327,7 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
       ...(result.initiatorCredential ? { initiatorCredential: result.initiatorCredential } : {}),
       commit: async (tx: Tx) => {
         const target = result.session.target;
-        const pending = await config.sessions.sealInto(tx, {
+        const pending = await sessions.sealInto(tx, {
           peerUserId: result.session.peerUserId,
           peerDeviceId: result.session.peerDeviceId,
           state: result.session.state,
@@ -446,6 +462,7 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
     target: DepositTarget,
     self: SelfSealContext,
     how: SealHow,
+    held?: HeldWrapKey,
   ): Promise<{
     blob: Uint8Array;
     kind: DepositKind;
@@ -472,6 +489,9 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
     // A first contact, and a hand-over forced to a new session for its proof, start one.
     const startsSession = firstContact !== undefined || how.newSession === true;
     const config = await this.config();
+    // The wrap key the seal's turn read before its transaction, when it holds one: the session
+    // is loaded and saved with it, and no Keychain read waits inside `tx`.
+    const sessions = held ? config.sessions.holding(held) : config.sessions;
     // A removed device deposits nothing, as it seals nothing. Read
     // through the deposit's own transaction: this runs inside it.
     await refuseIfThisDeviceStopped(config.ownRoster, config.selfUserId, tx);
@@ -537,7 +557,7 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
       {
         // The delivery plane: the door's bundle, never `prekeys.fetch`.
         prekeyBundle: servedPrekeyBundle(target, target.prekeyBundle),
-        sessions: config.sessions,
+        sessions,
         sessionsVia: tx,
         domain: "msg",
         selfDeviceId: config.selfDeviceId,
@@ -611,7 +631,12 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
             how.proofRequired === true,
           )
         : { kind: depositKindOf(envelope[0]), body: envelope };
-    const raise = await this.commitSessions(tx, result.sessions, new Date(now).toISOString());
+    const raise = await this.commitSessions(
+      tx,
+      result.sessions,
+      new Date(now).toISOString(),
+      sessions,
+    );
     const blob = sealDeposit({
       suite: target.credentialSuite,
       mailboxId: target.mailboxId,
@@ -635,34 +660,30 @@ export class DirectMessageCryptoAdapter implements DirectMessageCrypto {
     return { blob, kind, sessionId: stepped.state.sessionId, raiseAnchor: raise };
   }
 
+  /** `store`: where the sessions are saved — the store, or a batch's view of it holding the wrap key. */
   async commitSessions(
     tx: Tx,
     sessions: SessionToSave[],
     nowIso: string,
+    store?: Pick<HeldSessionStore, "sealInto" | "floors" | "pqReserve">,
   ): Promise<() => Promise<void>> {
     const config = await this.config();
+    const into = store ?? config.sessions;
     const pending: { raise(): Promise<void> }[] = [];
     for (const session of sessions) {
       // A braid replacement's cap, in the transaction that stores the replacing
       // session: the seal could not write it when it ran outside one.
       if (session.pqReplacement) {
         const r = session.pqReplacement;
-        await recordPqReplacementOn(
-          r.verdict,
-          r.replaced,
-          r.peer,
-          config.sessions.floors,
-          r.atMs,
-          tx,
-        );
+        await recordPqReplacementOn(r.verdict, r.replaced, r.peer, into.floors, r.atMs, tx);
         // Its reserve is emptied once this commit landed: a rollback leaves the
         // handshake for the next seal to use, never a second fetch.
         pending.push({
-          raise: async () => config.sessions.pqReserve.release(r.peer, r.reserveToken),
+          raise: async () => into.pqReserve.release(r.peer, r.reserveToken),
         });
       }
       pending.push(
-        await config.sessions.sealInto(tx, {
+        await into.sealInto(tx, {
           peerUserId: session.peerUserId,
           peerDeviceId: session.peerDeviceId,
           state: session.state,

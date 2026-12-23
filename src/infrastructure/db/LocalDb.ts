@@ -233,6 +233,8 @@ export const BACKGROUND_ORIGINS: ReadonlySet<string> = new Set([
   "glog-tokens",
   // `reconcilePurgedUsers`: the replay of the vanished users' tombstones.
   "purge-replay",
+  // `drainDeviceMail`: this device's mail, taken on a connect or a wake.
+  "device-mail",
   // The start-up writers (`labelledDb`): named so a start's turns read by whose they are.
   ...STARTUP_WRITER_ORIGINS,
 ]);
@@ -2247,7 +2249,8 @@ export class LocalDb {
       // A development build: every transaction that held the connection long, labelled or not,
       // with how much of the hold its statements ran and how much it held the connection waiting
       // on something else. A release build: the unlabelled one only, as before.
-      if (heldMs >= UNLABELLED_HOLD_LOG_MS) {
+      // MUTATION: `logEveryHold` ignored — a writer's short transactions drop out of the count.
+      if (heldMs >= UNLABELLED_HOLD_LOG_MS || (measuring && opts?.logEveryHold === true)) {
         if (measuring) {
           logger.info("db.tx_held", {
             origin: opts?.origin ?? null,

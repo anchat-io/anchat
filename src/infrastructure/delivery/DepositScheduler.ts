@@ -91,7 +91,8 @@ import {
   releaseUnsentFilesOf,
   type UnsentFilesOutbox,
 } from "@/core/use-cases/attachments/attachmentClaim";
-import { DeliveryWriteBatch, WriteTurnFailedError } from "./deliveryWriteBatch";
+import { DeliveryWriteBatch, WriteTurnFailedError, type WrapKeyHold } from "./deliveryWriteBatch";
+import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
 import { inSessionSendLane, KeyedLanes } from "@/data/crypto/v2/sessionSendLane";
 import type { GroupDepositSealer } from "./groupDeposit";
 import type { HeldCopyKeys } from "./groupKeyWant";
@@ -193,6 +194,12 @@ export class NothingPlannedError extends Error {
 
 export interface DepositSchedulerDeps {
   db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> };
+  /**
+   * This account's wrap key, read once before a turn of seals and wiped after it
+   * (`withWrapKeyHeld`): the seals of the turn open and save their sessions with it, never
+   * reading the Keychain while the turn holds the write connection. Absent: each seal reads it.
+   */
+  holdWrapKey?: WrapKeyHold;
   /**
    * The outbox; the `UnsentFilesOutbox` part releases what a message's upload job claimed when its
    * send ends refused (`releaseUnsentFilesOf`).
@@ -578,7 +585,7 @@ export class DepositScheduler {
     this.now = deps.now ?? Date.now;
     this.uniform = deps.uniform ?? csprngUniform;
     this.pairwiseTurns = new Turns(PAIRWISE_STEPS_IN_FLIGHT);
-    this.writes = new DeliveryWriteBatch(deps.db);
+    this.writes = new DeliveryWriteBatch(deps.db, undefined, undefined, deps.holdWrapKey);
   }
 
   /** Whether `outboxId` is being worked on now. */
@@ -2464,6 +2471,26 @@ export class DepositScheduler {
     turn?: HeldTurn,
     behind = false,
   ): Promise<DepositJobRow | typeof DOOR_CLOSED | null> {
+    // A pairwise seal is on its way to the write batch from here (its target is read first): the
+    // turns that begin meanwhile hold the wrap key, so it joins whichever is running and opens its
+    // session with that key. A group copy steps no session.
+    // MUTATION: not said — a seal queued during a key-less turn reads the Keychain inside it.
+    const coming = isWrapped(event.type) ? null : this.writes.sealComing();
+    try {
+      return await this.sealSteps(job, event, door, handover, turn, behind);
+    } finally {
+      coming?.();
+    }
+  }
+
+  private async sealSteps(
+    job: DepositJobRow,
+    event: DeliveryEvent,
+    door: HeldDoor,
+    handover: HandoverOnRow | null,
+    turn?: HeldTurn,
+    behind = false,
+  ): Promise<DepositJobRow | typeof DOOR_CLOSED | null> {
     const reseal = job.state === "SEALED";
     const jobId = reseal ? newJobId() : job.job_id;
     let after: DepositJobRow | null = null;
@@ -2649,26 +2676,33 @@ export class DepositScheduler {
       // claim, no attempt spent — and past `SEAL_BATCH.turnRetries` the row waits it out
       // (`isWaitingFailure`), still spending no attempt.
       // MUTATION: charged to the copy — one refused COMMIT spends an attempt of every seal in it.
-      const sealIn = async (tx: Tx) => {
+      const sealIn = async (tx: Tx, held?: HeldWrapKey) => {
         // A group content copy is the chain's ONE payload wrapped for this device: no session steps, nothing to raise, never a second chain step.
         const sealed = wrapped
           ? await this.wrapGroup(tx, event, target, self, job)
-          : await this.deps.sealer.sealDepositFor(tx, event.body, target, self, {
-              // MUTATION: a fixed tell — every control rings an iPhone, or no message does.
-              tell: this.tellFor(job, event),
-              ...(rosterProof ? { rosterProof } : {}),
-              ...(proofRequired ? { proofRequired: true as const } : {}),
-              ...(newSession ? { newSession: true as const } : {}),
-              ...(door.handshake
-                ? {
-                    firstContact: {
-                      replyDoorToken: door.handshake.replyDoorToken,
-                      replyDoorId: door.handshake.replyDoorId,
-                      replyDoorExpiresAtMin: door.handshake.replyDoorExpiresAtMin,
-                    },
-                  }
-                : {}),
-            });
+          : await this.deps.sealer.sealDepositFor(
+              tx,
+              event.body,
+              target,
+              self,
+              {
+                // MUTATION: a fixed tell — every control rings an iPhone, or no message does.
+                tell: this.tellFor(job, event),
+                ...(rosterProof ? { rosterProof } : {}),
+                ...(proofRequired ? { proofRequired: true as const } : {}),
+                ...(newSession ? { newSession: true as const } : {}),
+                ...(door.handshake
+                  ? {
+                      firstContact: {
+                        replyDoorToken: door.handshake.replyDoorToken,
+                        replyDoorId: door.handshake.replyDoorId,
+                        replyDoorExpiresAtMin: door.handshake.replyDoorExpiresAtMin,
+                      },
+                    }
+                  : {}),
+              },
+              held,
+            );
         // A message version records the device it was sealed to and the session: a retry is answered only to a device it was addressed to.
         const version = addressedVersionOf(event);
         if (version) {
@@ -2740,7 +2774,8 @@ export class DepositScheduler {
       let outcome: Awaited<ReturnType<typeof sealIn>>;
       for (;;) {
         try {
-          outcome = await this.writes.run(sealIn);
+          // A pairwise seal steps a session: its turn holds the wrap key. A group copy steps none.
+          outcome = await this.writes.run(sealIn, { wrapKey: !wrapped });
           break;
         } catch (err) {
           if (!(err instanceof WriteTurnFailedError) || ++turnFailures > SEAL_BATCH.turnRetries) {

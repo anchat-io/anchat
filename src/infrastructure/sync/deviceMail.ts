@@ -30,6 +30,8 @@ import {
   SESSION_CONFIRM_KIND,
 } from "@/core/use-cases/session/sessionConfirm";
 import { isProfileMailKind, openMailPlaintext } from "@/infrastructure/profile/profileMail";
+import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
+import type { TxOptions } from "@/infrastructure/db";
 
 type Infra = ReturnType<typeof getLocalFirstInfra>;
 
@@ -37,6 +39,13 @@ type Infra = ReturnType<typeof getLocalFirstInfra>;
 export const DEVICE_MAIL_WAKE = "device-mail.new";
 
 const PAGE_LIMIT = 50;
+
+/**
+ * The drain's transactions, by name (`db.tx_held`, `db.lane_summary`): a background writer, never
+ * the mailbox's or the sync's origin.
+ */
+export const DEVICE_MAIL_ORIGIN = "device-mail";
+const DEVICE_MAIL_TX: TxOptions = { origin: DEVICE_MAIL_ORIGIN, logEveryHold: true };
 
 /** Refusals that may heal on their own — kept for the next fetch. */
 const WAITS = new Set(["initiator-unverified", "initiator-unlisted"]);
@@ -144,10 +153,25 @@ async function pullPages(
     const mail = page.mail ?? [];
     if (mail.length === 0 || !shouldContinue()) return;
 
+    // The wrap key read once for the page, before its first transaction, and wiped after it:
+    // every envelope of the page opens and saves its session with it.
+    // MUTATION: read per mail — each take waits on the Keychain inside its transaction.
+    // A key that cannot be read takes nothing of the page, as each take's own read would not
+    // have: said once, and the next fetch asks again.
     const taken: string[] = [];
-    for (const row of mail) {
-      if (!shouldContinue()) break;
-      if (await takeOne(infra, row, deviceId, waits)) taken.push(row.mail_id);
+    let read = false;
+    try {
+      await infra.holdWrapKey(async held => {
+        read = true;
+        for (const row of mail) {
+          if (!shouldContinue()) break;
+          if (await takeOne(infra, row, deviceId, waits, held)) taken.push(row.mail_id);
+        }
+      });
+    } catch (err) {
+      if (read) throw err;
+      logger.warn("device_mail.key_unreadable", { error: message(err) });
+      return;
     }
     if (taken.length > 0) {
       await infra.rpc.invoke("device-mail.ack", { device_id: deviceId, mail_ids: taken });
@@ -164,9 +188,10 @@ async function takeOne(
   row: MailRow,
   selfDeviceId: string,
   waits: Waits,
+  held: HeldWrapKey,
 ): Promise<boolean> {
   if (isProfileMailKind(row.kind))
-    return takeProfileMail(infra, row, row.kind, selfDeviceId, waits);
+    return takeProfileMail(infra, row, row.kind, selfDeviceId, waits, held);
   if (row.kind !== SESSION_CONFIRM_KIND) {
     // The server takes only the kinds it knows; one this build does not is a
     // newer sender's. Not ours to open, and it would come back forever.
@@ -201,6 +226,7 @@ async function takeOne(
         senderUserId: row.sender_user_id,
         nowMs: Date.now(),
         tx,
+        held,
       });
       if (!opened.ok) {
         if (opened.recover) await opened.recover(tx);
@@ -238,7 +264,7 @@ async function takeOne(
       }
       raise = await opened.commit(tx);
       outcome = "opened";
-    });
+    }, DEVICE_MAIL_TX);
   } catch (err) {
     logger.warn("device_mail.take_failed", { mailId: row.mail_id, error: message(err) });
     return false;
@@ -276,6 +302,8 @@ async function takeProfileMail(
   /** Resolved before the take's transaction: inside it only `tx` reaches the database. */
   selfDeviceId: string,
   waits: Waits,
+  /** The page's wrap key, read before this transaction. */
+  held: HeldWrapKey,
 ): Promise<boolean> {
   let envelope: Uint8Array;
   try {
@@ -303,6 +331,7 @@ async function takeProfileMail(
         senderUserId: row.sender_user_id,
         nowMs: Date.now(),
         tx,
+        held,
       });
       if (!opened.ok) {
         if (opened.recover) await opened.recover(tx);
@@ -340,7 +369,7 @@ async function takeProfileMail(
       });
       after = handled.after;
       outcome = "opened";
-    });
+    }, DEVICE_MAIL_TX);
   } catch (err) {
     logger.warn("device_mail.take_failed", { mailId: row.mail_id, kind, error: message(err) });
     return false;

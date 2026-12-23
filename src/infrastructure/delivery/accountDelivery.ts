@@ -149,8 +149,8 @@ export function depositSealer(
 ): DepositSealer {
   return {
     rosterProofFor: peerUserId => proofs.rosterProofFor(peerUserId),
-    sealDepositFor: (tx, body, target, self, firstContact) =>
-      crypto.sealDepositFor(tx, body, target, self, firstContact),
+    sealDepositFor: (tx, body, target, self, firstContact, held) =>
+      crypto.sealDepositFor(tx, body, target, self, firstContact, held),
     needsOneTimePrekey: (userId, deviceId, firstContact) =>
       crypto.needsOneTimePrekey(userId, deviceId, firstContact),
     holdsUnansweredSession: (userId, deviceId) => crypto.holdsUnansweredSession(userId, deviceId),
@@ -214,8 +214,8 @@ export function lateBoundPorts(current: () => DeliveryPorts | null): DeliveryPor
         ports("DeliveryTargets").targets.targetOf(userId, deviceId, door, opts),
     },
     sealer: {
-      sealDepositFor: (tx, body, target, self, firstContact) =>
-        ports("DepositSealer").sealer.sealDepositFor(tx, body, target, self, firstContact),
+      sealDepositFor: (tx, body, target, self, firstContact, held) =>
+        ports("DepositSealer").sealer.sealDepositFor(tx, body, target, self, firstContact, held),
       needsOneTimePrekey: (userId, deviceId, firstContact) =>
         ports("DepositSealer").sealer.needsOneTimePrekey(userId, deviceId, firstContact),
       holdsUnansweredSession: (userId, deviceId) =>

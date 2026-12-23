@@ -36,6 +36,7 @@ import type {
   GroupEventType,
 } from "@/data/crypto/v2/groupEvent";
 import type { IntroToken } from "@/data/crypto/v2/introToken";
+import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
 import type { HeldTurn } from "@/shared/turns";
 import { DEPOSIT_TELL, type DepositTell } from "@/data/crypto/v2/deposit";
 
@@ -1037,6 +1038,11 @@ export type SealDepositFor = (
   target: DepositTarget,
   self: SelfSealContext,
   how: SealHow,
+  /**
+   * The wrap key the seal's turn read before `tx` began (`DeliveryWriteBatch`): the session is
+   * loaded and saved with it. Absent: the sealer reads it itself.
+   */
+  held?: HeldWrapKey,
 ) => Promise<{
   blob: Uint8Array;
   kind: number;
@@ -1185,9 +1191,13 @@ export type OpenOutcome =
     };
 
 export interface DepositOpener {
-  /** Open one deposit in `tx`: the session step is written in it, whatever the outcome. */
+  /**
+   * Open one deposit in `tx`: the session step is written in it, whatever the outcome.
+   * `held`: the wrap key the page read before `tx` (`withWrapKeyHeld`), for a pairwise
+   * session's open and save; absent, the opener reads it itself.
+   */
   open(
-    input: { deposit: OpenedDeposit; mailboxSeq: number; depositedMin: number },
+    input: { deposit: OpenedDeposit; mailboxSeq: number; depositedMin: number; held?: HeldWrapKey },
     tx: Tx,
   ): Promise<OpenOutcome>;
   /** Judge again a deposit kept opened; no session steps. */

@@ -28,6 +28,7 @@
  */
 
 import type { Tx } from "@/infrastructure/db";
+import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
 import { RpcError } from "@/infrastructure/sync/types";
 import { logger } from "@/infrastructure/logger";
 import type { JobScope } from "@/infrastructure/infraLifetime";
@@ -1258,12 +1259,16 @@ export interface DepositOpenerDeps {
   selfUserId: string;
   /** This device's roster id (the certificate is bound to it). */
   selfDeviceId: string;
-  /** The pairwise open (`DirectMessageCryptoAdapter.openEnvelopeRaw`), in `tx`. */
+  /**
+   * The pairwise open (`DirectMessageCryptoAdapter.openEnvelopeRaw`), in `tx`, with the wrap key
+   * the page holds when it holds one.
+   */
   openEnvelope(input: {
     envelope: Uint8Array;
     senderUserId: string;
     nowMs: number;
     tx: Tx;
+    held?: HeldWrapKey;
   }): Promise<RawOpenResult>;
   cache: ServedKeysCache;
   /** The sender's roster version this device holds, read through `tx` (own or a peer's). */
@@ -1624,7 +1629,7 @@ export function makeDepositOpener(deps: DepositOpenerDeps): DepositOpener {
   };
 
   return {
-    async open({ deposit, mailboxSeq, depositedMin }, tx) {
+    async open({ deposit, mailboxSeq, depositedMin, held }, tx) {
       let envelope = deposit.body;
       if (deposit.kind === DEPOSIT_KIND.INTRO_HANDSHAKE) {
         envelope = readIntroHandshakeBody(deposit.body).envelope;
@@ -1634,6 +1639,7 @@ export function makeDepositOpener(deps: DepositOpenerDeps): DepositOpener {
         senderUserId: deposit.senderUserId,
         nowMs: deps.clock.nowMs(),
         tx,
+        ...(held ? { held } : {}),
       });
       if (!opened.ok) {
         // The failed confirmation's recovery, in the same transaction: a dead session is dropped so

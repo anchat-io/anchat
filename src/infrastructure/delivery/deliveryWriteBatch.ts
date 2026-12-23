@@ -33,10 +33,22 @@
  * Crash safety is the transaction's: a kill before the COMMIT keeps none of the turn's writes
  * (no session stepped, no copy SEALED or DEPOSITED), and the next run does each again.
  *
+ * **The wrap key is read before the turn, never inside it.** A write that opens or saves a
+ * session asks for it (`run(work, { wrapKey: true })`). A turn that begins while such a write is
+ * queued, or while a seal is on its way to the queue (`sealComing`: the seal's step reads its
+ * target first), reads the key once, before its BEGIN (`holdWrapKey`), hands it to every write it
+ * takes, and wipes it when the turn ends. So the seals of a burst join the turn that is running,
+ * as they always did, and open their sessions with the key it holds: no seal waits a turn more
+ * than before, and none reads the Keychain while the turn holds the write connection. Only a seal
+ * nobody said was coming can meet a turn without the key; it joins it all the same and reads
+ * the key itself, as before. A key that cannot be read fails the writes that wanted it with that
+ * failure, as their own read would have; the others go on.
+ *
  * NEVER call `run` from inside a write: the inner write waits for a turn the outer one holds.
  */
 
 import type { Tx } from "@/infrastructure/db";
+import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
 import type { ChangePayload } from "@/infrastructure/db/types";
 import { SEAL_BATCH } from "@/config/deliveryTiming";
 import { logger } from "@/infrastructure/logger";
@@ -56,10 +68,15 @@ export class WriteTurnFailedError extends Error {
 }
 
 interface QueuedWrite {
-  work: (tx: Tx) => Promise<unknown>;
+  work: (tx: Tx, held?: HeldWrapKey) => Promise<unknown>;
+  /** The write opens or saves a session: its turn holds the wrap key. */
+  wantsKey: boolean;
   resolve: (value: unknown) => void;
   reject: (err: unknown) => void;
 }
+
+/** Run `work` with the account's wrap key read before it and wiped after (`withWrapKeyHeld`). */
+export type WrapKeyHold = <T>(work: (held: HeldWrapKey) => Promise<T>) => Promise<T>;
 
 export interface WriteBatchBounds {
   maxWrites: number;
@@ -69,6 +86,8 @@ export interface WriteBatchBounds {
 export class DeliveryWriteBatch {
   private readonly queue: QueuedWrite[] = [];
   private flushing = false;
+  /** Seals on their way to the queue (`sealComing`): a turn begun meanwhile holds the key. */
+  private sealsComing = 0;
   private savepoints = 0;
 
   constructor(
@@ -76,12 +95,44 @@ export class DeliveryWriteBatch {
     private readonly bounds: WriteBatchBounds = SEAL_BATCH,
     /** Monotonic; injected by tests. */
     private readonly holdClock: () => number = () => performance.now(),
+    /**
+     * The account's wrap key for a turn (`withWrapKeyHeld`). Absent: a write that wants it is
+     * handed none and reads it itself.
+     */
+    private readonly holdWrapKey?: WrapKeyHold,
   ) {}
 
-  /** One write, in the next turn that has room for it; answered after that turn commits. */
-  run<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
+  /**
+   * A seal's step has begun: until the returned release, every turn that begins holds the key, so
+   * the seal can join whichever turn is running when it is queued. Released once, when the step
+   * ends (its write queued, or nothing to seal).
+   * MUTATION: not counted — a seal queued while a key-less turn runs reads the Keychain in it.
+   */
+  sealComing(): () => void {
+    this.sealsComing += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.sealsComing -= 1;
+    };
+  }
+
+  /**
+   * One write, in the next turn that has room for it; answered after that turn commits.
+   * `wrapKey`: the write opens or saves a session, and is handed the key its turn holds.
+   */
+  run<T>(
+    work: (tx: Tx, held?: HeldWrapKey) => Promise<T>,
+    opts?: { wrapKey?: boolean },
+  ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      this.queue.push({ work, resolve: resolve as (v: unknown) => void, reject });
+      this.queue.push({
+        work,
+        wantsKey: opts?.wrapKey === true,
+        resolve: resolve as (v: unknown) => void,
+        reject,
+      });
       if (!this.flushing) void this.flush();
     });
   }
@@ -95,7 +146,39 @@ export class DeliveryWriteBatch {
     }
   }
 
+  /**
+   * One turn: with the wrap key held when a write queued at its start wants it, or a seal is
+   * coming.
+   * MUTATION: the key read inside the transaction — every seal of a turn waits on the Keychain
+   *   while the write connection is held.
+   */
   private async turn(): Promise<void> {
+    const hold = this.holdWrapKey;
+    if (!hold || (this.sealsComing === 0 && !this.queue.some(w => w.wantsKey))) {
+      return this.transact(null);
+    }
+    let read = false;
+    try {
+      await hold(async held => {
+        read = true;
+        await this.transact(held);
+      });
+    } catch (err) {
+      // `transact` settles every write it took and never throws: this is the key's read. Each
+      // write that wanted it fails with that failure, as its own read would have.
+      if (read) throw err;
+      const waiting = this.queue.splice(0);
+      for (const w of waiting) {
+        if (w.wantsKey) w.reject(err);
+        else this.queue.push(w);
+      }
+      // The others run now without it: never a key asked again for them, or the flush would spin.
+      if (this.queue.length > 0) await this.transact(null);
+    }
+  }
+
+  /** `held`: the key this turn holds, or null when it holds none (`turn`). */
+  private async transact(held: HeldWrapKey | null): Promise<void> {
     const kept: Array<{ write: QueuedWrite; value: unknown }> = [];
     const refused: Array<{ write: QueuedWrite; err: unknown }> = [];
     let heldMs = 0;
@@ -130,7 +213,8 @@ export class DeliveryWriteBatch {
           await tx.execute(`SAVEPOINT ${name}`);
           let value: unknown;
           try {
-            value = await write.work(own);
+            // Handed the key only when it asked for it (`run`'s `wrapKey`).
+            value = await write.work(own, write.wantsKey ? (held ?? undefined) : undefined);
           } catch (err) {
             // Its own writes taken back; the turn goes on. A ROLLBACK TO that fails (the database
             // ended the transaction under the failure) ends the turn: nothing of it was kept.

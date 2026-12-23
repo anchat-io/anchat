@@ -39,6 +39,14 @@ export type SqlArg = SQLiteBindValue;
  */
 export interface TxOptions {
   origin?: string;
+  /**
+   * A development build logs this transaction's `db.tx_held` (statements, `idle_ms`) whatever its
+   * hold, not only past `UNLABELLED_HOLD_LOG_MS`: what a writer's statements and waits per
+   * transaction are counted by, before and after a change that shortens them (a count that kept
+   * only the long ones would lose the very transactions the change made short). Measurement only;
+   * a release build logs nothing more.
+   */
+  logEveryHold?: boolean;
 }
 
 /**

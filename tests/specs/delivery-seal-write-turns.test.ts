@@ -26,6 +26,7 @@ import {
   type HeldDoor,
 } from "@/infrastructure/delivery/interfaces";
 import type { Tx } from "@/infrastructure/db";
+import { type HeldWrapKey, withWrapKeyHeld } from "@/data/crypto/v2/secretStore";
 import type { OutboxRow } from "@/infrastructure/sync/types";
 
 const ME = "11111111-1111-4111-8111-111111111111";
@@ -54,6 +55,13 @@ interface Meter {
   sealTx: number[];
   /** Seals that failed by script (rolled back). */
   failSeal: Set<string>;
+  /** The wrap key each seal was handed by its turn, and the holds the turns took. */
+  sealHeld: Array<HeldWrapKey | undefined>;
+  holds: HeldWrapKey[];
+  /** Held before a device's `door.keys` read answers, when set. */
+  targetGate?: (deviceId: string) => Promise<void>;
+  /** Run inside the transaction before a statement, when set (a write that takes its time). */
+  beforeStatement?: (sql: string) => Promise<void>;
 }
 
 /** The LocalDb as the code under test sees it, every write-lane turn counted. */
@@ -63,7 +71,17 @@ function metered(m: Meter) {
     runInTransaction: <T>(fn: (tx: Tx) => Promise<T>) => {
       m.turns += 1;
       m.transactions += 1;
-      return db.runInTransaction(fn);
+      const before = m.beforeStatement;
+      if (!before) return db.runInTransaction(fn);
+      return db.runInTransaction(tx =>
+        fn({
+          ...tx,
+          get: async (sql, args) => (await before(sql), tx.get(sql, args)),
+          getAll: async (sql, args) => (await before(sql), tx.getAll(sql, args)),
+          execute: async (sql, args) => (await before(sql), tx.execute(sql, args)),
+          emit: (topic, payload) => tx.emit(topic, payload),
+        }),
+      );
     },
     execute: (sql: string, args?: readonly unknown[]) => {
       m.turns += 1;
@@ -105,6 +123,8 @@ const devicesOf = (u: string): DeliveryDevice[] =>
 function build(
   m: Meter,
   db: ReturnType<typeof metered>,
+  /** The stack's wrap-key hold (`withWrapKeyHeld`); absent, as in the specs above. */
+  hold?: boolean,
 ): {
   scheduler: DepositScheduler;
   outbox: OutboxRepository;
@@ -114,6 +134,15 @@ function build(
   const jobs = new DepositJobRepository(db as never);
   const scheduler = new DepositScheduler({
     db: db as never,
+    ...(hold
+      ? {
+          holdWrapKey: <T>(work: (held: HeldWrapKey) => Promise<T>) =>
+            withWrapKeyHeld("seal-root", held => {
+              m.holds.push(held);
+              return work(held);
+            }),
+        }
+      : {}),
     outbox,
     jobs,
     doors: {
@@ -133,6 +162,7 @@ function build(
       targetOf: async (userId, deviceId) => {
         // The network read of `door.keys`: a real async boundary, as the socket's answer is.
         await new Promise(r => setImmediate(r));
+        if (m.targetGate) await m.targetGate(deviceId);
         m.targetReads += 1;
         const d = devicesOf(userId).find(x => x.deviceId === deviceId)!;
         return {
@@ -150,7 +180,8 @@ function build(
     sealer: {
       // A session step in the seal's transaction (the ratchet state the sealer saves), then the
       // copy. A scripted failure throws AFTER its step: only a rollback takes the step back.
-      sealDepositFor: async (tx, _body, target) => {
+      sealDepositFor: async (tx, _body, target, _self, _how, held) => {
+        m.sealHeld.push(held);
         m.sealTx.push(f.executed.filter(s => s === "BEGIN").length);
         await tx.execute(
           `INSERT INTO test_session_steps (device_id, steps) VALUES (?, 1)
@@ -222,6 +253,8 @@ function newMeter(): Meter {
     targetReads: 0,
     sealTx: [],
     failSeal: new Set(),
+    sealHeld: [],
+    holds: [],
   };
 }
 
@@ -354,6 +387,58 @@ const states = () =>
 const synced = () =>
   (f.raw.prepare(`SELECT COUNT(*) AS n FROM outbox WHERE status = 'SYNCED'`).get() as { n: number })
     .n;
+
+describe("a seal's turn holds the wrap key", () => {
+  it("every pairwise seal is handed the key its turn read, one read per turn", async () => {
+    const m = newMeter();
+    const members = Array.from({ length: 6 }, (_, i) => user(i + 2));
+    seat(members);
+    const { scheduler, outbox } = build(m, metered(m), true);
+    const rows = await queueRotation(outbox, members);
+    await runInPasses(scheduler, rows);
+    await scheduler.stop();
+    expect(m.sealHeld).toHaveLength(members.length * DEVICES_PER);
+    // MUTATION (the seal's write not asking for the key): handed none — each seal reads the
+    //   Keychain inside the turn.
+    expect(m.sealHeld.every(h => h !== undefined && m.holds.includes(h))).toBe(true);
+    expect(m.holds.length).toBeLessThan(m.sealHeld.length);
+    expect(m.holds.every(h => !h.held())).toBe(true);
+  }, 60_000);
+});
+
+describe("a seal on its way when a key-less write's turn begins", () => {
+  it("joins that turn and is handed the key the turn read before it began", async () => {
+    const m = newMeter();
+    const members = [user(2)];
+    seat(members);
+    const [first, late] = devicesOf(members[0]);
+    let releaseLate!: () => void;
+    const lateRead = new Promise<void>(r => (releaseLate = r));
+    let lateSealed = false;
+    // The late copy's `door.keys` read answers only once the first copy's deposit is being
+    // marked: its seal is queued while that turn runs.
+    m.targetGate = async deviceId => {
+      if (deviceId === late.deviceId) await lateRead;
+    };
+    m.beforeStatement = async sql => {
+      if (!sql.startsWith("UPDATE deposit_jobs SET state = 'DEPOSITED'") || lateSealed) return;
+      lateSealed = true;
+      releaseLate();
+      for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+    };
+    const { scheduler, outbox } = build(m, metered(m), true);
+    const rows = (await queueRotation(outbox, members)).filter(r =>
+      [first.deviceId, late.deviceId].includes(JSON.parse(r.payload).device),
+    );
+    await Promise.all(rows.map(r => scheduler.run(r)));
+    await scheduler.stop();
+    expect(lateSealed).toBe(true);
+    expect(m.sealHeld).toHaveLength(2);
+    // MUTATION (the seal step not said to be coming): the deposit's turn holds no key, and the
+    //   late seal joins it key-less — its session read from the Keychain inside the turn.
+    expect(m.sealHeld.every(h => h !== undefined && m.holds.includes(h))).toBe(true);
+  }, 60_000);
+});
 
 describe("a sender-key rotation's seals share bounded transactions", () => {
   it.each([10, 51])(

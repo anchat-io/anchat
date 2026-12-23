@@ -53,6 +53,8 @@ import {
 
 import {
   getWrapKey,
+  type HeldWrapKey,
+  withWrapKeyHeld,
   openSessionHeaderKeys,
   openSessionState,
   sealSessionHeaderKeys,
@@ -216,19 +218,24 @@ export class RatchetSessionStore {
     peerUserId: string,
     peerDeviceId: string,
     via: ReadVia,
+    held?: HeldWrapKey,
   ): Promise<AnySessionState | null> {
-    return (await this.loadVersioned(peerUserId, peerDeviceId, via))?.state ?? null;
+    return (await this.loadVersioned(peerUserId, peerDeviceId, via, held))?.state ?? null;
   }
 
   /**
    * The session AND the row version it was read at — what a send must present
    * when it saves the stepped state (migration 0061). Null when there is no
    * session, which a send presents as "absent".
+   *
+   * `held`: the wrap key a batch read before its transaction (`withWrapKeyHeld`); without it the
+   * key is read here, as for a caller outside any batch.
    */
   async loadVersioned(
     peerUserId: string,
     peerDeviceId: string,
     via: ReadVia,
+    held?: HeldWrapKey,
   ): Promise<LoadedSession | null> {
     // `via`: see `RatchetSessionRepository.find` — a stale session is not an
     // old answer, it is a conversation about to be written backwards.
@@ -238,7 +245,7 @@ export class RatchetSessionStore {
     // re-handshakes must replace: read as "no session", the send saved as
     // "absent" against a row that was there, and every attempt failed as a
     // concurrent write until the message itself failed.
-    return row ? this.open(row, via) : null;
+    return row ? this.open(row, via, held) : null;
   }
 
   /**
@@ -250,10 +257,11 @@ export class RatchetSessionStore {
     peerDeviceId: string,
     sessionId: string,
     via: ReadVia,
+    held?: HeldWrapKey,
   ): Promise<{ state: AnySessionState; version: number } | null> {
     const row = await this.repo.findSession(peerUserId, peerDeviceId, sessionId, via);
     if (!row) return null;
-    const opened = await this.open(row, via);
+    const opened = await this.open(row, via, held);
     // A receive has nothing to step on an unreadable row: absent, as before.
     return opened.state ? { state: opened.state, version: opened.version } : null;
   }
@@ -381,11 +389,27 @@ export class RatchetSessionStore {
     this.generationVerified = true;
   }
 
+  /**
+   * The wrap key: the one the caller's batch holds, else read now. A key held for another
+   * account is refused: it would open nothing here, and seal what it saved under the wrong key.
+   */
+  private async wrapKey(held: HeldWrapKey | undefined): Promise<Uint8Array> {
+    if (!held) return getWrapKey(this.rootId);
+    if (held.rootId !== this.rootId) {
+      throw new RatchetSessionStoreError("a wrap key held for another account");
+    }
+    return held.bytes();
+  }
+
   /** A row, unsealed and checked against its anchor — see `load`. */
-  private async open(row: RatchetSessionRow, via: ReadVia): Promise<LoadedSession> {
+  private async open(
+    row: RatchetSessionRow,
+    via: ReadVia,
+    held?: HeldWrapKey,
+  ): Promise<LoadedSession> {
     const peerUserId = row.peer_user_id;
     const peerDeviceId = row.peer_device_id;
-    const wrapKey = await getWrapKey(this.rootId);
+    const wrapKey = await this.wrapKey(held);
     const opened = openSessionState(row.sealed_state, wrapKey);
 
     let state: AnySessionState;
@@ -483,10 +507,11 @@ export class RatchetSessionStore {
     message: { header: Uint8Array; body: Uint8Array },
     nowMs: number,
     via: ReadVia,
+    held?: HeldWrapKey,
   ): Promise<{ deviceId: string; sessionId: string } | null> {
     const marks = await this.repo.revokedMarksForPeer(peerUserId, nowMs, via);
     if (marks.length === 0) return null;
-    const wrapKey = await getWrapKey(this.rootId);
+    const wrapKey = await this.wrapKey(held);
     for (const mark of marks) {
       const keys = openSessionHeaderKeys(mark.sealed_header_keys, wrapKey);
       if (headerKeysRecognise(keys, message)) {
@@ -561,6 +586,48 @@ export class RatchetSessionStore {
   }
 
   /**
+   * This store as a batch that holds the wrap key sees it (`withWrapKeyHeld`): every open and
+   * save through it uses `held` instead of reading the Keychain inside the caller's transaction.
+   * Everything else is the store's own — its floors and its braid reserve are shared, never
+   * copied. Built per batch and dropped with it; a use after the batch's wipe throws.
+   */
+  /**
+   * Run a batch with THIS store's account's wrap key held (`withWrapKeyHeld`): bound to the
+   * account the store was built for, never to whoever is signed in when the batch begins — a
+   * batch running across a sign-out or an account switch must not read the other account's key.
+   */
+  holdWrapKey<T>(work: (held: HeldWrapKey) => Promise<T>): Promise<T> {
+    return withWrapKeyHeld(this.rootId, work);
+  }
+
+  holding(held: HeldWrapKey): HeldSessionStore {
+    if (held.rootId !== this.rootId) {
+      throw new RatchetSessionStoreError("a wrap key held for another account");
+    }
+    return {
+      floors: this.floors,
+      pqReserve: this.pqReserve,
+      sessionsForPeer: (peerUserId, via) => this.sessionsForPeer(peerUserId, via),
+      holdsSession: (peerUserId, peerDeviceId, sessionId, via) =>
+        this.holdsSession(peerUserId, peerDeviceId, sessionId, via),
+      handshakeAnswered: (spkId, sessionId, via) => this.handshakeAnswered(spkId, sessionId, via),
+      sessionForHandshake: (peerUserId, peerDeviceId, handshakeId, via) =>
+        this.sessionForHandshake(peerUserId, peerDeviceId, handshakeId, via),
+      answeredHandshake: (handshakeId, via) => this.answeredHandshake(handshakeId, via),
+      senderPurged: (userId, via) => this.senderPurged(userId, via),
+      loadSession: (peerUserId, peerDeviceId, sessionId, via) =>
+        this.loadSession(peerUserId, peerDeviceId, sessionId, via, held),
+      loadVersioned: (peerUserId, peerDeviceId, via) =>
+        this.loadVersioned(peerUserId, peerDeviceId, via, held),
+      revokedSessionDevice: (peerUserId, message, nowMs, via) =>
+        this.revokedSessionDevice(peerUserId, message, nowMs, via, held),
+      forget: (peerUserId, peerDeviceId, sessionId, tx) =>
+        this.forget(peerUserId, peerDeviceId, sessionId, tx),
+      sealInto: (tx, params) => this.sealInto(tx, { ...params, held }),
+    };
+  }
+
+  /**
    * Seal the state into the caller's transaction, and hand back the anchor
    * raise to run once that transaction has committed.
    */
@@ -588,9 +655,11 @@ export class RatchetSessionStore {
        *   open now (`no-session`).
        */
       handshakes?: readonly AnsweredHandshake[];
+      /** The wrap key the caller's batch holds (`withWrapKeyHeld`); else read here. */
+      held?: HeldWrapKey;
     },
   ): Promise<PendingAnchor> {
-    const { peerUserId, peerDeviceId, state, nowIso, write, handshakes = [] } = params;
+    const { peerUserId, peerDeviceId, state, nowIso, write, handshakes = [], held } = params;
     // The backstop of the refusal in `openDirectEnvelope`: a purge
     // that committed between an open and its commit must not leave a session
     // for a vanished account. Thrown, so the whole commit — the message, the
@@ -600,7 +669,7 @@ export class RatchetSessionStore {
         "refusing to store a session for an account on the vanish tombstone",
       );
     }
-    const wrapKey = await getWrapKey(this.rootId);
+    const wrapKey = await this.wrapKey(held);
     const row = {
       peer_user_id: peerUserId,
       peer_device_id: peerDeviceId,
@@ -675,6 +744,24 @@ export class RatchetSessionStore {
     };
   }
 }
+
+/** What a batch holding the wrap key opens and saves sessions through (`holding`). */
+export type HeldSessionStore = Pick<
+  RatchetSessionStore,
+  | "floors"
+  | "pqReserve"
+  | "sessionsForPeer"
+  | "holdsSession"
+  | "handshakeAnswered"
+  | "sessionForHandshake"
+  | "answeredHandshake"
+  | "senderPurged"
+  | "loadSession"
+  | "loadVersioned"
+  | "revokedSessionDevice"
+  | "forget"
+  | "sealInto"
+>;
 
 /**
  * A session both sides are known to hold: it waits for no proof, owes

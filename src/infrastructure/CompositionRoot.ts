@@ -679,6 +679,7 @@ import {
   wireDelivery,
   type DeliveryPorts,
 } from "@/infrastructure/delivery/wireDelivery";
+import type { WrapKeyHold } from "@/infrastructure/delivery/deliveryWriteBatch";
 import { doorCallerFor, type DoorSocketLike } from "@/infrastructure/delivery/DoorSocketPool";
 import { formatStrictTime, roundDownToStep } from "@/data/crypto/v2/strictTime";
 import { loadThisDeviceCosigner } from "@/core/use-cases/deviceIdentity/ownRosterChange";
@@ -906,6 +907,11 @@ export interface LocalFirstInfra {
   encryption: IEncryptionService;
   /** The v2 direct-message machinery. */
   directCrypto: DirectMessageCrypto;
+  /**
+   * This account's wrap key, read once for a batch (a page of device mail) and wiped after it
+   * (`withWrapKeyHeld`): no Keychain read waits inside the batch's transactions.
+   */
+  holdWrapKey: WrapKeyHold;
   /** The v2 group machinery. */
   groupCrypto: GroupMessageCrypto;
   /** Call signaling on v2 — per-call sessions in the call domain. */
@@ -4955,6 +4961,10 @@ export async function createLocalFirstInfra(
     unwireDeliveryUnlock();
     return (deliveryStopped ??= delivery.dispose());
   };
+  // The wrap key for a page of deposits, a turn of seals or a page of device mail: read before
+  // the batch's first transaction, wiped after it. The session store's own account's, never the
+  // one signed in when the batch begins.
+  const holdDeliveryWrapKey: WrapKeyHold = work => directCrypto.holdWrapKey(work);
   const delivery = wireDelivery({
     calls: callInbox,
     group: {
@@ -5000,6 +5010,7 @@ export async function createLocalFirstInfra(
         oweCopies: (tx, payload, devices) => heldCopyKeysOf().oweCopies(tx, payload, devices),
       },
     },
+    holdWrapKey: holdDeliveryWrapKey,
     // A deposit from a sender this device holds no roster of: a private group's co-member is
     // reached through the group (`reachSender`), whose adopted door makes the deposit due again.
     senderUnknown: senderUserId => {
@@ -9232,6 +9243,7 @@ export async function createLocalFirstInfra(
     logger,
     encryption,
     directCrypto,
+    holdWrapKey: holdDeliveryWrapKey,
     groupCrypto,
     callCrypto,
     callDoors,

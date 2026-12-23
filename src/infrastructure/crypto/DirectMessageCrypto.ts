@@ -25,6 +25,7 @@
 import type { ForSend } from "@/shared/sendCapsules";
 import type { Tx } from "@/infrastructure/db";
 import type { SessionPlaintext } from "@/data/crypto/v2/boundPlaintext";
+import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
 import type {
   SessionToSave,
   RefusedDevice,
@@ -154,6 +155,8 @@ export interface DirectMessageCrypto {
     target: DepositTarget,
     self: SelfSealContext,
     how: SealHow,
+    /** The wrap key the caller's batch read before `tx` (`withWrapKeyHeld`). */
+    held?: HeldWrapKey,
   ): Promise<{
     blob: Uint8Array;
     kind: DepositKind;
@@ -226,6 +229,8 @@ export interface DirectMessageCrypto {
     senderUserId: string;
     nowMs: number;
     tx: Tx;
+    /** The wrap key the caller's batch read before `tx` (`withWrapKeyHeld`). */
+    held?: HeldWrapKey;
   }): Promise<RawOpenResult>;
 
   /**

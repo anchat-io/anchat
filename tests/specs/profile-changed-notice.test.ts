@@ -40,6 +40,7 @@ import {
   type PrepareProfileMailDeps,
 } from "@/infrastructure/profile/profileMail";
 import { drainDeviceMail } from "@/infrastructure/sync/deviceMail";
+import { HeldWrapKey } from "@/data/crypto/v2/secretStore";
 import type { OutboxRow } from "@/infrastructure/sync/types";
 import {
   SELF,
@@ -499,6 +500,9 @@ describe("the contact's phone reads the profile at once when the notice is ahead
     const acked: string[] = [];
     const infra = {
       db: h.db,
+      // The page's wrap key, as the stack holds it (`withWrapKeyHeld`); the fake opener reads none.
+      holdWrapKey: <T>(work: (held: HeldWrapKey) => Promise<T>) =>
+        work(new HeldWrapKey("root", new Uint8Array(32))),
       devicePrekeySecretRepo: { findIdentity: async () => ({ device_id: SELF_DEVICE }) },
       profileDistribution: h.dist,
       rpc: {

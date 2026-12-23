@@ -164,6 +164,67 @@ export async function peekWrapKey(rootId: string): Promise<Uint8Array | null> {
 }
 
 /**
+ * This account's wrap key, read once for a batch of work (a page of arriving deposits, a turn
+ * of seals, a page of device mail) and wiped when the batch ends.
+ *
+ * WHY: the Keychain / Keystore read is a native call, and the session store made it for every
+ * session it opened or saved — at least twice per deposit, each time INSIDE the deposit's
+ * transaction, so the one write connection was held while the native call ran. Read before the
+ * transaction instead, the key is handed down to every open and save of the batch.
+ *
+ * The bytes are held in memory only, for the batch, and are zeroed in `withWrapKeyHeld`'s
+ * `finally`; nothing is written anywhere. A use after the batch ended throws by name rather than
+ * sealing under zeroed bytes. `rootId` names the account, so a store of another account
+ * refuses it.
+ */
+export class HeldWrapKey {
+  private key: Uint8Array | null;
+
+  constructor(
+    readonly rootId: string,
+    key: Uint8Array,
+  ) {
+    this.key = key;
+  }
+
+  /** The bytes, while the batch holds them. */
+  bytes(): Uint8Array {
+    if (!this.key) {
+      throw new SealedSecretError(`the wrap key held for ${this.rootId} was used after its batch`);
+    }
+    return this.key;
+  }
+
+  /** Whether the batch still holds the bytes. */
+  held(): boolean {
+    return this.key !== null;
+  }
+
+  /** Zero the bytes and let go of them. Idempotent. */
+  wipe(): void {
+    this.key?.fill(0);
+    this.key = null;
+  }
+}
+
+/**
+ * Run `work` with this account's wrap key read once (`getWrapKey`, before `work` starts) and
+ * wiped when it ends, however it ends. The one place a batch's hold begins and ends.
+ * MUTATION: no wipe — the key's bytes stay in memory after every batch.
+ */
+export async function withWrapKeyHeld<T>(
+  rootId: string,
+  work: (held: HeldWrapKey) => Promise<T>,
+): Promise<T> {
+  const held = new HeldWrapKey(rootId, await getWrapKey(rootId));
+  try {
+    return await work(held);
+  } finally {
+    held.wipe();
+  }
+}
+
+/**
  * THE ONE FORMAT OF A LOCAL SEALED BLOB:
  *
  *   base64( suite(1) ‖ nonce(24) ‖ secretbox( suite(1) ‖ data ) )

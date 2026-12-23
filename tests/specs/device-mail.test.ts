@@ -10,6 +10,8 @@ import { drainDeviceMail } from "@/infrastructure/sync/deviceMail";
 import { logger } from "@/infrastructure/logger";
 import { toBase64 } from "@/data/crypto/utils/encoding";
 import { LABEL_SESSION_CONFIRM, sealLabelled } from "@/data/crypto/v2/boundPlaintext";
+import { HeldWrapKey } from "@/data/crypto/v2/secretStore";
+import type { Tx, TxOptions } from "@/infrastructure/db";
 
 const enc = (text: string) => new TextEncoder().encode(text);
 
@@ -40,8 +42,31 @@ function infra(
   const acked: string[][] = [];
   const committed: number[] = [];
   const recovered: number[] = [];
+  /** Each page's key hold, each open's key and each take's transaction origin. */
+  const holds: HeldWrapKey[] = [];
+  const openedWith: Array<HeldWrapKey | undefined> = [];
+  const origins: Array<string | undefined> = [];
+  let holdsOpen = 0;
   const value = {
-    db: f.db,
+    db: {
+      runInTransaction: <T>(fn: (tx: Tx) => Promise<T>, opts?: TxOptions) => {
+        origins.push(opts?.origin);
+        // MUTATION: the key read inside a take's transaction — no page hold is open here.
+        if (holdsOpen === 0) throw new Error("a take's transaction began with no key held");
+        return f.db.runInTransaction(fn, opts);
+      },
+    },
+    holdWrapKey: async <T>(work: (held: HeldWrapKey) => Promise<T>): Promise<T> => {
+      const held = new HeldWrapKey("root", new Uint8Array(32).fill(7));
+      holds.push(held);
+      holdsOpen += 1;
+      try {
+        return await work(held);
+      } finally {
+        holdsOpen -= 1;
+        held.wipe();
+      }
+    },
     devicePrekeySecretRepo: { findIdentity: async () => ({ device_id: "pixel-b" }) },
     // Profile mail is its own spec (profile-mail.test.ts); a confirm drain has none to hand on.
     profileDistribution: { afterDrain: () => undefined },
@@ -61,7 +86,8 @@ function infra(
       },
     },
     directCrypto: {
-      openEnvelopeRaw: async ({ envelope }: { envelope: Uint8Array }) => {
+      openEnvelopeRaw: async ({ envelope, held }: { envelope: Uint8Array; held?: HeldWrapKey }) => {
+        openedWith.push(held);
         const n = envelope[1];
         const o = open(n);
         if (o === "throws") throw new Error("a row that will not open");
@@ -89,8 +115,32 @@ function infra(
       },
     },
   };
-  return { infra: value as never, acked, committed, recovered };
+  return { infra: value as never, acked, committed, recovered, holds, openedWith, origins };
 }
+
+it("holds the wrap key once per page for every take of it, each take labelled device-mail", async () => {
+  const {
+    infra: i,
+    committed,
+    holds,
+    openedWith,
+    origins,
+  } = infra(
+    [
+      { mail: [mail("m1"), mail("m22")], has_more: true },
+      { mail: [mail("m333")], has_more: false },
+    ],
+    () => ({ ok: true, plaintext: "" }),
+  );
+  await drainDeviceMail(i);
+  expect(committed).toEqual([2, 3, 4]);
+  // MUTATION: a hold per mail, or none — the Keychain asked per take, inside its transaction.
+  expect(holds).toHaveLength(2);
+  expect(openedWith).toEqual([holds[0], holds[0], holds[1]]);
+  expect(holds.every(h => !h.held())).toBe(true);
+  // MUTATION: unlabelled — the drain's turns read as "unlabelled" in the lane's log.
+  expect(origins).toEqual(["device-mail", "device-mail", "device-mail"]);
+});
 
 it("opens each confirm, saves its session, and acknowledges what it took", async () => {
   const {
@@ -105,6 +155,23 @@ it("opens each confirm, saves its session, and acknowledges what it took", async
   await drainDeviceMail(i);
   expect(committed).toEqual([2, 3]);
   expect(acked).toEqual([["m1", "m22"]]);
+});
+
+it("opens a profile mail with the page's wrap key too", async () => {
+  const {
+    infra: i,
+    holds,
+    openedWith,
+    origins,
+  } = infra([{ mail: [mail("m1", "profile.grant")], has_more: false }], () => ({
+    ok: false,
+    reason: "no-session",
+  }));
+  await drainDeviceMail(i);
+  // MUTATION (`takeProfileMail` not handed the key): its open reads the Keychain inside its
+  //   transaction.
+  expect(openedWith).toEqual([holds[0]]);
+  expect(origins).toEqual(["device-mail"]);
 });
 
 it("keeps mail from a device it cannot judge yet, and takes the rest", async () => {

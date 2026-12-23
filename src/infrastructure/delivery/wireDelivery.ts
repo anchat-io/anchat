@@ -20,6 +20,7 @@ import { logger } from "@/infrastructure/logger";
 import type { RpcClient } from "@/infrastructure/sync/types";
 import { DepositPipeline, type DepositPipelineDeps, type HeldRead } from "./depositPipeline";
 import { DepositScheduler, DOORS_CHANGED } from "./DepositScheduler";
+import type { WrapKeyHold } from "./deliveryWriteBatch";
 import {
   GROUP_LOG_HEAD_MOVED,
   GROUP_LOG_FROZEN,
@@ -140,6 +141,11 @@ interface DeliveryDb {
 export interface WireDeliveryInput {
   db: DeliveryDb;
   rpc: Pick<RpcClient, "invoke">;
+  /**
+   * This account's wrap key, read once for a batch and wiped after it (`withWrapKeyHeld`): a page
+   * of deposits, a turn of seals. Absent: each open and seal reads it.
+   */
+  holdWrapKey?: WrapKeyHold;
   emitter: {
     emit(topic: string, payload?: Record<string, unknown>): void;
     /** The catch-up's control signal (`MAILBOX_CATCHING_UP`), never swallowed by a batch. */
@@ -309,6 +315,7 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
   });
   const scheduler = new DepositScheduler({
     db,
+    holdWrapKey: input.holdWrapKey,
     outbox: input.outbox,
     jobs,
     doors: ports.doors,
@@ -337,6 +344,7 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
   const catchUp = new MailboxCatchUp(input.emitter);
   const pipeline: DepositPipeline = new DepositPipeline({
     db,
+    holdWrapKey: input.holdWrapKey,
     opener: ports.opener,
     groupOpener: input.group?.opener,
     rosters: ports.rosters,

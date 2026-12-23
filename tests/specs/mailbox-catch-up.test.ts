@@ -712,8 +712,10 @@ describe("the list's re-reads, one per page or pass while catching up, the last 
     const src = read("src/infrastructure/delivery/depositPipeline.ts");
     const calls = src.match(/this\.deps\.db\.runInTransaction\(/g) ?? [];
     expect(calls.length).toBeGreaterThan(0);
+    // A page's transactions carry MAILBOX_TX itself, with a development build's measurement.
+    expect(src).toMatch(/const PAGE_TX: TxOptions = \{ \.\.\.MAILBOX_TX, logEveryHold: true \};/);
     // MUTATION (a transaction without MAILBOX_TX): its changes are re-read at once mid-catch-up.
-    expect(src.match(/,\s*MAILBOX_TX,?\s*\)/g)?.length).toBe(calls.length);
+    expect(src.match(/,\s*(MAILBOX_TX|PAGE_TX),?\s*\)/g)?.length).toBe(calls.length);
   });
 
   it("useSummaries holds both re-read paths and releases only at the catch-up's end", () => {

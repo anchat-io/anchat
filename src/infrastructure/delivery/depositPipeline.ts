@@ -52,6 +52,8 @@ import {
   type OpenedDeposit,
 } from "@/data/crypto/v2/deposit";
 import type { DeliveryKeyRing } from "@/data/crypto/v2/deliveryKey";
+import type { HeldWrapKey } from "@/data/crypto/v2/secretStore";
+import type { WrapKeyHold } from "./deliveryWriteBatch";
 import { ACCEPT_WINDOW_MS } from "@/data/crypto/v2/senderCert";
 import { suiteRefusalVerdict, unhandledSuiteRefusal } from "@/data/crypto/v2/cipherSuite";
 import { fromBase64, stringToBytes, toBase64, toHex } from "@/data/crypto/utils/encoding";
@@ -397,6 +399,12 @@ export interface DepositPipelineDeps {
   /** This device's delivery keys, brought in line with its credential. */
   deliveryKeys: () => Promise<DeliveryKeyRing>;
   /**
+   * This account's wrap key for a page (`withWrapKeyHeld`): read once before the page's first
+   * transaction, handed to every pairwise open and session save in it, wiped when the page ends.
+   * No Keychain read then waits inside a deposit's transaction. Absent: each open reads it.
+   */
+  holdWrapKey?: WrapKeyHold;
+  /**
    * A call's stored frames (0x12-0x14) go to the calling side's inbox
    * (`CallInbox.deposited`): no message row, no transaction, no roster wait — a ring cannot wait.
    * Unwired, a call deposit is dropped by name (`call-unwired`), never a stalled page.
@@ -480,6 +488,14 @@ export interface DepositPipelineDeps {
    * none coming.
    */
   doorsComing?: () => boolean;
+}
+
+/**
+ * Whether opening a deposit of this kind opens or saves a pairwise session (the wrap key's
+ * use): not a decoy, a call's frame (the calling side's sessions) or a group deposit.
+ */
+function opensSession(kind: number): boolean {
+  return kind !== DEPOSIT_KIND.DECOY && kind !== DEPOSIT_KIND.GROUP && !isCallDepositKind(kind);
 }
 
 /** The bound a position must keep: not after its deposit's minute and the window. */
@@ -595,6 +611,11 @@ function proofDoorKey(senderUserId: string, doorToken: string): string {
 
 /** The pipeline's transactions: told as the mailbox's. */
 const MAILBOX_TX: TxOptions = { origin: MAILBOX_ORIGIN };
+/**
+ * A page's transactions, each logged in a development build (`db.tx_held`) whatever its hold: a
+ * page's statements and idle time per deposit are what its cost is counted by.
+ */
+const PAGE_TX: TxOptions = { ...MAILBOX_TX, logEveryHold: true };
 
 export class DepositPipeline {
   private readonly now: () => number;
@@ -726,7 +747,7 @@ export class DepositPipeline {
       return await this.deps.db.runInTransaction(tx => {
         began = this.measureNow();
         return fn(tx);
-      }, MAILBOX_TX);
+      }, PAGE_TX);
     } finally {
       const cost = this.pageCost;
       if (cost) {
@@ -823,10 +844,10 @@ export class DepositPipeline {
     const openedPage = page.map(d => ({ d, opened: this.outerOpen(mailboxId, keys, d) }));
     await this.startPageSenderReads(openedPage, pulledAtMs);
     let settledThrough: number | null = null;
-    try {
+    const settlePage = async (held?: HeldWrapKey): Promise<void> => {
       for (const { d, opened } of openedPage) {
         try {
-          if (opened !== null) await this.settleOpened(mailboxId, opened, d, pulledAtMs);
+          if (opened !== null) await this.settleOpened(mailboxId, opened, d, pulledAtMs, held);
         } catch (err) {
           // The stack's own end (a seam of the closed stack, the door pool stopped) refused this
           // deposit: its transaction rolled back, nothing is acknowledged past the deposit before
@@ -854,6 +875,31 @@ export class DepositPipeline {
           break;
         }
         settledThrough = d.seq;
+      }
+    };
+    try {
+      // The wrap key read once, before the page's first transaction, when a deposit of it opens a
+      // pairwise session; wiped when the page ends. A key that cannot be read stops the page
+      // before its first deposit, as that deposit's own read would have.
+      // MUTATION: read per open — every deposit waits on the Keychain twice inside its
+      //   transaction, holding the write connection.
+      const hold = this.deps.holdWrapKey;
+      if (hold && openedPage.some(({ opened }) => opened !== null && opensSession(opened.kind))) {
+        let read = false;
+        try {
+          await hold(held => {
+            read = true;
+            return settlePage(held);
+          });
+        } catch (err) {
+          if (read) throw err;
+          logger.error(
+            "mailbox.deposit_failed",
+            err instanceof Error ? err : new Error(String(err)),
+          );
+        }
+      } else {
+        await settlePage();
       }
     } finally {
       this.pageReads = new Map();
@@ -955,6 +1001,7 @@ export class DepositPipeline {
     outerOpened: OpenedDeposit,
     d: PulledDeposit,
     pulledAtMs: number,
+    held?: HeldWrapKey,
   ): Promise<void> {
     // 1. The outer open (`outerOpen`, before the page's order was chosen).
     let opened = outerOpened;
@@ -1048,7 +1095,7 @@ export class DepositPipeline {
     // 3. One transaction: the open, the transport's rules, the applier.
     const landed = await this.pageTx(async tx => {
       const outcome = await this.openerFor(opened.kind).open(
-        { deposit: opened, mailboxSeq: d.seq, depositedMin: d.deposited_min },
+        { deposit: opened, mailboxSeq: d.seq, depositedMin: d.deposited_min, held },
         tx,
       );
       return this.land(
@@ -2653,38 +2700,50 @@ export class DepositPipeline {
     const txAsked = this.measureNow();
     let txBegan: number | null = null;
     let retried: { landed: HeldRetried; why?: string; detail?: string };
+    // The wrap key read before the transaction, as a page's is, when the open steps a session.
+    // MUTATION: no hold — a held deposit's open reads the Keychain inside its transaction.
+    const hold = this.deps.holdWrapKey;
+    const withKey = <T>(work: (held?: HeldWrapKey) => Promise<T>): Promise<T> =>
+      hold && opensSession(opened.kind) ? hold(held => work(held)) : work();
     try {
-      retried = await this.deps.db.runInTransaction(
-        async (tx): Promise<{ landed: HeldRetried; why?: string; detail?: string }> => {
-          txBegan = this.measureNow();
-          // A block or a purge released it after this pass read its queue: nothing more to do, and
-          // above all no wait filed again that would take the release back.
-          // MUTATION: not asked — a stale row filed again cancels the block's release.
-          if (!(await this.deps.waiting.stands(tx, row.wait_id))) return { landed: "gone" };
-          // Released first: a wait filed again below (the same seq, still held) takes it back.
-          await this.deps.waiting.release(tx, row, "settled", this.now());
-          if (sender === "dropped") return { landed: "dropped", why: "sender-refused" };
-          const outcome = await this.openerFor(opened.kind).open(
-            { deposit: opened, mailboxSeq: row.mailbox_seq, depositedMin: row.deposited_min },
-            tx,
-          );
-          const landed = await this.land(
-            outcome,
-            {
-              seq: row.mailbox_seq,
-              depositedMin: row.deposited_min,
-              kind: opened.kind,
-              outerKind,
-              doorKind: deposit.door_kind,
-              createdMs: row.created_ms,
-              held: { mailboxId, tries: row.tries + 1, spk },
-              reviewMark: mark,
-            },
-            tx,
-          );
-          return { landed: landed === "waited" ? "waits-again" : landed, ...outcomeWhy(outcome) };
-        },
-        MAILBOX_TX,
+      retried = await withKey(held =>
+        this.deps.db.runInTransaction(
+          async (tx): Promise<{ landed: HeldRetried; why?: string; detail?: string }> => {
+            txBegan = this.measureNow();
+            // A block or a purge released it after this pass read its queue: nothing more to do, and
+            // above all no wait filed again that would take the release back.
+            // MUTATION: not asked — a stale row filed again cancels the block's release.
+            if (!(await this.deps.waiting.stands(tx, row.wait_id))) return { landed: "gone" };
+            // Released first: a wait filed again below (the same seq, still held) takes it back.
+            await this.deps.waiting.release(tx, row, "settled", this.now());
+            if (sender === "dropped") return { landed: "dropped", why: "sender-refused" };
+            const outcome = await this.openerFor(opened.kind).open(
+              {
+                deposit: opened,
+                mailboxSeq: row.mailbox_seq,
+                depositedMin: row.deposited_min,
+                held,
+              },
+              tx,
+            );
+            const landed = await this.land(
+              outcome,
+              {
+                seq: row.mailbox_seq,
+                depositedMin: row.deposited_min,
+                kind: opened.kind,
+                outerKind,
+                doorKind: deposit.door_kind,
+                createdMs: row.created_ms,
+                held: { mailboxId, tries: row.tries + 1, spk },
+                reviewMark: mark,
+              },
+              tx,
+            );
+            return { landed: landed === "waited" ? "waits-again" : landed, ...outcomeWhy(outcome) };
+          },
+          MAILBOX_TX,
+        ),
       );
     } finally {
       const end = this.measureNow();

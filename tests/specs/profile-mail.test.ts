@@ -34,6 +34,7 @@ import {
 } from "@/data/crypto/v2/profileKeys";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import { drainDeviceMail } from "@/infrastructure/sync/deviceMail";
+import { HeldWrapKey } from "@/data/crypto/v2/secretStore";
 import {
   mailPayload,
   prepareProfileMail,
@@ -374,6 +375,9 @@ describe("receiving through the device's mail drain, A9", () => {
     const committed: number[] = [];
     const value = {
       db: h.db,
+      // The page's wrap key, as the stack holds it (`withWrapKeyHeld`); the fake opener reads none.
+      holdWrapKey: <T>(work: (held: HeldWrapKey) => Promise<T>) =>
+        work(new HeldWrapKey("root", new Uint8Array(32))),
       devicePrekeySecretRepo: { findIdentity: async () => ({ device_id: SELF_DEVICE }) },
       profileDistribution: h.dist,
       rpc: {
