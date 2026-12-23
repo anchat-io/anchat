@@ -457,8 +457,9 @@ describe("jitter", () => {
     const bob = jobsPlanned.filter(j => j.recipient_user_id === BOB);
     const own = jobsPlanned.filter(j => j.own_copy === 1);
     expect(bob).toHaveLength(2);
-    // This device gets no copy of its own act.
-    expect(own.map(j => j.recipient_device)).toEqual(["me-2"]);
+    // This device gets no copy of its own act: one own placeholder, or the sibling it became.
+    expect(own).toHaveLength(1);
+    expect(["", "me-2"]).toContain(own[0].recipient_device);
     expect(new Set(bob.map(j => j.not_before_ms)).size).toBe(1);
     const bobSlot = bob[0].not_before_ms - before;
     const ownSlot = own[0].not_before_ms - before;
@@ -492,28 +493,43 @@ describe("what the jobs make of the row", () => {
     expect(await jobsOf(row.outbox_id)).toEqual([]);
   });
 
-  it("reads the peer's devices and this account's own at once", async () => {
+  it("plans the recipient's copies without reading this account's own list: one own placeholder", async () => {
     const asked: string[] = [];
-    let inFlight = 0;
-    let most = 0;
+    let ownRead: () => void = () => undefined;
+    const ownHeld = new Promise<void>(r => (ownRead = r));
     scheduler = build({
       peerDoors: [door("d1")],
       ownDoor: door("own"),
       peerDevices: bobDevices,
       ownDevices: myDevices,
+      // The own list never answers until released.
       duringDevicesRead: async userId => {
         asked.push(userId);
-        most = Math.max(most, ++inFlight);
-        await sleep(20);
-        inFlight -= 1;
+        if (userId === ME) await ownHeld;
       },
     });
     const row = await queueSend();
-    await scheduler.run(row);
-    expect(asked.sort()).toEqual([BOB, ME].sort());
-    // MUTATION: the own list read after the peer's — never two reads on the wire together.
-    expect(most).toBe(2);
+    const run = scheduler.run(row);
+    // The plan committed the recipient's jobs and one own placeholder while the own list
+    // was never answered.
+    // MUTATION: the own list read in the plan — no job is written until it answers.
+    await until(async () => (await jobsOf(row.outbox_id)).length >= 3);
+    const planned = await jobsOf(row.outbox_id);
+    expect(
+      planned.map(j => [j.recipient_user_id, j.recipient_device, j.own_copy]).sort(),
+    ).toEqual(
+      [
+        [BOB, "bob-1", 0],
+        [BOB, "bob-2", 0],
+        [ME, "", 1],
+      ].sort(),
+    );
+    // The plan asked the recipient's list alone; the own list is asked at its placeholder.
+    expect(asked[0]).toBe(BOB);
+    ownRead();
+    await run;
     expect(await rowStatus(row.outbox_id)).toBe("SYNCED");
+    expect(deposits.map(d => d.mailbox_id).sort()).toEqual([mailbox(1), mailbox(2), mailbox(3)]);
   });
 
   it("what the planner keeps on the row survives the plan, and its settle reads it back", async () => {
@@ -2420,6 +2436,8 @@ describe("the waits of a pairwise copy (C1-C5)", () => {
       ownDoor: door("own"),
       peerDevices: [bobDevices[0]],
       ownDevices: [],
+      // This device alone on the own roster: the peer's copy is the row's only job.
+      ownRoster: ["me-this"],
       targetThrows: () => new TokensExhaustedError("intro", Date.now() + 3600_000, null),
     };
     scheduler = build(script);
@@ -2443,6 +2461,7 @@ describe("the waits of a pairwise copy (C1-C5)", () => {
       ownDoor: door("own"),
       peerDevices: [bobDevices[0]],
       ownDevices: [],
+      ownRoster: ["me-this"],
       targetThrows: () => new StackClosedError("planeOf"),
     });
     const row = await queueSend();
@@ -2724,6 +2743,8 @@ describe("what a row's door requests are for", () => {
       ownDoor: door("own"),
       peerDevices: [bobDevices[0]],
       ownDevices: [myDevices[0]],
+      // This device alone on the own roster: a plan reads the recipient's list alone.
+      ownRoster: ["me-this"],
       devicesReads: [],
       asks: [],
       poolWait: new Promise<void>(r => (open = r)),
@@ -2739,10 +2760,10 @@ describe("what a row's door requests are for", () => {
     const readsBefore = s.devicesReads!.length;
     const later = await queueSend("later");
     runs.push(scheduler.run(later));
-    await until(() => s.devicesReads!.length >= readsBefore + 2);
+    await until(() => s.devicesReads!.length >= readsBefore + 1);
     // MUTATION: the turn kept across the wait — the waiting deposits hold every turn and the
     //   later row's plan does not read until they are answered.
-    expect(s.devicesReads!.length).toBe(readsBefore + 2);
+    expect(s.devicesReads!.length).toBe(readsBefore + 1);
     open();
     await Promise.all(runs);
     for (const r of [...first, later]) expect(await rowStatus(r.outbox_id)).toBe("SYNCED");

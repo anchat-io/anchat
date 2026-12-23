@@ -1031,9 +1031,13 @@ export class DepositScheduler {
     // to, and no own door is read for it (a recovered single phone waited on
     // its own copies for good). Decided from the roster, never from what a read last served.
     // MUTATION: decided from the held device list — the removed devices are planned own copies.
-    if (!only && planned.own_copy && !(await this.aloneOnTheRoster(selfDevice))) {
-      accounts.push({ userId: this.deps.selfUserId, own: true });
-    }
+    const ownCopy = !only && planned.own_copy && !(await this.aloneOnTheRoster(selfDevice));
+    // A group's own devices are read with its members. A pairwise act's are not read here at
+    // all: the plan writes one own placeholder (below), which becomes the own devices' jobs when
+    // it is stepped (`expandUnreached`), so the recipient's copies are planned on the recipient's
+    // list alone — the own list, read beside it, was the slower of the two in most sends logged
+    // and held every recipient copy until it answered.
+    if (ownCopy && fanout) accounts.push({ userId: this.deps.selfUserId, own: true });
     let peersReached = 0;
     let peersAsked = 0;
     // Accounts that may end with no job by a named fact: a close nobody can be told of, a group
@@ -1041,10 +1045,8 @@ export class DepositScheduler {
     let explained = 0;
     const viaDoor = new Map<string, boolean>();
     // Each account's device list is a read through its door, before anything is sealed.
-    // A pairwise act reads the peer's and this account's own at once: neither waits on the
-    // other (the own list, read after the peer's, added a round trip of
-    // ~1 s to every request and accept). A group's members are read one by one, as before:
-    // a fan-out to hundreds is no burst on the door sockets.
+    // A pairwise act's recipients are read at once. A group's members are read one by one, as
+    // before: a fan-out to hundreds is no burst on the door sockets.
     const readDevices = async (account: { userId: string; own: boolean }) => {
       const readAt = this.now();
       let startedAt = readAt;
@@ -1084,7 +1086,6 @@ export class DepositScheduler {
       });
       return devices;
     };
-    // MUTATION: read one after the other — every pairwise row pays the own list's round trip.
     const readAhead = fanout ? null : await Promise.all(accounts.map(readDevices));
     for (const [index, account] of accounts.entries()) {
       const devices = readAhead ? readAhead[index] : await readDevices(account);
@@ -1200,6 +1201,22 @@ export class DepositScheduler {
     if (fanout && !only && peersAsked > 0 && peersReached === 0) {
       await this.refuseRow(row, "no-device");
       return "refused";
+    }
+    // A pairwise act's own copy: one placeholder, in the own devices' slot, with no own door
+    // read. Its devices are read through an own door when it is stepped, and it waits for one
+    // by name when none stands (`delivery.own_copy_awaits_door`).
+    // MUTATION: the own list read here (`accounts.push` for a pairwise act) — every recipient
+    //   copy is planned only once this account's own list answered.
+    if (ownCopy && !fanout) {
+      jobs.push({
+        jobId: newJobId(),
+        outboxId: row.outbox_id,
+        recipientUserId: this.deps.selfUserId,
+        recipientDevice: UNREACHED_DEVICE,
+        mailboxId: "",
+        ownCopy: true,
+        notBeforeMs: planAt + drawJitterMs(JITTER_MS.ownDevices, this.uniform),
+      });
     }
     // A row that plans no job, no placeholder and was not refused is a plan that lost its copy
     // without a word; it is never settled "sent" (an empty set of jobs is all terminal).
@@ -1532,6 +1549,11 @@ export class DepositScheduler {
       // came after the send, the key re-handed at the chain's current position): owed its key in
       // this transaction, so the copy opens with no want.
       if (payload) await this.oweCopyKeys(tx, payload, expanded);
+      // This account's own copy of an act with nobody else on the own list (a sibling removed
+      // since the plan): nothing is owed, as a plan that read that list would have planned
+      // nothing for it. One for ONE own device is owed like a peer's (below).
+      // MUTATION: a refused job kept — every send of a phone alone on its list leaves one.
+      if (real.length === 0 && own && only === null) return;
       if (real.length === 0) {
         // Nothing of this member can be reached: one refused job keeps the fact.
         await this.deps.jobs.insertPlanned(tx, [
@@ -1766,6 +1788,9 @@ export class DepositScheduler {
       await this.deps.jobs.wakeJob(job.job_id);
       return;
     }
+    // An own copy with no own door standing waits for one by name: the plan no longer reads the
+    // own doors, so this is where the wait is first known.
+    if (job.own_copy === 1) logger.info("delivery.own_copy_awaits_door", { type: event.type });
     this.groupCopyWaits(job, event);
   }
 
