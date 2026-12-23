@@ -2909,3 +2909,58 @@ describe("a request asked through a scanned code whose door is gone", () => {
     expect(placeholder.state).toBe("AWAITING_DOOR");
   });
 });
+
+describe("whose copy each delivery line is about (a development build)", () => {
+  it("a seal and a deposit say whether the copy is this account's own or the recipient's", async () => {
+    const info = jest.spyOn(logger, "info");
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+    });
+    const row = await queueSend();
+    await scheduler.run(row);
+    await until(async () => (await jobsOf(row.outbox_id)).length === 0);
+    const said = (line: string) =>
+      info.mock.calls
+        .filter(([msg]) => msg === line)
+        .map(([, fields]) => (fields as { own?: unknown }).own)
+        .sort();
+    // MUTATION: `own` not said — a recipient's copy behind an own one reads the same as before it.
+    expect(said("delivery.sealed")).toEqual([false, true]);
+    expect(said("delivery.deposited")).toEqual([false, true]);
+    info.mockRestore();
+  });
+
+  it("a socket failure and an unread target say whose copy they were", async () => {
+    const info = jest.spyOn(logger, "info");
+    scheduler = build({
+      peerDoors: [door("d1")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      ownRoster: ["me-this"],
+      answer: () => new DoorSocketError("timeout", "no answer"),
+    });
+    const row = await queueSend();
+    await scheduler.run(row);
+    const failed = info.mock.calls.find(([msg]) => msg === "delivery.socket_failed");
+    expect((failed?.[1] as { own?: unknown }).own).toBe(false);
+    info.mockClear();
+    const s2 = build({
+      peerDoors: [door("d2")],
+      ownDoor: door("own"),
+      peerDevices: [bobDevices[0]],
+      ownDevices: myDevices,
+      ownRoster: ["me-this"],
+      targetThrows: () => new DoorSocketError("timeout", "no answer"),
+    });
+    const row2 = await queueSend("m2");
+    await s2.run(row2);
+    await s2.stop();
+    const unread = info.mock.calls.find(([msg]) => msg === "delivery.target_unread");
+    expect((unread?.[1] as { own?: unknown }).own).toBe(false);
+    info.mockRestore();
+  });
+});

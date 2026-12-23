@@ -34,6 +34,7 @@ import {
 } from "@/infrastructure/delivery/introDoorReader";
 import { DoorProfiles } from "@/infrastructure/delivery/doorProfile";
 import { deliver, goLive, makeParty, type Party } from "../helpers/w1Party";
+import { logger } from "@/infrastructure/logger";
 
 jest.mock("@/infrastructure/logger", () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
@@ -1080,6 +1081,41 @@ describe("the intro door and the ring key", () => {
     expect(await A.doors.ensureOwnDoors()).toBe("not-primary");
     A.clock.now += 2 * 3600_000;
     expect(await A.doors.ensureOwnDoors()).toBe("added");
+  });
+
+  it("a sibling that leaves a duty to the primary says which and why, and does it once its records are current", async () => {
+    const info = logger.info as jest.Mock;
+    const opts = { primary: false, recordsCurrent: false };
+    const A = makeParty("alice", opts);
+    await goLive(A);
+    const minted = A.mints.length;
+    info.mockClear();
+    const left = () =>
+      info.mock.calls.filter(([msg]) => msg === "doors.duty_left").map(([, fields]) => fields);
+    expect(await A.doors.rotateIntroIfDue()).toBe("not-primary");
+    expect(await A.doors.ensureOwnDoors()).toBe("not-primary");
+    await A.doors.handoverPass();
+    expect(
+      await A.doors.reachDoorlessContacts({ spare: async () => true, find: async () => null }),
+    ).toEqual({ reached: 0 });
+    // Nothing done: no door minted for any of them.
+    expect(A.mints).toHaveLength(minted);
+    // MUTATION: the silent return — a second phone that never stands in says nothing of why.
+    expect(left()).toEqual([
+      { duty: "intro-door", why: "records-not-current" },
+      { duty: "own-doors", why: "records-not-current" },
+      { duty: "handover", why: "records-not-current" },
+      { duty: "doorless-lookup", why: "records-not-current" },
+    ]);
+    // The records current (`ACCOUNT_RECORDS_CURRENT` runs the pass): the duty is done here.
+    info.mockClear();
+    opts.recordsCurrent = true;
+    expect(await A.doors.rotateIntroIfDue()).toBe("rotated");
+    expect(await A.doors.ensureOwnDoors()).toBe("added");
+    expect(left()).toEqual([]);
+    // Done, and the primary's turn again: left by that name.
+    expect(await A.doors.ensureOwnDoors()).toBe("not-primary");
+    expect(left()).toEqual([{ duty: "own-doors", why: "not-primary" }]);
   });
 
   it("the hand-over carries this account's ring key for that contact, and raises its door first", async () => {

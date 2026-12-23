@@ -831,6 +831,23 @@ export function coverageEndMs(
 }
 
 /**
+ * Why a door duty of the account is left to the primary on this device: it is the primary's
+ * turn still (`not-primary`), or this device's account records are not current
+ * (`records-not-current`, `dutyHere`).
+ */
+export type DutyLeftWhy = "not-primary" | "records-not-current";
+
+/**
+ * A device that is not the primary leaving a door duty says so, in a development build only:
+ * the duty's name and why, nothing of a contact, a door or a device. Before, it returned in
+ * silence, and a second phone that never stood in for a closed primary could not be told from
+ * one with nothing due.
+ */
+export function sayDutyLeft(duty: string, why: DutyLeftWhy): void {
+  if (__DEV__) logger.info("doors.duty_left", { duty, why });
+}
+
+/**
  * Who does a duty of the account's doors that is due: the primary at once; any other device once
  * the duty has been due `NON_PRIMARY_DUTY_DELAY_MS` and is still not done, and only while its
  * account records are current (a device back after days would otherwise see every renewal as
@@ -3028,6 +3045,8 @@ export class DoorKeeper implements DoorSource {
   async handoverPass(): Promise<{ renewed: number; stated: number }> {
     const primary = await this.deps.isPrimary();
     const recordsCurrent = this.deps.recordsCurrent?.() ?? false;
+    // MUTATION: not said — a sibling that renews nothing reads the same as one with nothing due.
+    if (!primary && !recordsCurrent) sayDutyLeft("handover", "records-not-current");
     // Any device may renew (`dutyHere`): its pool is filled first. The pass's own `pool` step
     // runs on every device already.
     if (primary || recordsCurrent) await this.ensurePool();
@@ -3664,7 +3683,10 @@ export class DoorKeeper implements DoorSource {
     // waiting copy or a held deposit without a lookup. Those with a want go first.
     // MUTATION: the primary alone — a copy waits AWAITING_DOOR for as long as the primary is closed.
     const primary = await this.deps.isPrimary();
-    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) return { reached: 0 };
+    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) {
+      sayDutyLeft("doorless-lookup", "records-not-current");
+      return { reached: 0 };
+    }
     const due: string[] = [];
     const wanting = new Set<string>();
     for (const { peerUserId } of await this.listContacts(["active"])) {
@@ -4622,7 +4644,10 @@ export class DoorKeeper implements DoorSource {
     // MUTATION: the primary alone — a primary closed past the door's life makes the account
     //   unreachable to every contact that lost its doors.
     const primary = await this.deps.isPrimary();
-    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) return "not-primary";
+    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) {
+      sayDutyLeft("intro-door", "records-not-current");
+      return "not-primary";
+    }
     // Fresh: a rotation that just committed must be seen, or the next pass mints and
     // republishes a second intro door.
     const raw = await this.introDoorRaw(this.freshReader);
@@ -4637,6 +4662,7 @@ export class DoorKeeper implements DoorSource {
     }
     // MUTATION: the primary's threshold here — a sibling mints a second intro door every epoch.
     if (!primary && held && (held.expires_min - this.nowMin()) * 60_000 > STAND_IN_DOOR_MARGIN_MS) {
+      sayDutyLeft("intro-door", "not-primary");
       return "not-primary";
     }
     const res = await this.deps.rpc.invoke<{ doors?: unknown }>("door.mint", {
@@ -4675,7 +4701,10 @@ export class DoorKeeper implements DoorSource {
     // `STAND_IN_DOOR_MARGIN_MS` left: own copies (read positions, a call's answer) never wait
     // for a primary left closed. "not-primary" means "not due here".
     const primary = await this.deps.isPrimary();
-    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) return "not-primary";
+    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) {
+      sayDutyLeft("own-doors", "records-not-current");
+      return "not-primary";
+    }
     if (!primary) {
       const held = liveOwnDoors(
         await readPool(this.freshReader, "own-doors", "self"),
@@ -4683,6 +4712,7 @@ export class DoorKeeper implements DoorSource {
       );
       const nowMin = this.nowMin();
       if (held.some(d => (d.expires_min - nowMin) * 60_000 > STAND_IN_DOOR_MARGIN_MS)) {
+        sayDutyLeft("own-doors", "not-primary");
         return "not-primary";
       }
     }

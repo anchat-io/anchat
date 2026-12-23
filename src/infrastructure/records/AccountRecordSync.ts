@@ -220,6 +220,8 @@ export class AccountRecordSync implements AccountRecords {
   /** A gap of the records topic seen before the device served: listed whole once it does. */
   private gapOwed = false;
   private wasCurrent = false;
+  /** What `records.current_changed` said last (a development build's line): not current at the start. */
+  private currentSaid = false;
   /** This device's id once read (`ownDeviceId`), for the lines a laid record writes. */
   private deviceId: string | null = null;
 
@@ -582,7 +584,30 @@ export class AccountRecordSync implements AccountRecords {
   /** The sync engine reached the tip of every topic in this stack. */
   noteCaughtUp(): void {
     this.caughtUp = true;
+    this.sayCurrentChanged();
     this.drain();
+  }
+
+  /**
+   * In a development build, each change of `current()` and the four facts it is made of: a
+   * sibling of a closed primary that never stood in said nothing of which fact held it back.
+   * Judged where a fact settles (caught up, listed, a fetch owed, a drain's end), never at a
+   * drain's start: every round would say "not current" and back for nothing owed.
+   * MUTATION: not said — a device stuck short of current cannot be told from one never asked.
+   */
+  private sayCurrentChanged(): void {
+    const now = this.current();
+    if (now === this.currentSaid) return;
+    this.currentSaid = now;
+    if (__DEV__) {
+      logger.info("records.current_changed", {
+        current: now,
+        caught_up: this.caughtUp,
+        listed: this.listed,
+        nothing_owed: this.nothingOwed,
+        draining: this.draining,
+      });
+    }
   }
 
   private sayIfCurrent(): void {
@@ -602,6 +627,7 @@ export class AccountRecordSync implements AccountRecords {
     // Owed a fetch: not current until it is laid, and said again when it is.
     this.nothingOwed = false;
     this.wasCurrent = false;
+    this.sayCurrentChanged();
     if (tx) await this.deps.repo.want(recordId, version, tx);
     else await this.deps.db.runInTransaction(own => this.deps.repo.want(recordId, version, own));
     this.drain();
@@ -709,6 +735,7 @@ export class AccountRecordSync implements AccountRecords {
           } while (this.rerun);
         } finally {
           this.draining = false;
+          this.sayCurrentChanged();
           this.sayIfCurrent();
         }
       },
@@ -781,6 +808,7 @@ export class AccountRecordSync implements AccountRecords {
         const listed = await this.deps.repo.listedOnce();
         if (!listed) await this.listWhole("first");
         this.listed = true;
+        this.sayCurrentChanged();
       })();
       this.listing.catch(() => {
         this.listing = null;

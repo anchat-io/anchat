@@ -147,6 +147,14 @@ const isWrapped = (type: DeliveryEventType): boolean => isGroupContentEventType(
 const UNREACHED_DEVICE = "";
 
 /**
+ * Whose copy a delivery line is about, in a development build only: a copy for this account's
+ * own devices or for the recipient's. A send's lines could not be told apart by device, so
+ * whether a recipient's copy went first, or waited behind an own one, was not readable.
+ */
+const whoseCopy = (job: Pick<DepositJobRow, "own_copy">): { own?: boolean } =>
+  __DEV__ ? { own: job.own_copy === 1 } : {};
+
+/**
  * A plan that would leave a row with no job and no placeholder for an account it was not
  * refused for and no named fact explains (`planJobs`): never settled "sent".
  */
@@ -1706,6 +1714,7 @@ export class DepositScheduler {
           // delivery before its deposit. `turn_wait_ms`: its wait for a turn.
           logger.info("delivery.sealed", {
             type: event.type,
+            ...whoseCopy(toSeal),
             seal_ms: this.now() - stepAt,
             turn_wait_ms: stepAt - askedAt,
           });
@@ -2219,6 +2228,7 @@ export class DepositScheduler {
         // `door.keys` failed: the network's, retried like a deposit's.
         logger.info("delivery.target_unread", {
           job_id: job.job_id,
+          ...whoseCopy(job),
           error: err instanceof RpcError ? err.code : err.failure,
         });
         // The contact's door shut before the keys were read: the caller moves on
@@ -2351,6 +2361,7 @@ export class DepositScheduler {
     // The door socket's round trip, its upgrade included when this deposit opened it.
     logger.info("delivery.deposited", {
       type: event.type,
+      ...whoseCopy(job),
       first_contact: door.handshake !== null,
       deposit_ms: this.now() - sentAt,
     });
@@ -2408,7 +2419,11 @@ export class DepositScheduler {
       // The pool stopped under the request (teardown): no attempt was made.
       if (err.failure === "stopped") return "done";
       // The socket's own failure: nothing was answered, the copy is kept sealed.
-      logger.info("delivery.socket_failed", { job_id: job.job_id, failure: err.failure });
+      logger.info("delivery.socket_failed", {
+        job_id: job.job_id,
+        failure: err.failure,
+        ...whoseCopy(job),
+      });
       await this.deps.jobs.recordAttempt(
         job.job_id,
         this.now() + this.backoffFor(job.attempts + 1),

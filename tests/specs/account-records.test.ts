@@ -49,6 +49,7 @@ import {
   recordIdBelow,
 } from "@/infrastructure/records/AccountRecordSync";
 import { RecordsRootUnavailableError, seedRecordsRoot } from "@/infrastructure/records/recordsRoot";
+import { logger } from "@/infrastructure/logger";
 import { RpcError, type OutboxRow, type RpcClient } from "@/infrastructure/sync/types";
 
 const hex = (h: string) => Uint8Array.from(Buffer.from(h, "hex"));
@@ -950,6 +951,39 @@ describe("following the records topic", () => {
       await b.settle();
       // MUTATION (owed fetches ignored): current while a sibling's change is still unread.
       expect(b.sync.current()).toBe(false);
+      await fb.close();
+    });
+
+    it("each change of current, and the facts it is made of, is said in a development build", async () => {
+      const info = jest.spyOn(logger, "info");
+      const server = recordServer();
+      const fb = await makeLocalDb();
+      const b = makeRecords(fb, { userId: USER, rpc: server, deviceId: "device-b" });
+      const changes = () =>
+        info.mock.calls.filter(([msg]) => msg === "records.current_changed").map(([, f]) => f);
+      b.sync.start();
+      await b.settle();
+      // Listed, not caught up: not current, as at the start — nothing to say.
+      expect(changes()).toEqual([]);
+      b.sync.noteCaughtUp();
+      await b.settle();
+      // MUTATION: not said — a sibling short of current cannot be told from one never asked.
+      expect(changes()).toEqual([
+        { current: true, caught_up: true, listed: true, nothing_owed: true, draining: false },
+      ]);
+      const ids = await threeWritten(server);
+      await b.sync.noteChanged(ids[0], 1);
+      expect(changes()[1]).toEqual({
+        current: false,
+        caught_up: true,
+        listed: true,
+        nothing_owed: false,
+        draining: expect.any(Boolean),
+      });
+      await b.settle();
+      expect(changes()).toHaveLength(3);
+      expect(changes()[2]).toMatchObject({ current: true });
+      info.mockRestore();
       await fb.close();
     });
 
