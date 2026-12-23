@@ -29,9 +29,7 @@ func TestSnapshot_vectors(t *testing.T) {
 	// Page 0 of an account with two conversations and nothing else: the five
 	// page-0 reads (account, settings, system notices, the suspension, privacy
 	// exceptions), the conversations, then what a page of conversations reads.
-	for i := 0; i < 5; i++ {
-		oh.Host.BatchResults = append(oh.Host.BatchResults, rows(`[]`))
-	}
+	fillPage0(5)
 	oh.Host.BatchResults = append(oh.Host.BatchResults,
 		rows(`[{"conversation_id":"c1"},{"conversation_id":"c2"}]`),
 		tipped(`[]`), // participants (each state read carries its tips first)
@@ -46,7 +44,9 @@ func TestSnapshot_vectors(t *testing.T) {
 		{"tips", "pruned_through AS max_seq FROM event_seq", ""},
 		// And a topic whose state the snapshot does not carry: its mark alone.
 		{"tips_with_marks", "AS max_seq FROM events", "user/user-1/requests"},
-		{"conversations", "FROM conversations c", ""},
+		{"conversations", "AS backfill_topic_tip", ""},
+		// The conversations where the caller's own row still stands.
+		{"own open conversations", "SELECT cp.conversation_id", ""},
 		{"participants", "WHERE p.conversation_id IN", ""},
 		// The caller's own settings row, the retired receipts switch derived in it.
 		{"settings", "FROM user_settings WHERE user_id = ?", ""},

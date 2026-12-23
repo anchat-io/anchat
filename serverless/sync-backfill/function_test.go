@@ -36,6 +36,27 @@ func rows2(a, b string) string {
 	return `{"results":[{"rows":[],"error":""},{"rows":` + a + `,"error":""},{"rows":` + b + `,"error":""}]}`
 }
 
+// exceptionsBatch is the place of the privacy exceptions' batch among page 0's
+// batches: subscriptions, settings, notices, the suspension, then it.
+const exceptionsBatch = 4
+
+// exceptionsAnswer answers that batch: its tips, the caller's exceptions, and
+// the conversations where the caller's own row still stands.
+func exceptionsAnswer(tips, exceptions, list string) string {
+	return `{"results":[{"rows":` + tips + `,"error":""},{"rows":` + exceptions + `,"error":""},{"rows":` + list + `,"error":""}]}`
+}
+
+// fillPage0 answers page 0's batches with nothing, up to `n` in all.
+func fillPage0(n int) {
+	for i := len(oh.Host.BatchResults); i < n; i++ {
+		r := rows(`[]`)
+		if i == exceptionsBatch {
+			r = exceptionsAnswer(`[]`, `[]`, `[]`)
+		}
+		oh.Host.BatchResults = append(oh.Host.BatchResults, r)
+	}
+}
+
 // script: a second page (no page-0 state gathers) holding two
 // public groups, for a device its account has not removed.
 func script() {
@@ -179,9 +200,7 @@ func TestBackfill_page0HasNoSharedProfileTopicAndNoUsersSet(t *testing.T) {
 		`[{"user_id":"user-1"}]`,
 		`[{"revoked":0}]`,
 	}
-	for i := 0; i < 12; i++ {
-		oh.Host.BatchResults = append(oh.Host.BatchResults, rows(`[]`))
-	}
+	fillPage0(12)
 	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
 
 	watermarkSeen := false
@@ -256,9 +275,7 @@ func page0Calls(t *testing.T) map[string]interface{} {
 		`[{"user_id":"user-1"}]`,
 		`[{"revoked":0}]`,
 	}
-	for i := 0; i < 12; i++ {
-		oh.Host.BatchResults = append(oh.Host.BatchResults, rows(`[]`))
-	}
+	fillPage0(12)
 	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
 	var ack struct {
 		Result map[string]interface{} `json:"result"`
@@ -284,9 +301,7 @@ func pageZeroWith(t *testing.T, answer string) (ack string, exceptionsAt, waterm
 		}
 	}
 	prepare()
-	for i := 0; i < 12; i++ {
-		oh.Host.BatchResults = append(oh.Host.BatchResults, rows(`[]`))
-	}
+	fillPage0(12)
 	oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
 	exceptionsAt, watermarkAt = -1, -1
 	for i, raw := range oh.Host.TxOps {
@@ -304,13 +319,8 @@ func pageZeroWith(t *testing.T, answer string) (ack string, exceptionsAt, waterm
 		t.Fatalf("page 0 reads the caller's privacy exceptions; batches %v", oh.Host.TxOps)
 	}
 	prepare()
-	for i := 0; i < 12; i++ {
-		r := rows(`[]`)
-		if i == exceptionsAt {
-			r = answer
-		}
-		oh.Host.BatchResults = append(oh.Host.BatchResults, r)
-	}
+	fillPage0(12)
+	oh.Host.BatchResults[exceptionsAt] = answer
 	return oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`), exceptionsAt, watermarkAt
 }
 
@@ -320,7 +330,7 @@ func TestBackfill_page0CarriesTheCallersPrivacyExceptions(t *testing.T) {
 	row := `{"conversation_id":"conv-1","user_id":"user-1","ghost_trail_exempt":1,"voice_mask_exempt":0,"wallet_cloak_exempt":0,` +
 		`"updated_at":"2026-10-01T10:00:00.000Z","member_seq":5}`
 
-	ack, exceptionsAt, watermarkAt := pageZeroWith(t, rows(`[`+row+`]`))
+	ack, exceptionsAt, watermarkAt := pageZeroWith(t, exceptionsAnswer(`[]`, `[`+row+`]`, `[]`))
 
 	// MUTATION: the key left out of the page.
 	var out struct {
@@ -343,7 +353,7 @@ func TestBackfill_page0CarriesTheCallersPrivacyExceptions(t *testing.T) {
 }
 
 func TestBackfill_noExceptionsIsAnEmptyListNotAnAbsentKey(t *testing.T) {
-	ack, _, _ := pageZeroWith(t, rows(`[]`))
+	ack, _, _ := pageZeroWith(t, exceptionsAnswer(`[]`, `[]`, `[]`))
 
 	// "None" and "not read" are two answers: the client reconciles on the key.
 	if !strings.Contains(ack, `"privacy_exceptions":[]`) {
@@ -355,7 +365,7 @@ func TestBackfill_aStoreThatAnswersNoRowsAsNullStillSaysNone(t *testing.T) {
 	// rqlite answers a read that found nothing with `"rows": null` as readily
 	// as `[]`; decoded, that is a nil slice, which marshals as null - and null
 	// is what the client reads as "not carried".
-	ack, _, _ := pageZeroWith(t, `{"results":[{"rows":[],"error":""},{"rows":null,"error":""}]}`)
+	ack, _, _ := pageZeroWith(t, `{"results":[{"rows":[],"error":""},{"rows":null,"error":""},{"rows":null,"error":""}]}`)
 
 	// MUTATION: the nil not turned into an empty list.
 	if !strings.Contains(ack, `"privacy_exceptions":[]`) {
@@ -364,7 +374,7 @@ func TestBackfill_aStoreThatAnswersNoRowsAsNullStillSaysNone(t *testing.T) {
 }
 
 func TestBackfill_aFailedExceptionsReadFailsThePage(t *testing.T) {
-	ack, _, _ := pageZeroWith(t, `{"results":[{"rows":[],"error":""},{"rows":[],"error":"no such table"}]}`)
+	ack, _, _ := pageZeroWith(t, `{"results":[{"rows":[],"error":""},{"rows":[],"error":"no such table"},{"rows":[],"error":""}]}`)
 
 	// MUTATION: the error swallowed - the page settles on an empty list that is
 	// not the server's, and the one-shot done marker is set on it.
@@ -381,6 +391,125 @@ func TestBackfill_laterPagesCarryNoExceptions(t *testing.T) {
 	for _, raw := range oh.Host.TxOps {
 		if strings.Contains(raw, "conversation_privacy_exceptions") {
 			t.Fatalf("the user-global set is read on page 0 only; got %s", raw)
+		}
+	}
+}
+
+// THE CONVERSATIONS WHERE THE CALLER'S OWN ROW STILL STANDS. Page 0 states
+// them whole, so a device closes its own request or invitation the list leaves
+// out: ids the pages already serve the same caller, and nothing else.
+
+// ownOpenOf decodes the page's list, and whether the key is there at all.
+func ownOpenOf(t *testing.T, ack string) ([]string, bool) {
+	t.Helper()
+	var out struct {
+		Result map[string]json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(ack), &out); err != nil {
+		t.Fatalf("decode %s: %v", ack, err)
+	}
+	raw, ok := out.Result["own_open_conversations"]
+	if !ok {
+		return nil, false
+	}
+	var list []string
+	if string(raw) == "null" {
+		t.Fatalf("the list is never null; got %s", ack)
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatalf("decode the list %s: %v", raw, err)
+	}
+	return list, true
+}
+
+func TestBackfill_page0StatesTheConversationsTheCallersRowStandsIn_withTheFeedTipFirst(t *testing.T) {
+	ack, at, watermarkAt := pageZeroWith(t,
+		exceptionsAnswer(`[]`, `[]`, `[{"conversation_id":"g-asked"},{"conversation_id":"g-member"}]`))
+	list, ok := ownOpenOf(t, ack)
+	// MUTATION: the key left out of the page.
+	if !ok || len(list) != 2 || list[0] != "g-asked" || list[1] != "g-member" {
+		t.Fatalf("page 0 states the conversations the caller's row stands in; got %s", ack)
+	}
+	// MUTATION: read in a batch of its own — at the leader or not, apart from
+	// the feed's tip.
+	raw := oh.Host.TxOps[at]
+	if !strings.Contains(raw, "SELECT cp.conversation_id") || at < watermarkAt {
+		t.Fatalf("the list is read in the exceptions' batch, the feed's tip first; got %s", raw)
+	}
+	// MUTATION: consistency "none" — a follower that has not applied a close
+	// would name a row the device then keeps; one that has not applied an
+	// approval would leave one out. pageZeroWith holds the batch to the leader.
+	var batch struct {
+		Ops []struct {
+			SQL  string        `json:"sql"`
+			Args []interface{} `json:"args"`
+		} `json:"ops"`
+	}
+	if err := json.Unmarshal([]byte(raw), &batch); err != nil {
+		t.Fatal(err)
+	}
+	op := batch.Ops[len(batch.Ops)-1]
+	// One column, for the caller only, over the rows the pages serve: whole,
+	// with no order or bound of a page. (What it selects: the vectors, executed.)
+	// MUTATION: the GROUP term dropped — every room too, toward the row cap.
+	if !strings.HasPrefix(op.SQL, "SELECT cp.conversation_id\n") || strings.Contains(op.SQL, "LIMIT") ||
+		!strings.HasSuffix(op.SQL, "AND c.conversation_type = 'GROUP'") ||
+		len(op.Args) != 1 || op.Args[0] != "user-1" {
+		t.Fatalf("one column, the caller's, unbounded; got %s %v", op.SQL, op.Args)
+	}
+}
+
+func TestBackfill_noStandingRowIsAnEmptyListNotAnAbsentKey(t *testing.T) {
+	// An account with no conversation: the empty page says so.
+	ack, _, _ := pageZeroWith(t, exceptionsAnswer(`[]`, `[]`, `[]`))
+	// MUTATION: nil served — "none" and "not said" the same answer.
+	if list, ok := ownOpenOf(t, ack); !ok || len(list) != 0 {
+		t.Fatalf("no standing row is an empty list on the empty page; got %s", ack)
+	}
+	// A store that answers no rows as null.
+	ack, _, _ = pageZeroWith(t, `{"results":[{"rows":[],"error":""},{"rows":[],"error":""},{"rows":null,"error":""}]}`)
+	if list, ok := ownOpenOf(t, ack); !ok || len(list) != 0 {
+		t.Fatalf("null rows are an empty list; got %s", ack)
+	}
+	// And a page that holds conversations carries it too.
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-1"
+	oh.Host.QueryResults = []string{`[{"user_id":"user-1"}]`, `[{"revoked":0}]`}
+	fillPage0(5)
+	oh.Host.BatchResults = append(oh.Host.BatchResults,
+		rows(`[{"conversation_id":"c1","backfill_caller_requests":0}]`),
+		tipped(`[]`), // participants
+		tipped(`[{"conversation_id":"c1","acceptance_status":"ACCEPTED"}]`),
+	)
+	ack = oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
+	if !strings.Contains(ack, `"ok":true`) {
+		t.Fatalf("the page is served; got %s", ack)
+	}
+	if list, ok := ownOpenOf(t, ack); !ok || len(list) != 0 {
+		t.Fatalf("a full page carries the list too; got %s", ack)
+	}
+}
+
+func TestBackfill_aFailedReadOfTheListFailsThePage(t *testing.T) {
+	ack, _, _ := pageZeroWith(t, `{"results":[{"rows":[],"error":""},{"rows":[],"error":""},{"rows":[],"error":"no such table"}]}`)
+	// MUTATION: the failure swallowed — a page without the list, or with an
+	// empty one the device would close every pending row on.
+	if !strings.Contains(ack, `"ok":false`) || strings.Contains(ack, "own_open_conversations") {
+		t.Fatalf("a failed read of the list fails the page; got %s", ack)
+	}
+}
+
+func TestBackfill_laterPagesCarryNoList(t *testing.T) {
+	script()
+	out := oh.RunMain(t, main, `{"cursor":1,"device_id":"ios-new"}`)
+	// MUTATION: read on every page — a page that names only its own groups
+	// would close the requests the other pages carry.
+	if strings.Contains(out, "own_open_conversations") {
+		t.Fatalf("the list is page 0's alone; got %s", out)
+	}
+	for _, raw := range oh.Host.TxOps {
+		if strings.Contains(raw, "SELECT cp.conversation_id") {
+			t.Fatalf("a later page reads no list; got %s", raw)
 		}
 	}
 }
@@ -461,9 +590,7 @@ func pageZeroReading(t *testing.T, marker, answer string) (ack string, at, water
 		}
 	}
 	prepare()
-	for i := 0; i < 12; i++ {
-		oh.Host.BatchResults = append(oh.Host.BatchResults, rows(`[]`))
-	}
+	fillPage0(12)
 	oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
 	at, watermarkAt = -1, -1
 	for i, raw := range oh.Host.TxOps {
@@ -483,13 +610,8 @@ func pageZeroReading(t *testing.T, marker, answer string) (ack string, at, water
 		t.Fatalf("page 0 reads %q; batches %v", marker, oh.Host.TxOps)
 	}
 	prepare()
-	for i := 0; i < 12; i++ {
-		r := rows(`[]`)
-		if i == at {
-			r = answer
-		}
-		oh.Host.BatchResults = append(oh.Host.BatchResults, r)
-	}
+	fillPage0(12)
+	oh.Host.BatchResults[at] = answer
 	return oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`), at, watermarkAt
 }
 
@@ -502,6 +624,8 @@ func TestBackfill_noPageReadsWhatLeftTheServerInW1(t *testing.T) {
 		out := oh.RunMain(t, main, `{"cursor":`+cursor+`,"device_id":"ios-new"}`)
 		// MUTATION: one of the reads restored — a table the server no longer has.
 		for _, raw := range oh.Host.TxOps {
+			// The one read that names a type names the groups, never a DM.
+			raw = strings.ReplaceAll(raw, "c.conversation_type = 'GROUP'", "")
 			for _, gone := range []string{"conversation_mutes", "conversation_pins", "conversation_folders",
 				"conversation_folder_items", "conversation_backgrounds", "user_blocks", "conversation_type"} {
 				if strings.Contains(raw, gone) {
@@ -730,10 +854,10 @@ func TestBackfill_page0ReportsEachAccountTopicAtItsOwnRead_aLaggingFollowerLower
 	oh.Host.BatchResults = []string{
 		// subscriptions, then the test tier
 		`{"results":[{"rows":` + tip("account", 9) + `,"error":""},{"rows":[],"error":""},{"rows":[],"error":""}]}`,
-		tippedAt(tip("settings", 4), `[]`), // settings
-		tippedAt(tip("account", 9), `[]`),  // system notices (leader)
-		tippedAt(tip("account", 9), `[]`),  // the suspension (leader)
-		tippedAt(tip("feed", 30), `[]`),    // privacy exceptions (leader)
+		tippedAt(tip("settings", 4), `[]`),            // settings
+		tippedAt(tip("account", 9), `[]`),             // system notices (leader)
+		tippedAt(tip("account", 9), `[]`),             // the suspension (leader)
+		exceptionsAnswer(tip("feed", 30), `[]`, `[]`), // privacy exceptions (leader)
 		// The conversations read answered by a follower behind the leader.
 		tippedAt(tip("feed", 12), `[]`),
 	}
@@ -1059,9 +1183,7 @@ func TestBackfill_page0CarriesTheTestTier_readWithTheSubscriptions(t *testing.T)
 		`{"results":[{"rows":[{"topic":"user/user-1/account","max_seq":9}],"error":""},{"rows":[],"error":""},` +
 			`{"rows":[{"user_id":"user-1","tier":"FREE","until":null,"updated_at":"2026-11-23T10:00:00.000Z","server_seq":9}],"error":""}]}`,
 	}
-	for i := 0; i < 12; i++ {
-		oh.Host.BatchResults = append(oh.Host.BatchResults, rows(`[]`))
-	}
+	fillPage0(13)
 	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
 	var read string
 	for _, raw := range oh.Host.TxOps {
@@ -1313,8 +1435,8 @@ func TestBackfill_aTopicPrunedWholeIsReportedAtItsMark(t *testing.T) {
 		// notices and the suspension: the mark first, a lower event after it
 		tippedAt(`[`+mark("account", 4)+`,`+mark("account", 2)+`]`, `[]`),
 		tippedAt(`[`+mark("account", 4)+`]`, `[]`),
-		tippedAt(`[`+mark("feed", 5)+`]`, `[]`), // privacy exceptions
-		tippedAt(`[`+mark("feed", 5)+`]`, `[]`), // conversations: none
+		exceptionsAnswer(`[`+mark("feed", 5)+`]`, `[]`, `[]`), // privacy exceptions
+		tippedAt(`[`+mark("feed", 5)+`]`, `[]`),               // conversations: none
 	}
 	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
 	// MUTATION: the last row of a topic kept — the account at 2.
@@ -1383,11 +1505,11 @@ func page0WithRequests(suspensionTips string) {
 	account := `{"topic":"user/user-1/account","max_seq":9}`
 	oh.Host.BatchResults = []string{
 		`{"results":[{"rows":[` + account + `],"error":""},{"rows":[],"error":""},{"rows":[],"error":""}]}`,
-		tippedAt(`[]`, `[]`),            // settings
-		tippedAt(`[`+account+`]`, `[]`), // system notices
-		suspensionTips,                  // the suspension
-		tippedAt(`[]`, `[]`),            // privacy exceptions
-		tippedAt(`[]`, `[]`),            // conversations: none
+		tippedAt(`[]`, `[]`),               // settings
+		tippedAt(`[`+account+`]`, `[]`),    // system notices
+		suspensionTips,                     // the suspension
+		exceptionsAnswer(`[]`, `[]`, `[]`), // privacy exceptions
+		tippedAt(`[]`, `[]`),               // conversations: none
 	}
 }
 

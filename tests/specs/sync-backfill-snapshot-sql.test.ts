@@ -353,6 +353,80 @@ describe("a pending join request is admins-only data", () => {
   });
 });
 
+describe("the conversations where the caller's own row still stands", () => {
+  // Rows of the caller's own, each in a group of its own.
+  const own = (
+    conversationId: string,
+    status: string,
+    over: { leftAt?: string | null; requestedBy?: string | null; invitedBy?: string | null } = {},
+    groupStatus: string | null = "ACTIVE",
+  ) => {
+    conversation(conversationId, groupStatus);
+    db.prepare(
+      `INSERT INTO conversation_participants
+         (participant_id, conversation_id, user_id, role, joined_at, left_at, acceptance_status, requested_by, invited_by)
+       VALUES (?, ?, ?, 'MEMBER', 't', ?, ?, ?, ?)`,
+    ).run(
+      `${conversationId}:${CALLER}`,
+      conversationId,
+      CALLER,
+      over.leftAt ?? null,
+      status,
+      over.requestedBy ?? null,
+      over.invitedBy ?? null,
+    );
+  };
+  const listed = () => ids(read(VECTORS["own open conversations"]));
+
+  beforeEach(() => {
+    own("g-asked", "PENDING", { requestedBy: CALLER });
+    own("g-invited", "PENDING", { invitedBy: OTHER });
+    own("g-declined", "DECLINED", { requestedBy: CALLER, leftAt: "2026-12-01T00:00:00.000Z" });
+    own("g-withdrawn", "PENDING", { requestedBy: CALLER, leftAt: "2026-12-01T00:00:00.000Z" });
+    own("g-revoked", "PENDING", { invitedBy: OTHER, leftAt: "2026-12-01T00:00:00.000Z" });
+    own("g-deleted", "PENDING", { requestedBy: CALLER }, "DELETED");
+    // Another person's open request, in a group the caller is in and in one it is not.
+    db.prepare(
+      `INSERT INTO conversation_participants (conversation_id, user_id, joined_at, acceptance_status, requested_by)
+       VALUES ('c1', 'asker', 't', 'PENDING', 'asker'), ('c-theirs', 'asker', 't', 'PENDING', 'asker')`,
+    ).run();
+    // A room of c1 the caller is in: paged as any conversation, never on the list.
+    db.prepare(
+      `INSERT INTO conversations (conversation_id, conversation_type, created_by, created_at, updated_at, status)
+       VALUES ('room-1', 'CHANNEL', ?, 't', 't', 'ACTIVE')`,
+    ).run(CALLER);
+    member("room-1", CALLER);
+  });
+
+  it("names a membership, a pending request and a pending invitation, and nothing that ended or is someone else's", () => {
+    // MUTATION: `left_at IS NULL` dropped — a declined, withdrawn or revoked row
+    // named, and the device keeps it pending; the status filter dropped — a
+    // deleted group's named.
+    expect(listed()).toEqual(["c-later", "c1", "c2", "g-asked", "g-invited"]);
+  });
+
+  it("is exactly the groups among the ids every page of the conversations read serves", () => {
+    const paged = [...pageOf(2, 0), ...pageOf(2, 2), ...pageOf(2, 4), ...pageOf(2, 6)].sort();
+    expect(paged).toContain("room-1");
+    const isGroup = (id: string) =>
+      (
+        db
+          .prepare(`SELECT conversation_type FROM conversations WHERE conversation_id = ?`)
+          .get(id) as {
+          conversation_type: string;
+        }
+      ).conversation_type === "GROUP";
+    // MUTATION: the GROUP term dropped — every room of every group on the list too.
+    expect(listed()).toEqual(paged.filter(isGroup));
+  });
+
+  it("is one column, and nothing else", () => {
+    for (const r of read(VECTORS["own open conversations"])) {
+      expect(Object.keys(r)).toEqual(["conversation_id"]);
+    }
+  });
+});
+
 describe("the caller's settings row", () => {
   const settingsOf = (ghost: number, receipts: number) => {
     db.prepare(

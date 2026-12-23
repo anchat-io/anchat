@@ -45,6 +45,11 @@ import {
 import { RpcError } from "@/infrastructure/sync/types";
 import { claimMessageRange, conversationOfTopic } from "@/data/repositories/messageRanges";
 import { addPageTips, emptyBackfillTips, seedsOf, type BackfillTips } from "./backfillTips";
+import {
+  closeOwnPendingTheListLeftOut,
+  readOwnPendingRows,
+  type OwnPendingRow,
+} from "./ownPendingClosed";
 import type { SeqRange } from "@/shared/seqRanges";
 import {
   applyEmbeddedAttachments,
@@ -195,6 +200,13 @@ export interface BackfillPage {
    * none; an absent key means the page did not carry them.
    */
   privacy_exceptions?: Row[];
+  /**
+   * Every conversation where this account's own row still stands (page 0 only): its
+   * memberships, its own pending requests, its pending invitations, whole across the pages.
+   * An own pending row this device held before it asked, in a server conversation the list
+   * leaves out, has ended (`ownPendingClosed.ts`). Absent (an older server): nothing is closed.
+   */
+  own_open_conversations?: string[];
   /**
    * Per-user topic → current MAX seq, present only on page 0.
    * The client seeds these into local_sync_state so `sync.deltas` pulls only
@@ -966,10 +978,22 @@ export interface HeldRows {
   conversations: Set<string>;
   /** A page of this run stated which member lists are complete (a server that says it). */
   membersStated: boolean;
+  /**
+   * The own pending rows this device held before it asked for page 0 (`readOwnPendingRows`),
+   * judged against page 0's list; null when this run asked no page 0 (a resumed run).
+   */
+  ownPendingBefore: OwnPendingRow[] | null;
 }
 
 export function newHeldRows(tips: BackfillTips = emptyBackfillTips()): HeldRows {
-  return { rooms: [], exceptions: [], tips, conversations: new Set(), membersStated: false };
+  return {
+    rooms: [],
+    exceptions: [],
+    tips,
+    conversations: new Set(),
+    membersStated: false,
+    ownPendingBefore: null,
+  };
 }
 
 /**
@@ -1020,6 +1044,7 @@ export async function applyBackfillPage(
 ): Promise<number | null> {
   // User-global sets arrive only on page 0; this is a no-op on later pages.
   await applyUserGlobalSets(page, infra, selfUserId, held);
+  await closeOwnPendingRowsEnded(page, infra, selfUserId, requestedAt, held);
 
   // Where each sync cursor may start: this
   // page's report, folded into the run's. Nothing is seeded here: a topic is
@@ -1461,6 +1486,46 @@ export async function applyBackfillPage(
 }
 
 /**
+ * Page 0's list of the conversations where this account's own row still stands closes the own
+ * pending rows it leaves out (`ownPendingClosed.ts`): only the rows read before the call, and
+ * only when the page carries the list — an absent key closes nothing.
+ */
+async function closeOwnPendingRowsEnded(
+  page: BackfillPage,
+  infra: Infra,
+  selfUserId: string,
+  requestedAt: string,
+  held: HeldRows,
+): Promise<void> {
+  const before = held.ownPendingBefore;
+  // Judged against page 0's answer alone, whatever it carries.
+  held.ownPendingBefore = null;
+  // MUTATION: an absent key read as `[]` — a page of an older server closes every pending row.
+  if (before === null || !Array.isArray(page.own_open_conversations)) return;
+  const listed = page.own_open_conversations;
+  // Each close emits for its own conversation (markLeftLocal): the lists re-read from it.
+  const { closed, keptForOwnRequest, requestsMayBeAnswered } = await infra.db.runInTransaction(tx =>
+    closeOwnPendingTheListLeftOut(tx, infra, {
+      selfUserId,
+      before,
+      listed,
+      requestedAt,
+      leftAt: new Date().toISOString(),
+    }),
+  );
+  if (closed > 0 || keptForOwnRequest > 0) {
+    logger.info("backfill.own_pending_closed", { closed, keptForOwnRequest });
+  }
+  // An own request that may have been answered around the list's read: its answer rides the
+  // requests topic, so that cursor is seeded nowhere this run, and what was not settled is not
+  // stepped over.
+  // MUTATION: the topic seeded anyway — a refusal of that request skipped, the row pending for good.
+  if (requestsMayBeAnswered) {
+    held.tips = addPageTips(held.tips, { topic_tips_unread: [`user/${selfUserId}/requests`] });
+  }
+}
+
+/**
  * A group whose member list the page states completely (`participant_lists`): the members this
  * device holds active that it does not name are closed at the conversation's tip, and the tip is
  * recorded as the seq a whole list was read at (`members_stated_seq`). Only when the page lists
@@ -1610,6 +1675,9 @@ async function backfillFrom(
         interrupted = true;
         return;
       }
+      // What this device holds open and pending, read BEFORE page 0 is asked for: the list it
+      // carries is judged against rows from before the server's read, never after.
+      if (cursor === 0) held.ownPendingBefore = await readOwnPendingRows(infra.db, userId);
       const requestedAt = new Date().toISOString();
       const page = await authRpcInvoke<
         { cursor: number; messages_per_conversation: number; device_id: string },

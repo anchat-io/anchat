@@ -74,6 +74,10 @@ func main() {
 	// on a read that failed — that fails the page, so "none" ([]) and "not read"
 	// (no key) are not both an absent key.
 	var privacyExceptions []map[string]interface{}
+	// The conversations where the caller's own row still stands (page 0 only):
+	// see ownOpenConversationsSQL. Never omitted on a read that failed, as the
+	// exceptions it is read with.
+	var ownOpenConversations []string
 	// The cursor each topic may be
 	// seeded at, so a fresh device skips replaying what the snapshot already
 	// holds. NEVER from a read apart from the state it seeds for: it used to be
@@ -110,6 +114,9 @@ func main() {
 		}
 		if privacyExceptions != nil {
 			page["privacy_exceptions"] = privacyExceptions
+		}
+		if ownOpenConversations != nil {
+			page["own_open_conversations"] = ownOpenConversations
 		}
 		if noticesOK {
 			page["system_notices"] = systemNotices
@@ -228,13 +235,25 @@ func main() {
 	// or its event is pulled. Not swallowed: a failure fails the page, so the client leaves its one-shot done
 	// marker unset and asks again rather than settling on a list that is not the
 	// server's.
+	//
+	// And in the same batch, the conversations where the caller's own row still
+	// stands (ownOpenConversationsSQL): a device closes its own pending request
+	// or invitation that this list leaves out. At the leader on purpose: the
+	// device closes rows on this list's word, so a follower that has not applied
+	// a recent write must not answer it.
 	if req.Cursor == 0 {
 		privacyExceptions = []map[string]interface{}{}
+		var ownOpen []struct {
+			ConversationID string `json:"conversation_id"`
+		}
 		if err := tips.read([]interface{}{feedTopic},
-			[]oh.DBOp{oh.Query(
-				`SELECT * FROM conversation_privacy_exceptions WHERE user_id = ?`,
-				caller)},
-			[]interface{}{&privacyExceptions},
+			[]oh.DBOp{
+				oh.Query(
+					`SELECT * FROM conversation_privacy_exceptions WHERE user_id = ?`,
+					caller),
+				oh.Query(ownOpenConversationsSQL, caller),
+			},
+			[]interface{}{&privacyExceptions, &ownOpen},
 			"",
 		); err != nil {
 			oh.AckDBError("backfill privacy exceptions read failed", err)
@@ -242,6 +261,12 @@ func main() {
 		}
 		if privacyExceptions == nil {
 			privacyExceptions = []map[string]interface{}{}
+		}
+		// MUTATION: nil served on none — "none" read as "not said", and a
+		// device holding a closed request keeps it.
+		ownOpenConversations = make([]string, 0, len(ownOpen))
+		for _, r := range ownOpen {
+			ownOpenConversations = append(ownOpenConversations, r.ConversationID)
 		}
 	}
 
@@ -288,11 +313,7 @@ func main() {
 			                 THEN (SELECT s.pruned_through FROM event_seq s
 			                        WHERE s.topic = 'conversation/' || c.conversation_id) END AS `+topicPrunedColumn+`,
 			        `+oh.JoinRequestRowSQL("cp")+` AS `+callerRequestsColumn+`
-			 FROM conversations c
-			 INNER JOIN conversation_participants cp ON cp.conversation_id = c.conversation_id
-			 WHERE cp.user_id = ? AND cp.left_at IS NULL
-			   AND (c.status IS NULL OR c.status IN ('ACTIVE', 'PENDING_ACCEPTANCE'))
-			   AND (cp.acceptance_status IS NULL OR cp.acceptance_status IN ('ACCEPTED', 'PENDING'))
+			 `+standingRowsSQL+`
 			 ORDER BY c.last_message_at DESC
 			 LIMIT ? OFFSET ?`,
 			caller, req.ConversationLimit, req.Cursor)},
@@ -757,6 +778,29 @@ func main() {
 	tips.attach(result)
 	oh.AckOk(result)
 }
+
+// standingRowsSQL is the caller's rows that still stand, in a conversation that
+// still stands: the one predicate of the conversations the pages serve and of
+// the list page 0 states of them. One text, so the two can never disagree.
+const standingRowsSQL = `FROM conversations c
+			 INNER JOIN conversation_participants cp ON cp.conversation_id = c.conversation_id
+			 WHERE cp.user_id = ? AND cp.left_at IS NULL
+			   AND (c.status IS NULL OR c.status IN ('ACTIVE', 'PENDING_ACCEPTANCE'))
+			   AND (cp.acceptance_status IS NULL OR cp.acceptance_status IN ('ACCEPTED', 'PENDING'))`
+
+// ownOpenConversationsSQL is every GROUP where the caller's own row still
+// stands — a membership, its own pending request, an invitation to it — whole,
+// without the pages' order or bounds: the groups among the ids the pages go on
+// to serve the same caller, once more. One column: no status, no seq, no time,
+// and nothing of anyone else. A device that holds its own row pending in a
+// group this list leaves out learns it ended, never how or when.
+//
+// Groups alone: a room carries no pending own row, and an account's rooms
+// (every room of every group it is in) would only grow the list toward the
+// store's per-statement row cap, where page 0 would fail for every build.
+const ownOpenConversationsSQL = `SELECT cp.conversation_id
+			 ` + standingRowsSQL + `
+			   AND c.conversation_type = 'GROUP'`
 
 // clearedBefore is how far the account cleared its call history, or nil when it
 // never cleared: a key present on page 0 whenever the calls are, so "never
