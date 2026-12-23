@@ -10,6 +10,12 @@
  * its turn in the pool) gives its turn back for the wait (`HeldTurn.aside`) and queues for one
  * again after it: four steps waiting for upgrades held every turn, and a person's message waited
  * for a turn behind work that was doing nothing.
+ *
+ * A step asked `behind` (work nobody waits on to see: this account's own copies) is never in
+ * front of the others: a turn given back goes to a waiting step that is not `behind` first, and
+ * `behind` steps hold at most `bound − 1` turns together, so one is always free for the others.
+ * With a bound of one, a `behind` step may take the only turn (it would never run otherwise), and
+ * still yields it to the others first when it is given back.
  */
 
 /** The turn a step holds, as the step can lend it out. */
@@ -21,14 +27,28 @@ export interface HeldTurn {
   aside<T>(wait: Promise<T>): Promise<T>;
 }
 
+/** How a step asks for its turn. */
+export interface TurnAsk {
+  /** Work nobody waits on: after every other waiter, and never on the last free turn. */
+  behind?: boolean;
+}
+
 export class Turns {
   private held = 0;
+  /** The turns `behind` steps hold now. */
+  private heldBehind = 0;
   private readonly waiting: Array<() => void> = [];
+  private readonly waitingBehind: Array<() => void> = [];
+  /** At most this many turns go to `behind` steps at once. */
+  private readonly behindBound: number;
 
-  constructor(private readonly bound: number) {}
+  constructor(private readonly bound: number) {
+    this.behindBound = Math.max(1, bound - 1);
+  }
 
-  async run<T>(work: (turn: HeldTurn) => Promise<T>): Promise<T> {
-    await this.take();
+  async run<T>(work: (turn: HeldTurn) => Promise<T>, ask: TurnAsk = {}): Promise<T> {
+    const behind = ask.behind === true;
+    await this.take(behind);
     // Whether this step holds its turn now; how many waits it lent it to; whether it ended.
     let holding = true;
     let lent = 0;
@@ -39,7 +59,7 @@ export class Turns {
         // The first wait gives the turn back; a wait beside it has nothing more to give.
         if (lent === 1 && holding) {
           holding = false;
-          this.give();
+          this.give(behind);
         }
         try {
           return await wait;
@@ -49,8 +69,8 @@ export class Turns {
           // awaited): a turn taken then is given straight back, never kept.
           // MUTATION: retaken after the step ended — a turn held for ever.
           if (lent === 0 && !holding && !done) {
-            await this.take();
-            if (done) this.give();
+            await this.take(behind);
+            if (done) this.give(behind);
             else holding = true;
           }
         }
@@ -62,20 +82,53 @@ export class Turns {
       done = true;
       if (holding) {
         holding = false;
-        this.give();
+        this.give(behind);
       }
     }
   }
 
-  private async take(): Promise<void> {
-    if (this.held >= this.bound) await new Promise<void>(resolve => this.waiting.push(resolve));
-    else this.held += 1;
+  private mayTake(behind: boolean): boolean {
+    if (this.held >= this.bound) return false;
+    // MUTATION: no bound for `behind` — four own copies hold every turn and the person's waits.
+    return !behind || this.heldBehind < this.behindBound;
   }
 
-  /** The turn passes to the next waiter as it is; with none, it is given back. */
-  private give(): void {
-    const next = this.waiting.shift();
-    if (next) next();
-    else this.held -= 1;
+  private async take(behind: boolean): Promise<void> {
+    if (this.mayTake(behind)) {
+      this.held += 1;
+      if (behind) this.heldBehind += 1;
+      return;
+    }
+    // Granted by `pass`, which counts the turn for this waiter before it resolves.
+    await new Promise<void>(resolve => (behind ? this.waitingBehind : this.waiting).push(resolve));
+  }
+
+  /** The turn is given back; the next waiter that may take one gets it. */
+  private give(behind: boolean): void {
+    this.held -= 1;
+    if (behind) this.heldBehind -= 1;
+    this.pass();
+  }
+
+  /**
+   * Hand free turns to waiters: a step that is not `behind` first, in the order they came,
+   * then `behind` ones while their bound allows.
+   * MUTATION: one queue in arrival order — a person's step waits behind an own copy that came first.
+   */
+  private pass(): void {
+    for (;;) {
+      if (this.waiting.length > 0 && this.mayTake(false)) {
+        this.held += 1;
+        this.waiting.shift()!();
+        continue;
+      }
+      if (this.waitingBehind.length > 0 && this.mayTake(true)) {
+        this.held += 1;
+        this.heldBehind += 1;
+        this.waitingBehind.shift()!();
+        continue;
+      }
+      return;
+    }
   }
 }
