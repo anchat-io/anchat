@@ -1767,6 +1767,13 @@ export function editFailureNote(reason: string | null | undefined): string {
   }
 }
 
+/** No connection to AnChat now: the person offline, or the gateway out of reach. */
+const unreachable: FriendlyError = {
+  message: "Couldn't reach AnChat right now. Check your connection or try again in a moment.",
+  code: "NET-001",
+  retryable: true,
+};
+
 /**
  * Cross-cutting classifier: recognizes universal error shapes and returns a
  * friendly `{ message, code }`. These codes (NET-*, AUTH-002/014/015/016/021/022,
@@ -1789,11 +1796,7 @@ function classify(raw: string): FriendlyError | null {
   ) {
     // Covers BOTH the user being offline AND our gateway being unreachable
     // (devnet flakiness). Don't solely blame the user's connection.
-    return {
-      message: "Couldn't reach AnChat right now. Check your connection or try again in a moment.",
-      code: "NET-001",
-      retryable: true,
-    };
+    return unreachable;
   }
   if (m.includes("no conversation shared with")) {
     // NoSharedConversationError: this account's keys are served
@@ -3431,8 +3434,22 @@ export const friendQrNoOwnIdentity: FriendlyError = {
   code: "FRD-015",
 };
 
-/** A friend QR whose door could not be minted: the code cannot be shown yet. */
+/**
+ * A friend QR whose door could not be minted: the code cannot be shown yet. A mint the transport
+ * held until its wait for a connection ran out (`RequestNeverSentError`, `why` offline) never left
+ * the phone: the person is told there is no connection, not that the code failed. By name, as the
+ * class is thrown in the data layer.
+ * MUTATION: the never-sent request classed by its text — "no connection" matches no shape, and
+ *   the person reads "Couldn't make a code".
+ */
 export function humanizeFriendQrMintError(err: unknown): FriendlyError {
+  if (
+    err instanceof Error &&
+    err.name === "RequestNeverSentError" &&
+    (err as { why?: unknown }).why === "offline"
+  ) {
+    return unreachable;
+  }
   return humanizeError(err, {
     message: "Couldn't make a code right now. Try again.",
     code: "FRD-010",
