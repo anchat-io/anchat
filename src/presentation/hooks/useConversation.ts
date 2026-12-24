@@ -16,6 +16,7 @@ import { freshReader } from "@/infrastructure/sync/deviceOnlyConversation";
 import { isPrivateGroupIn } from "@/core/use-cases/groups/privateGroup";
 import { groupFlowsOf } from "@/core/use-cases/groups/groupFlowsRuntime";
 import { cancelPrivateInvitation } from "@/core/use-cases/groups/privateGroupFlows";
+import type { ParticipantRole } from "@/core/use-cases/messages/deleteMessage";
 
 async function forgetAttachmentsForConversation(conversationId: string): Promise<void> {
   const mod = await import("@/core/use-cases/attachments/forgetAttachments");
@@ -95,6 +96,42 @@ interface JoinedRow {
 }
 
 const nowIso = () => new Date().toISOString();
+
+/** Every field of the two participants is the same value. */
+function sameParticipant(a: User, b: User): boolean {
+  const fieldsOfA = Object.keys(a) as (keyof User)[];
+  if (fieldsOfA.length !== Object.keys(b).length) return false;
+  return fieldsOfA.every(field => Object.hasOwn(b, field) && Object.is(a[field], b[field]));
+}
+
+/**
+ * `next`, keeping from `previous` what shows the same: each participant whose
+ * every field is equal stays the same object, and the list stays the same list
+ * when every member is the same object in the same place. Every message row
+ * takes the participants, and a load (a read receipt, a presence or profile
+ * change) building a new list of new objects drew every row again.
+ */
+function keepParticipants(previous: User[], next: User[]): User[] {
+  const byId = new Map(previous.map(user => [user.user_id, user]));
+  let unchanged = previous.length === next.length;
+  const kept = next.map((user, index) => {
+    const held = byId.get(user.user_id);
+    const keep = held && sameParticipant(held, user) ? held : user;
+    if (keep !== previous[index]) unchanged = false;
+    return keep;
+  });
+  return unchanged ? previous : kept;
+}
+
+/** `next`, or `previous` when it holds the same role for the same members. */
+function keepRoles(
+  previous: Map<string, ParticipantRole>,
+  next: Map<string, ParticipantRole>,
+): Map<string, ParticipantRole> {
+  if (previous.size !== next.size) return next;
+  for (const [memberId, role] of next) if (previous.get(memberId) !== role) return next;
+  return previous;
+}
 
 /**
  * Warm header cache — module-level, per (account, conversation). Holds the last
@@ -397,9 +434,9 @@ export function useConversation({
         }
       }
 
-      setParticipants(accepted);
+      setParticipants(previous => keepParticipants(previous, accepted));
       setPendingUsers(pending);
-      setParticipantRoles(roles);
+      setParticipantRoles(previous => keepRoles(previous, roles));
 
       // Track the FULL participant identity set from conversation_participants
       // (cp.user_id) — NOT just the profile-resolved `accepted` users. On a cold
