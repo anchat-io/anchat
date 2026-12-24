@@ -2016,7 +2016,9 @@ export async function createLocalFirstInfra(
         {
           // Device mail kept for this very roster (a profile want from a stranger
           // this device only looked up) is taken now, not at the next connect.
-          takeWaitingMail: () => drainDeviceMail(ownInfra(), () => membership.isMember()),
+          // Only that sender's: the other waiting mail waits on other senders' facts.
+          takeWaitingMail: sender =>
+            drainDeviceMail(ownInfra(), () => membership.isMember(), { sender }),
           // The roster version this device now holds goes with a review: only the deposits judged
           // by an older one are asked again. Read fresh: the refresh just wrote it.
           wakeWaitingDeposits: async (reviewed, why) => {

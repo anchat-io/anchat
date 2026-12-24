@@ -22,8 +22,11 @@
  * deposits are woken last (their pass runs on its own).
  */
 export interface SenderTrustReopenDeps {
-  /** Fetch and take the device mail that waited (single-flight inside). */
-  takeWaitingMail: () => Promise<void>;
+  /**
+   * Fetch and take this sender's device mail that waited (single-flight inside): both waiting
+   * reasons are facts about the sender, so another sender's mail is not opened again.
+   */
+  takeWaitingMail: (userId: string) => Promise<void>;
   /**
    * Make this sender's waiting mailbox deposits that `cause` can change due and ask them again
    * (`SENDER_TRUST_REVIEWED`): a roster read answers the devices it may list, a session landing
@@ -40,7 +43,7 @@ export async function reopenAfterSenderRefresh(
   deps: SenderTrustReopenDeps,
   cause: ReopenCause = "refreshed",
 ): Promise<void> {
-  await deps.takeWaitingMail();
+  await deps.takeWaitingMail(userId);
   // MUTATION: left out — a deposit that waited on this review waits out the ten-minute round.
   await deps.wakeWaitingDeposits(userId, cause);
 }

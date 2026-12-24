@@ -363,3 +363,158 @@ describe("a mail that waits for a verdict", () => {
     expect(asked).toEqual([]);
   });
 });
+
+describe("a sender's follow-up opens that sender's waiting mail only", () => {
+  const from = (id: string, sender: string) => ({ ...mail(id), sender_user_id: sender });
+
+  it("after a whole round, another sender's follow-up fetches nothing and opens nothing", async () => {
+    let opens = 0;
+    let fetched = 0;
+    const pages = [
+      { mail: [from("m1", "alice")], has_more: false },
+      { mail: [from("m1", "alice")], has_more: false },
+    ];
+    const h = infra(pages, () => {
+      opens += 1;
+      return { ok: false, reason: "initiator-unverified" };
+    });
+    const invoke = (h.infra as { rpc: { invoke: (...a: never[]) => unknown } }).rpc.invoke;
+    (h.infra as { rpc: { invoke: unknown } }).rpc.invoke = (op: never, p: never) => {
+      if (op === "device-mail.fetch") fetched += 1;
+      return invoke(op, p);
+    };
+    await drainDeviceMail(h.infra);
+    expect([fetched, opens]).toEqual([1, 1]);
+    await drainDeviceMail(h.infra, () => true, { sender: "bob" });
+    // MUTATION (the whole drain): a fetch and a failed open per waiting mail, per follow-up.
+    expect([fetched, opens]).toEqual([1, 1]);
+    expect(h.acked).toEqual([]);
+  });
+
+  it("its own sender's follow-up opens it, and leaves another sender's waiting mail unopened", async () => {
+    const opened: number[] = [];
+    let aliceListed = false;
+    const pages = [
+      { mail: [from("m1", "alice"), from("m22", "bob")], has_more: false },
+      { mail: [from("m1", "alice"), from("m22", "bob")], has_more: false },
+    ];
+    const h = infra(pages, n => {
+      opened.push(n);
+      if (n === 2 && aliceListed) return { ok: true, plaintext: "" };
+      return { ok: false, reason: "initiator-unlisted" };
+    });
+    await drainDeviceMail(h.infra);
+    expect(opened).toEqual([2, 3]);
+    aliceListed = true;
+    await drainDeviceMail(h.infra, () => true, { sender: "alice" });
+    // MUTATION (not opened): the grant waits for the next connect.
+    expect(h.acked).toEqual([["m1"]]);
+    // Bob's mail was not opened again by Alice's follow-up.
+    expect(opened).toEqual([2, 3, 2]);
+  });
+
+  it("a connect opens every waiting mail", async () => {
+    const opened: number[] = [];
+    const pages = [
+      { mail: [from("m1", "alice"), from("m22", "bob")], has_more: false },
+      { mail: [from("m1", "alice"), from("m22", "bob")], has_more: false },
+    ];
+    const h = infra(pages, n => {
+      opened.push(n);
+      return { ok: false, reason: "initiator-unverified" };
+    });
+    await drainDeviceMail(h.infra);
+    await drainDeviceMail(h.infra, () => true, { onConnect: { recheckSender: () => undefined } });
+    expect(opened).toEqual([2, 3, 2, 3]);
+  });
+
+  it("before any whole round, a sender's follow-up fetches and opens that sender's mail only", async () => {
+    const opened: number[] = [];
+    const h = infra([{ mail: [from("m1", "alice"), from("m22", "bob")], has_more: false }], n => {
+      opened.push(n);
+      return { ok: true, plaintext: "" };
+    });
+    await drainDeviceMail(h.infra, () => true, { sender: "bob" });
+    expect(opened).toEqual([3]);
+    expect(h.acked).toEqual([["m22"]]);
+  });
+
+  it("a round for one sender cut short leaves every follow-up fetching again", async () => {
+    let fetched = 0;
+    let go = true;
+    const page = () => ({ mail: [from("m1", "alice"), from("m22", "bob")], has_more: false });
+    const h = infra([page(), page(), page(), page()], n => {
+      // Cut short while Alice's own round reads its page.
+      if (n === 2) go = false;
+      return { ok: false, reason: "initiator-unverified" };
+    });
+    const invoke = (h.infra as { rpc: { invoke: (...a: never[]) => unknown } }).rpc.invoke;
+    (h.infra as { rpc: { invoke: unknown } }).rpc.invoke = (op: never, p: never) => {
+      if (op === "device-mail.fetch") fetched += 1;
+      return invoke(op, p);
+    };
+    await drainDeviceMail(h.infra);
+    go = true;
+    await drainDeviceMail(h.infra, () => go, { sender: "alice" });
+    go = true;
+    const before = fetched;
+    await drainDeviceMail(h.infra, () => true, { sender: "alice" });
+    // MUTATION (the sender forgotten after a cut round): nothing fetched, the mail waits.
+    expect(fetched - before).toBe(1);
+  });
+
+  it("a whole round that stopped at a page all waiting, with more behind it, knows no sender for sure", async () => {
+    let fetched = 0;
+    const waiting = { mail: [from("m1", "alice")], has_more: true };
+    const h = infra([waiting, { mail: [from("m1", "alice")], has_more: false }], () => ({
+      ok: false,
+      reason: "initiator-unverified",
+    }));
+    const invoke = (h.infra as { rpc: { invoke: (...a: never[]) => unknown } }).rpc.invoke;
+    (h.infra as { rpc: { invoke: unknown } }).rpc.invoke = (op: never, p: never) => {
+      if (op === "device-mail.fetch") fetched += 1;
+      return invoke(op, p);
+    };
+    await drainDeviceMail(h.infra);
+    // Bob's mail may sit on the page behind: his follow-up fetches.
+    // MUTATION (the round counted whole): Bob's follow-up fetches nothing.
+    await drainDeviceMail(h.infra, () => true, { sender: "bob" });
+    expect(fetched).toBe(2);
+  });
+
+  it("a sender's follow-up while a whole round runs is served by one more round", async () => {
+    const opened: number[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(r => (release = r));
+    const page = () => ({ mail: [from("m1", "alice"), from("m22", "bob")], has_more: false });
+    const h = infra([page(), page()], n => {
+      opened.push(n);
+      return { ok: false, reason: "initiator-unverified" };
+    });
+    const invoke = (h.infra as { rpc: { invoke: (...a: never[]) => Promise<unknown> } }).rpc.invoke;
+    let first = true;
+    (h.infra as { rpc: { invoke: unknown } }).rpc.invoke = async (op: never, p: never) => {
+      if (op === "device-mail.fetch" && first) {
+        first = false;
+        await gate;
+      }
+      return invoke(op, p);
+    };
+    const whole = drainDeviceMail(h.infra);
+    const follow = drainDeviceMail(h.infra, () => true, { sender: "alice" });
+    release();
+    await Promise.all([whole, follow]);
+    // The whole round opened both; the follow-up's own round opened Alice's only.
+    expect(opened).toEqual([2, 3, 2]);
+  });
+
+  it("the waiting reasons are the sender's two (a third must be a sender fact, or widen the rule)", () => {
+    const source = require("node:fs").readFileSync(
+      require("node:path").join(__dirname, "../../src/infrastructure/sync/deviceMail.ts"),
+      "utf8",
+    ) as string;
+    expect(source).toContain(
+      'const WAITS = new Set(["initiator-unverified", "initiator-unlisted"]);',
+    );
+  });
+});

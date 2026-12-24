@@ -19,6 +19,10 @@
  * first fetch after a connect asks once more about a sender left unlisted
  * (`SenderTrustRefresher.recheck`): a mail that waits for
  * a verdict nothing asks about again would wait on the server for good.
+ *
+ * WHO OPENS A WAITING MAIL AGAIN. Both waiting reasons are facts about the sender (its
+ * roster, its session), so a follow-up of one sender's trust opens that sender's mail only,
+ * and fetches nothing when none of it waits. A connect and the wake open everything.
  */
 import type { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { logger } from "@/infrastructure/logger";
@@ -67,7 +71,12 @@ export interface DrainOnConnect {
 /** The senders whose mail waited this round, by why. */
 interface Waits {
   unlisted: Set<string>;
+  /** Every sender with a mail left waiting, whatever the reason. */
+  any: Set<string>;
 }
+
+/** Which mail a round opens: all of it, or only these senders'. */
+type MailScope = "all" | Set<string>;
 
 const drains = new WeakMap<
   object,
@@ -77,8 +86,21 @@ const drains = new WeakMap<
     shouldContinue: () => boolean;
     /** A connect asked, and the round that serves it has not started yet. */
     onConnect: DrainOnConnect | null;
+    /** What the next round opens: the union of what the calls meanwhile asked. */
+    next: MailScope;
   }
 >();
+
+/**
+ * Per stack (in memory only): the senders whose mail a round left waiting, once a whole round
+ * has ended. Before that it is unknown, and a sender's follow-up fetches to find out.
+ */
+const waitingSenders = new WeakMap<object, Set<string>>();
+
+function widen(a: MailScope, b: MailScope): MailScope {
+  if (a === "all" || b === "all") return "all";
+  return new Set([...a, ...b]);
+}
 
 /**
  * Single-flight per infra, like the owed drain: a call while one runs asks for one more round.
@@ -88,11 +110,13 @@ const drains = new WeakMap<
 export function drainDeviceMail(
   infra: Infra,
   shouldContinue: () => boolean = () => true,
-  opts: { onConnect?: DrainOnConnect } = {},
+  opts: { onConnect?: DrainOnConnect; sender?: string } = {},
 ): Promise<void> {
+  const scope: MailScope = opts.sender === undefined ? "all" : new Set([opts.sender]);
   const inFlight = drains.get(infra);
   if (inFlight) {
     inFlight.rerun = true;
+    inFlight.next = widen(inFlight.next, scope);
     if (opts.onConnect) inFlight.onConnect = opts.onConnect;
     const before = inFlight.shouldContinue;
     inFlight.shouldContinue = () => before() && shouldContinue();
@@ -103,6 +127,7 @@ export function drainDeviceMail(
     running: Promise.resolve(),
     shouldContinue,
     onConnect: opts.onConnect ?? null,
+    next: scope,
   };
   state.running = (async () => {
     try {
@@ -110,7 +135,9 @@ export function drainDeviceMail(
         state.rerun = false;
         const onConnect = state.onConnect;
         state.onConnect = null;
-        await drainOnce(infra, () => state.shouldContinue(), onConnect);
+        const round = state.next;
+        state.next = new Set();
+        await drainOnce(infra, () => state.shouldContinue(), onConnect, round);
       } while (state.rerun && state.shouldContinue());
     } finally {
       drains.delete(infra);
@@ -124,12 +151,35 @@ async function drainOnce(
   infra: Infra,
   shouldContinue: () => boolean,
   onConnect: DrainOnConnect | null,
+  scope: MailScope,
 ): Promise<void> {
+  const known = waitingSenders.get(infra);
+  if (scope !== "all") {
+    // A sender's follow-up when none of its mail waits: nothing to fetch. Unknown before the
+    // first whole round: fetched, to find out.
+    // MUTATION: the whole drain — every follow-up of any sender reopens every waiting mail.
+    if (known) scope = new Set([...scope].filter(sender => known.has(sender)));
+    if (scope.size === 0) return;
+  }
   const deviceId = await historyDeviceId(infra.devicePrekeySecretRepo);
   // Not provisioned: no session was ever made with this device.
   if (!deviceId) return;
-  const waits: Waits = { unlisted: new Set() };
-  await pullPages(infra, deviceId, shouldContinue, waits);
+  const waits: Waits = { unlisted: new Set(), any: new Set() };
+  const whole = await pullPages(infra, deviceId, shouldContinue, waits, scope);
+  if (scope === "all") {
+    // A whole round names every sender still waiting; one cut short names none for sure.
+    if (whole) waitingSenders.set(infra, waits.any);
+    else waitingSenders.delete(infra);
+  } else if (known) {
+    if (whole) {
+      for (const sender of scope) known.delete(sender);
+      for (const sender of waits.any) known.add(sender);
+    } else {
+      // Cut short: what still waits is not known for sure, so every follow-up fetches again.
+      // MUTATION: the sender forgotten anyway — its mail waits for the next connect.
+      waitingSenders.delete(infra);
+    }
+  }
   // After the pages, once: a sender this process judged "unlisted" gets one fresh roster
   // refresh per connection, so a device its account listed since is heard.
   // The refresh's follow-up takes the waiting mail again; it asks nothing more by itself.
@@ -138,20 +188,23 @@ async function drainOnce(
   }
 }
 
+/** True when the pages ended on their own (not cut short by `shouldContinue` or a key). */
 async function pullPages(
   infra: Infra,
   deviceId: string,
   shouldContinue: () => boolean,
   waits: Waits,
-): Promise<void> {
+  scope: MailScope,
+): Promise<boolean> {
   for (;;) {
-    if (!shouldContinue()) return;
+    if (!shouldContinue()) return false;
     const page = await infra.rpc.invoke<
       { device_id: string; limit: number },
       { mail?: MailRow[]; has_more?: boolean }
     >("device-mail.fetch", { device_id: deviceId, limit: PAGE_LIMIT });
     const mail = page.mail ?? [];
-    if (mail.length === 0 || !shouldContinue()) return;
+    if (mail.length === 0) return true;
+    if (!shouldContinue()) return false;
 
     // The wrap key read once for the page, before its first transaction, and wiped after it:
     // every envelope of the page opens and saves its session with it.
@@ -165,20 +218,30 @@ async function pullPages(
         read = true;
         for (const row of mail) {
           if (!shouldContinue()) break;
+          // Another sender's mail, in a round for one sender: left as it is, still waiting.
+          if (scope !== "all" && !scope.has(row.sender_user_id)) {
+            waits.any.add(row.sender_user_id);
+            continue;
+          }
           if (await takeOne(infra, row, deviceId, waits, held)) taken.push(row.mail_id);
+          // Left on the server, whatever the reason: its sender's follow-up may still open it.
+          else waits.any.add(row.sender_user_id);
         }
       });
     } catch (err) {
       if (read) throw err;
       logger.warn("device_mail.key_unreadable", { error: message(err) });
-      return;
+      return false;
     }
     if (taken.length > 0) {
       await infra.rpc.invoke("device-mail.ack", { device_id: deviceId, mail_ids: taken });
     }
     // A page of mail that all waits would be fetched again unchanged: the
     // next round is the next connect, or the roster refresh that heals it.
-    if (!page.has_more || taken.length === 0) return;
+    // Whole only when the server said there is no more: a page left all waiting with more
+    // behind it hides senders this round never saw.
+    if (!page.has_more) return shouldContinue();
+    if (taken.length === 0) return false;
   }
 }
 
@@ -400,6 +463,7 @@ function sayWaiting(
   waits: Waits,
 ): void {
   if (outcome === "initiator-unlisted") waits.unlisted.add(row.sender_user_id);
+  waits.any.add(row.sender_user_id);
   logger.info("device_mail.waiting", {
     mailId: row.mail_id,
     kind,
