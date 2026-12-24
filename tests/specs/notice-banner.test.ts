@@ -161,14 +161,14 @@ describe("the close (notices_dismissed, migration 0182; now the account's)", () 
     const d = await device();
     const list = notices(sub());
     await d.close(bannerKindNoticesOf(list));
-    const dismissed = new Set(await d.seen.listDismissedFresh("me"));
+    const dismissed = new Set((await d.seen.readFresh("me")).dismissed);
     expect(
       bannerNoticesOf({ notices: list, dismissedKeys: dismissed, seenKeys: none, inFolder: false }),
     ).toEqual([]);
     // Still in the Notices list, and its unread state is the seen set's, untouched.
     expect(list).toHaveLength(1);
-    expect(await d.seen.listFresh("me")).toEqual([]);
-    expect(unreadCountOf(list, new Set(await d.seen.listFresh("me")))).toBe(1);
+    expect((await d.seen.readFresh("me")).seen).toEqual([]);
+    expect(unreadCountOf(list, new Set((await d.seen.readFresh("me")).seen))).toBe(1);
   });
 
   it("is the account's record: the close is one put of `notices-closed`, its projection the table", async () => {
@@ -188,10 +188,10 @@ describe("the close (notices_dismissed, migration 0182; now the account's)", () 
   it("seeing the notices does not close the banner, and closing does not see them", async () => {
     const d = await device();
     const list = notices(sub());
-    expect(await d.seen.listDismissedFresh("me")).toEqual([]);
+    expect((await d.seen.readFresh("me")).dismissed).toEqual([]);
     await d.close(list);
-    expect(await d.seen.listFresh("me")).toEqual([]);
-    expect(await d.seen.listDismissedFresh("me")).toEqual(list.map(n => n.key));
+    expect((await d.seen.readFresh("me")).seen).toEqual([]);
+    expect((await d.seen.readFresh("me")).dismissed).toEqual(list.map(n => n.key));
   });
 
   it("only ADDS: a close of other banners keeps the earlier ones closed", async () => {
@@ -199,7 +199,7 @@ describe("the close (notices_dismissed, migration 0182; now the account's)", () 
     await d.close([mark("a")]);
     await d.close([mark("b"), mark("b")]);
     // MUTATION (the old replace): "a" drawn again, and another device's close lost the same way.
-    expect((await d.seen.listDismissedFresh("me")).sort()).toEqual(["a", "b"]);
+    expect((await d.seen.readFresh("me")).dismissed.sort()).toEqual(["a", "b"]);
   });
 
   it("a close that changes nothing writes and queues nothing", async () => {
@@ -225,7 +225,7 @@ describe("the close (notices_dismissed, migration 0182; now the account's)", () 
       /has no end/,
     );
     await new Promise(r => setImmediate(r));
-    expect(await d.seen.listDismissedFresh("me")).toEqual(["old"]);
+    expect((await d.seen.readFresh("me")).dismissed).toEqual(["old"]);
     expect(emitted).toEqual([]);
   });
 });

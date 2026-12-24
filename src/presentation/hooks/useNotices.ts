@@ -95,19 +95,17 @@ export function useNotices(userId: string): UseNoticesReturn {
     let cancelled = false;
     const load = async () => {
       try {
-        const keys = await infra.noticesSeenRepo.listFresh(userId);
-        const dismissed = await infra.noticesSeenRepo.listDismissedFresh(userId);
-        const deleted = await infra.noticesSeenRepo.listDeletedFresh(userId);
-        const system = await infra.systemNoticeRepo.listFresh(userId);
-        const listed = await infra.noticesSeenRepo.recordsListedFresh();
+        // One read for every fact (one turn on the write connection). Every mount of this hook
+        // asks the same statement on the same emit, so mounts queued together share one read.
+        const facts = await infra.noticesSeenRepo.readFresh(userId);
         if (cancelled) return;
         setSeen({
           userId,
-          keys: new Set(keys),
-          dismissed: new Set(dismissed),
-          deleted: new Set(deleted),
-          system,
-          listed,
+          keys: new Set(facts.seen),
+          dismissed: new Set(facts.dismissed),
+          deleted: new Set(facts.deleted),
+          system: facts.system,
+          listed: facts.listed,
         });
         setError(null);
       } catch (err) {

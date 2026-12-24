@@ -15,47 +15,59 @@ interface DbHandle {
   getAllFresh: <T>(sql: string, args?: readonly unknown[]) => Promise<T[]>;
 }
 
+/** What the received requests are judged against, read together (`RequestsSeenRepository.readFresh`). */
+export interface RequestsSeenFacts {
+  /** The account's seen keys (`requests_seen`). */
+  seen: string[];
+  /**
+   * The keys the user closed the Chats row over (`requests_dismissed`, 0168): a second fact beside
+   * "seen". The projection of the account's `requests-closed` record (`recordProjections.ts` lays
+   * it; the only other writer is `forgetEndedInvitationKeys`, which takes an ended invitation's
+   * keys out).
+   */
+  dismissed: string[];
+  /**
+   * A whole listing of the account's records committed on this device (`account_records_listed`,
+   * 0328). Before it the closed set (`requests-closed`) is not known here: an empty one is not
+   * "nothing closed".
+   */
+  listed: boolean;
+}
+
+/**
+ * The three parts in ONE statement, each row tagged with the part it answers: one turn on the
+ * write connection instead of three queued one after another, and all three read at one moment.
+ * The `listed` part is a row only when a listing committed. Keys come in key order, as the
+ * separate reads gave them.
+ */
+const REQUESTS_SEEN_FACTS_SQL = `
+  SELECT 'seen' AS part, request_key FROM requests_seen WHERE user_id = ?
+  UNION ALL
+  SELECT 'dismissed', request_key FROM requests_dismissed WHERE user_id = ?
+  UNION ALL
+  SELECT 'listed', NULL WHERE EXISTS (SELECT 1 FROM account_records_listed)
+  ORDER BY part, request_key`;
+
 export class RequestsSeenRepository {
   constructor(private readonly db: DbHandle) {}
 
   /**
-   * The account's seen keys. On the write connection: the hook reads this on the
-   * emit of the write that changed it, and the read connection lags —
-   * a stale answer would leave the badge drawn for a page the user just opened.
+   * The account's seen and closed keys and whether its records were listed here, in one read. On
+   * the write connection: the hook reads this on the emit of the write that changed it (and on the
+   * listing's commit), and the read connection lags — a stale answer would leave the badge drawn
+   * for a page the user just opened.
    */
-  async listFresh(userId: string): Promise<string[]> {
-    const rows = await this.db.getAllFresh<{ request_key: string }>(
-      `SELECT request_key FROM requests_seen WHERE user_id = ?`,
-      [userId],
-    );
-    return rows.map(r => r.request_key);
-  }
-
-  /**
-   * The keys the user closed the Chats row over (`requests_dismissed`, 0168): a
-   * second fact beside "seen". The projection of the account's
-   * `requests-closed` record (`recordProjections.ts` lays it; the only
-   * other writer is `forgetEndedInvitationKeys`, which takes an ended invitation's keys out).
-   * Fresh for the same reason.
-   */
-  async listDismissedFresh(userId: string): Promise<string[]> {
-    const rows = await this.db.getAllFresh<{ request_key: string }>(
-      `SELECT request_key FROM requests_dismissed WHERE user_id = ?`,
-      [userId],
-    );
-    return rows.map(r => r.request_key);
-  }
-
-  /**
-   * Whether a whole listing of the account's records committed on this device
-   * (`account_records_listed`, 0328). Before it the closed set (`requests-closed`)
-   * is not known here: an empty one is not "nothing closed". Fresh: read on the listing's emit.
-   */
-  async recordsListedFresh(): Promise<boolean> {
-    const [row] = await this.db.getAllFresh<{ listed: number }>(
-      `SELECT EXISTS (SELECT 1 FROM account_records_listed) AS listed`,
-    );
-    return row?.listed === 1;
+  async readFresh(userId: string): Promise<RequestsSeenFacts> {
+    const rows = await this.db.getAllFresh<{
+      part: "seen" | "dismissed" | "listed";
+      request_key: string | null;
+    }>(REQUESTS_SEEN_FACTS_SQL, [userId, userId]);
+    const facts: RequestsSeenFacts = { seen: [], dismissed: [], listed: false };
+    for (const r of rows) {
+      if (r.part === "listed") facts.listed = true;
+      else facts[r.part].push(r.request_key as string);
+    }
+    return facts;
   }
 
   /** The account's set becomes exactly `keys`. In the caller's transaction, so a failure leaves the old set whole. */

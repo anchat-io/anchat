@@ -30,7 +30,7 @@ const deps = () => ({
   requestsSeenRepo: repo,
   now: () => new Date("2026-11-02T10:00:00.000Z"),
 });
-const keysOf = async (userId: string) => (await repo.listFresh(userId)).sort();
+const keysOf = async (userId: string) => (await repo.readFresh(userId)).seen.sort();
 
 beforeEach(() => {
   db = makeTestDb();
@@ -62,7 +62,7 @@ describe("the requests_seen table", () => {
 
 describe("markRequestsSeen", () => {
   it("starts with nothing seen", async () => {
-    expect(await repo.listFresh("me")).toEqual([]);
+    expect((await repo.readFresh("me")).seen).toEqual([]);
   });
 
   it("writes exactly the keys of the received requests listed now", async () => {
@@ -87,7 +87,7 @@ describe("markRequestsSeen", () => {
   it("an empty list is a real mark: the set becomes empty", async () => {
     await markRequestsSeen({ userId: "me", receivedKeys: ["direct:a"] }, deps());
     await markRequestsSeen({ userId: "me", receivedKeys: [] }, deps());
-    expect(await repo.listFresh("me")).toEqual([]);
+    expect((await repo.readFresh("me")).seen).toEqual([]);
   });
 
   it("a repeated key is one row, not a failed transaction", async () => {

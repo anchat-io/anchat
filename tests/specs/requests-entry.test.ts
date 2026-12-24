@@ -284,10 +284,19 @@ function fakeInfra(initial: Fake) {
   const listeners = new Map<string, Set<(p?: unknown) => void>>();
   const rows = (ids: string[], extra: Record<string, unknown>) =>
     ids.map(id => ({ conversation_id: id, created_at: "2026-11-01T00:00:00.000Z", ...extra }));
+  // Every read the seen repository asks of the write connection, in order.
+  const freshReads: string[] = [];
+  const counted = {
+    getAllFresh: <T>(sql: string, args?: readonly unknown[]) => {
+      freshReads.push(sql);
+      return sqlite.getAllFresh<T>(sql, args);
+    },
+  };
   return {
     sqlite,
+    freshReads,
     infra: {
-      requestsSeenRepo: new RequestsSeenRepository(sqlite),
+      requestsSeenRepo: new RequestsSeenRepository(counted),
       // The account's records as the row's close reaches them: the held body, and
       // a put that lays the REAL projection in the close's transaction.
       accountRecords: {
@@ -499,6 +508,21 @@ describe("the counts are live", () => {
       badge: "3",
     });
     await act(async () => m.root.unmount());
+  });
+
+  it("one load reads the seen set, the closed set and the listing in one statement", async () => {
+    const m = await mount({ direct: ["d1"], group: [], sent: [], join: [] });
+    const atMount = m.db.freshReads.length;
+    await act(async () => {
+      m.db.commitAndEmit({ direct: ["d1", "d2"] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const afterEmit = m.db.freshReads.length;
+    const drawn = m.drawn();
+    await act(async () => m.root.unmount());
+    // MUTATION (the three facts read one after another): 3, then 6.
+    expect([atMount, afterEmit]).toEqual([1, 2]);
+    expect(drawn).toMatchObject({ badge: "2" });
   });
 
   it("a request arriving moves the row and the badge on the emit, with no reopen", async () => {

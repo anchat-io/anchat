@@ -149,9 +149,9 @@ async function hear(d: Device, server: ReturnType<typeof recordServer>) {
   await d.h.settle();
 }
 
-const deleted = async (d: Device) => (await d.notices.listDeletedFresh(USER)).sort();
-const dismissed = async (d: Device) => (await d.notices.listDismissedFresh(USER)).sort();
-const rowClosed = async (d: Device) => (await d.requests.listDismissedFresh(USER)).sort();
+const deleted = async (d: Device) => (await d.notices.readFresh(USER)).deleted.sort();
+const dismissed = async (d: Device) => (await d.notices.readFresh(USER)).dismissed.sort();
+const rowClosed = async (d: Device) => (await d.requests.readFresh(USER)).dismissed.sort();
 
 const reasonOf = (fn: () => unknown): string => {
   try {
@@ -395,10 +395,10 @@ describe("a delete or a close on one device is one on every device of the accoun
     await del(a, [N1]);
     await flush(a);
     const c = await device(server, "device-c");
-    expect(await c.notices.recordsListedFresh()).toBe(false);
+    expect((await c.notices.readFresh(USER)).listed).toBe(false);
     expect(await deleted(c)).toEqual([]);
     await c.h.sync.listFirst();
-    expect(await c.notices.recordsListedFresh()).toBe(true);
+    expect((await c.notices.readFresh(USER)).listed).toBe(true);
     expect(await deleted(c)).toEqual([N1.key]);
   });
 

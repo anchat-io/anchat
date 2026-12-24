@@ -692,7 +692,6 @@ import { DevicePrekeySecretRepository } from "@/data/repositories/DevicePrekeySe
 import { SignedPrekeyMarkRepository } from "@/data/repositories/SignedPrekeyMarkRepository";
 import { RequestsSeenRepository } from "@/data/repositories/RequestsSeenRepository";
 import { NoticesSeenRepository } from "@/data/repositories/NoticesSeenRepository";
-import { SystemNoticeRepository } from "@/data/repositories/SystemNoticeRepository";
 import { discardReportFile } from "@/data/attachments/outgoingFiles";
 import { AccountSuspensionRepository } from "@/data/repositories/AccountSuspensionRepository";
 import { WalletKnownRecipientRepository } from "@/data/repositories/WalletKnownRecipientRepository";
@@ -1082,10 +1081,8 @@ export interface LocalFirstInfra {
   signedPrekeyMarkRepo: SignedPrekeyMarkRepository;
   /** Which received requests the user has seen (migration 0167). */
   requestsSeenRepo: RequestsSeenRepository;
-  /** Which notices the user has seen (migration 0178). */
+  /** Which notices the user has seen (migration 0178), read with AnChat's notices to the account (0313). */
   noticesSeenRepo: NoticesSeenRepository;
-  /** AnChat's notices to this account (migration 0313). */
-  systemNoticeRepo: SystemNoticeRepository;
   /** The account's suspension as this device holds it. */
   accountSuspensionRepo: AccountSuspensionRepository;
   /** The addresses this account has sent to, kept (migration 0280). */
@@ -1778,7 +1775,6 @@ export async function createLocalFirstInfra(
   const signedPrekeyMarkRepo = new SignedPrekeyMarkRepository(dbHandle);
   const requestsSeenRepo = new RequestsSeenRepository(dbHandle);
   const noticesSeenRepo = new NoticesSeenRepository(dbHandle);
-  const systemNoticeRepo = new SystemNoticeRepository(dbHandle);
   const accountSuspensionRepo = new AccountSuspensionRepository(dbHandle);
   // Every method takes its `tx`: no DbHandle method is asked of it.
   const walletKnownRecipientRepo = new WalletKnownRecipientRepository();
@@ -9378,7 +9374,6 @@ export async function createLocalFirstInfra(
     signedPrekeyMarkRepo,
     requestsSeenRepo,
     noticesSeenRepo,
-    systemNoticeRepo,
     accountSuspensionRepo,
     walletKnownRecipientRepo,
     signedPrekeyKeeper,

@@ -116,14 +116,14 @@ describe("notices_deleted (migration 0326; the account's notices-closed record)"
       ],
       dismissed: [],
     });
-    expect((await d.repo.listDeletedFresh("me")).sort()).toEqual(["a", "b"]);
+    expect((await d.repo.readFresh("me")).deleted.sort()).toEqual(["a", "b"]);
   });
 
   it("is only added to: a second delete keeps the first keys", async () => {
     const d = await device();
     await d.del([mark("a"), mark("a")]);
     await d.del([mark("a"), mark("b")]);
-    expect((await d.repo.listDeletedFresh("me")).sort()).toEqual(["a", "b"]);
+    expect((await d.repo.readFresh("me")).deleted.sort()).toEqual(["a", "b"]);
   });
 
   it("a delete that changes nothing writes and queues nothing", async () => {
@@ -143,21 +143,21 @@ describe("notices_deleted (migration 0326; the account's notices-closed record)"
     const err = await d.del([mark("system:one-more")]).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NoticesClosedFullError);
     expect((err as NoticesClosedFullError).code).toBe("NOTICES_CLOSED_FULL");
-    expect(await d.repo.listDeletedFresh("me")).toHaveLength(NOTICES_CLOSED_MAX);
-    expect(await d.repo.listDeletedFresh("me")).not.toContain("system:one-more");
+    expect((await d.repo.readFresh("me")).deleted).toHaveLength(NOTICES_CLOSED_MAX);
+    expect((await d.repo.readFresh("me")).deleted).not.toContain("system:one-more");
     expect(recordPuts(d.f)).toBe(1);
     // An ended notice's mark leaves a day after its end, which makes room again.
     const later = LATER + 7 * DAY + DAY + 1;
     expect(await d.del([mark("system:one-more", later + DAY)], later)).toBe(true);
-    expect(await d.repo.listDeletedFresh("me")).toEqual(["system:one-more"]);
+    expect((await d.repo.readFresh("me")).deleted).toEqual(["system:one-more"]);
   });
 
   it("never touches another account's rows, nor the seen and dismissed sets", async () => {
     const d = await device();
     await d.del([mark("k2")]);
-    expect(await d.repo.listDeletedFresh("other")).toEqual([]);
-    expect(await d.repo.listFresh("me")).toEqual([]);
-    expect(await d.repo.listDismissedFresh("me")).toEqual([]);
+    expect((await d.repo.readFresh("other")).deleted).toEqual([]);
+    expect((await d.repo.readFresh("me")).seen).toEqual([]);
+    expect((await d.repo.readFresh("me")).dismissed).toEqual([]);
   });
 
   it("emits notices_changed once, after the commit; a refusal records nothing and emits nothing", async () => {
@@ -172,7 +172,7 @@ describe("notices_deleted (migration 0326; the account's notices-closed record)"
       /has no end/,
     );
     await new Promise(r => setImmediate(r));
-    expect(await d.repo.listDeletedFresh("me")).toEqual(["old"]);
+    expect((await d.repo.readFresh("me")).deleted).toEqual(["old"]);
     expect(emitted).toEqual([]);
   });
 });
@@ -183,7 +183,7 @@ describe("the deleted keys are left out of the list, the banner and the badge", 
     expect(listed).toHaveLength(2);
     const d = await device();
     await d.del(listed);
-    const deleted = new Set(await d.repo.listDeletedFresh("me"));
+    const deleted = new Set((await d.repo.readFresh("me")).deleted);
     // The snapshot states the same notices again: they stay out.
     const shown = notDeletedNoticesOf([...trialNotices(), ...systemNotice("n-1")], deleted);
     expect(shown).toEqual([]);
@@ -202,7 +202,7 @@ describe("the deleted keys are left out of the list, the banner and the badge", 
     const listed = [...trialNotices(), ...systemNotice("n-1")];
     const d = await device();
     await d.del(listed);
-    const deleted = new Set(await d.repo.listDeletedFresh("me"));
+    const deleted = new Set((await d.repo.readFresh("me")).deleted);
     const later = [
       ...trialNotices("2026-11-20T00:00:00.000Z", "sub-2"),
       ...systemNotice("n-1"),
@@ -252,7 +252,8 @@ describe("the Notices page", () => {
 
   it("useNotices leaves the deleted keys out once, in the answer every reader shares", () => {
     const hook = src("presentation/hooks/useNotices.ts");
-    expect(hook).toContain("infra.noticesSeenRepo.listDeletedFresh(userId)");
+    expect(hook).toContain("infra.noticesSeenRepo.readFresh(userId)");
+    expect(hook).toContain("deleted: new Set(facts.deleted)");
     expect(hook.match(/notDeletedNoticesOf\(/g)).toHaveLength(1);
   });
 });

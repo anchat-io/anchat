@@ -270,10 +270,9 @@ export function useMessageRequests({
         // The seen set first, on the write connection (the emit
         // that brought us here may be the commit that changed it): the requests
         // below are drawn against it, and read last it would draw every request
-        // of a fresh read as unseen for the moment between the two.
-        const seen = await infra.requestsSeenRepo.listFresh(userId);
-        const dismissed = await infra.requestsSeenRepo.listDismissedFresh(userId);
-        const listed = await infra.requestsSeenRepo.recordsListedFresh();
+        // of a fresh read as unseen for the moment between the two. The seen set, the closed set
+        // and the listing are one read: one turn on the write connection.
+        const { seen, dismissed, listed } = await infra.requestsSeenRepo.readFresh(userId);
         if (cancelled) return;
         setSeenKeys(new Set(seen));
         setDismissedKeys(new Set(dismissed));

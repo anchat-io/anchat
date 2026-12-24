@@ -109,8 +109,16 @@ beforeEach(() => {
   listSystemFresh.mockReset().mockResolvedValue([]);
   mockLogger.error.mockReset();
   setLocalFirstInfra({
-    noticesSeenRepo: { listFresh, listDismissedFresh, listDeletedFresh, recordsListedFresh },
-    systemNoticeRepo: { listFresh: listSystemFresh },
+    // The one read the hook asks, answered from the five parts' fakes.
+    noticesSeenRepo: {
+      readFresh: async (u: string) => ({
+        seen: await listFresh(u),
+        dismissed: await listDismissedFresh(u),
+        deleted: await listDeletedFresh(u),
+        system: await listSystemFresh(u),
+        listed: await recordsListedFresh(),
+      }),
+    },
     db: { runInTransaction: (fn: (tx: unknown) => Promise<unknown>) => fn({}) },
     accountRecords: { read: recordRead, put: recordPut },
     emitter: {

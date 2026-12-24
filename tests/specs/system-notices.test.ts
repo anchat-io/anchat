@@ -25,9 +25,9 @@ import { join } from "node:path";
 import {
   applySystemNotice,
   systemNoticeOf,
-  SystemNoticeRepository,
   type SystemNoticeRow,
 } from "@/data/repositories/SystemNoticeRepository";
+import { NoticesSeenRepository } from "@/data/repositories/NoticesSeenRepository";
 import { applySystemNoticeEvent } from "@/infrastructure/sync/applyHandlers/systemNotices";
 import { applyUserGlobalSets, newHeldRows } from "@/infrastructure/sync/backfillSnapshot";
 import {
@@ -106,7 +106,7 @@ describe("the one writer is order-free (real SQLite)", () => {
     jest.restoreAllMocks();
     await f.close();
   });
-  const rows = () => new SystemNoticeRepository(f.db as never).listFresh(ME);
+  const rows = async () => (await new NoticesSeenRepository(f.db as never).readFresh(ME)).system;
   const lay = (raw: Record<string, unknown>, nowMs = NOW) =>
     f.db.runInTransaction(tx => applySystemNotice(tx, systemNoticeOf(raw, "t"), nowMs));
 

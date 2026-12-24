@@ -108,7 +108,7 @@ async function flush(d: Device) {
   }
 }
 
-const keys = async (d: Device) => (await d.seen.listFresh(USER)).sort();
+const keys = async (d: Device) => (await d.seen.readFresh(USER)).seen.sort();
 
 const reasonOf = (fn: () => unknown): string => {
   try {
@@ -301,7 +301,7 @@ describe("a notice seen on one device is seen on every device of the account", (
 
     const xr = track(await device(server, "device-xr"));
     // Before its listing it cannot tell "never seen" from "not read yet".
-    expect(await xr.seen.recordsListedFresh()).toBe(false);
+    expect((await xr.seen.readFresh(USER)).listed).toBe(false);
     const listed: string[] = [];
     xr.f.emitter.on(ACCOUNT_RECORDS_LISTED, () => listed.push("listed"));
     xr.f.emitter.on("notices_changed", () => listed.push("notices_changed"));
@@ -312,7 +312,7 @@ describe("a notice seen on one device is seen on every device of the account", (
 
     // MUTATION (no notices-seen projection): the XR draws both as new.
     expect(await keys(xr)).toEqual([N1.key, N2.key]);
-    expect(await xr.seen.recordsListedFresh()).toBe(true);
+    expect((await xr.seen.readFresh(USER)).listed).toBe(true);
     expect(listed.sort()).toEqual(["listed", "notices_changed"]);
   });
 
@@ -323,20 +323,20 @@ describe("a notice seen on one device is seen on every device of the account", (
     await flush(a);
     const b = track(await device(server, "device-b"));
     await b.h.sync.listFirst();
-    expect(await b.seen.recordsListedFresh()).toBe(true);
+    expect((await b.seen.readFresh(USER)).listed).toBe(true);
     expect(await keys(b)).toEqual([]);
   });
 
   it("an account the server holds no record of is listed once its first listing commits", async () => {
     const d = track(await device(recordServer(), "device-a"));
-    expect(await d.seen.recordsListedFresh()).toBe(false);
+    expect((await d.seen.readFresh(USER)).listed).toBe(false);
     await d.h.sync.listFirst();
     // MUTATION (listed inferred from a row at a server version): an empty listing lays no row,
     // so "listed" never held and the notices never resolved on this account.
     expect(d.f.raw.prepare(`SELECT COUNT(*) AS n FROM account_records_local`).get()).toEqual({
       n: 0,
     });
-    expect(await d.seen.recordsListedFresh()).toBe(true);
+    expect((await d.seen.readFresh(USER)).listed).toBe(true);
     // The fact is written by the listing's transaction, and only there.
     expect(d.f.raw.prepare(`SELECT listed_ms FROM account_records_listed`).all()).toEqual([
       { listed_ms: NOW },
@@ -356,10 +356,10 @@ describe("a notice seen on one device is seen on every device of the account", (
     xr.f.raw.prepare(`UPDATE account_records_local SET version = 1`).run();
     // MUTATION (listed inferred from version > 0): listed with no notices-seen record held,
     // so N1, seen on A, is drawn as new on the XR (the flash).
-    expect(await xr.seen.recordsListedFresh()).toBe(false);
+    expect((await xr.seen.readFresh(USER)).listed).toBe(false);
     expect(await keys(xr)).toEqual([]);
     await xr.h.sync.listWhole("first");
-    expect(await xr.seen.recordsListedFresh()).toBe(true);
+    expect((await xr.seen.readFresh(USER)).listed).toBe(true);
     expect(await keys(xr)).toEqual([N1.key]);
   });
 

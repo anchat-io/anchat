@@ -16,7 +16,9 @@
  * the app never stops an older phone's sync.
  *
  * Expired rows are deleted whenever a notice lands; a read never shows one
- * (`systemNoticesOf` judges the expiry at its own moment).
+ * (`systemNoticesOf` judges the expiry at its own moment). The rows are read with
+ * the other facts the notices are judged from, in one statement
+ * (`NoticesSeenRepository.readFresh`).
  */
 
 import type { Tx } from "@/infrastructure/db";
@@ -100,26 +102,4 @@ export async function applySystemNotice(
     notice.user_id,
     nowMs,
   ]);
-}
-
-interface DbHandle {
-  getAllFresh: <T>(sql: string, args?: readonly unknown[]) => Promise<T[]>;
-}
-
-export class SystemNoticeRepository {
-  constructor(private readonly db: DbHandle) {}
-
-  /**
-   * The account's rows, withdrawn and expired ones included (the list judges
-   * them). On the write connection: the hook reads this on the emit of the apply
-   * that wrote it, and the read connection lags.
-   */
-  async listFresh(userId: string): Promise<SystemNoticeRow[]> {
-    return this.db.getAllFresh<SystemNoticeRow>(
-      `SELECT user_id, notice_id, title, body, action, published_at, expires_at, withdrawn_at
-         FROM system_notices WHERE user_id = ?
-        ORDER BY published_at DESC, notice_id`,
-      [userId],
-    );
-  }
 }
