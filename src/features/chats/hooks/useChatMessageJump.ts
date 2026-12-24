@@ -194,6 +194,17 @@ export function useChatMessageJump({
   }, [messagesWithSeparators]);
   const liveItems = useCallback(() => itemsRef.current, []);
 
+  // The screen's answer to a jump that cannot land, read when it is needed: the
+  // screen hands a new function on every render, and as a dependency it would
+  // give every handler below — each row's quote tap among them — a new identity
+  // on every render. The newest one is still the one called. Written during
+  // render, unlike `itemsRef` above: a discarded render leaves behind only an
+  // equivalent callback (it shows an alert), never a list the commit does not
+  // hold, and an effect would leave a jump that fails before it runs telling the
+  // previous render's callback.
+  const onJumpUnavailableRef = useRef(onJumpUnavailable);
+  onJumpUnavailableRef.current = onJumpUnavailable;
+
   const findMessageIndex = useCallback((targetId: string, items: MessageItem[]) => {
     return items.findIndex(
       item => item.type === "message" && (item.data as Message).message_id === targetId,
@@ -253,9 +264,9 @@ export function useChatMessageJump({
       }
       setIsJumpingToMessage(false);
       jump.follow.release();
-      onJumpUnavailable?.(outcome);
+      onJumpUnavailableRef.current?.(outcome);
     },
-    [showAroundMessage, onJumpUnavailable, holdFollow],
+    [showAroundMessage, holdFollow],
   );
 
   /** The one entry every jump goes through. */
