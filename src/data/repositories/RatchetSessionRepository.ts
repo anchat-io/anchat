@@ -218,16 +218,20 @@ export class RatchetSessionRepository {
   }
 
   /**
-   * Every session this device holds, active or retained, by its identity alone:
-   * where the sweep of expired skipped keys looks (`sweepSkippedKeys`). The
-   * sealed state is not read; each session is read again, on its own, by the
-   * sweep that opens it.
+   * Every session this device holds, active or retained, with its sealed state: where the
+   * sweep of expired skipped keys looks (`sweepSkippedKeys`), in ONE statement on the read
+   * connection. The sweep only decides from it whether a session holds a key past its age
+   * bound; a session that does is read again fresh and saved against the version of THAT
+   * read, so a listing that lags a write that just landed can delay a sweep to the next pass
+   * but never put an older state back.
    */
-  async listAllRefs(): Promise<
-    Array<Pick<RatchetSessionRow, "peer_user_id" | "peer_device_id" | "session_id">>
+  async listAllForSweep(): Promise<
+    Array<
+      Pick<RatchetSessionRow, "peer_user_id" | "peer_device_id" | "session_id" | "sealed_state">
+    >
   > {
-    return this.db.getAllFresh(
-      `SELECT peer_user_id, peer_device_id, session_id FROM ratchet_sessions
+    return this.db.getAll(
+      `SELECT peer_user_id, peer_device_id, session_id, sealed_state FROM ratchet_sessions
         ORDER BY peer_user_id, peer_device_id, session_id`,
     );
   }

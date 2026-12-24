@@ -23,6 +23,11 @@
  *     measurement taken within the day: a phone clock a month fast would delete a
  *     key that a message still on its way needs. With no fresh server time the pass
  *     is deferred, not guessed.
+ *   - THE SESSIONS FROM ONE LISTING. Their sealed states are listed in one statement on
+ *     the read connection and judged there; only a session holding a key past the bound
+ *     is read again fresh and written. A pass where nothing expired costs the write
+ *     connection nothing for the sessions (it used to read every session fresh, one turn
+ *     each, at every full sync and every drain).
  *   - ONE TRANSACTION PER ROW, AGAINST THE VERSION IT WAS READ AT. A row that a send
  *     or a receive stepped between the read and the write is NOT touched (`raced`):
  *     the decision was made on state that is no longer there, and the next pass looks
@@ -43,7 +48,7 @@ const FRESH_SERVER_TIME_MS = 24 * 60 * 60 * 1000;
 
 export interface SweepSkippedKeysDeps {
   db: { runInTransaction: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T> };
-  sessions: Pick<RatchetSessionStore, "listAllRefs" | "sweepExpiredSkipped">;
+  sessions: Pick<RatchetSessionStore, "sweepAllExpiredSkipped">;
   senderKeys: Pick<SenderKeyStore, "listPeerChainKeys" | "sweepExpiredSkipped">;
   clock: { nowMs(): number; measuredWithin(maxAgeMs: number): boolean };
   /** This account and device; null before the device is provisioned. */
@@ -65,7 +70,13 @@ export interface SweepCounts {
 export type SweepSkippedKeysOutcome =
   | { kind: "not-provisioned" }
   | { kind: "deferred"; why: "no-fresh-server-time" }
-  | { kind: "swept"; sessions: SweepCounts; chains: SweepCounts };
+  | {
+      kind: "swept";
+      sessions: SweepCounts;
+      /** Sessions read again fresh because the listing showed a key past the bound. */
+      sessionsReread: number;
+      chains: SweepCounts;
+    };
 
 function counter(): SweepCounts {
   return { examined: 0, swept: 0, keys: 0, raced: 0, gone: 0, unreadable: 0 };
@@ -92,12 +103,11 @@ export async function sweepSkippedKeys(
   const nowMs = deps.clock.nowMs();
 
   const sessions = counter();
-  for (const ref of await deps.sessions.listAllRefs()) {
-    count(sessions, await deps.sessions.sweepExpiredSkipped(ref, nowMs, deps.db));
-  }
+  const listed = await deps.sessions.sweepAllExpiredSkipped(nowMs, deps.db);
+  for (const verdict of listed.verdicts) count(sessions, verdict);
   const chains = counter();
   for (const key of await deps.senderKeys.listPeerChainKeys(self)) {
     count(chains, await deps.senderKeys.sweepExpiredSkipped(key, nowMs, deps.db));
   }
-  return { kind: "swept", sessions, chains };
+  return { kind: "swept", sessions, sessionsReread: listed.reread, chains };
 }

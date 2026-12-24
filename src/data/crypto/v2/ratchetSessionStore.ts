@@ -281,15 +281,49 @@ export class RatchetSessionStore {
     return (await this.repo.findSession(peerUserId, peerDeviceId, sessionId, via)) !== null;
   }
 
-  /** Every session held, by identity: what the sweep of expired skipped keys walks. */
-  async listAllRefs(): Promise<
-    Array<{ peerUserId: string; peerDeviceId: string; sessionId: string }>
-  > {
-    return (await this.repo.listAllRefs()).map(r => ({
-      peerUserId: r.peer_user_id,
-      peerDeviceId: r.peer_device_id,
-      sessionId: r.session_id,
-    }));
+  /**
+   * Delete the skipped message keys past `SKIP_TTL` at `nowMs` from EVERY session held, and
+   * nothing else: one verdict per session.
+   *
+   * The sessions and their sealed states are listed in ONE statement on the read connection,
+   * and each is opened here only to judge whether a key in it has outlived its bound (the
+   * buffer lives inside the sealed state, so every state is opened; what goes is the fresh
+   * read of each). A session with nothing past it is `clean` and costs the write connection
+   * nothing. One that has is swept exactly as `sweepExpiredSkipped` does: read again fresh,
+   * decided on that read, and saved against ITS version in a transaction of its own. A listing
+   * that lags a write that just landed can only delay a sweep to the next pass (`raced`, or
+   * `clean` on the fresh read), never write an older state back.
+   *
+   * The wrap key is read once for the pass and wiped when it ends (`withWrapKeyHeld`).
+   * `reread`: how many sessions were read again fresh (what the write connection paid).
+   */
+  async sweepAllExpiredSkipped(
+    nowMs: number,
+    db: { runInTransaction: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T> },
+  ): Promise<{ verdicts: SkippedSweepVerdict[]; reread: number }> {
+    const rows = await this.repo.listAllForSweep();
+    if (rows.length === 0) return { verdicts: [], reread: 0 };
+    return this.holdWrapKey(async held => {
+      const verdicts: SkippedSweepVerdict[] = [];
+      let reread = 0;
+      for (const row of rows) {
+        const ref = {
+          peerUserId: row.peer_user_id,
+          peerDeviceId: row.peer_device_id,
+          sessionId: row.session_id,
+        };
+        const listed = this.openForSweep(row.sealed_state, ref, held.bytes());
+        if (listed === null) {
+          verdicts.push({ kind: "unreadable" });
+        } else if (!listed.skipped.some(k => isSkippedKeyExpired(k.storedAtMs, nowMs))) {
+          verdicts.push({ kind: "clean" });
+        } else {
+          reread += 1;
+          verdicts.push(await this.sweepExpiredSkipped(ref, nowMs, db, held));
+        }
+      }
+      return { verdicts, reread };
+    });
   }
 
   /**
@@ -319,6 +353,7 @@ export class RatchetSessionStore {
     ref: { peerUserId: string; peerDeviceId: string; sessionId: string },
     nowMs: number,
     db: { runInTransaction: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T> },
+    held?: HeldWrapKey,
   ): Promise<SkippedSweepVerdict> {
     const row = await this.repo.findSession(
       ref.peerUserId,
@@ -327,20 +362,9 @@ export class RatchetSessionStore {
       "fresh",
     );
     if (!row) return { kind: "gone" };
-    const wrapKey = await getWrapKey(this.rootId);
-    const opened = openSessionState(row.sealed_state, wrapKey);
-    let state: AnySessionState;
-    try {
-      state = parseAnySession(opened);
-    } catch (err) {
-      // A session of a shape this build does not read is dead (see `load`); there is
-      // nothing in it to sweep, and it is reported by the next send that meets it.
-      logger.error("ratchetSession.unreadable_state", err, {
-        peerUserId: ref.peerUserId,
-        peerDeviceId: ref.peerDeviceId,
-      });
-      return { kind: "unreadable" };
-    }
+    const wrapKey = await this.wrapKey(held);
+    const state = this.openForSweep(row.sealed_state, ref, wrapKey);
+    if (state === null) return { kind: "unreadable" };
     const live = state.skipped.filter(k => !isSkippedKeyExpired(k.storedAtMs, nowMs));
     const dropped = state.skipped.length - live.length;
     if (dropped === 0) return { kind: "clean" };
@@ -368,6 +392,28 @@ export class RatchetSessionStore {
       throw err;
     }
     return { kind: "swept", dropped };
+  }
+
+  /**
+   * A session's state opened for the sweep, or null for a shape this build does not read: such
+   * a session is dead (see `load`), there is nothing in it to sweep, and it is reported by the
+   * next send that meets it. A row that will not UNSEAL throws, as everywhere.
+   */
+  private openForSweep(
+    sealedState: string,
+    ref: { peerUserId: string; peerDeviceId: string },
+    wrapKey: Uint8Array,
+  ): AnySessionState | null {
+    const opened = openSessionState(sealedState, wrapKey);
+    try {
+      return parseAnySession(opened);
+    } catch (err) {
+      logger.error("ratchetSession.unreadable_state", err, {
+        peerUserId: ref.peerUserId,
+        peerDeviceId: ref.peerDeviceId,
+      });
+      return null;
+    }
   }
 
   /**

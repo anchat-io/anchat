@@ -14,7 +14,9 @@
  *   - a row that changed between the read and the write is left exactly as the
  *     other writer made it;
  *   - a peer that vanished leaves nothing to sweep and nothing made;
- *   - age is the SERVER's, measured within the day, never the phone's.
+ *   - age is the SERVER's, measured within the day, never the phone's;
+ *   - a pass where nothing expired reads no session fresh and opens no transaction,
+ *     and one where something did reads and writes only that session.
  */
 import * as SecureStore from "expo-secure-store";
 
@@ -46,7 +48,7 @@ import { MlKem } from "@/data/crypto/pqc/MlKem";
 import { x25519PublicKey, randomBytes } from "@/data/crypto/core";
 import type { Tx } from "@/infrastructure/db";
 
-import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
+import { makeLanedTestDb, makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** The server's now. Everything is dated relative to it. */
@@ -158,6 +160,11 @@ describe("pairwise sessions", () => {
   }
 
   const rowOf = (sessionId: string) => repo.findSession(PEER, DEVICE, sessionId, "fresh");
+  const refOf = (sessionId: string, deviceId = DEVICE) => ({
+    peerUserId: PEER,
+    peerDeviceId: deviceId,
+    sessionId,
+  });
 
   beforeEach(async () => {
     (SecureStore as unknown as { __store: Map<string, string> }).__store.clear();
@@ -176,8 +183,7 @@ describe("pairwise sessions", () => {
     await persist(state);
     const before = (await rowOf(state.sessionId))!;
 
-    const [ref] = await store.listAllRefs();
-    const verdict = await store.sweepExpiredSkipped(ref, NOW, db);
+    const verdict = await store.sweepExpiredSkipped(refOf(state.sessionId), NOW, db);
     expect(verdict).toEqual({ kind: "swept", dropped: 2 });
 
     // Only the buffer moved: the row's identity, activity, high-water mark and its
@@ -202,8 +208,9 @@ describe("pairwise sessions", () => {
     const { state } = bobWithKeys(10, 2);
     await persist(state);
     const before = (await rowOf(state.sessionId))!;
-    const [ref] = await store.listAllRefs();
-    expect(await store.sweepExpiredSkipped(ref, NOW, db)).toEqual({ kind: "clean" });
+    expect(await store.sweepExpiredSkipped(refOf(state.sessionId), NOW, db)).toEqual({
+      kind: "clean",
+    });
     const after = (await rowOf(state.sessionId))!;
     // MUTATION: a sweep that rewrote every row would move the version (and the sealed bytes).
     expect(after.row_version).toBe(before.row_version);
@@ -235,7 +242,7 @@ describe("pairwise sessions", () => {
   it("leaves a row exactly as the other writer made it when it changed after it was read", async () => {
     const { state, messages } = bobWithKeys(31, 5);
     await persist(state);
-    const [ref] = await store.listAllRefs();
+    const ref = refOf(state.sessionId);
 
     // The other writer: a receive that opens message 1 (consuming that key) lands
     // between the sweep's read and its write.
@@ -269,15 +276,103 @@ describe("pairwise sessions", () => {
   it("finds nothing to sweep, and makes nothing, for a peer that vanished", async () => {
     const { state } = bobWithKeys(31, 5);
     await persist(state);
-    const [ref] = await store.listAllRefs();
+    const ref = refOf(state.sessionId);
     // The vanish purge deletes every session with the peer's devices after
     // the list was read and before the row is.
     await db.runInTransaction(async (tx: Tx) => {
       await store.forget(PEER, DEVICE, state.sessionId, tx);
     });
     expect(await store.sweepExpiredSkipped(ref, NOW, db)).toEqual({ kind: "gone" });
-    expect(await store.listAllRefs()).toEqual([]);
+    expect(await repo.listAllForSweep()).toEqual([]);
     expect(await rowOf(state.sessionId)).toBeNull();
+  });
+
+  describe("from one listing", () => {
+    /** What the sweep asks of the write connection: fresh reads and transactions. */
+    function countWriteTurns() {
+      const fresh = jest.spyOn(db, "getFresh");
+      const freshAll = jest.spyOn(db, "getAllFresh");
+      const txs = jest.spyOn(db, "runInTransaction");
+      return {
+        fresh: () => fresh.mock.calls.length + freshAll.mock.calls.length,
+        transactions: () => txs.mock.calls.length,
+        restore: () => {
+          fresh.mockRestore();
+          freshAll.mockRestore();
+          txs.mockRestore();
+        },
+      };
+    }
+
+    it("twenty sessions with nothing past the bound: no fresh read and no transaction", async () => {
+      for (let i = 0; i < 20; i++) {
+        await persist(bobWithKeys(10, 2).state, `peer-device-${i}`);
+      }
+      const turns = countWriteTurns();
+      try {
+        const out = await store.sweepAllExpiredSkipped(NOW, db);
+        expect(out.verdicts).toHaveLength(20);
+        expect(out.verdicts.every(v => v.kind === "clean")).toBe(true);
+        expect(out.reread).toBe(0);
+        // MUTATION: every session read again fresh, one by one, as before: 20 fresh reads.
+        expect(turns.fresh()).toBe(0);
+        expect(turns.transactions()).toBe(0);
+      } finally {
+        turns.restore();
+      }
+    });
+
+    it("one session past the bound among twenty: only that one is read again and saved", async () => {
+      for (let i = 0; i < 19; i++) {
+        await persist(bobWithKeys(10, 2).state, `peer-device-${i}`);
+      }
+      const expired = bobWithKeys(31, 5);
+      await persist(expired.state, "peer-device-old");
+      const turns = countWriteTurns();
+      try {
+        const out = await store.sweepAllExpiredSkipped(NOW, db);
+        expect(out.verdicts.filter(v => v.kind === "clean")).toHaveLength(19);
+        expect(out.verdicts.filter(v => v.kind === "swept")).toEqual([
+          { kind: "swept", dropped: 2 },
+        ]);
+        expect(out.reread).toBe(1);
+        // MUTATION: the listing's own state saved without a fresh read — 0 here, and an
+        // older state could be put back over a newer one.
+        expect(turns.fresh()).toBe(1);
+        expect(turns.transactions()).toBe(1);
+      } finally {
+        turns.restore();
+      }
+      const after = (await store.load(PEER, "peer-device-old", "fresh"))!;
+      expect(after.skipped.map(k => k.messageNumber).sort()).toEqual([3, 4, 5]);
+    });
+
+    it("a save that raced a receive is left for the next pass", async () => {
+      const { state, messages } = bobWithKeys(31, 5);
+      await persist(state);
+      const stepped = open(state, messages[1], NOW);
+      const racing = {
+        runInTransaction: async <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => {
+          await db.runInTransaction(async (tx: Tx) => {
+            await store.sealInto(tx, {
+              peerUserId: PEER,
+              peerDeviceId: DEVICE,
+              state: stepped,
+              nowIso: "2026-02-02T00:00:00.000Z",
+              write: { kind: "receive", sessionId: state.sessionId, version: 0, activate: false },
+            });
+          });
+          return db.runInTransaction(fn);
+        },
+      };
+      const out = await store.sweepAllExpiredSkipped(NOW, racing as never);
+      expect(out.verdicts).toEqual([{ kind: "raced" }]);
+      const now = (await store.load(PEER, DEVICE, "fresh"))!;
+      expect(now.skipped.some(k => k.messageNumber === 1)).toBe(false);
+      // The next pass judges the receive's state (whose own open already applied the bound).
+      const next = await store.sweepAllExpiredSkipped(NOW, db);
+      expect(next.verdicts).toEqual([{ kind: "clean" }]);
+    });
   });
 
   describe("the pass", () => {
@@ -348,11 +443,67 @@ describe("pairwise sessions", () => {
     it("a key kept exactly SKIP_TTL is still the oldest message that can exist", async () => {
       const { state } = bobWithKeys(30, 30);
       await persist(state);
-      const [ref] = await store.listAllRefs();
+      const ref = refOf(state.sessionId);
       expect(await store.sweepExpiredSkipped(ref, NOW, db)).toEqual({ kind: "clean" });
       expect(SKIP_TTL_MS).toBe(30 * DAY);
       expect(await store.sweepExpiredSkipped(ref, NOW + 1, db)).toMatchObject({ kind: "swept" });
     });
+  });
+});
+
+describe("pairwise sessions, listed on a read connection that lags", () => {
+  it("a listing older than a receive that just landed never puts the older state back", async () => {
+    (SecureStore as unknown as { __store: Map<string, string> }).__store.clear();
+    const laned = await makeLanedTestDb({ separateReadConnection: true });
+    try {
+      const repo = new RatchetSessionRepository(laned.db as never);
+      const store = new RatchetSessionStore(
+        repo,
+        ROOT_ID,
+        new SuiteFloorRepository(laned.db as never),
+      );
+      const { state, messages } = bobWithKeys(31, 5);
+      await laned.db.runInTransaction(async (tx: Tx) => {
+        await store.sealInto(tx, {
+          peerUserId: PEER,
+          peerDeviceId: DEVICE,
+          state,
+          nowIso: "2026-01-01T00:00:00.000Z",
+          write: { kind: "send", expected: "absent" },
+        });
+      });
+      const release = laned.read!.holdSnapshot();
+      try {
+        // A receive opens message 7 after the read connection's view was taken; its own open
+        // applies the age bound, so the state it writes holds no key past it.
+        const stepped = open(state, messages[7], NOW);
+        expect(stepped.skipped.map(k => k.messageNumber).sort()).toEqual([3, 4, 5]);
+        await laned.db.runInTransaction(async (tx: Tx) => {
+          await store.sealInto(tx, {
+            peerUserId: PEER,
+            peerDeviceId: DEVICE,
+            state: stepped,
+            nowIso: "2026-02-02T00:00:00.000Z",
+            write: { kind: "receive", sessionId: state.sessionId, version: 0, activate: false },
+          });
+        });
+        const written = (await repo.findSession(PEER, DEVICE, state.sessionId, "fresh"))!;
+        // The listing still shows the older state, with its expired keys.
+        expect(await repo.listAllForSweep()).toHaveLength(1);
+
+        const out = await store.sweepAllExpiredSkipped(NOW, laned.db);
+        // MUTATION: the verdict taken from the listing alone — it is judged on a state the
+        // row no longer holds (and the row's own read is what any save is checked against).
+        expect(out.verdicts).toEqual([{ kind: "clean" }]);
+        const after = (await repo.findSession(PEER, DEVICE, state.sessionId, "fresh"))!;
+        expect(after.row_version).toBe(written.row_version);
+        expect(after.sealed_state).toBe(written.sealed_state);
+      } finally {
+        release();
+      }
+    } finally {
+      await laned.close();
+    }
   });
 });
 
@@ -509,10 +660,7 @@ describe("peer sender chains", () => {
     });
     const out = await sweepSkippedKeys({
       db,
-      sessions: {
-        listAllRefs: async () => [],
-        sweepExpiredSkipped: async () => ({ kind: "gone" }),
-      },
+      sessions: { sweepAllExpiredSkipped: async () => ({ verdicts: [], reread: 0 }) },
       senderKeys: store,
       clock: noClock,
       self: async () => ({ userId: "me", deviceId: "mine" }),

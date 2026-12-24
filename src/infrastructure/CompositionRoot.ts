@@ -7734,6 +7734,15 @@ export async function createLocalFirstInfra(
               },
             });
             if (outcome.kind === "swept") {
+              // What the pass cost the write connection: a session is read again fresh only
+              // when the listing showed a key past the bound.
+              if (__DEV__) {
+                logger.debug("crypto.skipped_key_sweep_counts", {
+                  sessions: outcome.sessions.examined,
+                  sessionsReread: outcome.sessionsReread,
+                  chains: outcome.chains.examined,
+                });
+              }
               if (outcome.sessions.keys > 0 || outcome.chains.keys > 0) {
                 logger.info("crypto.skipped_keys_swept", {
                   sessions: outcome.sessions.swept,
