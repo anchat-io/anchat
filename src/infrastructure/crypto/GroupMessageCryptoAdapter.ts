@@ -186,6 +186,10 @@ import {
 } from "./GroupMessageCrypto";
 import { heldSendLanes, inSessionSendLanes } from "@/data/crypto/v2/sessionSendLane";
 
+/** This device's standing as the server keys a device-scoped request on it (`ownDeviceRegistration`). */
+export type OwnDeviceRegistration =
+  "registered" | "pending" | "refused" | "removed" | "displaced" | "lapsed" | "vanished";
+
 interface GroupMessageCryptoConfig {
   selfUserId: string;
   /**
@@ -256,9 +260,7 @@ interface GroupMessageCryptoConfig {
    * since (own-roster review) — and the log about the stuck groups must say
    * which.
    */
-  ownDeviceRegistration: () => Promise<
-    "registered" | "pending" | "refused" | "removed" | "displaced" | "lapsed" | "vanished"
-  >;
+  ownDeviceRegistration: () => Promise<OwnDeviceRegistration>;
   selfAccountPublicKey: Uint8Array;
   wrapKey: Uint8Array;
   /**
@@ -1731,10 +1733,22 @@ export class GroupMessageCryptoAdapter implements GroupMessageCrypto {
     return this.chainFor(conversationId, await this.config());
   }
 
-  async reconcile(conversationId: string): Promise<number> {
+  /** This device's standing as a reconcile judges it, read now (three fresh reads). */
+  async ownDeviceRegistration(): Promise<OwnDeviceRegistration> {
+    return (await this.config()).ownDeviceRegistration();
+  }
+
+  /**
+   * `opts.registration`: this device's standing as the caller's loop asked it once for every group
+   * it reconciles (`ownDeviceRegistration`); absent, it is asked here.
+   */
+  async reconcile(
+    conversationId: string,
+    opts: { registration?: OwnDeviceRegistration } = {},
+  ): Promise<number> {
     const startedAtIso = new Date().toISOString();
     const config = await this.config();
-    const registration = await config.ownDeviceRegistration();
+    const registration = opts.registration ?? (await config.ownDeviceRegistration());
     if (registration === "pending") {
       logger.info("groupCrypto.reconcile_deferred", {
         conversationId,

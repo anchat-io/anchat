@@ -357,6 +357,7 @@ import {
 } from "@/infrastructure/crypto/DirectMessageCryptoAdapter";
 import { CallCryptoAdapter, type CallCrypto } from "@/infrastructure/crypto/CallCrypto";
 import { GroupMessageCryptoAdapter } from "@/infrastructure/crypto/GroupMessageCryptoAdapter";
+import { reconcileQueuedGroups } from "@/infrastructure/crypto/settleReconcile";
 import { onWalletAnnounceFacts } from "@/infrastructure/delivery/walletAnnounceSignals";
 import { cryptoModelOf } from "@/infrastructure/crypto/cryptoModelOf";
 import {
@@ -2500,73 +2501,94 @@ export async function createLocalFirstInfra(
   const senderKeyPullQueue = new KeyReconcileQueue();
   const reconcileSenderKeysOnSettle = async (): Promise<void> => {
     if (senderKeyPullQueue.size === 0) return;
-    for (const conversationId of senderKeyPullQueue.drain()) {
-      try {
-        // Erased (or being erased) from this device: no key is fetched and no
-        // message opened for it. Read on the write connection — the
-        // arming commit may be the one just made.
-        if (
-          await isConversationClosed({ get: (sql, args) => db.getFresh(sql, args) }, conversationId)
-        ) {
-          continue;
-        }
-        // A conversation that exists on devices only (a DM, a private group, a room
-        // of one) has no server membership to wait for and no server keys: its keys
-        // travel in the delivery plane, never through this reconcile.
-        if (
-          await isDeviceOnlyConversation(
+    // This device's standing, asked once for the loop (and only once a group reaches its
+    // reconcile), handed to each group's: three fresh reads instead of three a group. Asked
+    // again by the next loop; the standing's own listeners keep their fresh reads.
+    let reconciled = 0;
+    const { standingReads } = await reconcileQueuedGroups(
+      senderKeyPullQueue.drain(),
+      () => groupCrypto.ownDeviceRegistration(),
+      async (conversationId, standing) => {
+        try {
+          // Erased (or being erased) from this device: no key is fetched and no
+          // message opened for it. Read on the write connection — the
+          // arming commit may be the one just made.
+          if (
+            await isConversationClosed(
+              { get: (sql, args) => db.getFresh(sql, args) },
+              conversationId,
+            )
+          ) {
+            return;
+          }
+          // A conversation that exists on devices only (a DM, a private group, a room
+          // of one) has no server membership to wait for and no server keys: its keys
+          // travel in the delivery plane, never through this reconcile.
+          if (
+            await isDeviceOnlyConversation(
+              { get: (sql, args) => db.getFresh(sql, args) },
+              conversationId,
+            )
+          ) {
+            return;
+          }
+          // Not a member the SERVER has confirmed (a request not yet accepted, a
+          // tap whose op is still in the outbox, a join request awaiting its
+          // approval) is no participant, and the server would refuse the keys: the
+          // event that confirms the row records this reconcile again.
+          const selfUserId = opts.currentUserId;
+          if (!selfUserId)
+            throw new Error("[CompositionRoot] sender-key reconcile needs an account");
+          const gate = await senderKeyReconcileGate(
             { get: (sql, args) => db.getFresh(sql, args) },
             conversationId,
-          )
-        ) {
-          continue;
-        }
-        // Not a member the SERVER has confirmed (a request not yet accepted, a
-        // tap whose op is still in the outbox, a join request awaiting its
-        // approval) is no participant, and the server would refuse the keys: the
-        // event that confirms the row records this reconcile again.
-        const selfUserId = opts.currentUserId;
-        if (!selfUserId) throw new Error("[CompositionRoot] sender-key reconcile needs an account");
-        const gate = await senderKeyReconcileGate(
-          { get: (sql, args) => db.getFresh(sql, args) },
-          conversationId,
-          selfUserId,
-        );
-        if (!gate.start) {
-          logger.info(
-            "senderKeyReconcile.waits_for_server_acceptance",
-            senderKeyReconcileWaitFields(conversationId, gate),
+            selfUserId,
           );
-          continue;
+          if (!gate.start) {
+            logger.info(
+              "senderKeyReconcile.waits_for_server_acceptance",
+              senderKeyReconcileWaitFields(conversationId, gate),
+            );
+            return;
+          }
+          const registration = await standing();
+          reconciled++;
+          await groupCrypto.reconcile(conversationId, { registration });
+        } catch (err) {
+          const error = err instanceof Error ? err.message : String(err);
+          const outcome = await senderKeyReconcileFailure(
+            { get: (sql, args) => db.getFresh(sql, args) },
+            conversationId,
+            err,
+          );
+          // A failure of any kind but a close releases the read path's asks onto the floored door
+          // (`keyAsker`): its rows ask again, at most once a floor. A closed conversation asks
+          // nothing more.
+          // MUTATION: not released — one failed reconcile leaves its rows shut until a reopen.
+          if (outcome !== "closed_meanwhile") keyAsker.failed(conversationId);
+          // Refused for good: what a key package left owed here is settled, not asked at every start.
+          await settleOwedOpenRefused(conversationId, outcome, id =>
+            db.runInTransaction(tx => archiveKeyRepo.openSettled(id, tx)),
+          );
+          if (outcome === "closed_meanwhile") {
+            logger.info("senderKeyReconcile.closed_meanwhile", { conversationId, error });
+          } else if (outcome === "not_a_participant") {
+            // The device holds a server-confirmed membership the server denies:
+            // converged by the conversation's own reconcile.
+            logger.warn("senderKeyReconcile.not_a_participant", { conversationId, error });
+            convergeRefusedMembership(conversationId);
+          } else {
+            logStepFailure("senderKeyReconcile.failed", err, { conversationId });
+          }
         }
-        await groupCrypto.reconcile(conversationId);
-      } catch (err) {
-        const error = err instanceof Error ? err.message : String(err);
-        const outcome = await senderKeyReconcileFailure(
-          { get: (sql, args) => db.getFresh(sql, args) },
-          conversationId,
-          err,
-        );
-        // A failure of any kind but a close releases the read path's asks onto the floored door
-        // (`keyAsker`): its rows ask again, at most once a floor. A closed conversation asks
-        // nothing more.
-        // MUTATION: not released — one failed reconcile leaves its rows shut until a reopen.
-        if (outcome !== "closed_meanwhile") keyAsker.failed(conversationId);
-        // Refused for good: what a key package left owed here is settled, not asked at every start.
-        await settleOwedOpenRefused(conversationId, outcome, id =>
-          db.runInTransaction(tx => archiveKeyRepo.openSettled(id, tx)),
-        );
-        if (outcome === "closed_meanwhile") {
-          logger.info("senderKeyReconcile.closed_meanwhile", { conversationId, error });
-        } else if (outcome === "not_a_participant") {
-          // The device holds a server-confirmed membership the server denies:
-          // converged by the conversation's own reconcile.
-          logger.warn("senderKeyReconcile.not_a_participant", { conversationId, error });
-          convergeRefusedMembership(conversationId);
-        } else {
-          logStepFailure("senderKeyReconcile.failed", err, { conversationId });
-        }
-      }
+      },
+    );
+    // Development builds only: the standing's reads against the groups it served.
+    if (__DEV__ && reconciled > 0) {
+      logger.debug("senderKeyReconcile.loop_counts", {
+        groups: reconciled,
+        standing_reads: standingReads,
+      });
     }
   };
 

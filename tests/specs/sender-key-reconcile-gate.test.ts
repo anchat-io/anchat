@@ -347,7 +347,8 @@ describe("where it stands in the drain", () => {
     const between = drain.slice(gateAt, reconcile);
     expect(between).toContain("senderKeyReconcile.waits_for_server_acceptance");
     expect(between).toContain("senderKeyReconcileWaitFields(conversationId, gate)");
-    expect(between).toContain("continue;");
+    // The group is left before its reconcile (each group is its own call of the loop).
+    expect(between).toContain("return;");
   });
 });
 
