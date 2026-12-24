@@ -125,7 +125,7 @@ export function useChatFlow(conversationId: string | string[]) {
     viewEpoch,
     windowFloorSeq,
     heldRanges,
-    markAsRead: markMessagesAsRead,
+    onScreenRead,
   } = useMessages({
     conversationId: normalizedConversationId,
     userId: userId || "",
@@ -599,7 +599,7 @@ export function useChatFlow(conversationId: string | string[]) {
     deleteMultipleMessages,
     editMessage,
     sendAgain,
-    markAsRead: markMessagesAsRead,
+    onScreenRead,
     refreshConversation,
     isTyping: false,
     typingUsers: [],

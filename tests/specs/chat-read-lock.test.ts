@@ -18,11 +18,17 @@ function harness(initial: LockStanding) {
   const reads: number[] = [];
   const failures: unknown[] = [];
   let fail = false;
+  // The position of the newest incoming message; `land` brings a further one.
+  let newest = 1;
   const reader = new OnScreenReader({
-    markAsRead: async () => {
-      reads.push(reads.length + 1);
-      if (fail) throw new Error("db closed");
-    },
+    onScreen: () => ({
+      key: "conv-1",
+      readTarget: async () => ({ message_id: `m-${newest}`, created_seq: newest }),
+      markAsRead: async () => {
+        reads.push(reads.length + 1);
+        if (fail) throw new Error("db closed");
+      },
+    }),
     standing,
     onFailed: err => failures.push(err),
   });
@@ -33,6 +39,9 @@ function harness(initial: LockStanding) {
     failures,
     failNext: () => {
       fail = true;
+    },
+    land: () => {
+      newest += 1;
     },
   };
 }
@@ -72,10 +81,11 @@ describe("the decision", () => {
 });
 
 describe("the reader", () => {
-  it("without a lock a read goes out at once, every time it is asked for", async () => {
+  it("without a lock a read goes out at once, every time it is asked for with something further to read", async () => {
     const h = harness("no_lock");
     h.reader.focus();
     h.reader.request();
+    h.land();
     h.reader.request();
     await flush();
     expect(h.reads).toHaveLength(2);
@@ -224,8 +234,10 @@ describe("the screen has no read of its own", () => {
   it("ChatScreen marks nothing read except through the reader", () => {
     // Both inferred reads (the open, a message landing while focused) go through
     // OnScreenReader.request(); a direct call would bypass the lock.
-    expect(screen).not.toMatch(/\bmarkAsRead\(\)/);
-    expect(screen).not.toMatch(/markAsReadRef\.current\?\.\(\)\.catch/);
+    // The reader takes the conversation from the hook in one place, and the screen
+    // starts no read of its own.
+    expect(screen.match(/onScreenReadRef\.current\?\.\(\)/g)).toHaveLength(1);
+    expect(screen).not.toMatch(/\.markAsRead\(/);
     expect(screen.match(/onScreenReader\.request\(\)/g)).toHaveLength(2);
     expect(screen).toMatch(/onScreenReader\.focus\(\)/);
     expect(screen).toMatch(/onScreenReader\.blur\(\)/);

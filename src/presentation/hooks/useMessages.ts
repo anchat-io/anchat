@@ -58,6 +58,7 @@ import {
   type ParticipantRole,
 } from "@/core/use-cases/messages/deleteMessage";
 import { markAsRead as markAsReadUseCase } from "@/core/use-cases/messages/markAsRead";
+import type { ConversationOnScreen } from "@/features/chats/onScreenRead";
 import type { EnrichedMessageRow, MessageRow } from "@/data/repositories/MessageRepository";
 import type {
   DecryptedMessage,
@@ -1425,18 +1426,28 @@ export function useMessages({
     [conversationId, userId],
   );
 
-  const markAsRead = useCallback(async (): Promise<void> => {
+  // The conversation in front, bound when a read is asked for: this conversation,
+  // this user, this account's infrastructure. A read started on it never runs
+  // against the room the screen switches to.
+  const onScreenRead = useCallback((): ConversationOnScreen | null => {
+    if (!conversationId || !userId) return null;
     const infra = getLocalFirstInfra();
-    if (!conversationId || !userId) return;
-    await markAsReadUseCase(
-      { conversationId, userId },
-      {
-        db: infra.db,
-        messageRepo: infra.messageRepo,
-        participantRepo: infra.participantRepo,
-        outbox: infra.outboxRepo,
+    return {
+      key: conversationId,
+      readTarget: () => infra.messageRepo.getNewestIncoming(conversationId, userId),
+      markAsRead: async target => {
+        await markAsReadUseCase(
+          { conversationId, userId },
+          {
+            db: infra.db,
+            messageRepo: infra.messageRepo,
+            participantRepo: infra.participantRepo,
+            outbox: infra.outboxRepo,
+          },
+          target,
+        );
       },
-    );
+    };
   }, [conversationId, userId]);
 
   /**
@@ -1806,7 +1817,7 @@ export function useMessages({
       sendAgain,
       deleteMessage,
       deleteMessages,
-      markAsRead,
+      onScreenRead,
       typingUsers,
       deliveryStatus,
     }),
@@ -1835,7 +1846,7 @@ export function useMessages({
       sendAgain,
       deleteMessage,
       deleteMessages,
-      markAsRead,
+      onScreenRead,
       typingUsers,
       deliveryStatus,
     ],

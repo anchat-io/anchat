@@ -5,6 +5,7 @@
 import type { ContentType, Message, User } from "@/db/types";
 import type { ReactionRow } from "@/data/repositories/MessageReactionRepository";
 import type { LinkPreview } from "@/features/chats/services/linkPreview";
+import type { ConversationOnScreen } from "@/features/chats/onScreenRead";
 import type { RetryDisplay } from "./shutFlags";
 import type { NewerEdge } from "./messageWindow";
 import type { SeqRange } from "@/shared/seqRanges";
@@ -255,7 +256,11 @@ export interface UseMessagesReturn {
   sendAgain: (message: DecryptedMessage) => Promise<void>;
   deleteMessage: (messageId: string) => Promise<void>;
   deleteMessages: (messageIds: string[]) => Promise<{ success: string[]; failed: string[] }>;
-  markAsRead: () => Promise<void>;
+  /**
+   * The conversation in front, for the on-screen reader: its read target and a read
+   * through it, bound to this conversation and user. Null when there is none.
+   */
+  onScreenRead: () => ConversationOnScreen | null;
 
   // Real-time indicators
   typingUsers: { userId: string; username?: string }[];

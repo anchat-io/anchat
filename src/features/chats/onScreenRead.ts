@@ -20,10 +20,23 @@
  * Not covered, on purpose: a read that is a USER action (the list's mark-read,
  * a reply) is not inferred from being on screen and does not pass through here.
  *
+ * One read at a time. A request fixes what it reads when it is made: the newest
+ * incoming message of the conversation in front and its position (the target). A
+ * request whose target is the same as that of a read already in flight for the
+ * same conversation is that read, and starts nothing; anything else, an older target
+ * included, starts its own read at once. A read in flight may settle without reading
+ * through its target (its message gone before its transaction ran), so it answers
+ * only for that target. Targets are positions of messages, written once and read on a
+ * connection whose view only moves forward, so no cursor (which that connection may
+ * show before this device's own write commits) enters the decision. A newer read is
+ * never made to wait for an older one, and a read never goes further than the target
+ * fixed when its request was judged in front and unlocked.
+ *
  * Pure of React and the SDK: ChatScreen supplies the transport, a spec drives
  * it with a store of its own.
  */
 
+import type { ReadTarget } from "@/core/use-cases/messages/markAsRead";
 import { logger } from "@/infrastructure/logger";
 import {
   standingAllowsOnline,
@@ -46,12 +59,33 @@ export function onScreenReadVerdict(input: {
   return { allowed: false, reason: input.standing === "resolving" ? "resolving" : "locked" };
 }
 
+/**
+ * The conversation in front when a read is asked for, bound to that conversation,
+ * that user and that account's database: a read started on it never runs against
+ * another room.
+ */
+export interface ConversationOnScreen {
+  /** Which conversation: reads are folded only within one. Never logged. */
+  key: string;
+  /** The newest incoming message and its position now; null when there is nothing to read. */
+  readTarget: () => Promise<ReadTarget | null>;
+  /** Reads the conversation through `target`. Rejects when it could not. */
+  markAsRead: (target: ReadTarget) => Promise<void>;
+}
+
 interface OnScreenReaderDeps {
-  /** Marks the conversation now on screen as read. Rejects when it could not. */
-  markAsRead: () => Promise<void>;
+  /** The conversation on screen now, or null when there is none to read. */
+  onScreen: () => ConversationOnScreen | null;
   standing: { get(): LockStanding; subscribe(listener: LockStandingListener): () => void };
   /** Where a failed read is reported; a read that fails is never silent. */
   onFailed: (error: unknown) => void;
+}
+
+/** A read in flight: its target, and whether a later request was folded into it. */
+interface Flight {
+  messageId: string;
+  through: number;
+  covered: boolean;
 }
 
 /**
@@ -60,6 +94,8 @@ interface OnScreenReaderDeps {
  */
 export class OnScreenReader {
   private focused = false;
+  /** Per conversation, the reads in flight. A settled one is removed. */
+  private readonly flights = new Map<string, Flight[]>();
   /** A read was asked for while the lock stood and has not been sent. */
   private pending = false;
   /** The withheld read of this lock period has been logged. */
@@ -115,7 +151,75 @@ export class OnScreenReader {
     this.send();
   }
 
+  /**
+   * The conversation is taken and its target read now, when the request was judged.
+   * Focus, blur and the lock do not reach a read once it is sent: it was allowed when
+   * it was asked for, as a read already running always was.
+   */
   private send(): void {
-    this.deps.markAsRead().catch(err => this.deps.onFailed(err));
+    let chat: ConversationOnScreen | null;
+    try {
+      chat = this.deps.onScreen();
+    } catch (err) {
+      this.deps.onFailed(err);
+      return;
+    }
+    if (chat === null) return;
+    const bound = chat;
+    bound
+      .readTarget()
+      .then(target => {
+        if (target === null) return;
+        const flights = this.flights.get(bound.key) ?? [];
+        // MUTATION: the fold dropped — an open runs two transactions.
+        // MUTATION: every conversation's flights searched — another room's read answers this one.
+        // MUTATION: `f.through >= target.created_seq` — an older target folded into a read
+        // that moves nothing (its message gone) stays unread.
+        const covering = flights.find(
+          f => f.through === target.created_seq && f.messageId === target.message_id,
+        );
+        if (covering) {
+          covering.covered = true;
+          return;
+        }
+        const flight: Flight = {
+          messageId: target.message_id,
+          through: target.created_seq,
+          covered: false,
+        };
+        flights.push(flight);
+        this.flights.set(bound.key, flights);
+        void this.fly(bound, target, flight);
+      })
+      .catch(err => this.deps.onFailed(err));
+  }
+
+  /**
+   * Run the read, then take the flight down whatever happened: a flight left behind
+   * would answer every later request with a read that never comes.
+   */
+  private async fly(chat: ConversationOnScreen, target: ReadTarget, flight: Flight): Promise<void> {
+    try {
+      try {
+        await chat.markAsRead(target);
+      } catch (err) {
+        this.deps.onFailed(err);
+        // The requests folded into it are owed: on their own they would each have run.
+        // Once more, through the same target — never the newest message at retry time,
+        // which may have landed under the lock or after the chat left the front. A
+        // second failure is reported and ends it.
+        if (!flight.covered) return;
+        try {
+          await chat.markAsRead(target);
+        } catch (again) {
+          this.deps.onFailed(again);
+        }
+      }
+    } finally {
+      const flights = this.flights.get(chat.key);
+      const rest = flights?.filter(f => f !== flight) ?? [];
+      if (rest.length > 0) this.flights.set(chat.key, rest);
+      else this.flights.delete(chat.key);
+    }
   }
 }

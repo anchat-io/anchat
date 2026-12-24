@@ -311,7 +311,8 @@ describe("a DM: this account's own read and the peer's message, in either order"
         outbox: new OutboxRepository(f.db as never, ME),
       },
     );
-    // MUTATION (markAsRead: the position check dropped): a dm.receipt for an older position.
+    // MUTATION (markAsRead: the position check dropped, and a read that moved nothing still
+    // queues): a dm.receipt for an older position.
     expect(out).toEqual({ markedCount: 0 });
     expect(f.raw.prepare(`SELECT COUNT(*) AS n FROM outbox`).get()).toEqual({ n: 0 });
   });

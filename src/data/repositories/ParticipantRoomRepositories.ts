@@ -1415,13 +1415,17 @@ export class ConversationParticipantRepository {
    * replaces an unknown one; nothing moves it back.
    *
    * Called from:
-   *  - markAsRead use case (local read)
+   *  - markAsRead use case (local read, through `advanceReadCursorToHeld`)
    *  - applyReceiptsRead apply handler (remote read for self via sync)
    *
    * The unread count query in MessageRepository.getTotalUnreadCount keys
    * off this column; advancing here is the contract that makes unread
    * counts (and the iOS badge) react to reads. A planned cleanup retires
    * per-message receipt rows entirely.
+   *
+   * Answers whether the row moved: the guard below decides it on the write
+   * connection, inside the caller's transaction, so a caller may hang a write on
+   * it (a receipt is queued only for a cursor that moved).
    */
   async advanceReadCursor(
     conversationId: string,
@@ -1429,8 +1433,49 @@ export class ConversationParticipantRepository {
     messageId: string,
     seq: number | null,
     tx: Tx,
-  ): Promise<void> {
-    await tx.execute(
+  ): Promise<boolean> {
+    return this.advanceCursor(conversationId, userId, messageId, seq, false, tx);
+  }
+
+  /**
+   * `advanceReadCursor` for a read of this device's own: through a message it holds,
+   * at the position read with it before the transaction. Moves nothing when that
+   * message is no longer held — erased, or its conversation wiped, after it was read
+   * and before the transaction ran — so nothing is read through a message that is
+   * gone, and the caller, which queues a receipt only for a cursor that moved, queues
+   * none. Decided in the same UPDATE, on the messages primary key: no statement more.
+   */
+  async advanceReadCursorToHeld(
+    conversationId: string,
+    userId: string,
+    target: { message_id: string; created_seq: number },
+    tx: Tx,
+  ): Promise<boolean> {
+    return this.advanceCursor(
+      conversationId,
+      userId,
+      target.message_id,
+      target.created_seq,
+      true,
+      tx,
+    );
+  }
+
+  private async advanceCursor(
+    conversationId: string,
+    userId: string,
+    messageId: string,
+    seq: number | null,
+    heldOnly: boolean,
+    tx: Tx,
+  ): Promise<boolean> {
+    // MUTATION: the held-message condition dropped — a read whose message a wipe took
+    // queues a receipt behind the wipe.
+    const held = heldOnly
+      ? `
+         AND EXISTS (SELECT 1 FROM messages WHERE message_id = ? AND conversation_id = ?)`
+      : "";
+    const res = await tx.execute(
       `WITH incoming(pos) AS (
          SELECT COALESCE(?, (SELECT created_seq FROM messages WHERE message_id = ?))
        )
@@ -1455,10 +1500,13 @@ export class ConversationParticipantRepository {
            OR (last_read_seq IS NULL AND (SELECT pos FROM incoming) IS NOT NULL)
            OR (SELECT pos FROM incoming) > last_read_seq
            OR (last_read_message_id IS NULL AND (SELECT pos FROM incoming) = last_read_seq)
-         )`,
-      [seq, messageId, messageId, conversationId, userId, messageId],
+         )${held}`,
+      heldOnly
+        ? [seq, messageId, messageId, conversationId, userId, messageId, messageId, conversationId]
+        : [seq, messageId, messageId, conversationId, userId, messageId],
     );
     emitParticipantsChanged(tx, conversationId);
+    return res.rowsAffected > 0;
   }
 
   /**

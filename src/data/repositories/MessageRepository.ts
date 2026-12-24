@@ -1210,9 +1210,9 @@ export class MessageRepository {
   }
 
   /**
-   * The id of the newest non-deleted message in a conversation FROM SOMEONE
-   * OTHER THAN `userId`, by position in the conversation (`created_seq`, the
-   * axis the unread counts and the divider compare — migration 0067).
+   * The newest non-deleted message in a conversation FROM SOMEONE OTHER THAN
+   * `userId`, with its position in the conversation (`created_seq`, the axis
+   * the unread counts and the divider compare — migration 0067).
    *
    * This is the cursor target for `markAsRead`. By POSITION, not by `sent_at`:
    * a message written offline yesterday and delivered today stands AFTER
@@ -1227,18 +1227,24 @@ export class MessageRepository {
    * Only placed messages: a row with no position (from an event that predates
    * 0067) cannot be a cursor, because the cursor would carry no position.
    *
+   * The position is written once and never moved (a placed row keeps it), so a
+   * caller may carry it into a later transaction: it cannot have gone stale.
+   *
    * Returns null when there is nothing from others to mark read.
    */
-  async getNewestIncomingMessageId(conversationId: string, userId: string): Promise<string | null> {
-    const row = await this.db.get<{ message_id: string }>(
-      `SELECT message_id FROM messages
+  async getNewestIncoming(
+    conversationId: string,
+    userId: string,
+  ): Promise<{ message_id: string; created_seq: number } | null> {
+    const row = await this.db.get<{ message_id: string; created_seq: number }>(
+      `SELECT message_id, created_seq FROM messages
        WHERE conversation_id = ? AND sender_id != ? AND deleted_at IS NULL
          AND created_seq IS NOT NULL
        ORDER BY created_seq DESC
        LIMIT 1`,
       [conversationId, userId],
     );
-    return row?.message_id ?? null;
+    return row ?? null;
   }
 
   async getTotalUnreadCount(userId: string): Promise<number> {

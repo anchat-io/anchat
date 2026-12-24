@@ -313,7 +313,7 @@ export default function ChatScreen() {
     viewEpoch,
     windowFloorSeq,
     heldRanges,
-    markAsRead,
+    onScreenRead,
     refreshConversation,
     conversation,
     currentUser,
@@ -603,18 +603,17 @@ export default function ChatScreen() {
   // as "everything read" and the divider never appears. The hook calls this once
   // the boundary is resolved; the dependency used to be implicit in the order of
   // statements inside one async block.
-  const markAsReadRef = useRef(markAsRead);
+  const onScreenReadRef = useRef(onScreenRead);
   useEffect(() => {
-    markAsReadRef.current = markAsRead;
-  }, [markAsRead]);
+    onScreenReadRef.current = onScreenRead;
+  }, [onScreenRead]);
   // Every read the screen infers from being on screen goes through this one
-  // reader, which withholds it while App Lock covers the chat.
+  // reader, which withholds it while App Lock covers the chat and folds a
+  // request into a read already in flight that covers it.
   const [onScreenReader] = useState(
     () =>
       new OnScreenReader({
-        markAsRead: async () => {
-          await markAsReadRef.current?.();
-        },
+        onScreen: () => onScreenReadRef.current?.() ?? null,
         standing: lockStanding,
         onFailed: err =>
           logger.warn("chat.mark_as_read_failed", {
@@ -2240,9 +2239,9 @@ export default function ChatScreen() {
     if (newestMessageId) {
       onScreenReader.request();
     }
-    // markAsRead is a dependency on purpose: a new function means another
+    // onScreenRead is a dependency on purpose: a new function means another
     // conversation (a room switch) is on screen, and it is read like an open.
-  }, [newestMessageId, markAsRead, boundaryResolved, onScreenReader]);
+  }, [newestMessageId, onScreenRead, boundaryResolved, onScreenReader]);
 
   // ===========================================
   // MESSAGE HANDLERS

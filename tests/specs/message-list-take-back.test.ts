@@ -218,7 +218,7 @@ describe("a delete the user commits leaves the list in the same step", () => {
 
     it("deleteMessages removes exactly the ones the use case deleted, after it returns", () => {
       const start = hook.indexOf("const deleteMessages = useCallback(");
-      const many = hook.slice(start, hook.indexOf("const markAsRead = useCallback(", start));
+      const many = hook.slice(start, hook.indexOf("const onScreenRead = useCallback(", start));
       const call = many.indexOf("await deleteMessagesUseCase(");
       const removal = many.indexOf("setList(prev => withoutMessages(prev, result.deleted))");
       expect(call).toBeGreaterThan(-1);

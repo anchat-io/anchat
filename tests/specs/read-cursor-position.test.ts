@@ -174,7 +174,46 @@ describe("the position is the server's, not the sender's clock", () => {
   it("marks read up to the newest by position, not by date", async () => {
     await deliver(incoming("m-date-newest", 41, { sent_at: "2026-09-24T13:00:00.000Z" }));
     await deliver(incoming("m-arrived-last", 42, { sent_at: "2026-09-23T08:00:00.000Z" }));
-    expect(await messages.getNewestIncomingMessageId(CONV, ME)).toBe("m-arrived-last");
+    expect(await messages.getNewestIncoming(CONV, ME)).toEqual({
+      message_id: "m-arrived-last",
+      created_seq: 42,
+    });
+  });
+});
+
+describe("a cursor advance answers whether it moved", () => {
+  it("moves to a further position", async () => {
+    await deliver(incoming("m-1", 41));
+    await deliver(incoming("m-2", 42));
+    await participants.upsertFromSync(row({}), db.tx());
+    expect(await participants.advanceReadCursor(CONV, ME, "m-1", 41, db.tx())).toBe(true);
+    expect(await participants.advanceReadCursor(CONV, ME, "m-2", 42, db.tx())).toBe(true);
+    expect(cursor()).toEqual({ id: "m-2", seq: 42 });
+  });
+
+  it("does not move for the same cursor again", async () => {
+    await deliver(incoming("m-1", 41));
+    await participants.upsertFromSync(row({}), db.tx());
+    await participants.advanceReadCursor(CONV, ME, "m-1", 41, db.tx());
+    // MUTATION (advanceReadCursor answering true whatever the UPDATE did): true.
+    expect(await participants.advanceReadCursor(CONV, ME, "m-1", 41, db.tx())).toBe(false);
+  });
+
+  it("moves to name the message at a position that names none", async () => {
+    // A receipt from another device read through 41 before m-1 landed here.
+    await participants.upsertFromSync(row({ last_read_seq: 41 }), db.tx());
+    await deliver(incoming("m-1", 41));
+    expect(await participants.advanceReadCursor(CONV, ME, "m-1", 41, db.tx())).toBe(true);
+    expect(cursor()).toEqual({ id: "m-1", seq: 41 });
+  });
+
+  it("does not move back to an older position", async () => {
+    await deliver(incoming("m-1", 41));
+    await deliver(incoming("m-2", 42));
+    await participants.upsertFromSync(row({}), db.tx());
+    await participants.advanceReadCursor(CONV, ME, "m-2", 42, db.tx());
+    expect(await participants.advanceReadCursor(CONV, ME, "m-1", 41, db.tx())).toBe(false);
+    expect(cursor()).toEqual({ id: "m-2", seq: 42 });
   });
 });
 
