@@ -544,6 +544,7 @@ describe("PairDoors over the door keeper", () => {
       // The account's records root, for its ring keys.
       recordsRoot: { withRoot: async work => work(new Uint8Array(32).fill(7)) },
       ownDeviceIds: async () => new Set(["dev-me"]),
+      ownStanding: async () => ({ primary: true, ownDeviceIds: new Set(["dev-me"]) }),
       heldPeerRosterVersion: async () => null,
       peerRosterDeviceIds: async () => null,
       timing: { doorEpochMs: 3 * 86_400_000 },

@@ -102,6 +102,8 @@ function keeper(): DoorKeeper {
       ...reads,
       getFresh: <T>(sql: string, args?: readonly (string | number | null)[]) =>
         f.db.getFresh<T>(sql, args as never),
+      getAllFresh: <T>(sql: string, args?: readonly (string | number | null)[]) =>
+        f.db.getAllFresh<T>(sql, args as never),
       runInTransaction: fn => f.db.runInTransaction(tx => fn(tx as never)),
     },
     records,
@@ -115,6 +117,7 @@ function keeper(): DoorKeeper {
     republishDirectory: async () => undefined,
     recordsRoot: { withRoot: async work => work(new Uint8Array(32)) },
     ownDeviceIds: async () => new Set(["me-this"]),
+    ownStanding: async () => ({ primary: true, ownDeviceIds: new Set(["me-this"]) }),
     heldPeerRosterVersion: async () => null,
     peerRosterDeviceIds: async () => null,
     timing: { doorEpochMs: 3 * 24 * 3600 * 1000 },

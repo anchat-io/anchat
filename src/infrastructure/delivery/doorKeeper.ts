@@ -81,15 +81,29 @@ import { ROSTER_PROOF_UNFIT } from "./rosterProofSource";
 
 /**
  * How the relations are listed: C4's records repository (`listByKind`, its
- * cached records read through the caller's `tx` or the read connection),
- * narrowed to what is read here. The `contacts` table is C4's projection for
+ * cached records read through the caller's `tx`, the write connection (`fresh`) or the read
+ * connection), narrowed to what is read here. The `contacts` table is C4's projection for
  * the screens and `relationOf`, never a list walked here.
  */
 export interface AccountRecordList {
   listByKind(
     kind: RecordKind,
-    tx?: Tx,
+    via?: Tx | "fresh",
   ): Promise<Array<{ key: string; epoch: number; body: unknown; deleted: boolean }>>;
+}
+
+/**
+ * What a door pass reads ONCE at its start and hands to each of its steps: whether this device is
+ * the primary, the devices the verified own roster lists, and whether its account records are
+ * current. Standing facts of the account, read fresh for this pass only and never kept past it:
+ * a step that acts re-reads what it acts on through its transaction, and a change to any of
+ * them (the own roster's recording, the records becoming current) runs the pass again whole.
+ */
+export interface DoorPassFacts {
+  primary: boolean;
+  /** Null: no verified own roster held (`DoorKeeperDeps.ownDeviceIds`). */
+  ownDeviceIds: ReadonlySet<string> | null;
+  recordsCurrent: boolean;
 }
 
 // --------------------------------------------------------------------------
@@ -176,6 +190,15 @@ export interface DoorToPeer {
  * pair doors. Everything below that holds for a contact holds for it.
  */
 export type ContactState = "requested_out" | "requested_in" | "active" | "co_member" | "closed";
+
+/** Every state a relation can be in: a listing of every contact record held. */
+const ALL_CONTACT_STATES: readonly ContactState[] = [
+  "requested_out",
+  "requested_in",
+  "active",
+  "co_member",
+  "closed",
+];
 
 /** The `conversation_id` a co-member's record carries (defined beside the merge that reads it). */
 export { coMemberConversationId, isCoMemberConversationId };
@@ -1420,10 +1443,10 @@ export interface HeldContact {
 export async function listContacts(
   list: AccountRecordList,
   states: readonly ContactState[],
-  tx?: Tx,
+  via?: Tx | "fresh",
 ): Promise<HeldContact[]> {
   const newest = new Map<string, { epoch: number; body: unknown; deleted: boolean }>();
-  for (const r of await list.listByKind("contact", tx)) {
+  for (const r of await list.listByKind("contact", via)) {
     const held = newest.get(r.key);
     if (!held || r.epoch > held.epoch) newest.set(r.key, r);
   }
@@ -1432,6 +1455,29 @@ export async function listContacts(
     if (r.deleted) continue;
     const contact = parseContact(peerUserId, r.body);
     if (states.includes(contact.state)) out.push({ peerUserId, contact });
+  }
+  return out;
+}
+
+/**
+ * The peers this account has blocked, from ONE listing of the block records (`blockedByRecord`'s
+ * rule for each: the newest epoch, a tombstone is no block): what a pass that walks many
+ * contacts asks once instead of once per contact.
+ */
+export async function blockedPeers(
+  list: AccountRecordList,
+  via?: Tx | "fresh",
+): Promise<ReadonlySet<string>> {
+  const newest = new Map<string, { epoch: number; body: unknown; deleted: boolean }>();
+  for (const r of await list.listByKind("block", via)) {
+    const held = newest.get(r.key);
+    if (!held || r.epoch > held.epoch) newest.set(r.key, r);
+  }
+  const out = new Set<string>();
+  for (const [peerUserId, r] of newest) {
+    if (!r.deleted && (r.body as { blocked?: unknown } | null)?.blocked === true) {
+      out.add(peerUserId);
+    }
   }
   return out;
 }
@@ -1486,6 +1532,11 @@ async function readPoolBody(
   const raw = await readRecordBody(via, "door-pool", key);
   if (raw === null) return { doors: [], qr: [] };
   return { doors: parsePool("door-pool", key, raw), qr: parseQr(key, raw) };
+}
+
+/** The codes kept past their end for `QR_KEPT_AFTER_END_MIN`: what `expireQrDoors` takes out. */
+function qrDoorsDead(qr: readonly QrDoor[], serverMin: number): string[] {
+  return qr.filter(q => q.valid_until_min + QR_KEPT_AFTER_END_MIN <= serverMin).map(q => q.door_id);
 }
 
 async function readPool(
@@ -1635,6 +1686,13 @@ function shuffled<T>(items: readonly T[]): T[] {
  * `users.handle_verified_for` equal to its name) and pinned account key (`peer_account_identities`)
  * as this device holds them, read through `via`. Null for what is not held.
  */
+/** A door handed `contact`'s peer before the last removal of a device of theirs was first seen. */
+function handedBeforeRemoval(contact: ContactBody, seenAt: string | null): boolean {
+  const seenMs = seenAt ? Date.parse(seenAt) : NaN;
+  if (!Number.isFinite(seenMs)) return false;
+  return contact.doors_to_peer.some(d => d.handed_at < seenMs);
+}
+
 async function contactIdentitiesOf(
   via: RecordReader,
   peerUserId: string,
@@ -1652,6 +1710,19 @@ async function contactIdentitiesOf(
     [peerUserId],
   );
   return { handle, key: pin?.account_public_key ?? null };
+}
+
+/** The doors this device issued and handed to another account, unexpired (`revokeUnlistedIssuedDoors`). */
+const ISSUED_HANDED_SQL = `SELECT door_id, handed_to_user_id FROM issued_doors
+  WHERE kind = 'contact' AND issued_by_device = ? AND handed_to_user_id IS NOT NULL
+    AND handed_to_user_id != ? AND expires_min > ?`;
+
+/** How many peers one identity read names (`contactIdentitiesOfAll`). */
+const IDENTITY_READ_SLICE = 200;
+
+/** The two identities a contact record keeps are the same in both. */
+function sameIdentities(a: ContactBody, b: ContactBody): boolean {
+  return a.verified_handle === b.verified_handle && a.pinned_account_key === b.pinned_account_key;
 }
 
 /** Set, never cleared: a name that stops verifying keeps the last one verified. */
@@ -1841,6 +1912,7 @@ export interface DoorKeeperDeps {
    */
   db: RecordListReader & {
     getFresh<T>(sql: string, args?: readonly (string | number | null)[]): Promise<T | null>;
+    getAllFresh<T>(sql: string, args?: readonly (string | number | null)[]): Promise<T[]>;
     runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
   };
   records: Pick<AccountRecords, "put">;
@@ -1899,6 +1971,11 @@ export interface DoorKeeperDeps {
    * the restored records hold the old device's doors, dead with it.
    */
   ownDeviceIds(tx?: Tx): Promise<ReadonlySet<string> | null>;
+  /**
+   * `isPrimary` and `ownDeviceIds` answered from ONE fresh read of the verified own roster: what
+   * a door pass reads at its start (`readPassFacts`).
+   */
+  ownStanding(): Promise<{ primary: boolean; ownDeviceIds: ReadonlySet<string> | null }>;
   timing: DoorTiming;
   now?: () => number;
   /**
@@ -2332,9 +2409,25 @@ export class DoorKeeper implements DoorSource {
 
   // ---------------- the pool
 
-  /** The relations held in `states` (`listContacts`), through `tx` when one is open. */
-  listContacts(states: readonly ContactState[], tx?: Tx): Promise<HeldContact[]> {
-    return listContacts(this.deps.recordList, states, tx);
+  /**
+   * The relations held in `states` (`listContacts`), through `tx` when one is open, or the write
+   * connection (`fresh`) for a pass that decides from the listing's own bodies.
+   */
+  listContacts(states: readonly ContactState[], via?: Tx | "fresh"): Promise<HeldContact[]> {
+    return listContacts(this.deps.recordList, states, via);
+  }
+
+  /**
+   * The door pass's standing facts (`DoorPassFacts`), read once at its start: the own roster
+   * fresh, once; whether the records are current, from memory.
+   */
+  async readPassFacts(): Promise<DoorPassFacts> {
+    const standing = await this.deps.ownStanding();
+    return {
+      primary: standing.primary,
+      ownDeviceIds: standing.ownDeviceIds,
+      recordsCurrent: this.deps.recordsCurrent?.() ?? false,
+    };
   }
 
   /**
@@ -2490,12 +2583,15 @@ export class DoorKeeper implements DoorSource {
 
   /** `ensurePool`'s body: one fill. */
   private async fillPool(opts: { pending?: number }): Promise<"full" | "minted"> {
-    await this.expireQrDoors();
-    // Max(8, the introductions owed), never past what the record holds.
-    const lowWater = Math.max(POOL_LOW_WATER, Math.min(opts.pending ?? 0, POOL_PENDING_CAP));
     // Fresh: a take just committed must be seen, or a lagging read mints a batch the
     // pool does not need (and the record grows toward its bound).
-    const pool = await readPool(this.freshReader, "door-pool", this.deps.deviceId);
+    const { doors: pool, qr } = await readPoolBody(this.freshReader, this.deps.deviceId);
+    // A code kept past its end leaves the pool in a transaction of its own, opened only when
+    // one is (it changes the codes alone, so the doors read above stand).
+    // MUTATION: opened every fill — a transaction that finds nothing, at every pass's every fill.
+    if (qrDoorsDead(qr, this.serverMin()).length > 0) await this.expireQrDoors();
+    // Max(8, the introductions owed), never past what the record holds.
+    const lowWater = Math.max(POOL_LOW_WATER, Math.min(opts.pending ?? 0, POOL_PENDING_CAP));
     const nowMin = this.nowMin();
     const minLifeMin = POOL_MIN_LIFE_MS / 60_000;
     // Every door in the pool is unhanded: a handed one left it when it was taken. Only a door
@@ -3042,24 +3138,48 @@ export class DoorKeeper implements DoorSource {
    * MUTATION: the empty pool rethrown — every contact after the first unserved waits, its
    *   statement included, and the same contacts starve every pass.
    */
-  async handoverPass(): Promise<{ renewed: number; stated: number }> {
-    const primary = await this.deps.isPrimary();
-    const recordsCurrent = this.deps.recordsCurrent?.() ?? false;
+  async handoverPass(facts?: DoorPassFacts): Promise<{ renewed: number; stated: number }> {
+    const { primary, recordsCurrent, ownDeviceIds: own } = facts ?? (await this.readPassFacts());
     // MUTATION: not said — a sibling that renews nothing reads the same as one with nothing due.
     if (!primary && !recordsCurrent) sayDutyLeft("handover", "records-not-current");
+    const tokensSpare = (await this.deps.introTokensSpare?.(DOORLESS_TOKEN_RESERVE)) ?? true;
+    // A co-member's pair doors are renewed as a contact's are. Fresh: the pass decides from
+    // these bodies which contacts are due, and a hand-over that committed just now must count.
+    const held = await this.listContacts(["active", "co_member"], "fresh");
+    const nowMin = this.nowMin();
+    const nowMs = this.now();
+    // What is due, judged on the listing's own body as the transaction would judge it, with a
+    // renewal allowed wherever this device may renew (the pool and the per-window cap only ever
+    // turn a renewal into a statement or nothing): a contact with nothing due opens no
+    // transaction. Each one due is read again in its own transaction, which decides.
+    // MUTATION: a transaction per contact whatever its body says — one per contact every pass.
+    const mayRenew = primary || recordsCurrent;
+    const dueByListing = held.filter(
+      ({ contact }) =>
+        handoverDue(contact, nowMs, own, this.deps.timing.doorEpochMs, {
+          serverNowMs: this.deps.serverNowMs(),
+          canRenew: mayRenew,
+          primary,
+          recordsCurrent,
+          tokensSpare,
+        }) !== null,
+    );
+    if (dueByListing.length === 0) {
+      if (!tokensSpare) logger.info("doors.ask_deferred", { reason: "token-reserve" });
+      return { renewed: 0, stated: 0 };
+    }
     // Any device may renew (`dutyHere`): its pool is filled first. The pass's own `pool` step
     // runs on every device already.
-    if (primary || recordsCurrent) await this.ensurePool();
-    const tokensSpare = (await this.deps.introTokensSpare?.(DOORLESS_TOKEN_RESERVE)) ?? true;
-    // A co-member's pair doors are renewed as a contact's are.
-    const held = await this.listContacts(["active", "co_member"]);
-    const own = await this.deps.ownDeviceIds();
-    const nowMin = this.nowMin();
+    if (mayRenew) await this.ensurePool();
+    // A blocked contact is handed nothing (the transaction's own test): one listing, not a
+    // transaction a pass for each.
+    const blocked = await blockedPeers(this.deps.recordList, "fresh");
     // The order of need, from the listing's bodies (each contact is read again in its own
     // transaction): the soonest-lapsing coverage first; uncovered ones after, in listing order.
     // MUTATION: listing order — the pool runs out on contacts that were covered for days,
     //   and one whose stated door lapses tonight is handed nothing until it is forced.
-    const order = held
+    const order = dueByListing
+      .filter(({ peerUserId }) => !blocked.has(peerUserId))
       .map(({ peerUserId, contact }) => ({
         peerUserId,
         end: coverageEndMs(contact, nowMin, own) ?? Number.POSITIVE_INFINITY,
@@ -3510,13 +3630,20 @@ export class DoorKeeper implements DoorSource {
    * revoke: a wait for a door holds nothing).
    * MUTATION: not run — a removed device keeps a live door into this account for the door's week.
    */
-  async rotateForRemovedDevices(): Promise<{ rotated: number }> {
-    if (!(await this.deps.isPrimary())) return { rotated: 0 };
+  async rotateForRemovedDevices(facts?: DoorPassFacts): Promise<{ rotated: number }> {
+    const primary = facts ? facts.primary : await this.deps.isPrimary();
+    if (!primary) return { rotated: 0 };
     let rotated = 0;
     let pooled = false;
-    for (const { peerUserId } of await this.listContacts(["active"])) {
-      const contact = await readContact(this.freshReader, peerUserId);
-      if (!contact || !(await this.owesRotation(this.freshReader, peerUserId, contact))) continue;
+    // Fresh, and judged on the listing's own bodies and ONE read of when each account's removed
+    // devices were first seen (taken only once a body could owe a rotation): a transaction,
+    // which reads both again, only for a contact that does.
+    // MUTATION: each contact read again fresh, one by one — two turns a contact every pass.
+    let seenAt: ReadonlyMap<string, string> | null = null;
+    for (const { peerUserId, contact } of await this.listContacts(["active"], "fresh")) {
+      if (!this.mayOweRotation(contact)) continue;
+      seenAt ??= await this.removalsSeenAt();
+      if (!handedBeforeRemoval(contact, seenAt.get(peerUserId) ?? null)) continue;
       if (!pooled) {
         // MUTATION: the pool not filled first — the rotation throws DoorPoolEmptyError mid-pass.
         await this.ensurePool();
@@ -3534,18 +3661,31 @@ export class DoorKeeper implements DoorSource {
     peerUserId: string,
     contact: ContactBody,
   ): Promise<boolean> {
-    if (contact.state !== "active" || contact.doors_to_peer.length === 0) return false;
-    const newest = Math.max(...contact.doors_to_peer.map(d => d.handed_at));
-    // MUTATION: no interval — every removal the peer makes rotates every door again at once.
-    if (this.now() - newest < ROTATION_MIN_INTERVAL_MS) return false;
+    if (!this.mayOweRotation(contact)) return false;
     // Through `via`: inside the rotation's transaction, only `tx` reaches the database.
     const seen = await via.get<{ at: string | null }>(
       `SELECT MAX(revoked_seen_at) AS at FROM roster_revoked_ids WHERE user_id = ?`,
       [peerUserId],
     );
-    const seenMs = seen?.at ? Date.parse(seen.at) : NaN;
-    if (!Number.isFinite(seenMs)) return false;
-    return contact.doors_to_peer.some(d => d.handed_at < seenMs);
+    return handedBeforeRemoval(contact, seen?.at ?? null);
+  }
+
+  /** Per account, when a device of it was last first seen removed (`owesRotation`'s read), fresh. */
+  private async removalsSeenAt(): Promise<ReadonlyMap<string, string>> {
+    const rows = await this.deps.db.getAllFresh<{ user_id: string; at: string | null }>(
+      `SELECT user_id, MAX(revoked_seen_at) AS at FROM roster_revoked_ids GROUP BY user_id`,
+    );
+    const out = new Map<string, string>();
+    for (const r of rows) if (r.at) out.set(r.user_id, r.at);
+    return out;
+  }
+
+  /** `owesRotation`'s tests on the body alone: an active contact, a door held, not throttled. */
+  private mayOweRotation(contact: ContactBody): boolean {
+    if (contact.state !== "active" || contact.doors_to_peer.length === 0) return false;
+    const newest = Math.max(...contact.doors_to_peer.map(d => d.handed_at));
+    // MUTATION: no interval — every removal the peer makes rotates every door again at once.
+    return this.now() - newest >= ROTATION_MIN_INTERVAL_MS;
   }
 
   private async rotateHandedTo(peerUserId: string): Promise<boolean> {
@@ -3620,25 +3760,67 @@ export class DoorKeeper implements DoorSource {
     // A request of ours too: its re-ask looks the peer up by them once their
     // intro door has run out (`reaskUnansweredRequests`).
     // MUTATION: `active` alone — a request older than the peer's intro door is never asked again.
-    for (const { peerUserId } of await this.listContacts(["active", "requested_out"])) {
-      const ids = await contactIdentitiesOf(this.freshReader, peerUserId);
+    // Fresh, with the identities of every listed peer in one read each: a contact whose body
+    // already holds them opens no transaction (the transaction reads it again and decides).
+    // MUTATION: a transaction per contact whatever its body holds — one per contact every pass.
+    const held = await this.listContacts(["active", "requested_out"], "fresh");
+    if (held.length === 0) return { recorded: 0 };
+    const identities = await this.contactIdentitiesOfAll(held.map(h => h.peerUserId));
+    for (const { peerUserId, contact } of held) {
+      const ids = identities.get(peerUserId) ?? { handle: null, key: null };
       if (!ids.handle && !ids.key) continue;
+      if (sameIdentities(withIdentities(contact, ids), contact)) continue;
       const wrote = await this.deps.db.runInTransaction(async tx => {
         const held = await readContact(tx, peerUserId);
         if (!held) return false;
         const next = withIdentities(held, ids);
-        if (
-          next.verified_handle === held.verified_handle &&
-          next.pinned_account_key === held.pinned_account_key
-        ) {
-          return false;
-        }
+        if (sameIdentities(next, held)) return false;
         await this.deps.records.put("contact", peerUserId, next, tx);
         return true;
       });
       if (wrote) recorded++;
     }
     return { recorded };
+  }
+
+  /**
+   * `contactIdentitiesOf` for many peers at once, fresh: one read of the verified handles and one
+   * of the pinned keys (in slices, so a long contact list never meets the statement's bound).
+   */
+  private async contactIdentitiesOfAll(
+    peerUserIds: readonly string[],
+  ): Promise<ReadonlyMap<string, { handle: string | null; key: string | null }>> {
+    const handles = new Map<string, string>();
+    const keys = new Map<string, string>();
+    for (let i = 0; i < peerUserIds.length; i += IDENTITY_READ_SLICE) {
+      const slice = peerUserIds.slice(i, i + IDENTITY_READ_SLICE);
+      const marks = slice.map(() => "?").join(", ");
+      const users = await this.deps.db.getAllFresh<{
+        user_id: string;
+        username: string | null;
+        handle_verified_for: string | null;
+      }>(
+        `SELECT user_id, username, handle_verified_for FROM users WHERE user_id IN (${marks})`,
+        slice,
+      );
+      for (const u of users) {
+        if (u.handle_verified_for && u.handle_verified_for === u.username) {
+          handles.set(u.user_id, u.handle_verified_for);
+        }
+      }
+      const pins = await this.deps.db.getAllFresh<{
+        peer_user_id: string;
+        account_public_key: string;
+      }>(
+        `SELECT peer_user_id, account_public_key FROM peer_account_identities
+          WHERE peer_user_id IN (${marks})`,
+        slice,
+      );
+      for (const p of pins) keys.set(p.peer_user_id, p.account_public_key);
+    }
+    return new Map(
+      peerUserIds.map(id => [id, { handle: handles.get(id) ?? null, key: keys.get(id) ?? null }]),
+    );
   }
 
   /**
@@ -3677,23 +3859,30 @@ export class DoorKeeper implements DoorSource {
    * MUTATION: not run — a contact reached only by doors that expired before the recovery is
    *   never reached again.
    */
-  async reachDoorlessContacts(finder: IntroDoorFinder): Promise<{ reached: number }> {
+  async reachDoorlessContacts(
+    finder: IntroDoorFinder,
+    facts?: DoorPassFacts,
+  ): Promise<{ reached: number }> {
     // The primary looks up every due contact; any other device whose records are current only
     // those it has something waiting on (`wantsDoor`): a primary left closed never leaves a
     // waiting copy or a held deposit without a lookup. Those with a want go first.
     // MUTATION: the primary alone — a copy waits AWAITING_DOOR for as long as the primary is closed.
-    const primary = await this.deps.isPrimary();
-    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) {
+    const { primary, recordsCurrent } = facts ?? (await this.readPassFacts());
+    if (!primary && !recordsCurrent) {
       sayDutyLeft("doorless-lookup", "records-not-current");
       return { reached: 0 };
     }
     const due: string[] = [];
     const wanting = new Set<string>();
-    for (const { peerUserId } of await this.listContacts(["active"])) {
-      const contact = await readContact(this.freshReader, peerUserId);
-      if (!contact || !doorless(contact, this.nowMin())) continue;
+    // Fresh, and judged on the listing's own bodies (each one reached is read again before its
+    // lookup and in its transaction); the blocks in one listing, read only once a contact is due.
+    // MUTATION: each contact read again fresh, one by one — a turn a contact every pass.
+    let blocked: ReadonlySet<string> | null = null;
+    for (const { peerUserId, contact } of await this.listContacts(["active"], "fresh")) {
+      if (!doorless(contact, this.nowMin())) continue;
       if (this.now() - (contact.doorless_lookup_at ?? 0) < DOORLESS_LOOKUP_EVERY_MS) continue;
-      if (await blockedByRecord(this.freshReader, peerUserId)) continue;
+      blocked ??= await blockedPeers(this.deps.recordList, "fresh");
+      if (blocked.has(peerUserId)) continue;
       const wants = (await this.deps.wantsDoor?.(peerUserId)) ?? false;
       if (!primary && !wants) continue;
       if (wants) wanting.add(peerUserId);
@@ -4018,18 +4207,22 @@ export class DoorKeeper implements DoorSource {
   async reaskUnansweredRequests(
     finder: IntroDoorFinder,
     closer: { expire(tx: Tx, peerUserId: string, contact: ContactBody): Promise<void> },
+    facts?: DoorPassFacts,
   ): Promise<{ reasked: number; expired: number }> {
-    if (!(await this.deps.isPrimary())) return { reasked: 0, expired: 0 };
+    const primary = facts ? facts.primary : await this.deps.isPrimary();
+    if (!primary) return { reasked: 0, expired: 0 };
     // Theirs too: a request held here closes on the same thirty days from the
     // same `created_at` the requester counts from, so neither side accepts what the other closed.
-    const held = await this.listContacts(["requested_out", "requested_in"]);
+    // Fresh, and judged on the listing's own bodies: each one acted on is read again in the
+    // transaction that acts (`expireRequest`, `reask`).
+    // MUTATION: each request read again fresh, one by one — a turn a request every pass.
+    const held = await this.listContacts(["requested_out", "requested_in"], "fresh");
     if (held.length === 0) return { reasked: 0, expired: 0 };
-    const standing = await this.deps.ownDeviceIds();
+    const standing = facts ? facts.ownDeviceIds : await this.deps.ownDeviceIds();
     let expired = 0;
+    let blocked: ReadonlySet<string> | null = null;
     const due: Array<{ peerUserId: string; via: "intro" | "lookup" }> = [];
-    for (const { peerUserId } of held) {
-      const contact = await readContact(this.freshReader, peerUserId);
-      if (!contact) continue;
+    for (const { peerUserId, contact } of held) {
       // On the server's clock (`requestExpired`): a device clock a month ahead closes nothing.
       // MUTATION: never closed — a request nobody can answer stays "Request sent" for good.
       // MUTATION (the device clock): a primary whose clock runs ahead erases every pending request.
@@ -4047,7 +4240,8 @@ export class DoorKeeper implements DoorSource {
         logger.info("dm_request.reask_not_due", { why: this.reaskNotDueWhy(contact, standing) });
         continue;
       }
-      if (await blockedByRecord(this.freshReader, peerUserId)) continue;
+      blocked ??= await blockedPeers(this.deps.recordList, "fresh");
+      if (blocked.has(peerUserId)) continue;
       due.push({ peerUserId, via });
     }
     if (standing === null) logger.info("dm_request.reask_unjudged", { reason: "no-own-roster" });
@@ -4270,19 +4464,32 @@ export class DoorKeeper implements DoorSource {
    *   record, until it expires.
    */
   async revokeUnlistedIssuedDoors(): Promise<{ revoked: number }> {
-    return this.deps.db.runInTransaction(async tx => {
-      const rows = await tx.getAll<{ door_id: string; handed_to_user_id: string }>(
-        `SELECT door_id, handed_to_user_id FROM issued_doors
-          WHERE kind = 'contact' AND issued_by_device = ? AND handed_to_user_id IS NOT NULL
-            AND handed_to_user_id != ? AND expires_min > ?`,
+    // Judged first on fresh reads (the doors issued, then the records that list them): the
+    // transaction, which reads both again and decides, opens only when a door is unlisted.
+    // MUTATION: the transaction opened every pass — one that finds nothing, every pass.
+    const issued = this.issuedByPeer(
+      await this.deps.db.getAllFresh<{ door_id: string; handed_to_user_id: string }>(
+        ISSUED_HANDED_SQL,
         [this.deps.deviceId, this.deps.selfUserId, this.nowMin()],
+      ),
+    );
+    if (issued.size === 0) return { revoked: 0 };
+    const listed = new Map<string, ReadonlySet<string>>();
+    for (const { peerUserId, contact } of await this.listContacts(ALL_CONTACT_STATES, "fresh")) {
+      listed.set(peerUserId, new Set(contact.doors_to_peer.map(d => d.door_id)));
+    }
+    const anyUnlisted = [...issued].some(([peer, ids]) =>
+      ids.some(id => !(listed.get(peer)?.has(id) ?? false)),
+    );
+    if (!anyUnlisted) return { revoked: 0 };
+    return this.deps.db.runInTransaction(async tx => {
+      const byPeer = this.issuedByPeer(
+        await tx.getAll<{ door_id: string; handed_to_user_id: string }>(ISSUED_HANDED_SQL, [
+          this.deps.deviceId,
+          this.deps.selfUserId,
+          this.nowMin(),
+        ]),
       );
-      const byPeer = new Map<string, string[]>();
-      for (const r of rows) {
-        const list = byPeer.get(r.handed_to_user_id);
-        if (list) list.push(r.door_id);
-        else byPeer.set(r.handed_to_user_id, [r.door_id]);
-      }
       let revoked = 0;
       let deferred = 0;
       for (const [peerUserId, ids] of byPeer) {
@@ -4304,6 +4511,19 @@ export class DoorKeeper implements DoorSource {
       if (deferred > 0) logger.info("doors.unlisted_issued_revoke_deferred", { deferred });
       return { revoked };
     });
+  }
+
+  /** The issued doors' rows, by the peer each was handed to. */
+  private issuedByPeer(
+    rows: ReadonlyArray<{ door_id: string; handed_to_user_id: string }>,
+  ): Map<string, string[]> {
+    const byPeer = new Map<string, string[]>();
+    for (const r of rows) {
+      const list = byPeer.get(r.handed_to_user_id);
+      if (list) list.push(r.door_id);
+      else byPeer.set(r.handed_to_user_id, [r.door_id]);
+    }
+    return byPeer;
   }
 
   /**
@@ -4592,10 +4812,7 @@ export class DoorKeeper implements DoorSource {
   async expireQrDoors(): Promise<{ expired: number }> {
     return this.deps.db.runInTransaction(async tx => {
       const pool = await readPoolBody(tx, this.deps.deviceId);
-      const serverMin = this.serverMin();
-      const dead = pool.qr
-        .filter(q => q.valid_until_min + QR_KEPT_AFTER_END_MIN <= serverMin)
-        .map(q => q.door_id);
+      const dead = qrDoorsDead(pool.qr, this.serverMin());
       if (dead.length > 0) await this.closeQrDoors(tx, pool, dead);
       return { expired: dead.length };
     });
@@ -4637,14 +4854,14 @@ export class DoorKeeper implements DoorSource {
    * working until it expires), records it in `intro:self`, and has the private
    * directory republished so a stranger's lookup finds the new one.
    */
-  async rotateIntroIfDue(): Promise<"current" | "rotated" | "not-primary"> {
+  async rotateIntroIfDue(facts?: DoorPassFacts): Promise<"current" | "rotated" | "not-primary"> {
     // Any other device whose records are current keeps it once the held one has
     // `STAND_IN_DOOR_MARGIN_MS` or less left: a primary left closed never leaves the account
     // without an intro door. "not-primary" means "not due here".
     // MUTATION: the primary alone — a primary closed past the door's life makes the account
     //   unreachable to every contact that lost its doors.
-    const primary = await this.deps.isPrimary();
-    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) {
+    const { primary, recordsCurrent, ownDeviceIds } = facts ?? (await this.readPassFacts());
+    if (!primary && !recordsCurrent) {
       sayDutyLeft("intro-door", "records-not-current");
       return "not-primary";
     }
@@ -4654,7 +4871,7 @@ export class DoorKeeper implements DoorSource {
     // An intro door minted by a device the own roster no longer lists (a full recovery's old
     // device, its record restored) is dead with it: minted again and republished.
     // MUTATION: the issuer not judged — the directory keeps naming a dead door after a recovery.
-    const held = raw ? liveOwnDoors([raw], await this.deps.ownDeviceIds())[0] : undefined;
+    const held = raw ? liveOwnDoors([raw], ownDeviceIds)[0] : undefined;
     const epochMin = this.deps.timing.doorEpochMs / 60_000;
     // An intro door is minted with the full TTL; it is due once an epoch of it is spent.
     if (primary && held && held.expires_min - this.nowMin() > INTRO_TTL_MIN - epochMin) {
@@ -4696,25 +4913,31 @@ export class DoorKeeper implements DoorSource {
    * mailboxes, taken from the primary's pool, so every own device can deposit
    * own copies on an anonymous socket.
    */
-  async ensureOwnDoors(): Promise<"current" | "added" | "not-primary"> {
+  async ensureOwnDoors(facts?: DoorPassFacts): Promise<"current" | "added" | "not-primary"> {
     // Any other device whose records are current keeps them once no own door has more than
     // `STAND_IN_DOOR_MARGIN_MS` left: own copies (read positions, a call's answer) never wait
     // for a primary left closed. "not-primary" means "not due here".
-    const primary = await this.deps.isPrimary();
-    if (!primary && !(this.deps.recordsCurrent?.() ?? false)) {
+    const { primary, recordsCurrent, ownDeviceIds } = facts ?? (await this.readPassFacts());
+    if (!primary && !recordsCurrent) {
       sayDutyLeft("own-doors", "records-not-current");
       return "not-primary";
     }
+    // Fresh: an own door laid just now must be seen, or a second one is taken from the pool.
+    const listed = liveOwnDoors(
+      await readPool(this.freshReader, "own-doors", "self"),
+      ownDeviceIds,
+    );
+    const nowMin = this.nowMin();
     if (!primary) {
-      const held = liveOwnDoors(
-        await readPool(this.freshReader, "own-doors", "self"),
-        await this.deps.ownDeviceIds(),
-      );
-      const nowMin = this.nowMin();
-      if (held.some(d => (d.expires_min - nowMin) * 60_000 > STAND_IN_DOOR_MARGIN_MS)) {
+      if (listed.some(d => (d.expires_min - nowMin) * 60_000 > STAND_IN_DOOR_MARGIN_MS)) {
         sayDutyLeft("own-doors", "not-primary");
         return "not-primary";
       }
+    } else if (listed.some(d => d.expires_min - nowMin > this.deps.timing.doorEpochMs / 60_000)) {
+      // The transaction's own test, from the read above: nothing to take, so no pool fill and
+      // no transaction that would find the same.
+      // MUTATION: decided only in the transaction — every pass fills the pool and opens one.
+      return "current";
     }
     await this.ensurePool();
     return this.deps.db.runInTransaction(async tx => {

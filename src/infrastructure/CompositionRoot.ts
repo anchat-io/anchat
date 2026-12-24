@@ -32,7 +32,7 @@ import {
   profileMailCarried,
 } from "@/infrastructure/delivery/planeOf";
 import { keyReconcileAsker } from "@/infrastructure/crypto/keyReconcileAsk";
-import { labelledDb } from "@/infrastructure/db/labelledDb";
+import { countingTurns, labelledDb } from "@/infrastructure/db/labelledDb";
 import { ArrivalsFirst, serveInOrder } from "@/infrastructure/delivery/servingOrder";
 import { StartSocket, whenRelationsComing } from "@/infrastructure/delivery/relationsComing";
 import { PlaneCount } from "@/infrastructure/delivery/planeCount";
@@ -89,6 +89,7 @@ import { DOORS_CHANGED, depositDoorState } from "@/infrastructure/delivery/Depos
 /** Something waits on a contact's door (a held deposit, a copy): the door pass is asked for. */
 const DOOR_PASS_WANTED = "door_pass_wanted";
 import { makeRosterProofSource } from "@/infrastructure/delivery/rosterProofSource";
+import { runDoorPassSteps, type DoorPassStep } from "@/infrastructure/delivery/doorPassSteps";
 import {
   blockedByRecord,
   DoorKeeper,
@@ -5666,6 +5667,10 @@ export async function createLocalFirstInfra(
     if (!(await whenRelationsWired())) throw new RelationsNotWiredError();
     return relationsOf();
   };
+  // Development builds only: what the door keeper asks of the write connection (its fresh reads,
+  // its transactions, the own roster's reads), said per door pass (`doors.pass_counts`). A person's
+  // act through the keeper during a pass is counted with it.
+  const doorTurns = { ownRoster: 0, fresh: 0, transactions: 0 };
   const buildRelations = (): Promise<AccountRelations> => {
     relationsBuilding ??= (async () => {
       const identity = await devicePrekeySecretRepo.findIdentity();
@@ -5687,15 +5692,23 @@ export async function createLocalFirstInfra(
         outbox: outboxRepo,
         emitter,
       });
+      const doorsDb = __DEV__
+        ? countingTurns(labelledDb(dbHandle, "doors"), doorTurns)
+        : labelledDb(dbHandle, "doors");
       const keeper = new DoorKeeper({
-        db: labelledDb(dbHandle, "doors"),
+        db: doorsDb,
         records: accountRecords,
-        recordList: accountRecordRepo,
+        // Its own handle on the records, over the keeper's database (whose turns a development
+        // build counts): the same wiring in every build.
+        recordList: new AccountRecordRepository(doorsDb),
         rpc,
         outbox: outboxRepo,
         selfUserId: deliveryUserId,
         deviceId,
-        isPrimary,
+        isPrimary: async () => {
+          if (__DEV__) doorTurns.ownRoster++;
+          return isPrimary();
+        },
         // Any device whose records are current keeps the doors once the primary is late
         // (`dutyHere`).
         recordsCurrent: () => accountRecords.current(),
@@ -5719,10 +5732,23 @@ export async function createLocalFirstInfra(
         },
         // The devices the verified own roster lists: an own or intro door of any other is dead.
         ownDeviceIds: async tx => {
+          if (__DEV__ && !tx) doorTurns.ownRoster++;
           const seen = await ownRosterRepo.find(deliveryUserId, tx ?? "fresh");
           if (!seen?.roster_blob || !seen.account_sig) return null;
           const link = parseRosterBlob(seen.roster_blob, seen.account_sig, seen.cosig);
           return new Set(link.devices.map(d => d.deviceId));
+        },
+        // Both of the above from one fresh read: what a door pass asks once at its start.
+        ownStanding: async () => {
+          if (__DEV__) doorTurns.ownRoster++;
+          const seen = await ownRosterRepo.find(deliveryUserId, "fresh");
+          if (!seen?.roster_blob || !seen.account_sig)
+            return { primary: false, ownDeviceIds: null };
+          const link = parseRosterBlob(seen.roster_blob, seen.account_sig, seen.cosig);
+          return {
+            primary: link.primaryDeviceId === deviceId,
+            ownDeviceIds: new Set(link.devices.map(d => d.deviceId)),
+          };
         },
         timing: { doorEpochMs: DOOR_EPOCH_MS },
         serverNowMs: () => serverClock.nowMs(),
@@ -7039,56 +7065,80 @@ export async function createLocalFirstInfra(
   const findIntroDoorNow = introDoorFinderAs("interactive");
   let doorPassRun: Promise<void> | null = null;
   let doorPassRerun = false;
-  const doorPassSteps: ReadonlyArray<[string, (doors: DoorKeeper) => Promise<unknown>]> = [
-    [
-      "pool",
-      async doors => {
+  // Each step that judges by them is handed the pass's standing facts (`DoorPassFacts`), read once at its start: who is
+  // the primary, the own roster's devices, whether the records are current. A step that acts
+  // re-reads what it acts on through its own transaction; nothing is kept past the pass.
+  const doorPassSteps: ReadonlyArray<DoorPassStep<DoorKeeper>> = [
+    {
+      step: "pool",
+      needsFacts: false,
+      work: async doors => {
         await doors.ensurePool();
         poolFill.succeeded();
       },
-    ],
+    },
     // The device's call caps, refilled to eight unused whenever fewer are held.
-    ["call_caps", () => callCapPool.refill()],
-    ["own_doors", doors => doors.ensureOwnDoors()],
-    ["intro", doors => doors.rotateIntroIfDue()],
+    { step: "call_caps", needsFacts: false, work: () => callCapPool.refill() },
+    { step: "own_doors", needsFacts: true, work: (doors, facts) => doors.ensureOwnDoors(facts) },
+    { step: "intro", needsFacts: true, work: (doors, facts) => doors.rotateIntroIfDue(facts) },
     // A removed own device's doors pruned, BEFORE the hand-overs: the pass re-hands each once.
-    [
-      "prune_removed_own",
-      async doors => {
+    {
+      step: "prune_removed_own",
+      needsFacts: true,
+      work: async (doors, facts) => {
         const self = opts.currentUserId;
-        if (!self) return;
-        if ((await recordedPrimaryDeviceId(self, { ownRoster: ownRosterRepo })) !== doors.deviceId)
-          return;
+        if (!self || !facts.primary) return;
         await doors.pruneRemovedOwnDoors(await rosterRevokedIdRepo.list(self, "fresh"));
       },
-    ],
+    },
     // What each contact is owed: a new door, or a statement of the door held.
-    ["handovers", doors => doors.handoverPass()],
+    { step: "handovers", needsFacts: true, work: (doors, facts) => doors.handoverPass(facts) },
     // A rotation's revoke the outbox rule released: the record's mark ended with it, before
     // the unlisted doors are judged by that mark.
-    ["revoke_deferred", doors => doors.settleDeferredRevokes()],
+    { step: "revoke_deferred", needsFacts: false, work: doors => doors.settleDeferredRevokes() },
     // A door this device handed that a sibling's revocation left out of the record.
-    ["revoke_unlisted", doors => doors.revokeUnlistedIssuedDoors()],
+    {
+      step: "revoke_unlisted",
+      needsFacts: false,
+      work: doors => doors.revokeUnlistedIssuedDoors(),
+    },
     // An `active` contact with no door at all (a recovery after its doors expired): looked up by
     // name and handed a door through its intro door.
     // What a restored account needs to reach a doorless contact, kept in its record.
-    ["contact_identities", doors => doors.recordContactIdentities()],
+    {
+      step: "contact_identities",
+      needsFacts: false,
+      work: doors => doors.recordContactIdentities(),
+    },
     // A request of ours whose reply door died is asked again; one unanswered thirty days is
     // closed as expired.
-    [
-      "reask_requests",
-      async doors => {
+    {
+      step: "reask_requests",
+      needsFacts: true,
+      work: async (doors, facts) => {
         const relations = accountRelations;
         if (!relations) return;
-        await doors.reaskUnansweredRequests(findIntroDoorByName, {
-          expire: (tx, peerUserId, contact) =>
-            expireRequestWithin(tx, relations.runtime.relation, peerUserId, contact),
-        });
+        await doors.reaskUnansweredRequests(
+          findIntroDoorByName,
+          {
+            expire: (tx, peerUserId, contact) =>
+              expireRequestWithin(tx, relations.runtime.relation, peerUserId, contact),
+          },
+          facts,
+        );
       },
-    ],
-    ["reach_doorless", doors => doors.reachDoorlessContacts(findIntroDoorByName)],
+    },
+    {
+      step: "reach_doorless",
+      needsFacts: true,
+      work: (doors, facts) => doors.reachDoorlessContacts(findIntroDoorByName, facts),
+    },
     // A contact's removed devices hold the doors handed it: rotated.
-    ["rotate_for_removed", doors => doors.rotateForRemovedDevices()],
+    {
+      step: "rotate_for_removed",
+      needsFacts: true,
+      work: (doors, facts) => doors.rotateForRemovedDevices(facts),
+    },
   ];
   const doorPass = (reason: string): void => {
     if (!membership.isMember() || !accountRelations) return;
@@ -7101,19 +7151,30 @@ export async function createLocalFirstInfra(
     const run = async (): Promise<void> => {
       do {
         doorPassRerun = false;
-        for (const [step, work] of doorPassSteps) {
-          // A stack that closes ends the pass between steps; a step it ended is not a failure.
-          if (lifetime.closing) return;
-          try {
-            await work(doors);
-          } catch (err) {
-            if (lifetime.closing && isStopError(err)) return;
+        const startedAt = Date.now();
+        const turnsAtStart = { ...doorTurns };
+        // The facts are read once for this pass (a pass asked while this one runs reads them
+        // again); a step that fails, or a failed read of the facts, is said by name and the
+        // steps that do not depend on it still run.
+        const ran = await runDoorPassSteps(doors, doorPassSteps, {
+          closing: () => lifetime.closing,
+          isStop: isStopError,
+          failed: (step, err) =>
             logger.error(
               "doors.pass_step_failed",
               err instanceof Error ? err : new Error(String(err)),
               { step, reason },
-            );
-          }
+            ),
+        });
+        if (ran === "ended") return;
+        if (__DEV__) {
+          logger.debug("doors.pass_counts", {
+            reason,
+            own_roster_reads: doorTurns.ownRoster - turnsAtStart.ownRoster,
+            fresh_reads: doorTurns.fresh - turnsAtStart.fresh,
+            transactions: doorTurns.transactions - turnsAtStart.transactions,
+            ms: Date.now() - startedAt,
+          });
         }
       } while (doorPassRerun);
     };

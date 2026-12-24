@@ -56,6 +56,8 @@ function keeper(deviceId: string, primary: boolean, clock: () => number = () => 
         f.db.getAll<T>(sql, args),
       getFresh: <T>(sql: string, args?: readonly (string | number | null)[]) =>
         f.db.getFresh<T>(sql, args as never),
+      getAllFresh: <T>(sql: string, args?: readonly (string | number | null)[]) =>
+        f.db.getAllFresh<T>(sql, args as never),
       runInTransaction: fn => f.db.runInTransaction(tx => fn(tx as never)),
     },
     records,
@@ -69,6 +71,7 @@ function keeper(deviceId: string, primary: boolean, clock: () => number = () => 
     republishDirectory: async () => undefined,
     recordsRoot: { withRoot: async work => work(new Uint8Array(32)) },
     ownDeviceIds: async () => new Set(["me-new", "me-sib"]),
+    ownStanding: async () => ({ primary, ownDeviceIds: new Set(["me-new", "me-sib"]) }),
     heldPeerRosterVersion: async () => 3,
     peerRosterDeviceIds: async () => null,
     timing: { doorEpochMs: 3 * 24 * 3600 * 1000 },

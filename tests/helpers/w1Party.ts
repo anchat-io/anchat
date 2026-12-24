@@ -222,6 +222,7 @@ export function makeParty(
     // The party's records root, for its ring keys: one per account, fixed.
     // One device per party: its own roster lists it alone.
     ownDeviceIds: async () => new Set([deviceId]),
+    ownStanding: async () => ({ primary: opts.primary ?? true, ownDeviceIds: new Set([deviceId]) }),
     heldPeerRosterVersion: async (peer: string) => heldRosterVersions.get(peer) ?? null,
     peerRosterDeviceIds: async (peer: string) => peerRosterDevices.get(peer) ?? null,
     recordsRoot: {

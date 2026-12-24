@@ -79,7 +79,8 @@ export class AccountRecordRepository {
     return this.db.get<AccountRecordRow>(sql, args);
   }
 
-  private async many(sql: string, args: SqlArg[], via: Tx | undefined) {
+  private async many(sql: string, args: SqlArg[], via: RecordReadVia) {
+    if (via === "fresh") return this.db.getAllFresh<AccountRecordRow>(sql, args);
     if (via) return via.getAll<AccountRecordRow>(sql, args);
     return this.db.getAll<AccountRecordRow>(sql, args);
   }
@@ -106,11 +107,11 @@ export class AccountRecordRepository {
     return row ? toCached(row) : null;
   }
 
-  async listByKind(kind: RecordKind, tx?: Tx): Promise<CachedRecord[]> {
+  async listByKind(kind: RecordKind, via?: RecordReadVia): Promise<CachedRecord[]> {
     const rows = await this.many(
       `SELECT ${COLUMNS} FROM account_records_local WHERE kind = ? ORDER BY key`,
       [kind],
-      tx,
+      via,
     );
     return rows.map(toCached);
   }

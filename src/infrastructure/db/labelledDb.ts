@@ -48,3 +48,33 @@ export function labelledDb<T extends Transacts>(db: T, origin: StartupWriterOrig
     },
   });
 }
+
+/**
+ * Development builds only: `db` with its turns on the write connection counted into `into` (its
+ * fresh reads and its transactions), everything else forwarded as it is. What a background writer's
+ * pass asked of the connection is then said by count in its own log line.
+ */
+export function countingTurns<T extends Transacts>(
+  db: T,
+  into: { fresh: number; transactions: number },
+): T {
+  return new Proxy(db, {
+    get(target, prop) {
+      const value: unknown = Reflect.get(target, prop, target);
+      if (typeof value !== "function") return value;
+      if (prop === "runInTransaction") {
+        return (...args: unknown[]) => {
+          into.transactions++;
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      }
+      if (prop === "getFresh" || prop === "getAllFresh") {
+        return (...args: unknown[]) => {
+          into.fresh++;
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      }
+      return value.bind(target);
+    },
+  });
+}

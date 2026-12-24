@@ -74,6 +74,8 @@ function keeper(
       ...reads,
       getFresh: <T>(sql: string, args?: readonly (string | number | null)[]) =>
         f.db.getFresh<T>(sql, args as never),
+      getAllFresh: <T>(sql: string, args?: readonly (string | number | null)[]) =>
+        f.db.getAllFresh<T>(sql, args as never),
       runInTransaction: fn => f.db.runInTransaction(tx => fn(tx as never)),
     },
     records,
@@ -106,6 +108,7 @@ function keeper(
     },
     recordsRoot: { withRoot: async work => work(new Uint8Array(32)) },
     ownDeviceIds: async () => new Set(["me-new"]),
+    ownStanding: async () => ({ primary: opts.primary ?? true, ownDeviceIds: new Set(["me-new"]) }),
     heldPeerRosterVersion: async () => 3,
     peerRosterDeviceIds: async () => null,
     timing: { doorEpochMs: 3 * 24 * 3600 * 1000 },

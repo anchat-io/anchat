@@ -60,7 +60,7 @@ describe("the door sockets' consumers, by class", () => {
     expect(between("reach: peerUserId =>", "\n")).toContain("findIntroDoorNow");
     expect(between("reconnect: peerUserId =>", "\n")).toContain("findIntroDoorNow");
     // MUTATION: the pass's reach of doorless contacts wired with the person's finder.
-    expect(between('["reach_doorless",', "\n")).toContain("findIntroDoorByName");
+    expect(between('step: "reach_doorless",', "},")).toContain("findIntroDoorByName");
   });
 
   it("a payment's recipient check is the person's; the vanished members' pass is not", () => {

@@ -308,6 +308,7 @@ export class PrivateGroupWorld {
       recordsRoot: { withRoot: async work => work(new Uint8Array(32).fill(7)) },
       // One device per account here: the own roster lists it alone.
       ownDeviceIds: async () => new Set([deviceId]),
+      ownStanding: async () => ({ primary: true, ownDeviceIds: new Set([deviceId]) }),
       heldPeerRosterVersion: async () => null,
       peerRosterDeviceIds: async () => null,
       timing: { doorEpochMs: 3 * DAY },

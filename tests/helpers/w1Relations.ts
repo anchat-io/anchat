@@ -102,12 +102,15 @@ export class RecordsDouble implements Pick<AccountRecords, "put"> {
   }
 }
 
-type Reads = { getAll<T>(sql: string, args?: readonly unknown[]): Promise<T[]> };
+type Reads = {
+  getAll<T>(sql: string, args?: readonly unknown[]): Promise<T[]>;
+  getAllFresh?<T>(sql: string, args?: readonly unknown[]): Promise<T[]>;
+};
 
 /**
  * C4's `AccountRecordRepository.listByKind`, as pinned (`AccountRecordList`):
- * the cached records of a kind, through the caller's `tx` or the database.
- * It counts its reads, so a spec can say a list was read through it.
+ * the cached records of a kind, through the caller's `tx`, the write connection (`fresh`) or
+ * the database. It counts its reads, so a spec can say a list was read through it.
  */
 export class RecordListDouble implements AccountRecordList {
   reads = 0;
@@ -115,12 +118,13 @@ export class RecordListDouble implements AccountRecordList {
 
   async listByKind(kind: RecordKind, tx?: unknown) {
     this.reads++;
-    const via = (tx as Reads | undefined) ?? this.db;
-    const rows = await via.getAll<{ key: string; epoch: number; body: string; deleted: number }>(
-      `SELECT key, epoch, body, deleted FROM account_records_local WHERE kind = ? ORDER BY key`,
-      [kind],
-    );
-    return rows.map(r => ({
+    const sql = `SELECT key, epoch, body, deleted FROM account_records_local WHERE kind = ? ORDER BY key`;
+    type Row = { key: string; epoch: number; body: string; deleted: number };
+    const rows =
+      tx === "fresh"
+        ? await (this.db.getAllFresh ?? this.db.getAll).call(this.db, sql, [kind])
+        : await ((tx as Reads | undefined) ?? this.db).getAll<Row>(sql, [kind]);
+    return (rows as Row[]).map(r => ({
       key: r.key,
       epoch: r.epoch,
       body: JSON.parse(r.body) as unknown,
