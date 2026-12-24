@@ -20,6 +20,7 @@ import {
   ConversationPinRepository,
 } from "@/data/repositories/ConversationMutePinRepositories";
 import { OutboxRepository } from "@/data/repositories/OutboxRepository";
+import { SyncStateRepository } from "@/data/repositories/SyncStateRepository";
 import { AccountRecordSync } from "@/infrastructure/records/AccountRecordSync";
 import { seedRecordsRoot } from "@/infrastructure/records/recordsRoot";
 import type { RpcClient } from "@/infrastructure/sync/types";
@@ -54,6 +55,8 @@ export interface RecordsHarness {
   sync: AccountRecordSync;
   repo: AccountRecordRepository;
   outbox: OutboxRepository;
+  /** The topics' cursors (the records topic's is moved by a listing after a gap). */
+  syncState: SyncStateRepository;
   /** Every job the sync started, awaited. */
   settle(): Promise<void>;
   /** Seed reads so far (each `withRoot`). */
@@ -71,11 +74,14 @@ export function makeRecords(
     isPrimary?: boolean;
     ownPoolLanded?: (tx: Tx) => Promise<void>;
     onCurrent?: () => void;
+    /** The cursor writer, when a spec makes it fail. */
+    syncState?: Pick<SyncStateRepository, "setLastSeq">;
   },
 ): RecordsHarness {
   ensureRecordTables(f);
   const repo = new AccountRecordRepository(f.db as never);
   const outbox = new OutboxRepository(f.db as never, opts.userId);
+  const syncState = new SyncStateRepository(f.db as never);
   const jobs: Promise<void>[] = [];
   let reads = 0;
   const seed = opts.seed ?? TEST_SEED;
@@ -84,6 +90,7 @@ export function makeRecords(
     ownDeviceId: async () => opts.deviceId ?? "device-a",
     isPrimary: async () => opts.isPrimary ?? false,
     db: f.db,
+    syncState: opts.syncState ?? syncState,
     repo,
     projections: {
       muteRepo: new ConversationMuteRepository(f.db as never),
@@ -138,6 +145,7 @@ export function makeRecords(
     sync,
     repo,
     outbox,
+    syncState,
     async settle() {
       while (jobs.length > 0) await Promise.all(jobs.splice(0));
     },

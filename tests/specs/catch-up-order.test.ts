@@ -213,4 +213,13 @@ describe("every trigger goes through the catch-up", () => {
     expect(recover).toMatch(/return lifetime\.job\(\s*"sync\.gap_recovery",/);
     expect(recover).toMatch(/await runBackfill\(ownInfra\(\), selfUserId\);/);
   });
+  it("answers the records topic's gap with its listing, which moves the topic's cursor", () => {
+    const c = read("src/infrastructure/CompositionRoot.ts");
+    const recover = c.slice(
+      c.indexOf("const recoverFromSyncGap = "),
+      c.indexOf("const syncEngine = "),
+    );
+    // MUTATION: not returned — the engine never reads the records topic again after the heal.
+    expect(recover).toMatch(/return accountRecords\.onTopicGap\(topic, prunedThroughSeq\);/);
+  });
 });

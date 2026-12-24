@@ -47,6 +47,7 @@ import {
   applyRecordChanged,
   recordDigestOf,
   recordIdBelow,
+  recordsTopic,
 } from "@/infrastructure/records/AccountRecordSync";
 import { RecordsRootUnavailableError, seedRecordsRoot } from "@/infrastructure/records/recordsRoot";
 import { logger } from "@/infrastructure/logger";
@@ -1524,6 +1525,283 @@ describe("the seen cursors of a private group", () => {
     expect(
       (f.raw.prepare(`SELECT op FROM outbox`).all() as Array<{ op: string }>).map(r => r.op),
     ).toEqual(["account-record.put"]);
+    await f.close();
+  });
+});
+
+describe("a gap of the records topic", () => {
+  const TOPIC = recordsTopic(USER);
+  const cursorOf = (f: LocalDbFixture): number | null =>
+    (
+      f.raw.prepare(`SELECT last_seq FROM local_sync_state WHERE topic = ?`).get(TOPIC) as
+        { last_seq: number } | undefined
+    )?.last_seq ?? null;
+  const listCalls = (server: { calls: string[] }) =>
+    server.calls.filter(op => op === "account-records.list").length;
+
+  /** A server whose listing waits until the spec opens it. */
+  function gatedServer() {
+    const server = recordServer();
+    let open: (() => void) | null = null;
+    let gate: Promise<void> | null = null;
+    return {
+      server,
+      hold() {
+        gate = new Promise<void>(resolve => {
+          open = resolve;
+        });
+      },
+      release() {
+        open?.();
+        gate = null;
+      },
+      rpc: {
+        invoke: (async (op: string, p: Record<string, unknown>) => {
+          if (op === "account-records.list" && gate) await gate;
+          return server.invoke(op as never, p as never);
+        }) as typeof server.invoke,
+      },
+    };
+  }
+
+  async function serving(f: LocalDbFixture, h: RecordsHarness) {
+    await f.db.runInTransaction(tx => h.sync.put("mute", "c1", { muted_until: null }, tx));
+    await flush(f, h);
+    h.sync.start();
+    await h.settle();
+  }
+
+  it("a whole listing begun after a gap moves the topic's cursor to the mark the gap named", async () => {
+    const server = recordServer();
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: server });
+    await serving(f, h);
+    await h.syncState.setLastSeq(TOPIC, 3);
+    const healed = h.sync.onTopicGap(TOPIC, 7);
+    expect(healed).toBeInstanceOf(Promise);
+    await h.settle();
+    await healed;
+    // MUTATION (no cursor write): 3 — the same gap on every pull, for good.
+    expect(cursorOf(f)).toBe(7);
+    await f.close();
+  });
+
+  it("the cursor moves in the listing's own transaction: a failed write leaves neither", async () => {
+    const server = recordServer();
+    const f = await makeLocalDb();
+    let failing = false;
+    const real = makeRecords(f, { userId: USER, rpc: server }).syncState;
+    const h = makeRecords(f, {
+      userId: USER,
+      rpc: server,
+      syncState: {
+        setLastSeq: async (topic, seq, tx) => {
+          if (failing) throw new Error("the cursor write failed");
+          await real.setLastSeq(topic, seq, tx);
+        },
+      },
+    });
+    await serving(f, h);
+    const listedBefore = f.raw.prepare(`SELECT listed_ms FROM account_records_listed`).get();
+    await real.setLastSeq(TOPIC, 3);
+    failing = true;
+    const healed = h.sync.onTopicGap(TOPIC, 7);
+    await h.settle();
+    await healed;
+    expect(cursorOf(f)).toBe(3);
+    // MUTATION (cursor written after the commit): the listing's mark moved without the cursor.
+    expect(f.raw.prepare(`SELECT listed_ms FROM account_records_listed`).get()).toEqual(
+      listedBefore,
+    );
+    // The next sighting lists again, and heals.
+    failing = false;
+    const again = h.sync.onTopicGap(TOPIC, 7);
+    await h.settle();
+    await again;
+    expect(cursorOf(f)).toBe(7);
+    await f.close();
+  });
+
+  it("a cursor already past the mark is not lowered", async () => {
+    const server = recordServer();
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: server });
+    await serving(f, h);
+    await h.syncState.setLastSeq(TOPIC, 9);
+    await h.sync.listWhole("asked");
+    const healed = h.sync.onTopicGap(TOPIC, 7);
+    await h.settle();
+    await healed;
+    expect(cursorOf(f)).toBe(9);
+    await f.close();
+  });
+
+  it("a gap named before the device serves is healed by the first listing, once, and its answer settles then", async () => {
+    const server = recordServer();
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: server });
+    let settled = false;
+    const healed = h.sync.onTopicGap(TOPIC, 7)!.then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(server.calls).toEqual([]);
+    expect(settled).toBe(false);
+    h.sync.start();
+    await h.settle();
+    await healed;
+    // MUTATION (the owed mark forgotten): never listed, the cursor never moves.
+    expect(cursorOf(f)).toBe(7);
+    // The first listing covered the mark: start lists no second time.
+    expect(listCalls(server)).toBe(1);
+    await f.close();
+  });
+
+  it("the same mark named again while its listing reads starts no second listing", async () => {
+    const g = gatedServer();
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: g.rpc });
+    await serving(f, h);
+    const before = listCalls(g.server);
+    g.hold();
+    const answers = Array.from({ length: 18 }, () => h.sync.onTopicGap(TOPIC, 7));
+    g.release();
+    await h.settle();
+    await Promise.all(answers);
+    // MUTATION (a listing per sighting): 18.
+    expect(listCalls(g.server) - before).toBe(1);
+    expect(cursorOf(f)).toBe(7);
+    await f.close();
+  });
+
+  it("a higher mark named while a listing reads is covered by one more listing, never by the one already reading", async () => {
+    const g = gatedServer();
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: g.rpc });
+    await serving(f, h);
+    const before = listCalls(g.server);
+    g.hold();
+    const first = h.sync.onTopicGap(TOPIC, 7);
+    await new Promise(r => setTimeout(r, 0));
+    const higher = h.sync.onTopicGap(TOPIC, 12);
+    g.release();
+    await h.settle();
+    await Promise.all([first, higher]);
+    expect(listCalls(g.server) - before).toBe(2);
+    // MUTATION (the mark read after the pages): 12 from the first listing's pages.
+    expect(cursorOf(f)).toBe(12);
+    await f.close();
+  });
+
+  it("a gap that names no mark lists, moves no cursor and answers nothing", async () => {
+    const server = recordServer();
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: server });
+    await serving(f, h);
+    const before = listCalls(server);
+    expect(h.sync.onTopicGap(TOPIC, null)).toBeUndefined();
+    await h.settle();
+    expect(listCalls(server) - before).toBe(1);
+    expect(cursorOf(f)).toBeNull();
+    await f.close();
+  });
+
+  it("the stack's end settles a recovery still owed", async () => {
+    const server = recordServer();
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: server });
+    const healed = h.sync.onTopicGap(TOPIC, 7)!;
+    h.sync.dispose();
+    await expect(healed).resolves.toBeUndefined();
+    expect(server.calls).toEqual([]);
+    await f.close();
+  });
+
+  it("a gap naming a mark a committed listing already covers lists nothing and answers at once", async () => {
+    const server = recordServer();
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: server });
+    await serving(f, h);
+    const healed = h.sync.onTopicGap(TOPIC, 7);
+    await h.settle();
+    await healed;
+    const before = listCalls(server);
+    const stale = h.sync.onTopicGap(TOPIC, 7);
+    await h.settle();
+    await expect(stale).resolves.toBeUndefined();
+    // MUTATION (listed again): a stale cursor read costs a whole listing.
+    expect(listCalls(server) - before).toBe(0);
+    await f.close();
+  });
+
+  it("a listing asked with no gap covers a mark that stands", async () => {
+    const server = recordServer();
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: server });
+    const healed = h.sync.onTopicGap(TOPIC, 7)!;
+    await h.sync.listWhole("asked");
+    await healed;
+    expect(cursorOf(f)).toBe(7);
+    await f.close();
+  });
+
+  it("a device that listed before heals a gap named before it serves, once it starts", async () => {
+    const server = recordServer();
+    const f = await makeLocalDb();
+    const before = makeRecords(f, { userId: USER, rpc: server });
+    await serving(f, before);
+    await before.syncState.setLastSeq(TOPIC, 3);
+    // The next launch of the same account: a new stack over the same database.
+    const h = makeRecords(f, { userId: USER, rpc: server });
+    const lists = listCalls(server);
+    let settled = false;
+    const healed = h.sync.onTopicGap(TOPIC, 7)!.then(() => {
+      settled = true;
+    });
+    await new Promise(r => setTimeout(r, 0));
+    expect(settled).toBe(false);
+    expect(listCalls(server) - lists).toBe(0);
+    h.sync.start();
+    await h.settle();
+    await healed;
+    // MUTATION (start heals no owed gap): no listing, the cursor stays below the mark for good.
+    expect(listCalls(server) - lists).toBe(1);
+    expect(cursorOf(f)).toBe(7);
+    await f.close();
+  });
+
+  it("a listing whose request fails settles the recovery, leaves the cursor, and the next gap lists again", async () => {
+    const server = recordServer();
+    const f = await makeLocalDb();
+    let down = false;
+    const h = makeRecords(f, {
+      userId: USER,
+      rpc: {
+        invoke: (async (op: string, p: Record<string, unknown>) => {
+          if (down && op === "account-records.list") throw new Error("the network is down");
+          return server.invoke(op as never, p as never);
+        }) as typeof server.invoke,
+      },
+    });
+    await serving(f, h);
+    await h.syncState.setLastSeq(TOPIC, 3);
+    down = true;
+    const failed = h.sync.onTopicGap(TOPIC, 7);
+    await h.settle();
+    await expect(failed).resolves.toBeUndefined();
+    expect(cursorOf(f)).toBe(3);
+    down = false;
+    const again = h.sync.onTopicGap(TOPIC, 7);
+    await h.settle();
+    await again;
+    expect(cursorOf(f)).toBe(7);
+    await f.close();
+  });
+
+  it("another topic's gap is not the records' to answer", async () => {
+    const f = await makeLocalDb();
+    const h = makeRecords(f, { userId: USER, rpc: recordServer() });
+    expect(h.sync.onTopicGap(`user/${USER}/profile`, 7)).toBeUndefined();
     await f.close();
   });
 });

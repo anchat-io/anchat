@@ -29,7 +29,10 @@
  * the topic reports its cursor below the prune mark (`onTopicGap`). A whole listing is laid
  * in ONE transaction, so "this device holds a server version of some record" (the test that
  * skips it next time) is true only once a listing committed; every other writer of a server
- * version (a put's ack, a conflict, a fetch) waits for the listing first.
+ * version (a put's ack, a conflict, a fetch) waits for the listing first. A listing begun
+ * after a gap named its prune mark moves the topic's cursor to that mark in the same
+ * transaction: what the prune deleted is in the listing, what is above the mark is still in
+ * the topic and is read from there.
  *
  * THREE FACTS, NEVER ONE. A record that does not open is logged by its reason
  * (`account_record.unreadable`) and left as it was, never laid as absent; a record the server
@@ -62,6 +65,7 @@ import type {
   AccountRecordRepository,
   CachedRecord,
 } from "@/data/repositories/AccountRecordRepository";
+import type { SyncStateRepository } from "@/data/repositories/SyncStateRepository";
 import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
 import { logStepFailure } from "@/infrastructure/sync/failureLog";
@@ -144,6 +148,8 @@ export interface AccountRecordSyncDeps {
   /** Whether this device is the account's primary: the remover of old tombstones. */
   isPrimary: () => Promise<boolean>;
   db: { runInTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> };
+  /** The records topic's cursor: a whole listing begun after a gap moves it to the gap's mark. */
+  syncState: Pick<SyncStateRepository, "setLastSeq">;
   repo: Pick<
     AccountRecordRepository,
     | "find"
@@ -217,8 +223,20 @@ export class AccountRecordSync implements AccountRecords {
    * `noteCaughtUp`) is kept and fetched once it serves.
    */
   private serving = false;
-  /** A gap of the records topic seen before the device served: listed whole once it does. */
-  private gapOwed = false;
+  /**
+   * The highest prune mark a gap of the records topic named that no committed listing covers
+   * yet. Before the device serves it is owed, and listed whole once it does.
+   */
+  private gapMark: number | null = null;
+  /** A gap that named no mark (an older server), seen before the device served. */
+  private gapOwedUnmarked = false;
+  /** The highest mark a listing of this stack committed the topic's cursor to. */
+  private coveredThrough = 0;
+  /** The one recovery the sync engine waits for (`onTopicGap`'s answer), owed or running. */
+  private gapRecovery: { settled: Promise<void>; settle: () => void } | null = null;
+  /** A gap's listing job is running; `healAgain` asks it for one more round. */
+  private healing = false;
+  private healAgain = false;
   private wasCurrent = false;
   /** What `records.current_changed` said last (a development build's line): false at first. */
   private currentSaid = false;
@@ -637,21 +655,80 @@ export class AccountRecordSync implements AccountRecords {
     this.drain();
   }
 
-  /** The records topic's cursor fell below the prune mark: what it skipped is read whole. */
-  onTopicGap(topic: string): void {
+  /**
+   * The records topic's cursor fell below the prune mark: what it skipped is read whole, and
+   * the listing moves the cursor to the mark. The answer settles when that listing ended
+   * (committed or not), so the sync engine reads the topic again from the mark; it never
+   * rejects. A gap that names no mark is listed and answered with nothing, as before.
+   */
+  onTopicGap(topic: string, prunedThroughSeq: number | null = null): Promise<void> | undefined {
     const self = this.deps.selfUserId();
-    if (!self || topic !== recordsTopic(self)) return;
-    // Before the device serves, nothing is asked: the gap is listed whole by `start`.
-    // MUTATION: forgotten — a gap between the first listing and the start is never read.
-    if (!this.serving) {
-      this.gapOwed = true;
+    if (!self || topic !== recordsTopic(self)) return undefined;
+    if (prunedThroughSeq === null) {
+      // Before the device serves, nothing is asked: the gap is listed whole by `start`.
+      // MUTATION: forgotten — a gap between the first listing and the start is never read.
+      if (!this.serving) {
+        this.gapOwedUnmarked = true;
+        return undefined;
+      }
+      this.deps.run(
+        "account_records.list_whole",
+        () => this.listWhole("gap"),
+        err => logStepFailure("account_records.list_whole_failed", err, { why: "gap" }),
+      );
+      return undefined;
+    }
+    // A mark a committed listing already covered: a read of the cursor from before that
+    // commit. Nothing to list; the engine reads the cursor again and finds it healed.
+    // MUTATION: listed again — a stale cursor read costs a whole listing.
+    if (prunedThroughSeq <= this.coveredThrough) return Promise.resolve();
+    const raised = this.gapMark === null || prunedThroughSeq > this.gapMark;
+    if (raised) this.gapMark = prunedThroughSeq;
+    if (!this.gapRecovery) {
+      let settle!: () => void;
+      const settled = new Promise<void>(resolve => {
+        settle = resolve;
+      });
+      this.gapRecovery = { settled, settle };
+    }
+    const { settled } = this.gapRecovery;
+    // Every sighting of the same mark joins the one listing owed or running; a higher mark
+    // named while it reads gets one more round after it (that listing covers only its own).
+    // MUTATION: a listing per sighting — a records wake costs a whole listing each time.
+    if (this.serving && (raised || !this.healing)) this.healGap();
+    return settled;
+  }
+
+  /** The gap's listing, as a job of the stack: round after round while a mark stands. */
+  private healGap(): void {
+    if (this.healing) {
+      this.healAgain = true;
       return;
     }
+    this.healing = true;
     this.deps.run(
       "account_records.list_whole",
-      () => this.listWhole("gap"),
+      async () => {
+        try {
+          do {
+            this.healAgain = false;
+            if (!this.deps.isRunning()) return;
+            await this.listWhole("gap");
+          } while (this.gapMark !== null && this.healAgain);
+        } finally {
+          this.healing = false;
+          // Ended, healed or not: the engine judges by the cursor it reads next.
+          this.settleGapRecovery();
+        }
+      },
       err => logStepFailure("account_records.list_whole_failed", err, { why: "gap" }),
     );
+  }
+
+  private settleGapRecovery(): void {
+    const recovery = this.gapRecovery;
+    this.gapRecovery = null;
+    recovery?.settle();
   }
 
   /**
@@ -675,9 +752,18 @@ export class AccountRecordSync implements AccountRecords {
     this.deps.run(
       "account_records.start",
       async () => {
-        await this.listFirst();
-        if (this.gapOwed) {
-          this.gapOwed = false;
+        try {
+          await this.listFirst();
+        } finally {
+          // A gap named before the device served and not covered by the first listing (or a
+          // first listing that failed): its own listing runs now; with none owed, the engine
+          // is answered.
+          // MUTATION: left out — a device that listed before never heals a gap named meanwhile.
+          if (this.gapMark !== null) this.healGap();
+          else this.settleGapRecovery();
+        }
+        if (this.gapOwedUnmarked) {
+          this.gapOwedUnmarked = false;
           await this.listWhole("gap");
         }
         // The fetches a failure or a kill left owed (migration 0366).
@@ -692,6 +778,8 @@ export class AccountRecordSync implements AccountRecords {
   dispose(): void {
     this.idKey?.fill(0);
     this.idKey = null;
+    // The engine's continuation must not wait on a stack that ended.
+    this.settleGapRecovery();
   }
 
   private drain(): void {
@@ -822,7 +910,11 @@ export class AccountRecordSync implements AccountRecords {
   }
 
   /** Read every record the server holds and lay the lot in one transaction. */
-  async listWhole(why: "first" | "gap"): Promise<void> {
+  async listWhole(why: "first" | "gap" | "asked"): Promise<void> {
+    // The mark this listing covers is the one standing BEFORE its first request: every event
+    // at or below it was committed with its record before the gap answer named it.
+    // MUTATION: read after the pages — a mark named mid-listing is passed without being read.
+    const covers = this.gapMark;
     const all: ServerRecord[] = [];
     let after: string | null = null;
     for (;;) {
@@ -832,8 +924,15 @@ export class AccountRecordSync implements AccountRecords {
       after = page.records[page.records.length - 1].record_id;
     }
     const listed = new Set(all.map(r => r.record_id));
-    await this.lay(all, listed);
-    logger.info("account_records.listed", { why, records: all.length });
+    await this.lay(all, listed, covers);
+    if (covers !== null) {
+      this.coveredThrough = Math.max(this.coveredThrough, covers);
+      if (this.gapMark !== null && this.gapMark <= covers) {
+        this.gapMark = null;
+        this.settleGapRecovery();
+      }
+    }
+    logger.info("account_records.listed", { why, records: all.length, cursor_to: covers });
   }
 
   /**
@@ -841,7 +940,11 @@ export class AccountRecordSync implements AccountRecords {
    * for a whole listing, is every id the server holds: a record this device holds at a server
    * version and the listing lacks is gone.
    */
-  private async lay(records: ServerRecord[], listed: Set<string> | null): Promise<void> {
+  private async lay(
+    records: ServerRecord[],
+    listed: Set<string> | null,
+    covers: number | null = null,
+  ): Promise<void> {
     const self = this.self();
     /** Fetched and refused by name: the fetch owed for them is done, the record stays as held. */
     const unreadable: Array<{ recordId: string; version: number }> = [];
@@ -899,6 +1002,10 @@ export class AccountRecordSync implements AccountRecords {
         // fetched: the listing is no answer to a change it did not see.
         // MUTATION: every intent cleared — a change made while the first listing ran is lost.
         await this.deps.repo.markListed(this.now(), tx);
+        // The topic's cursor to the mark, in the listing's own transaction: never one without
+        // the other. A MAX, so a cursor already past the mark stays.
+        // MUTATION: written after the commit — a crash between them leaves the gap for good.
+        if (covers !== null) await this.deps.syncState.setLastSeq(recordsTopic(self), covers, tx);
         tx.emit(ACCOUNT_RECORDS_LISTED);
       }
     });

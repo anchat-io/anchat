@@ -3664,6 +3664,7 @@ export async function createLocalFirstInfra(
   // the local tables the screens read in the transaction that writes them.
   const accountRecords = new AccountRecordSync({
     selfUserId: () => opts.currentUserId ?? null,
+    syncState: syncStateRepo,
     // A sibling of the primary may now keep the account's doors (`dutyHere`): the pass runs.
     onCurrent: () => emitter.emit(ACCOUNT_RECORDS_CURRENT),
     ownDeviceId: async () => {
@@ -3727,9 +3728,13 @@ export async function createLocalFirstInfra(
       if (userId) await noteRestoreServing(tx, userId, Date.now());
     },
   });
-  // Answers the snapshot's run, joined when one is already running, so the
-  // engine can read the topic again once the run brought its cursor to the mark.
-  const recoverFromSyncGap = (topic: string): Promise<void> | undefined => {
+  // Answers the snapshot's run, joined when one is already running, or the records'
+  // whole listing, so the engine can read the topic again once the run or the listing
+  // brought its cursor to the mark.
+  const recoverFromSyncGap = (
+    topic: string,
+    prunedThroughSeq: number | null = null,
+  ): Promise<void> | undefined => {
     const selfUserId = opts.currentUserId ?? null;
     if (!selfUserId) return;
     if (!self) {
@@ -3737,10 +3742,11 @@ export async function createLocalFirstInfra(
       return;
     }
     // The records topic's gap is read back whole from the records themselves,
-    // never from a snapshot: the server's snapshot holds none.
+    // never from a snapshot: the server's snapshot holds none. The listing moves the
+    // topic's cursor to the mark, and its answer is what the engine waits for.
+    // MUTATION: not returned — the engine never reads the topic again after the heal.
     if (topic === recordsTopic(selfUserId)) {
-      accountRecords.onTopicGap(topic);
-      return;
+      return accountRecords.onTopicGap(topic, prunedThroughSeq);
     }
     logger.warn("sync.gap_recovery_backfill", { topic });
     return lifetime.job(
@@ -4311,7 +4317,7 @@ export async function createLocalFirstInfra(
     requestRecordsPull: () =>
       lifetime.run(
         "profile.escrow_records_pull",
-        () => accountRecords.listWhole("gap"),
+        () => accountRecords.listWhole("asked"),
         err => logStepFailure("profile.escrow_records_pull_failed", err),
       ),
     signerKey: profileSignerKey,
