@@ -910,7 +910,7 @@ function openStep<T>(step: string, work: Promise<T>): Promise<T> {
 async function rollBackOrphanTransaction(handle: SQLiteDatabase): Promise<boolean> {
   const open = await openStep("isInTransaction", handle.isInTransactionAsync());
   if (!open) return false;
-  await openStep("ROLLBACK", handle.runAsync("ROLLBACK"));
+  await openStep("ROLLBACK", handle.execAsync("ROLLBACK"));
   logger.warn("db.orphan_transaction_rolled_back", { context_id: JS_CONTEXT_ID });
   return true;
 }
@@ -2178,9 +2178,16 @@ export class LocalDb {
       lease.live();
       // BEGIN issued: until it answers, the connection may or may not be
       // mid-transaction, and a lane that gives up on this turn owes a ROLLBACK.
+      // BEGIN, COMMIT and ROLLBACK bind nothing, so each is one native call
+      // (`execAsync`, sqlite3_exec) instead of a prepare, a run and a finalize, each
+      // of which waits for the JS thread. A refusal throws SQLite's bare message, where
+      // a run threw it as "Error code N: <message>"; `noteNativeFailure` matches the
+      // message itself, so it classifies both alike, but a device log of a refused
+      // BEGIN or COMMIT names `NativeDatabase.execAsync` and carries no code prefix.
+      // MUTATION: `runAsync` — every transaction of the app pays four more round trips.
       lease.transactionOpen = true;
       try {
-        const begin = handle.runAsync("BEGIN");
+        const begin = handle.execAsync("BEGIN");
         await (timed ? timed(begin) : begin);
       } catch (err) {
         // An ANSWERED refusal: this BEGIN started nothing, so there is nothing
@@ -2200,7 +2207,7 @@ export class LocalDb {
           await recordErasureCheckpointOwed(tx, new Date().toISOString());
         }
         lease.live();
-        const commit = handle.runAsync("COMMIT");
+        const commit = handle.execAsync("COMMIT");
         await (timed ? timed(commit) : commit);
         lease.transactionOpen = false;
         committed = true;
@@ -2213,7 +2220,7 @@ export class LocalDb {
         // original failure is the one reported; the rollback's is said.
         if (!committed && !lease.stalledError) {
           try {
-            await handle.runAsync("ROLLBACK");
+            await handle.execAsync("ROLLBACK");
             lease.transactionOpen = false;
           } catch (rollbackErr) {
             this.noteNativeFailure(rollbackErr, "transaction", "ROLLBACK", handle);
@@ -2373,7 +2380,7 @@ export class LocalDb {
     kind: StatementKind,
   ): Promise<void> {
     try {
-      await turn.guard(handle.runAsync("ROLLBACK"));
+      await turn.guard(handle.execAsync("ROLLBACK"));
     } catch (err) {
       if (isDbStall(err)) {
         // This turn stalled too: the connection is not answering at all.

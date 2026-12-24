@@ -88,18 +88,26 @@ async function openDb(): Promise<{ db: LocalDb; raw: DatabaseSync; reads: ReadCo
       reads.inFlight -= 1;
       return rows;
     };
+  // BEGIN and ROLLBACK are counted on either call that could carry them.
+  const control = (sql: string) => {
+    if (sql === "BEGIN") reads.begins += 1;
+    if (sql === "ROLLBACK") {
+      if (reads.failRollback) {
+        reads.failRollback = false;
+        throw new Error("the ROLLBACK was refused");
+      }
+      reads.rollbacks += 1;
+    }
+  };
   const adapter = {
     ...base,
     runAsync: async (sql: string, ...args: unknown[]) => {
-      if (sql === "BEGIN") reads.begins += 1;
-      if (sql === "ROLLBACK") {
-        if (reads.failRollback) {
-          reads.failRollback = false;
-          throw new Error("the ROLLBACK was refused");
-        }
-        reads.rollbacks += 1;
-      }
+      control(sql);
       return base.runAsync(sql, ...args);
+    },
+    execAsync: async (sql: string) => {
+      control(sql);
+      return base.execAsync(sql);
     },
     getFirstAsync: counted(base.getFirstAsync),
     getAllAsync: counted(base.getAllAsync),

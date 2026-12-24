@@ -13,8 +13,11 @@
  * RULE FOR THIS FILE: every assertion traces to an invariant the source
  * states.
  */
+import { DatabaseSync } from "node:sqlite";
+import { LocalDb } from "@/infrastructure/db/LocalDb";
+import { ChangeEmitter } from "@/infrastructure/db/changeEmitter";
 import { LOCAL_MIGRATIONS } from "../../db/migrations/_generated/local";
-import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
+import { makeLocalDb, nodeSqliteAdapter, type LocalDbFixture } from "../helpers/localDb";
 
 let f: LocalDbFixture;
 beforeEach(async () => {
@@ -130,6 +133,49 @@ describe("transactions", () => {
     // load-bearing. Each begin must be followed by its own end.
     expect(order).toEqual(["t1:begin", "t1:end", "t2:begin", "t2:end", "t3:begin", "t3:end"]);
     expect(await f.db.getAll("SELECT topic FROM local_sync_state")).toHaveLength(3);
+  });
+
+  it("BEGIN, COMMIT and ROLLBACK are one native call each", async () => {
+    // A statement run with arguments is a prepare, a run and a finalize, each answered on the JS
+    // thread; BEGIN, COMMIT and ROLLBACK bind nothing and go as one call.
+    const raw = new DatabaseSync(":memory:");
+    const base = nodeSqliteAdapter(raw, []);
+    const calls: string[] = [];
+    const db = new LocalDb(new ChangeEmitter(), {
+      openFn: async () => ({
+        ...base,
+        runAsync: (sql: string, ...args: unknown[]) => {
+          calls.push(`run ${sql}`);
+          return base.runAsync(sql, ...args);
+        },
+        execAsync: (sql: string) => {
+          calls.push(`exec ${sql}`);
+          return base.execAsync(sql);
+        },
+      }),
+    });
+    await db.initialize();
+    calls.length = 0;
+    const insert = "INSERT INTO local_sync_state (topic, last_seq) VALUES ('a', 1)";
+    await db.runInTransaction(async tx => {
+      await tx.execute(insert);
+    });
+    await db
+      .runInTransaction(async tx => {
+        await tx.execute(insert);
+      })
+      .catch(() => undefined);
+    // MUTATION (`runAsync("BEGIN")`): "run BEGIN", three native calls on a device.
+    expect(calls).toEqual([
+      "exec BEGIN",
+      `run ${insert}`,
+      "exec COMMIT",
+      "exec BEGIN",
+      `run ${insert}`,
+      "exec ROLLBACK",
+    ]);
+    expect(raw.prepare("SELECT COUNT(*) AS n FROM local_sync_state").get()).toEqual({ n: 1 });
+    await db.close();
   });
 });
 

@@ -74,7 +74,11 @@ export function nodeSqliteAdapter(db: DatabaseSync, executed: string[]) {
       db.prepare(sql).get(...(bind(flatten(args)) as never[])) ?? null,
     getAllAsync: async (sql: string, ...args: unknown[]) =>
       db.prepare(sql).all(...(bind(flatten(args)) as never[])),
+    // The same boundary and record as `runAsync`: LocalDb issues BEGIN, COMMIT and
+    // ROLLBACK through here, and "the emit fires after the commit" is read from the record.
     execAsync: async (sql: string) => {
+      await tick();
+      executed.push(sql);
       db.exec(sql);
     },
     // Asked of SQLite itself, as `SQLiteDatabase.isInTransactionAsync` is:
@@ -101,7 +105,7 @@ export interface LocalDbFixture {
   /** Direct handle, for arranging or inspecting without the code under test. */
   raw: DatabaseSync;
   /**
-   * Every statement run through the adapter, in order.
+   * Every statement run through the adapter (`runAsync`, `execAsync`), in order.
    *
    * This is how "the emit fires AFTER the commit" is checked. Reading row
    * counts from inside a listener CANNOT prove it here: node:sqlite is one

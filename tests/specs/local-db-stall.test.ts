@@ -224,6 +224,29 @@ describe("a transaction that never settles", () => {
     expect(f.inTransaction()).toBe(false);
   });
 
+  it("the owed ROLLBACK, like the BEGIN and the COMMIT, is one native call", async () => {
+    const exec = jest.spyOn(f.adapter, "execAsync");
+    const run = jest.spyOn(f.adapter, "runAsync");
+    f.stuck.match = /^COMMIT/;
+    const tx = outcome(
+      f.db.runInTransaction(async t => {
+        await t.execute(`INSERT INTO lane_probe (id) VALUES ('A')`);
+      }),
+    );
+    await settle();
+    await pass(LANE_TURN_BOUND_MS);
+    expect(tx.state).toBe("failed");
+
+    f.stuck.match = null;
+    await f.db.execute(`INSERT INTO lane_probe (id) VALUES ('C')`);
+    expect(exec.mock.calls.map(c => c[0])).toEqual(["BEGIN", "COMMIT", "ROLLBACK"]);
+    expect(run.mock.calls.map(c => c[0])).toEqual([
+      `INSERT INTO lane_probe (id) VALUES ('A')`,
+      `INSERT INTO lane_probe (id) VALUES ('C')`,
+    ]);
+    expect(f.rows()).toEqual(["C"]);
+  });
+
   it("a transaction the lane gave up on cannot reach the connection again", async () => {
     const reached = deferred();
     const later = deferred();
