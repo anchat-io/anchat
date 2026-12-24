@@ -11,6 +11,7 @@
  * line that says one is an info; the next pass does the work. A deadline that fires on time
  * keeps its name and its level.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import {
   DoorSocketError,
   DoorSocketPool,
@@ -313,7 +314,7 @@ describe("the lines said on the return", () => {
       sync = new ProfileSync({
         selfUserId: () => SELF,
         acts: () => true,
-        readRelationOf: async () => "delivery",
+        readRelationsOf: relationsBy(() => "delivery"),
         doorProfiles: {
           read: async () => {
             throw err;

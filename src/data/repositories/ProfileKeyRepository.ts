@@ -312,18 +312,19 @@ export class ProfileKeyRepository {
    * itself, not left. Who may be shown the requester is the server's CURRENT admin list for each
    * (`join-request.admins`), read when an account that is not on the list wants the profile.
    */
-  async listPendingJoinRequests(selfUserId: string, tx: Tx): Promise<PendingJoinRequest[]> {
-    const rows = await tx.getAll<{
-      conversation_id: string;
-      participant_id: string;
-      joined_at: string;
-    }>(
-      `SELECT conversation_id, participant_id, joined_at FROM conversation_participants
+  async listPendingJoinRequests(
+    selfUserId: string,
+    via: Tx | "fresh",
+  ): Promise<PendingJoinRequest[]> {
+    type Row = { conversation_id: string; participant_id: string; joined_at: string };
+    const sql = `SELECT conversation_id, participant_id, joined_at FROM conversation_participants
         WHERE user_id = ? AND acceptance_status = 'PENDING'
           AND requested_by = user_id AND left_at IS NULL
-        ORDER BY conversation_id`,
-      [selfUserId],
-    );
+        ORDER BY conversation_id`;
+    const rows =
+      via === "fresh"
+        ? await this.db.getAllFresh<Row>(sql, [selfUserId])
+        : await via.getAll<Row>(sql, [selfUserId]);
     return rows.map(r => ({
       conversationId: r.conversation_id,
       // A re-request after a rejection reuses the participant row with a fresh `joined_at`
@@ -337,6 +338,31 @@ export class ProfileKeyRepository {
    * (approved, rejected, withdrawn, the group gone). The audience already ignores them; this
    * keeps the table from holding who an old request asked.
    */
+  /**
+   * Whether `pruneJoinAdmins` has anything to delete: an admin list or a re-read record held for
+   * a request that is no longer this account's own PENDING one. Read on the write connection, the
+   * same two tests as the deletes, so a pass with nothing to prune opens no transaction.
+   */
+  async joinAdminsStale(selfUserId: string): Promise<boolean> {
+    const row = await this.db.getFresh<{ stale: number }>(
+      `SELECT (EXISTS (SELECT 1 FROM profile_join_admins
+                        WHERE conversation_id NOT IN (
+                          SELECT conversation_id FROM conversation_participants
+                           WHERE user_id = ? AND acceptance_status = 'PENDING'
+                             AND requested_by = user_id AND left_at IS NULL))
+               OR EXISTS (SELECT 1 FROM profile_join_rereads
+                           WHERE NOT EXISTS (
+                             SELECT 1 FROM conversation_participants p
+                              WHERE p.user_id = ? AND p.acceptance_status = 'PENDING'
+                                AND p.requested_by = p.user_id AND p.left_at IS NULL
+                                AND p.conversation_id = profile_join_rereads.conversation_id
+                                AND p.participant_id || '|' || p.joined_at
+                                    = profile_join_rereads.request_key))) AS stale`,
+      [selfUserId, selfUserId],
+    );
+    return row?.stale === 1;
+  }
+
   async pruneJoinAdmins(selfUserId: string, tx: Tx): Promise<number> {
     const { rowsAffected } = await tx.execute(
       `DELETE FROM profile_join_admins
@@ -517,6 +543,15 @@ export class ProfileKeyRepository {
       },
       sentAt: r.sent_at,
     }));
+  }
+
+  /** Whether any record of an epoch BELOW `epoch` is held, read on the write connection. */
+  async hasGrantedOutBelow(epoch: number): Promise<boolean> {
+    const row = await this.db.getFresh<{ c: number }>(
+      `SELECT 1 AS c FROM profile_grants_out WHERE epoch < ? LIMIT 1`,
+      [epoch],
+    );
+    return row !== null;
   }
 
   /** Every record of an epoch BELOW `epoch`: who held the key a rotation just replaced. */

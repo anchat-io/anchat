@@ -16,6 +16,7 @@
 jest.mock("@react-native-async-storage/async-storage", () => ({}));
 jest.mock("@/infrastructure/CompositionRoot", () => ({ getLocalFirstInfra: () => ({}) }));
 
+import { relationsBy } from "../helpers/profileFixture";
 import { toBase64 } from "@/data/crypto/utils/encoding";
 import {
   controlPayloadCapacity,
@@ -618,7 +619,7 @@ describe("ProfileSync: `owner-changed` is read even inside a run that already re
       selfUserId: () => SELF,
       acts: () => true,
       // Nobody here is a contact: every profile is the account plane's.
-      readRelationOf: async () => "account",
+      readRelationsOf: relationsBy(() => "account"),
       doorProfiles: {
         read: async () => {
           throw new Error("no contact here");

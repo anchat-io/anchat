@@ -10,6 +10,7 @@
  *  3. A call unblock made by another device: the doors this device silenced under the block
  *     ring again (the mirror).
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { requestDm } from "@/core/use-cases/dm/requestDm";
 import { acceptDm } from "@/core/use-cases/dm/acceptDm";
 import { PROFILE_INCOGNITO_CHANGED } from "@/core/use-cases/settings";
@@ -101,7 +102,7 @@ describe("1. Ghost Trail turned on by another device re-flags the doors this one
     new ProfileSync({
       selfUserId: () => self,
       acts: () => true,
-      readRelationOf: async () => "account",
+      readRelationsOf: relationsBy(() => "account"),
       doorProfiles: {
         read: async () => {
           throw new Error("no contact here");

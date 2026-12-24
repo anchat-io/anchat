@@ -12,6 +12,7 @@
  * Two halves, one spec: the ADMIN's device asks (ProfileSync → onKeyMissing → a want to the requester,
  * for a row that is a PENDING requester), the REQUESTER's device decides.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { MAIL_KIND_PROFILE_WANT, encodeProfileWant } from "@/data/crypto/v2/profileGrant";
 import { PROFILE_TIER_CARD, PROFILE_TIER_FULL } from "@/data/crypto/v2/profileKeys";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
@@ -271,7 +272,7 @@ describe("the admin's side: a row for a PENDING requester is wanted like any row
       selfUserId: () => SELF,
       acts: () => true,
       // Nobody here is a contact: every profile is the account plane's.
-      readRelationOf: async () => "account",
+      readRelationsOf: relationsBy(() => "account"),
       doorProfiles: {
         read: async () => {
           throw new Error("no contact here");

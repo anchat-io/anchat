@@ -16,6 +16,7 @@ import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 import { allowCoMemberState } from "../helpers/coMemberSchema";
 import {
   bindPlaneOf,
+  committedReadRelationsOf,
   readRelationOf,
   relatedUserSql,
   relationOf,
@@ -292,6 +293,98 @@ describe("the author of a public group's message, with no participant row of the
     contact("pal", "active");
     expect(await readRelationOf("pal")).toBe("delivery");
     expect(await relationOf("pal")).toBe("delivery");
+  });
+});
+
+describe("committedReadRelationsOf: a batch's relations in one statement", () => {
+  it("answers every id as readRelationOf does, with one read of the write connection", async () => {
+    conversation("g1", "GROUP");
+    participant("g1", ME);
+    participant("g1", "gus");
+    for (const [peer, state] of [
+      ["act", "active"],
+      ["inc", "requested_in"],
+      ["co", "co_member"],
+      ["gone", "closed"],
+      ["solo", "requested_out"],
+    ] as const) {
+      contact(peer, state);
+    }
+    participant("g1", "dana");
+    contact("dana", "requested_out");
+    // An admin a pending join request of this account asked.
+    conversation("g2", "GROUP");
+    participant("g2", ME);
+    f.raw
+      .prepare(
+        `UPDATE conversation_participants SET acceptance_status = 'PENDING', requested_by = ?
+          WHERE conversation_id = 'g2' AND user_id = ?`,
+      )
+      .run(ME, ME);
+    f.raw
+      .prepare(`INSERT INTO profile_join_admins (conversation_id, admin_user_id) VALUES ('g2', ?)`)
+      .run("boss");
+    // Authors: a former member of a public group, a private group's, a DM's, a notice's.
+    authored("g1", "former");
+    conversation("pg", "GROUP", "sender-keys");
+    authored("pg", "priv");
+    conversation("dm", "DIRECT");
+    authored("dm", "dmpeer");
+    authored("g1", "noticed", "notice-1", { contentType: "SYSTEM", encryptionVersion: 0 });
+    // A private group's co-member alone.
+    participant("pg", "pgmember");
+    const ids = [
+      ME,
+      "gus",
+      "act",
+      "inc",
+      "co",
+      "gone",
+      "solo",
+      "dana",
+      "boss",
+      "former",
+      "priv",
+      "dmpeer",
+      "noticed",
+      "pgmember",
+      "stranger",
+    ];
+    const freshReads = jest.spyOn(f.db, "getAllFresh");
+    const batch = await committedReadRelationsOf(ids);
+    expect(freshReads).toHaveBeenCalledTimes(1);
+    freshReads.mockRestore();
+    // MUTATION: any term of `decide` left out of, or reordered in, the batch — one of these ids
+    //   answers otherwise than the decider every other reader asks.
+    for (const id of ids) expect([id, batch.get(id)]).toEqual([id, await readRelationOf(id)]);
+    expect(batch.get("dana")).toBe("account");
+    expect(batch.get("former")).toBe("account");
+    expect(batch.get("gone")).toBe("none");
+  });
+});
+
+describe("committedReadRelationsOf stops at the first term that holds", () => {
+  it("never walks the messages of an account an earlier term already decided", async () => {
+    conversation("g1", "GROUP");
+    participant("g1", ME);
+    participant("g1", "gus");
+    contact("act", "active");
+    authored("g1", "former");
+    // The messages table replaced by one that fails the statement the moment a row of it is
+    // looked at: a contact or a co-member must be decided before it is reached.
+    f.raw.exec(`ALTER TABLE messages RENAME TO messages_kept`);
+    f.raw.exec(
+      `CREATE VIEW messages AS
+         SELECT json('not json') AS sender_id, 'g1' AS conversation_id,
+                'TEXT' AS content_type, 4 AS encryption_version`,
+    );
+    // MUTATION: every term evaluated for every id (no CASE) — the author term walks the
+    //   messages of the contact and of the co-member too, and the trap fails the read.
+    const batch = await committedReadRelationsOf(["act", "gus"]);
+    expect(batch.get("act")).toBe("delivery");
+    expect(batch.get("gus")).toBe("account");
+    // An id no earlier term decides reaches the messages: the trap is live.
+    await expect(committedReadRelationsOf(["former"])).rejects.toThrow(/JSON/i);
   });
 });
 

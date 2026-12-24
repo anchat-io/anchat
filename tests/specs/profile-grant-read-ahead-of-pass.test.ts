@@ -11,6 +11,7 @@
  * The real service over real SQLite, the real key repository and the real row writer; the
  * transport, the door reads and the signer lookup are scripted.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { PROFILE_TIER_CARD } from "@/data/crypto/v2/profileKeys";
 import { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
 import type { DoorProfileReading } from "@/infrastructure/delivery/doorProfile";
@@ -80,7 +81,7 @@ function makeSync(): ProfileSync {
   return new ProfileSync({
     selfUserId: () => "admin",
     acts: () => true,
-    readRelationOf: async id => (CONTACTS.has(id) ? "delivery" : "account"),
+    readRelationsOf: relationsBy(id => (CONTACTS.has(id) ? "delivery" : "account")),
     doorProfiles: {
       // Carol's door read holds until the test lets it go: the pass is mid-read.
       read: async (id): Promise<DoorProfileReading> => {

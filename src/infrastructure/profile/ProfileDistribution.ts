@@ -224,6 +224,8 @@ export interface ProfileDistributionDeps {
     | "deleteGrantedOut"
     | "grantedOutAt"
     | "listGrantedOut"
+    | "joinAdminsStale"
+    | "hasGrantedOutBelow"
     | "deleteGrantsBelow"
     | "forgetGrantedOut"
     | "listGrantedOutTo"
@@ -429,6 +431,11 @@ function deviceKey(userId: string, deviceId: string): string {
   return `${userId}\n${deviceId}`;
 }
 
+/** One recorded grant's identity, as its record is unique: the device and the tier (the epoch is the pass's). */
+function grantRecordKey(userId: string, deviceId: string, tier: number): string {
+  return `${userId}\n${deviceId}\n${tier}`;
+}
+
 export class ProfileDistribution {
   private rerun: ReconcileScope[] = [];
   private draining = false;
@@ -591,20 +598,28 @@ export class ProfileDistribution {
     const own = await this.deps.keys.getOwnFresh(self);
     if (!own) return; // no root on this device: nothing to give (see `ownerKeyMissing`)
 
-    // A join request that was answered or withdrawn no longer asks anyone.
-    const pendingJoins = await this.deps.db.runInTransaction(async tx => {
-      await this.deps.keys.pruneJoinAdmins(self, tx);
-      // ... and what was remembered of its re-reads goes with it (the table is pruned by
-      // `pruneJoinAdmins`; this is the process-local part).
-      const pending = await this.deps.keys.listPendingJoinRequests(self, tx);
-      this.dropEndedJoinRereads(pending);
-      return pending;
-    });
+    // A join request that was answered or withdrawn no longer asks anyone. The deletes run, in
+    // their transaction, only when the admins or re-reads held name a request no longer pending
+    // (one read first): nearly every pass holds nothing to prune.
+    // MUTATION: pruned in a transaction every pass — two deletes that change nothing, each pass.
+    const pendingJoins = (await this.deps.keys.joinAdminsStale(self))
+      ? await this.deps.db.runInTransaction(async tx => {
+          await this.deps.keys.pruneJoinAdmins(self, tx);
+          return this.deps.keys.listPendingJoinRequests(self, tx);
+        })
+      : await this.deps.keys.listPendingJoinRequests(self, "fresh");
+    // ... and what was remembered of its re-reads goes with it (the table is pruned by
+    // `pruneJoinAdmins`; this is the process-local part).
+    this.dropEndedJoinRereads(pendingJoins);
     // Records of an older epoch are owed the current one (a landing that crashed before it, or
-    // records an earlier build kept back under Ghost Trail): one rule, `regrantNewEpoch`.
-    await this.deps.db.runInTransaction(tx =>
-      this.regrantNewEpoch(tx, { userId: self, epoch: own.epoch }),
-    );
+    // records an earlier build kept back under Ghost Trail): one rule, `regrantNewEpoch`, in a
+    // transaction opened only when such a record is held (it reads them again there).
+    // MUTATION: opened every pass — a transaction that finds nothing, every pass.
+    if (await this.deps.keys.hasGrantedOutBelow(own.epoch)) {
+      await this.deps.db.runInTransaction(tx =>
+        this.regrantNewEpoch(tx, { userId: self, epoch: own.epoch }),
+      );
+    }
     const audience = await readAudience(this.freshReader(), self);
     const conversations = new Set<string>();
     const joinRequests = new Set<string>();
@@ -683,6 +698,17 @@ export class ProfileDistribution {
     // The join grants are queued (or found owed nothing): the rest of the pass needs no hold.
     joinGranted?.();
     for (const outcome of granted.values()) count(outcome);
+    // The grants already recorded at this epoch, read once for the pass: a device that holds one
+    // opens no transaction (its record would be a no-op there). One without is granted in its
+    // own transaction, which records it or finds it recorded meanwhile.
+    // MUTATION: a transaction per device whatever is recorded — every device of the audience,
+    //   at the first pass of every launch.
+    const recorded = new Set(
+      (await this.deps.keys.listGrantedOut(own.epoch)).map(g =>
+        grantRecordKey(g.recipientUserId, g.recipientDeviceId, g.tier),
+      ),
+    );
+    const grantTransactionsBefore = this.grantTransactions;
     for (const entry of audience.values()) {
       // Granted above, in this pass. The ledger would make a second grant a no-op, but not its
       // door and roster questions, nor its outcome counted twice: skipped by name.
@@ -697,7 +723,16 @@ export class ProfileDistribution {
       // grant to every contact device the primary already granted.
       const byPresence = primary && automatic && eligibleUnasked(entry, incognito);
       if (!byAct && !byPresence) continue;
-      count(await this.grantAllDevices(self, own.epoch, entry));
+      count(await this.grantAllDevices(self, own.epoch, entry, "never", recorded));
+    }
+    // Development builds only: what the walk of the audience cost the write connection.
+    if (__DEV__) {
+      logger.debug("profile.pass_counts", {
+        automatic,
+        holders: audience.size,
+        grants_recorded: recorded.size,
+        grant_transactions: this.grantTransactions - grantTransactionsBefore,
+      });
     }
     if (waitsForRelations > 0 && !this.awaitingRelations) {
       // Not a failed pass and not a door-less contact: the doors are not loaded yet. A state of
@@ -856,6 +891,8 @@ export class ProfileDistribution {
   }
 
   private lastSignature = "";
+  /** Development builds' count of the grant transactions opened (`profile.pass_counts`). */
+  private grantTransactions = 0;
   /**
    * A pass met `relations-not-wired` (this account's doors not built yet): the delivery plane's
    * holders were judged by nobody. In the signature, so the pass is remembered while it lasts and
@@ -1149,6 +1186,8 @@ export class ProfileDistribution {
      * admins — the card would otherwise wait for the next start of the app).
      */
     replace: "never" | "always" | "parked" = "never",
+    /** The grants recorded at `epoch` as the pass read them (`grantRecordKey`): skipped when `never`. */
+    recorded?: ReadonlySet<string>,
   ): Promise<GrantOutcome> {
     // A contact the delivery plane holds no door to for a grant: nothing is queued. The verified
     // roster this device HOLDS still names its devices (`devicesOf` asks a door only when it must
@@ -1236,6 +1275,13 @@ export class ProfileDistribution {
         recipientDeviceId: d.deviceId,
         tier: entry.tier,
       };
+      if (
+        replace === "never" &&
+        recorded?.has(grantRecordKey(entry.userId, d.deviceId, entry.tier))
+      ) {
+        continue;
+      }
+      this.grantTransactions += 1;
       await this.deps.db.runInTransaction(async tx => {
         if (replace === "always" || (replace === "parked" && (await this.grantParked(grant, tx)))) {
           await this.deps.keys.deleteGrantedOut(grant, tx);

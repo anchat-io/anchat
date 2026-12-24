@@ -1023,3 +1023,54 @@ describe("decoding what the service sends", () => {
     expect([m.root?.epoch, m.root?.version, m.pairCode, m.pairCodeSeq]).toEqual([1, 0, "", 0]);
   });
 });
+
+describe("a pass that finds every grant already recorded", () => {
+  it("opens no transaction at the first pass of a launch", async () => {
+    await h.giveRoot(3);
+    dm("bob");
+    dm("cara");
+    await h.dist.reconcile(AUTO);
+    expect(h.mail()).toHaveLength(4);
+    // A cold start: the signature it compares with is in memory, so its first pass walks the
+    // whole audience again.
+    const cold = h.newDist();
+    const txs = jest.spyOn(h.db.db, "runInTransaction");
+    try {
+      await cold.reconcile(AUTO);
+      // MUTATION: a transaction per device whose only statement records nothing — four here;
+      //   or the join prune and the older-epoch regrant opened whatever they find — two more.
+      expect(txs).not.toHaveBeenCalled();
+    } finally {
+      txs.mockRestore();
+    }
+    expect(h.mail()).toHaveLength(4);
+  });
+
+  it("opens one for a device that has none, and grants it", async () => {
+    await h.giveRoot(3);
+    dm("bob");
+    await h.dist.reconcile(AUTO);
+    h.setDevices("bob", ["bob-1", "bob-2", "bob-3"]);
+    const cold = h.newDist();
+    const txs = jest.spyOn(h.db.db, "runInTransaction");
+    try {
+      await cold.reconcile(AUTO);
+      expect(txs).toHaveBeenCalledTimes(1);
+    } finally {
+      txs.mockRestore();
+    }
+    expect(h.mail().map(m => m.recipientDeviceId)).toEqual(["bob-1", "bob-2", "bob-3"]);
+  });
+
+  it("prunes the admins of a join request that ended, and only then", async () => {
+    await h.giveRoot(3);
+    conversation(h, "g-ended", "GROUP", "owner");
+    await h.db.runInTransaction(tx => h.keys.replaceJoinAdmins("g-ended", ["boss"], tx));
+    // No pending request of this account in that group: the admins held are stale.
+    expect(await h.keys.joinAdminsStale(SELF)).toBe(true);
+    await h.dist.reconcile(AUTO);
+    // MUTATION: the stale check answering "nothing to prune" — the ended request's admins stay.
+    expect(await h.keys.listJoinAdmins(["g-ended"])).toEqual([]);
+    expect(await h.keys.joinAdminsStale(SELF)).toBe(false);
+  });
+});

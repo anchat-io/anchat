@@ -12,6 +12,7 @@
  * the bounds, the format is the label), `ProfileKeyring.ts`'s ("THE LAST-READ PROFILES RIDE IT"),
  * `ProfileSync.ts`'s ("WHAT IT HANDS ITS SIBLINGS") or `profileRows.ts`'s ("A SIBLING'S LAST READ").
  */
+import { relationsBy } from "../helpers/profileFixture";
 import nacl from "tweetnacl";
 
 import { toBase64, fromBase64 } from "@/data/crypto/utils/encoding";
@@ -165,7 +166,7 @@ async function device(server: ReturnType<typeof makeServer>): Promise<Device> {
     acts: () => true,
     rpc: server as never,
     // Marta is a contact: her profile is read through her door, nowhere else.
-    readRelationOf: async () => "delivery",
+    readRelationsOf: relationsBy(() => "delivery"),
     doorProfiles: {
       read: async () =>
         door.profile

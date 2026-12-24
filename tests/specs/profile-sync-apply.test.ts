@@ -8,6 +8,7 @@
  * three facts — the row's profile columns are UNTOUCHED, the state is its OWN
  * name, and nothing of the blob's content reaches the log.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import type { ProfileField } from "@/core/use-cases/profile/profileContent";
 import { ConversationParticipantRepository } from "@/data/repositories/ParticipantRoomRepositories";
 import { MessageRepository } from "@/data/repositories/MessageRepository";
@@ -69,7 +70,7 @@ function makeSync(over: Partial<ProfileSyncDeps> = {}): ProfileSync {
     selfUserId: () => null,
     acts: () => true,
     // Nobody here is a contact: every profile is the account plane's.
-    readRelationOf: async () => "account",
+    readRelationsOf: relationsBy(() => "account"),
     doorProfiles: {
       read: async () => {
         throw new Error("no contact here");
@@ -206,6 +207,25 @@ describe("a profile is written once it has passed the whole reader rule", () => 
     );
     await ask(makeSync());
     expect(logged.join("\n")).not.toMatch(/Zorro|Quillfeather|secret bio|Marta/);
+  });
+});
+
+describe("a batch's relations", () => {
+  it("are read in one call for the whole batch", async () => {
+    stub(owner.userId);
+    await grant(PROFILE_TIER_FULL, 2, fullKeyOf(owner, 2));
+    serve(publishAs(owner, contentOf(), 2, 5));
+    const batches: string[][] = [];
+    await ask(
+      makeSync({
+        readRelationsOf: async ids => {
+          batches.push([...ids]);
+          return new Map(ids.map(id => [id, "account" as const]));
+        },
+      }),
+    );
+    expect(batches).toEqual([[owner.userId]]);
+    expect(row(owner.userId)).toMatchObject({ username: "Marta", profile_version: 5 });
   });
 });
 

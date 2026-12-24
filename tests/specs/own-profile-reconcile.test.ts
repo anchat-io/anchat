@@ -10,6 +10,7 @@
  *
  * Real SQLite, the real outbox, key repository and flusher; the server is scripted.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
@@ -176,7 +177,7 @@ describe("ProfileSync: the own read that answers not_published reconciles the ow
     const s = new ProfileSync({
       selfUserId: () => ME,
       acts: () => true,
-      readRelationOf: async () => "account",
+      readRelationsOf: relationsBy(() => "account"),
       doorProfiles: { read: async () => ({ kind: "no-door" }) as never },
       rpc: {
         invoke: (async (_op: string, p: { user_ids: string[] }) => ({

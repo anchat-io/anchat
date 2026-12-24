@@ -23,7 +23,7 @@ jest.mock("@/auth/authRpc", () => ({
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
-import { bindPlaneOf, readRelationOf } from "@/infrastructure/delivery/planeOf";
+import { bindPlaneOf, committedReadRelationsOf } from "@/infrastructure/delivery/planeOf";
 import { ProfileSync } from "@/infrastructure/profile/ProfileSync";
 import { reconcilePurgedUsers } from "@/infrastructure/sync/reconcilePurgedUsers";
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
@@ -155,7 +155,7 @@ describe("one contact, one group co-member, one looked-up stranger", () => {
     const sync = new ProfileSync({
       selfUserId: () => ME,
       acts: () => true,
-      readRelationOf,
+      readRelationsOf: committedReadRelationsOf,
       doorProfiles: {
         read: async id => {
           doorReads.push(id);

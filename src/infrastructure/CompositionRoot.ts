@@ -26,6 +26,7 @@ import {
 } from "@/infrastructure/delivery/relationsRuntime";
 import {
   committedReadRelationOf,
+  committedReadRelationsOf,
   readRelationOf,
   relationOf,
   wantRelationOf,
@@ -4153,8 +4154,8 @@ export async function createLocalFirstInfra(
     rpc,
     // A contact's profile through its door, a group co-member's by
     // `profile.fetch`, an unrelated account's not at all: `readRelationOf` and
-    // the relations' reader, bound at the merge.
-    readRelationOf,
+    // the relations' reader, bound at the merge. A batch's relations in one statement.
+    readRelationsOf: committedReadRelationsOf,
     doorProfiles: { read: async peer => (await wiredRelationsOf()).profiles.read(peer) },
     peerVanished: async input =>
       profilePeerVanished ? profilePeerVanished.vanished(input) : "unverifiable",

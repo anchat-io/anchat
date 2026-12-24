@@ -8,6 +8,7 @@
  * the door reads and `profile.fetch` are scripted. DoorProfiles is the real one
  * over a scripted door source and caller.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
 import { PROFILE_TIER_FULL } from "@/data/crypto/v2/profileKeys";
 import { PROFILE_RETRY_AFTER_MS, ProfileSync } from "@/infrastructure/profile/ProfileSync";
@@ -109,8 +110,9 @@ function makeSync(
     peerVanished,
     selfUserId: () => SELF,
     acts: () => true,
-    readRelationOf: async id =>
+    readRelationsOf: relationsBy(id =>
       id === SELF || CONTACTS.has(id) ? "delivery" : MEMBERS.has(id) ? "account" : "none",
+    ),
     doorProfiles: {
       read: async id => {
         doorReads.push(id);

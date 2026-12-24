@@ -134,7 +134,7 @@ interface PlaneSource {
    * `getFresh` on the write connection, which shows everything committed
    * (`committedReadRelationOf`).
    */
-  db: Pick<Tx, "get"> & { getFresh: Tx["get"] };
+  db: Pick<Tx, "get"> & { getFresh: Tx["get"]; getAllFresh: Tx["getAll"] };
   /**
    * The stack that bound the decider has begun closing (`InfraLifetime.closing`). From then on it
    * answers nobody: the stack's teardown closes its lifetime first and unbinds the decider only
@@ -314,6 +314,77 @@ async function decide(
 
 /** The decider's shape, for the callers that are handed it. */
 export type RelationOf = typeof relationOf;
+
+/**
+ * `committedReadRelationOf` for many accounts in ONE statement on the write connection: what a
+ * reader of a batch of profiles asks instead of up to four statements an id. The same terms in
+ * the same order as `decide` with `use: "read"` (a related contact not asked by us is
+ * `delivery`; a member of a group the server hosts, or an admin a pending join request of ours
+ * asked, is `account`; the author of a public group's message held here is `account`; a contact
+ * left is `delivery`; else `none`), each one the correlated form of its statement above, so the
+ * two are judged by the same rows. This account is `delivery`, as `decide` answers.
+ */
+export async function committedReadRelationsOf(
+  userIds: readonly string[],
+): Promise<Map<string, Relation>> {
+  if (!source)
+    throw boundStackEnded ? new StackClosedError("planeOf") : new NotWiredError("planeOf");
+  if (source.closing()) throw new StackClosedError("planeOf");
+  const out = new Map<string, Relation>();
+  const others = [...new Set(userIds)].filter(id => id !== source?.selfUserId);
+  for (const id of userIds) if (id === source.selfUserId) out.set(id, "delivery");
+  if (others.length === 0) return out;
+  const held = RELATED_STATES.filter(st => st !== "requested_out");
+  const rows = await source.db.getAllFresh<{ user_id: string; relation: Relation }>(
+    readRelationsSql(others.length, held.length),
+    [...others, ...held, source.selfUserId],
+  );
+  for (const r of rows) out.set(r.user_id, r.relation);
+  return out;
+}
+
+/**
+ * `decide`'s read terms, correlated over a list of `n` ids (`committedReadRelationsOf`), in a
+ * CASE that stops at the first term that holds, as `decide` returns at it: a contact is never
+ * looked up in the groups, the join admins or the messages it wrote (the last can be a long walk
+ * on the write connection). `held`: how many contact states answer `delivery` at once (every
+ * related state but `requested_out`, which is judged after the plane terms).
+ */
+function readRelationsSql(n: number, held: number): string {
+  const ids = Array.from({ length: n }, () => "(?)").join(", ");
+  const states = Array.from({ length: held }, () => "?").join(", ");
+  return `WITH ids(id) AS (VALUES ${ids})
+    SELECT ids.id AS user_id,
+      CASE
+        WHEN EXISTS (SELECT 1 FROM contacts k
+                      WHERE k.peer_user_id = ids.id AND k.state IN (${states})) THEN 'delivery'
+        WHEN EXISTS (SELECT 1
+                       FROM conversation_participants p
+                       JOIN conversations c ON c.conversation_id = p.conversation_id
+                      WHERE p.user_id = ids.id AND c.conversation_type != 'DIRECT'
+                        AND c.crypto_model = 'archive') THEN 'account'
+        WHEN EXISTS (SELECT 1
+                       FROM profile_join_admins j
+                       JOIN conversation_participants me
+                         ON me.conversation_id = j.conversation_id AND me.user_id = ?
+                       JOIN conversations c ON c.conversation_id = j.conversation_id
+                      WHERE j.admin_user_id = ids.id
+                        AND me.acceptance_status = 'PENDING' AND me.requested_by = me.user_id
+                        AND me.left_at IS NULL
+                        AND c.conversation_type != 'DIRECT' AND c.deleted_at IS NULL) THEN 'account'
+        WHEN EXISTS (SELECT 1
+                       FROM messages m
+                       JOIN conversations c ON c.conversation_id = m.conversation_id
+                      WHERE m.sender_id = ids.id
+                        AND NOT (m.content_type = 'SYSTEM' AND m.encryption_version = 0)
+                        AND c.crypto_model = 'archive'
+                        AND c.conversation_type != 'DIRECT' AND c.deleted_at IS NULL) THEN 'account'
+        WHEN EXISTS (SELECT 1 FROM contacts k
+                      WHERE k.peer_user_id = ids.id AND k.state = 'requested_out') THEN 'delivery'
+        ELSE 'none'
+      END AS relation
+    FROM ids`;
+}
 
 /**
  * PROFILE MAIL ON THE ACCOUNT PLANE: in a conversation the server hosts (a public group or one

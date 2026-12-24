@@ -33,6 +33,7 @@
  *   - `isStopError` not naming `StackClosedError`: both distribution cases fail;
  *   - `isStopError` not naming a stopped door pool: "a door read the teardown cut" fails.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
 import { bindPlaneOf, relationOf } from "@/infrastructure/delivery/planeOf";
@@ -178,7 +179,7 @@ describe("a door read the stack's teardown cut is a shutdown, a real door failur
     sync = new ProfileSync({
       selfUserId: () => SELF,
       acts: () => true,
-      readRelationOf: async () => "delivery",
+      readRelationsOf: relationsBy(() => "delivery"),
       doorProfiles: { read },
       // This account's own profile (the start's sweep asks it): nothing published.
       rpc: {

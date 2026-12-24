@@ -75,7 +75,7 @@ import { logger } from "@/infrastructure/logger";
 import { logStepFailure } from "@/infrastructure/sync/failureLog";
 import { RpcError, type RpcClient } from "@/infrastructure/sync/types";
 import type { DoorProfiles } from "@/infrastructure/delivery/doorProfile";
-import { relatedUserSql, type Relation, type RelationOf } from "@/infrastructure/delivery/planeOf";
+import { relatedUserSql, type Relation } from "@/infrastructure/delivery/planeOf";
 import type { ProfileSnapshot } from "@/data/crypto/v2/profileKeyring";
 import {
   applyPeerProfile,
@@ -146,12 +146,13 @@ export interface ProfileSyncDeps {
   acts: () => boolean;
   rpc: Pick<RpcClient, "invoke">;
   /**
-   * `readRelationOf`: a contact is read through its door, a group
-   * co-member by `profile.fetch`, an account with neither relation not at all. A
-   * contact we asked who has not answered holds no door to read through: it is
-   * read as the public group we share with it would be.
+   * `readRelationOf` for a whole batch, in one statement, from everything committed
+   * (`committedReadRelationsOf`): a contact is read through its door, a group co-member by
+   * `profile.fetch`, an account with neither relation not at all. A contact we asked who has not
+   * answered holds no door to read through: it is read as the public group we share with it
+   * would be.
    */
-  readRelationOf: RelationOf;
+  readRelationsOf: (userIds: readonly string[]) => Promise<ReadonlyMap<string, Relation>>;
   /** `door.profile` on a contact's door (`doorProfile.ts`). */
   doorProfiles: Pick<DoorProfiles, "read">;
   /**
@@ -694,15 +695,11 @@ export class ProfileSync {
     // request, a participant row), and the read connection may not show it yet — a contact read as unrelated is left unasked with nothing to
     // wake it, one read as a co-member is named to the server.
     const self = this.deps.selfUserId();
-    const relations = await this.deps.db.runInTransaction(async tx => {
-      const out = new Map<string, Relation>();
-      for (const id of ids) {
-        // MUTATION: `relationOf` asked — a requested co-member is read through a door it never
-        //   handed us, nothing is known, and it shows "Group member" for good.
-        out.set(id, id === self ? "account" : await this.deps.readRelationOf(id, tx));
-      }
-      return out;
-    });
+    // One statement for the batch (it used to be up to four an id, inside a transaction).
+    // MUTATION: `relationOf` asked — a requested co-member is read through a door it never
+    //   handed us, nothing is known, and it shows "Group member" for good.
+    const relations = new Map(await this.deps.readRelationsOf(ids.filter(id => id !== self)));
+    if (self !== null && ids.includes(self)) relations.set(self, "account");
     const viaDoor: string[] = [];
     const viaAccount: string[] = [];
     let unrelated = 0;

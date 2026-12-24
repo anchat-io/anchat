@@ -18,6 +18,7 @@
  * `users` and `conversation_participants` rows with the projection the chat's own
  * query uses, then judged by the two pure rules the screens use.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AVATAR_EXTERNAL_URL } from "@/data/crypto/v2/profileWire";
@@ -72,7 +73,7 @@ function profileSync(): ProfileSync {
   return new ProfileSync({
     selfUserId: () => SELF,
     acts: () => true,
-    readRelationOf: async () => "account",
+    readRelationsOf: relationsBy(() => "account"),
     doorProfiles: {
       read: async () => {
         throw new Error("no contact here");

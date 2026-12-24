@@ -3,6 +3,7 @@
  * server's copy of THIS account's profile holds, opened with the account's own key through the whole
  * reader rule, and written nowhere. `restoreRefusedUsername` is what puts it back on the row.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
 import { ProfileSync } from "@/infrastructure/profile/ProfileSync";
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
@@ -36,7 +37,7 @@ const sync = (signerKnown = true) =>
     selfUserId: () => "me",
     acts: () => true,
     // Nobody here is a contact: every profile is the account plane's.
-    readRelationOf: async () => "account",
+    readRelationsOf: relationsBy(() => "account"),
     doorProfiles: {
       read: async () => {
         throw new Error("no contact here");

@@ -10,6 +10,7 @@
  * The real service over real SQLite, the real key repository and the real row writer; only the
  * transport and the signer lookup are scripted.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { PROFILE_TIER_CARD } from "@/data/crypto/v2/profileKeys";
 import { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
 import { ProfileSync, type ProfileSyncDeps } from "@/infrastructure/profile/ProfileSync";
@@ -67,7 +68,7 @@ function makeSync(over: Partial<ProfileSyncDeps> = {}): ProfileSync {
   return new ProfileSync({
     selfUserId: () => "admin",
     acts: () => true,
-    readRelationOf: async () => "account",
+    readRelationsOf: relationsBy(() => "account"),
     doorProfiles: {
       read: async () => {
         throw new Error("no contact here");

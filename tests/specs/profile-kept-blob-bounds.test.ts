@@ -6,6 +6,7 @@
  * `KEPT_BLOBS_MAX`, never this account's own, gone with a fresh answer or a lost relation, opened
  * only by an arriving grant, and judged quietly when it still cannot be opened.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { PROFILE_TIER_CARD, PROFILE_TIER_FULL } from "@/data/crypto/v2/profileKeys";
 import { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
 import type { Relation } from "@/infrastructure/delivery/planeOf";
@@ -52,7 +53,7 @@ beforeEach(async () => {
   sync = new ProfileSync({
     selfUserId: () => SELF,
     acts: () => true,
-    readRelationOf: async id => relation.get(id) ?? "account",
+    readRelationsOf: relationsBy(id => relation.get(id) ?? "account"),
     doorProfiles: {
       read: async () => {
         throw new Error("no contact here");

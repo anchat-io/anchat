@@ -15,6 +15,7 @@ import {
 } from "@/data/crypto/v2/profileKeys";
 import { AVATAR_NONE, type ProfileContent } from "@/data/crypto/v2/profileWire";
 import type { ProfileKeySealer } from "@/data/repositories/ProfileKeyRepository";
+import type { Relation } from "@/infrastructure/delivery/planeOf";
 
 /** Not secret, not encryption: it proves a repository seals on the way in and opens on the way out. */
 export const fakeSealer: ProfileKeySealer = {
@@ -100,3 +101,12 @@ export const fullKeyOf = (o: Owner, epoch: number) =>
   deriveProfileKey(o.root, PROFILE_TIER_FULL, o.userId, epoch);
 export const cardKeyOf = (o: Owner, epoch: number) =>
   deriveProfileKey(o.root, PROFILE_TIER_CARD, o.userId, epoch);
+
+/**
+ * A scripted batch decider (`ProfileSyncDeps.readRelationsOf`): each id answered by `of`, as the
+ * real one answers a batch in one statement.
+ */
+export const relationsBy =
+  (of: (id: string) => Relation) =>
+  async (ids: readonly string[]): Promise<ReadonlyMap<string, Relation>> =>
+    new Map(ids.map(id => [id, of(id)] as const));

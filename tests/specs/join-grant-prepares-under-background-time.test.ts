@@ -180,7 +180,8 @@ describe("a join request answered: its grants' preparation is handed to be held 
 
   it("settles when the pass fails", async () => {
     await setUp();
-    jest.spyOn(h.keys, "pruneJoinAdmins").mockRejectedValueOnce(new Error("disk"));
+    // The pass's first read of the join requests fails (the prune's check, before any delete).
+    jest.spyOn(h.keys, "joinAdminsStale").mockRejectedValueOnce(new Error("disk"));
     await serverAnswered();
     await h.settle();
     expect(held[0].settled).toBe(true);

@@ -8,6 +8,7 @@
  *
  * Real SQLite throughout; the server and the roster lookup are scripted.
  */
+import { relationsBy } from "../helpers/profileFixture";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import { ProfileKeyRepository } from "@/data/repositories/ProfileKeyRepository";
 import { PROFILE_PUBLISH_OP } from "@/core/use-cases/profile/publishProfile";
@@ -216,7 +217,7 @@ describe("ProfileSync: an account that never published and has no root is in the
       selfUserId: () => SELF,
       acts: () => true,
       // Nobody here is a contact: every profile is the account plane's.
-      readRelationOf: async () => "account",
+      readRelationsOf: relationsBy(() => "account"),
       doorProfiles: {
         read: async () => {
           throw new Error("no contact here");
