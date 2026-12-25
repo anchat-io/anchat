@@ -22,7 +22,9 @@ import "strconv"
 //
 // The page names no sender and no door: the server has neither. Each deposit
 // carries the KIND of the door it came through (`door_kind`: contact, intro,
-// qr), which the device opens it by.
+// qr), which the device opens it by, and its `deposit_id`: the random 32-hex
+// key the sender chose for it, which the device holds only for a deposit it
+// already knows of (a call's ring seal names its own), to find that one exactly.
 
 const (
 	MailboxPageMaxDeposits  = 64
@@ -32,7 +34,7 @@ const (
 	MailboxSeqReadSQL = `SELECT next_seq, pruned_below FROM mailbox_seq WHERE mailbox_id = ?`
 	// MailboxPageReadSQL reads the deposits after a position, oldest first.
 	// Args: the mailbox, the position, how many.
-	MailboxPageReadSQL = `SELECT seq, blob, size_class, deposited_min, door_kind FROM deposits
+	MailboxPageReadSQL = `SELECT seq, deposit_id, blob, size_class, deposited_min, door_kind FROM deposits
 	 WHERE mailbox_id = ? AND seq > ? ORDER BY seq LIMIT ?`
 )
 
@@ -45,6 +47,7 @@ type MailboxSeqRow struct {
 // MailboxDepositRow is a row of MailboxPageReadSQL.
 type MailboxDepositRow struct {
 	Seq          int64  `json:"seq"`
+	DepositID    string `json:"deposit_id"`
 	Blob         string `json:"blob"`
 	SizeClass    int    `json:"size_class"`
 	DepositedMin int64  `json:"deposited_min"`
@@ -54,6 +57,7 @@ type MailboxDepositRow struct {
 // MailboxDeposit is a deposit as a page states it.
 type MailboxDeposit struct {
 	Seq          int64  `json:"seq"`
+	DepositID    string `json:"deposit_id"`
 	Blob         string `json:"blob"`
 	K            int    `json:"k"`
 	DepositedMin int64  `json:"deposited_min"`
@@ -123,8 +127,15 @@ func mailboxPageOf(who string, rows []MailboxDepositRow, limit int) ([]MailboxDe
 			AckError("SERVER_ERROR", "a deposit's door kind is malformed", false)
 			return nil, false, false
 		}
+		if !IsHex32(r.DepositID) {
+			// mailbox-deposit takes only 32 lowercase hex: anything else is a
+			// broken row, never a page served without the id.
+			LogError(who + ": step:read a deposit with no deposit id")
+			AckError("SERVER_ERROR", "a deposit's id is malformed", false)
+			return nil, false, false
+		}
 		bytes += len(r.Blob)
-		page = append(page, MailboxDeposit{Seq: r.Seq, Blob: r.Blob, K: r.SizeClass,
+		page = append(page, MailboxDeposit{Seq: r.Seq, DepositID: r.DepositID, Blob: r.Blob, K: r.SizeClass,
 			DepositedMin: r.DepositedMin, DoorKind: r.DoorKind})
 	}
 	return page, false, true
@@ -149,7 +160,7 @@ const (
 
 	// MailboxHeldReadSQL reads the asked deposits, oldest first. Args: the
 	// mailbox, the seqs as one JSON array.
-	MailboxHeldReadSQL = `SELECT seq, blob, size_class, deposited_min, door_kind FROM deposits
+	MailboxHeldReadSQL = `SELECT seq, deposit_id, blob, size_class, deposited_min, door_kind FROM deposits
 	 WHERE mailbox_id = ? AND seq IN (SELECT value FROM json_each(?)) ORDER BY seq`
 )
 

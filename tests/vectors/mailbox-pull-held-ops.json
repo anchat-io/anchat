@@ -12,6 +12,6 @@
   {
     "name": "held",
     "kind": "query",
-    "sql": "SELECT seq, blob, size_class, deposited_min, door_kind FROM deposits\n\t WHERE mailbox_id = ? AND seq IN (SELECT value FROM json_each(?)) ORDER BY seq"
+    "sql": "SELECT seq, deposit_id, blob, size_class, deposited_min, door_kind FROM deposits\n\t WHERE mailbox_id = ? AND seq IN (SELECT value FROM json_each(?)) ORDER BY seq"
   }
 ]

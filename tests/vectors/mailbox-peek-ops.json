@@ -12,6 +12,6 @@
   {
     "name": "page",
     "kind": "query",
-    "sql": "SELECT seq, blob, size_class, deposited_min, door_kind FROM deposits\n\t WHERE mailbox_id = ? AND seq \u003e ? ORDER BY seq LIMIT ?"
+    "sql": "SELECT seq, deposit_id, blob, size_class, deposited_min, door_kind FROM deposits\n\t WHERE mailbox_id = ? AND seq \u003e ? ORDER BY seq LIMIT ?"
   }
 ]

@@ -55,7 +55,7 @@ func page(seqRow, rows string) {
 func rowsOf(n, blobLen int) string {
 	parts := make([]string, n)
 	for i := range parts {
-		parts[i] = fmt.Sprintf(`{"seq":%d,"blob":"%s","size_class":1,"deposited_min":29400000,"door_kind":"intro"}`, i+5, strings.Repeat("A", blobLen))
+		parts[i] = fmt.Sprintf(`{"seq":%d,"deposit_id":"%032x","blob":"%s","size_class":1,"deposited_min":29400000,"door_kind":"intro"}`, i+5, i+5, strings.Repeat("A", blobLen))
 	}
 	return "[" + strings.Join(parts, ",") + "]"
 }
@@ -83,6 +83,7 @@ func TestPeek_aGoodSignatureReadsThePageAndWritesNothingElse(t *testing.T) {
 	// the two drift.
 	if a.Result.MailboxID != mbox || len(a.Result.Deposits) != 3 || a.Result.Deposits[0].Seq != 5 ||
 		a.Result.Deposits[0].K != 1 || a.Result.Deposits[0].DoorKind != "intro" ||
+		a.Result.Deposits[0].DepositID != fmt.Sprintf("%032x", 5) ||
 		a.Result.NextSeq != 8 || a.Result.PrunedBelow != 1 || a.Result.More {
 		t.Fatalf("the page as pull answers it: %+v", a.Result)
 	}

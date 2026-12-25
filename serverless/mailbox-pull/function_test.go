@@ -22,7 +22,7 @@ func ownMailbox() {
 func rowsOf(n, blobLen int) string {
 	parts := make([]string, n)
 	for i := range parts {
-		parts[i] = fmt.Sprintf(`{"seq":%d,"blob":"%s","size_class":1,"deposited_min":29400000,"door_kind":"intro"}`, i+5, strings.Repeat("A", blobLen))
+		parts[i] = fmt.Sprintf(`{"seq":%d,"deposit_id":"%032x","blob":"%s","size_class":1,"deposited_min":29400000,"door_kind":"intro"}`, i+5, i+5, strings.Repeat("A", blobLen))
 	}
 	return "[" + strings.Join(parts, ",") + "]"
 }
@@ -135,6 +135,25 @@ func TestPull_eachDepositNamesItsDoorKind(t *testing.T) {
 	}
 }
 
+// Each deposit carries its deposit_id, the sender's random key for it: the device finds a deposit
+// it already knows of (a declined ring, named by its ring seal) by it. A row whose id is not 32
+// lowercase hex is a broken row, never a page that leaves it out.
+func TestPull_eachDepositNamesItsDepositID(t *testing.T) {
+	a := pull(t, `{"after_seq":4}`, `{"next_seq":8,"pruned_below":1}`, rowsOf(2, 16))
+	// MUTATION: the id dropped from the page — a declined ring is matched by its time again.
+	if len(a.Result.Deposits) != 2 || a.Result.Deposits[0].DepositID != fmt.Sprintf("%032x", 5) ||
+		a.Result.Deposits[1].DepositID != fmt.Sprintf("%032x", 6) {
+		t.Fatalf("deposit_id on each deposit: %+v", a)
+	}
+	for _, bad := range []string{`""`, `"` + strings.Repeat("A", 32) + `"`, `"` + strings.Repeat("a", 31) + `"`} {
+		rows := strings.Replace(rowsOf(1, 16), fmt.Sprintf(`"%032x"`, 5), bad, 1)
+		// MUTATION: the check left out — a page carries an id the device cannot compare.
+		if out := rawPull(t, `{"after_seq":4}`, `{"next_seq":8,"pruned_below":1}`, rows); !strings.Contains(out, "SERVER_ERROR") {
+			t.Fatalf("a deposit with id %s: %s", bad, out)
+		}
+	}
+}
+
 // HELD DEPOSITS READ AGAIN (selective ack): the other form, `{seqs}`.
 
 type heldAnswer struct {
@@ -151,7 +170,7 @@ type heldAnswer struct {
 func heldRows(seqs []int64, blobLen int) string {
 	parts := make([]string, len(seqs))
 	for i, s := range seqs {
-		parts[i] = fmt.Sprintf(`{"seq":%d,"blob":"%s","size_class":1,"deposited_min":29400000,"door_kind":"contact"}`, s, strings.Repeat("A", blobLen))
+		parts[i] = fmt.Sprintf(`{"seq":%d,"deposit_id":"%032x","blob":"%s","size_class":1,"deposited_min":29400000,"door_kind":"contact"}`, s, s, strings.Repeat("A", blobLen))
 	}
 	return "[" + strings.Join(parts, ",") + "]"
 }
@@ -164,7 +183,9 @@ func TestPull_heldSeqsReadAgain_withTheMissingNamed(t *testing.T) {
 	}
 	// MUTATION: `missing` dropped — the device cannot tell a pruned held deposit
 	//   from one the page left for the next read, and waits on it for ever.
+	// MUTATION: the held read's id dropped — a kept ring read again is matched by nothing.
 	if len(a.Result.Deposits) != 2 || a.Result.Deposits[0].Seq != 7 || fmt.Sprint(a.Result.Missing) != "[3]" ||
+		a.Result.Deposits[0].DepositID != fmt.Sprintf("%032x", 7) ||
 		a.Result.PrunedBelow != 5 || a.Result.More {
 		t.Fatalf("7 and 9, 3 missing below the prune line: %+v", a.Result)
 	}
