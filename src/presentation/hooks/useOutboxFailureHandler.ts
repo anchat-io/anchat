@@ -664,7 +664,7 @@ function handleRefusedGroupUpdate(payload: OutboxOpFailed): void {
 
 /**
  * join-request.create was refused. The user got a PENDING self-request
- * row and a "Cancel request" button before the server saw it; when the server
+ * row and a "Request sent" button before the server saw it; when the server
  * refuses — TIER_GATE on a group that does not admit their tier, or a group that
  * is gone or no longer public — nothing used to undo that: the owner never saw a
  * request and the user was told nothing.

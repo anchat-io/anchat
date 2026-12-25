@@ -621,10 +621,9 @@ async function wipeOne(
     await oweConversationAvatars(tx, userId, conversationId, at); // before they are cleared
     // A re-request written since keeps what discovery shows anyone of a public
     // group (name, descriptions, avatar, slug): the card the request laid, which
-    // the server serves a requester too. Without it the Requests screen's Sent row
-    // and the request's own screens drew a nameless group. Everything only a
-    // member holds goes all the same.
-    // MUTATION: the card cleared under an open request — Sent says "Group".
+    // the server serves a requester too. Without it the request's own screens drew
+    // a nameless group. Everything only a member holds goes all the same.
+    // MUTATION: the card cleared under an open request — the group has no name.
     const keepCard =
       (await tx.get<{ one: number }>(
         `SELECT 1 AS one FROM conversation_participants

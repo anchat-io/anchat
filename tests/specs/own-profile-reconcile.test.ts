@@ -436,7 +436,7 @@ describe("a join request waits behind the account's first publish", () => {
     expect(failed).toContainEqual(
       expect.objectContaining({ op: "join-request.create", code: "PARENT_FAILED" }),
     );
-    // MUTATION: PARENT_FAILED not a definitive rejection — "Cancel request" stays on a request
+    // MUTATION: PARENT_FAILED not a definitive rejection — "Request sent" stays on a request
     //   nobody ever received.
     expect(isDefinitiveJoinRejection("PARENT_FAILED")).toBe(true);
     expect(isDefinitiveJoinRejection("PARENT_MISSING")).toBe(true);

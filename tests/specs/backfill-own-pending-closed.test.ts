@@ -4,8 +4,7 @@
  *
  * The snapshot states only rows that still stand, and the device applies a page as upserts of the
  * rows it lists: its own request rejected while it was away was never listed again, so it stayed
- * "pending" for good, the group refused a new request from the screen, and only "Cancel request"
- * cleared it. Page 0 now states every conversation where the account's own row still stands; an
+ * "pending" for good and the group refused a new request from the screen. Page 0 now states every conversation where the account's own row still stands; an
  * own pending row held before the call, in a server conversation the list leaves out, is closed
  * as a withdrawal leaves it.
  *
@@ -34,9 +33,9 @@ import { ConversationRepository } from "@/data/repositories/ConversationReposito
 import {
   ConversationParticipantRepository,
   type ParticipantSyncInput,
+  OPEN_JOIN_REQUEST_SQL,
 } from "@/data/repositories/ParticipantRoomRepositories";
 import { GroupBanRepository } from "@/data/repositories/GroupBanRepository";
-import { OWN_JOIN_REQUESTS_SQL } from "@/data/sql/ownJoinRequests";
 import { GROUP_INVITATIONS_SQL } from "@/data/sql/groupInvitations";
 
 const ME = "me";
@@ -154,10 +153,15 @@ const ownRow = (conversationId: string) =>
     .get(conversationId, ME) as
     { acceptance_status: string; left_at: string | null; server_seq: number | null } | undefined;
 const isOpen = (conversationId: string) => ownRow(conversationId)?.left_at === null;
-const sentRequests = () =>
-  (db.raw.prepare(OWN_JOIN_REQUESTS_SQL).all(ME) as Array<{ conversation_id: string }>).map(
-    r => r.conversation_id,
-  );
+const openRequests = () =>
+  (
+    db.raw
+      .prepare(
+        `SELECT conversation_id FROM conversation_participants
+          WHERE user_id = ? AND ${OPEN_JOIN_REQUEST_SQL} ORDER BY conversation_id`,
+      )
+      .all(ME) as Array<{ conversation_id: string }>
+  ).map(r => r.conversation_id);
 const invitations = () =>
   (db.raw.prepare(GROUP_INVITATIONS_SQL).all(ME) as Array<{ conversation_id: string }>).map(
     r => r.conversation_id,
@@ -180,13 +184,13 @@ describe("page 0's list closes the own pending rows it leaves out", () => {
   it("a request rejected while away is no longer pending, and the group can be asked again", async () => {
     group("g-rejected");
     await request("g-rejected");
-    expect(sentRequests()).toEqual(["g-rejected"]);
+    expect(openRequests()).toEqual(["g-rejected"]);
     mockPages.next = [page0([])];
 
     await runBackfill(infra(), ME);
 
-    // MUTATION: the closing step removed — the request stays in Sent for good.
-    expect(sentRequests()).toEqual([]);
+    // MUTATION: the closing step removed — the request stays pending for good.
+    expect(openRequests()).toEqual([]);
     // The screens re-read from the close's own emits, for that conversation.
     expect(db.emitted).toEqual(
       expect.arrayContaining([

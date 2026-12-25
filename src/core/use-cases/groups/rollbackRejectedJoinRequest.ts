@@ -3,16 +3,15 @@
  * definitively refused (sibling of rollbackFailedGroupConversation).
  *
  * requestToJoinGroup writes a PENDING self-request row locally and turns the
- * button into "Cancel request" before the server sees it. When the server
+ * button into "Request sent" before the server sees it. When the server
  * refuses the request — TIER_GATE on a group that does not admit this tier, a
  * group that is gone or no longer public — nothing used to undo that row: the
- * button stayed on "Cancel request", the owner never saw a request, and the user
- * was told nothing. This withdraws exactly that still-pending self-request, the
- * same way the user's own cancel does.
+ * button stayed on "Request sent", the owner never saw a request, and the user
+ * was told nothing. This closes exactly that still-pending self-request locally.
  *
  * Withdraw = `left_at` (via markLeftLocal), NOT a delete: insertLocal's
  * ON CONFLICT clears left_at on the next request, so the group stays
- * re-requestable after an upgrade. Same axis as useJoinRequest.cancelRequestToJoin.
+ * re-requestable after an upgrade.
  *
  * Four guards, all necessary — it runs from a generic failure event, so it must
  * refuse anything that is not the phantom it exists to clear:

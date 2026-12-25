@@ -22,7 +22,7 @@ import type { ActionItem } from "@/ui/UniversalActionButton/types";
 export interface RequestCounts {
   /** Requests waiting for the user's answer (`totalPendingCount` of the hook). */
   received: number;
-  /** Requests the user sent and nobody has answered (`pendingSentCount`). */
+  /** Message requests the user sent and nobody has answered (`pendingSentCount`). */
   sent: number;
 }
 

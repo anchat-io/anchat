@@ -21,9 +21,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { INCOMING_JOIN_REQUESTS_SQL } from "@/data/sql/incomingJoinRequests";
 import { GROUP_INVITATIONS_SQL } from "@/data/sql/groupInvitations";
-import { OWN_JOIN_REQUESTS_SQL } from "@/data/sql/ownJoinRequests";
-import { PARTICIPANTS_CHANGED } from "@/data/repositories/ParticipantRoomRepositories";
-import { withdrawOpenJoinRequestWithin } from "@/core/use-cases/groups/withdrawJoinRequest";
 import { useInfraTick } from "./useInfraReactivity";
 import { logger } from "@/infrastructure/logger";
 import { dismissRequestsRow, markRequestsSeen } from "@/core/use-cases/requests/markRequestsSeen";
@@ -111,18 +108,6 @@ interface SentMessageRequest {
   created_at: string;
 }
 
-/**
- * A join request this account made to a public group, not answered yet: a Sent
- * row beside the direct requests it sent.
- */
-export interface SentJoinRequest {
-  type: "SENT_JOIN";
-  conversation_id: string;
-  group_name?: string;
-  group_avatar_url?: string;
-  requested_at: string;
-}
-
 export interface IncomingJoinRequest {
   type: "JOIN";
   conversation_id: string;
@@ -152,12 +137,10 @@ export interface UseMessageRequestsReturn {
   pendingDirectRequests: DirectMessageRequest[];
   pendingGroupRequests: GroupMessageRequest[];
   pendingSentRequests: SentMessageRequest[];
-  /** This account's own join requests to public groups, still waiting for an admin. */
-  sentJoinRequests: SentJoinRequest[];
   incomingJoinRequests: IncomingJoinRequest[];
   /** All actionable incoming requests: DM requests + group invitations + join-requests for groups I own. */
   totalPendingCount: number;
-  /** Everything in Sent: the direct requests and the join requests this account made. */
+  /** Everything in Sent: the message requests this account sent. */
   pendingSentCount: number;
   /**
    * The identity of each received request (`@/shared/requestKeys`), in the order
@@ -196,8 +179,6 @@ export interface UseMessageRequestsReturn {
   declineGroupRequest: (conversationId: string) => Promise<void>;
   blockGroupRequest: (conversationId: string) => Promise<void>;
   cancelSentRequest: (conversationId: string) => Promise<void>;
-  /** Take back this account's own join request (the public groups list's cancel). */
-  withdrawJoinRequest: (conversationId: string) => Promise<void>;
   approveJoinRequest: (conversationId: string, requesterUserId: string) => Promise<void>;
   rejectJoinRequest: (conversationId: string, requesterUserId: string) => Promise<void>;
   /**
@@ -219,7 +200,6 @@ export function useMessageRequests({
   const [pendingDirectRequests, setPendingDirectRequests] = useState<DirectMessageRequest[]>([]);
   const [pendingGroupRequests, setPendingGroupRequests] = useState<GroupMessageRequest[]>([]);
   const [pendingSentRequests, setPendingSentRequests] = useState<SentMessageRequest[]>([]);
-  const [sentJoinRequests, setSentJoinRequests] = useState<SentJoinRequest[]>([]);
   const [incomingJoinRequests, setIncomingJoinRequests] = useState<IncomingJoinRequest[]>([]);
   const [seenKeys, setSeenKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -256,10 +236,6 @@ export function useMessageRequests({
       // needed here.
       return;
     }
-
-    // The groups of the join requests listed now: a change to one of their rows
-    // (approved, rejected, withdrawn) is read again at once.
-    let ownJoinIds = new Set<string>();
 
     const fetch = async () => {
       // Spinner only for the first resolve of this user; emitter-driven
@@ -448,26 +424,6 @@ export function useMessageRequests({
             })),
         );
 
-        // My own join requests to public groups, still open: the row the public
-        // groups list reads, under the open-request predicate.
-        const ownJoin = await infra.db.getAll<{
-          conversation_id: string;
-          name: string | null;
-          avatar_url: string | null;
-          requested_at: string;
-        }>(OWN_JOIN_REQUESTS_SQL, [userId]);
-        if (cancelled) return;
-        ownJoinIds = new Set(ownJoin.map(r => r.conversation_id));
-        setSentJoinRequests(
-          ownJoin.map(r => ({
-            type: "SENT_JOIN",
-            conversation_id: r.conversation_id,
-            group_name: r.name ?? undefined,
-            group_avatar_url: r.avatar_url ?? undefined,
-            requested_at: r.requested_at,
-          })),
-        );
-
         // Incoming join requests: groups I admin where someone is PENDING + requested_by = self
         const join = await infra.db.getAll<{
           conversation_id: string;
@@ -547,14 +503,6 @@ export function useMessageRequests({
     // The account's records listed whole on this device: the row's close is known.
     // MUTATION: not subscribed — a linked device never draws the row or the badge.
     const offListed = infra.emitter.on(ACCOUNT_RECORDS_LISTED, () => void fetch());
-    // A join request this account made is answered on its own participant row,
-    // and a server's answer to it (the approval, the rejection) says only
-    // `participants_changed`. Read again when that row is one of the listed
-    // requests; a new request says `conversations_changed` (useJoinRequest).
-    const offParticipants = infra.emitter.on(PARTICIPANTS_CHANGED, payload => {
-      const id = (payload as { conversationId?: string } | undefined)?.conversationId;
-      if (id && ownJoinIds.has(id)) void fetch();
-    });
     return () => {
       cancelled = true;
       off();
@@ -563,7 +511,6 @@ export function useMessageRequests({
       offContacts();
       offSuspension();
       offListed();
-      offParticipants();
     };
   }, [userId, enableRealtime, infraTick]);
 
@@ -703,24 +650,6 @@ export function useMessageRequests({
     await closeDm({ conversationId, reason: "cancelled" }, infra.relations.relation);
   }, []);
 
-  // Withdraw: the same write as the public groups list's cancel, and only while
-  // the request is still open, so a tap that lands after an approval never leaves
-  // the group.
-  const withdrawJoinRequest = useCallback(
-    async (conversationId: string): Promise<void> => {
-      const infra = getLocalFirstInfra();
-      const at = new Date().toISOString();
-      await infra.db.runInTransaction(tx =>
-        withdrawOpenJoinRequestWithin(
-          tx,
-          { conversationId, userId, at },
-          { participantRepo: infra.participantRepo, outbox: infra.outboxRepo },
-        ),
-      );
-    },
-    [userId],
-  );
-
   // Approve: only while the request is still open, so a second tap (or one
   // after another admin's answer reached this device) queues nothing.
   const approveJoinRequest = useCallback(
@@ -821,7 +750,6 @@ export function useMessageRequests({
       pendingDirectRequests,
       pendingGroupRequests,
       pendingSentRequests,
-      sentJoinRequests,
       incomingJoinRequests,
       // Includes join-requests for groups I own — the Chats banner gates on
       // this single value (a group owner must see incoming join-requests).
@@ -829,7 +757,7 @@ export function useMessageRequests({
         pendingDirectRequests.length + pendingGroupRequests.length + incomingJoinRequests.length,
       // Sent is counted whole (the row's "N sent"), never in the badge: nothing
       // there waits for the user.
-      pendingSentCount: pendingSentRequests.length + sentJoinRequests.length,
+      pendingSentCount: pendingSentRequests.length,
       receivedKeys,
       seenKeys,
       dismissedKeys,
@@ -846,7 +774,6 @@ export function useMessageRequests({
       declineGroupRequest,
       blockGroupRequest,
       cancelSentRequest,
-      withdrawJoinRequest,
       approveJoinRequest,
       rejectJoinRequest,
       banJoinRequestUser,
@@ -856,7 +783,6 @@ export function useMessageRequests({
       pendingDirectRequests,
       pendingGroupRequests,
       pendingSentRequests,
-      sentJoinRequests,
       incomingJoinRequests,
       receivedKeys,
       seenKeys,
@@ -875,7 +801,6 @@ export function useMessageRequests({
       declineGroupRequest,
       blockGroupRequest,
       cancelSentRequest,
-      withdrawJoinRequest,
       approveJoinRequest,
       rejectJoinRequest,
       banJoinRequestUser,

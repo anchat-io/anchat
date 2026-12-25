@@ -133,8 +133,8 @@ type JoinMembership = "ACTIVE" | "PENDING" | "DECLINED" | "NONE";
  * whole rule, shared by the Public Groups list and the group preview.
  *
  * Only a NON-member (NONE, or DECLINED and free to ask again) can be locked: a
- * member never sees a join control, and a pending request is withdrawn with the
- * same button, which must stay usable. Nothing is locked while the viewer's tier
+ * member never sees a join control, and a pending request shows that it waits
+ * (nothing to unlock). Nothing is locked while the viewer's tier
  * or the group's policy is still UNKNOWN — the client does not guess either way
  * (a VIP must never see a lock flash while their tier loads), and the server gate
  * in join-request-create decides.

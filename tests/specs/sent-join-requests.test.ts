@@ -1,30 +1,26 @@
 /**
- * A join request this account made to a public group is listed under Sent on the
- * Requests screen, beside the message requests it sent, until an admin answers it
- * or the account withdraws it.
+ * A join request this account made to a public group is not listed on the
+ * Requests screen: it cannot be taken back (it stays until an admin approves or
+ * rejects it), so a row there could stay for good. Its state lives where it was
+ * asked: the public groups list and the group's page say "Request sent".
  *
- *   1. THE LIST, on REAL SQLite with the real schema: `OWN_JOIN_REQUESTS_SQL`
- *      reads the account's own participant row, the one the public groups list
- *      reads, so the two cannot disagree. An approved, rejected or withdrawn
- *      request is gone; other people's requests and invitations never show.
- *   2. WITHDRAW: the public groups list's cancel and the Requests screen's
- *      Withdraw are one write (`withdrawJoinRequestWithin`): the row marked left
- *      and a self `participant.remove` queued. From the Requests screen it is
- *      written only while the request is still open, so a tap that lands after
- *      an approval never leaves the group.
- *   3. HELD AS SOURCE (the screen cannot be rendered in this suite): the Sent
- *      section draws the rows with the group's name, "Waiting for approval" and
- *      a "Cancel Request" asked first.
+ *   1. THE OPEN REQUEST, on REAL SQLite with the real schema: the predicate of an
+ *      open join request reads the account's own participant row, the one the
+ *      public groups list reads, so the two cannot disagree. An approved,
+ *      rejected or closed request is not open; other people's requests and
+ *      invitations never are this account's.
+ *   2. HELD AS SOURCE (the screens cannot be rendered in this suite): no screen
+ *      offers to take a join request back or lists one the account made; the
+ *      waiting button is the same quiet outline on the list and the page; a
+ *      message request keeps its Cancel.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { OWN_JOIN_REQUESTS_SQL } from "@/data/sql/ownJoinRequests";
-import { ConversationParticipantRepository } from "@/data/repositories/ParticipantRoomRepositories";
 import {
-  withdrawJoinRequestWithin,
-  withdrawOpenJoinRequestWithin,
-} from "@/core/use-cases/groups/withdrawJoinRequest";
+  ConversationParticipantRepository,
+  OPEN_JOIN_REQUEST_SQL,
+} from "@/data/repositories/ParticipantRoomRepositories";
 import { ConversationRepository } from "@/data/repositories/ConversationRepository";
 import { OutboxRepository } from "@/data/repositories/OutboxRepository";
 import { GroupDepartureOwedRepository } from "@/data/repositories/GroupDepartureOwedRepository";
@@ -104,10 +100,15 @@ function row(
     );
 }
 
+/** The account's open join requests, under the production predicate. */
 const listed = async (userId = ME) =>
-  (await db.getAll<{ conversation_id: string }>(OWN_JOIN_REQUESTS_SQL, [userId])).map(
-    r => r.conversation_id,
-  );
+  (
+    await db.getAll<{ conversation_id: string }>(
+      `SELECT conversation_id FROM conversation_participants
+        WHERE user_id = ? AND ${OPEN_JOIN_REQUEST_SQL} ORDER BY conversation_id`,
+      [userId],
+    )
+  ).map(r => r.conversation_id);
 
 const setRow = (conv: string, user: string, set: string) =>
   db.raw
@@ -116,47 +117,7 @@ const setRow = (conv: string, user: string, set: string) =>
     )
     .run(conv, user);
 
-function recorder() {
-  const queued: Array<{ op: string; payload: unknown }> = [];
-  return {
-    queued,
-    deps: {
-      participantRepo: new ConversationParticipantRepository(db as never),
-      outbox: {
-        enqueue: async (_tx: unknown, op: { op: string; payload: unknown }) => {
-          queued.push({ op: op.op, payload: op.payload });
-          return { outbox_id: `ob-${queued.length}` };
-        },
-      },
-    },
-  };
-}
-
-describe("the Sent list's join requests", () => {
-  it("lists the account's own pending join request, with the group's name and avatar", async () => {
-    group("g1", { name: "Hikers", avatar: "ipfs://private", publicAvatar: "bafy-public" });
-    row("g1", ME);
-
-    const rows = await db.getAll<Record<string, unknown>>(OWN_JOIN_REQUESTS_SQL, [ME]);
-    // MUTATION: the read dropped from the hook, or the predicate narrowed — the row is missing.
-    expect(rows).toEqual([
-      {
-        conversation_id: "g1",
-        name: "Hikers",
-        // The public avatar first, as the public groups list draws it.
-        avatar_url: "bafy-public",
-        requested_at: NOW,
-      },
-    ]);
-  });
-
-  it("falls back to the group's own avatar when it has no public one", async () => {
-    group("g1", { avatar: "ipfs://own", publicAvatar: "" });
-    row("g1", ME);
-    const [r] = await db.getAll<{ avatar_url: string }>(OWN_JOIN_REQUESTS_SQL, [ME]);
-    expect(r.avatar_url).toBe("ipfs://own");
-  });
-
+describe("an open join request, as the public groups list reads it", () => {
   it("drops a request once it is approved", async () => {
     group("g1");
     row("g1", ME);
@@ -181,16 +142,11 @@ describe("the Sent list's join requests", () => {
     expect(await listed()).toEqual([]);
   });
 
-  it("drops a request once it is withdrawn", async () => {
+  it("drops a request the server closed (a ban, a deleted group, an older device's cancel)", async () => {
     group("g1");
     row("g1", ME);
-    const { deps } = recorder();
-    await withdrawJoinRequestWithin(
-      db.tx() as never,
-      { conversationId: "g1", userId: ME, at: LATER },
-      deps as never,
-    );
-    // MUTATION: `left_at IS NULL` dropped — the withdrawn request stays listed.
+    setRow("g1", ME, `left_at = '${LATER}'`);
+    // MUTATION: `left_at IS NULL` dropped — the closed request stays listed.
     expect(await listed()).toEqual([]);
   });
 
@@ -207,23 +163,14 @@ describe("the Sent list's join requests", () => {
   it("never lists an invitation: that waits for the account's answer, not an admin's", async () => {
     group("g1");
     row("g1", ME, { requested_by: null, invited_by: OWNER });
-    // MUTATION: `requested_by = user_id` dropped — the invitation shows under Sent too.
-    expect(await listed()).toEqual([]);
-  });
-
-  it("never lists a deleted group", async () => {
-    group("g1");
-    row("g1", ME);
-    db.raw
-      .prepare(`UPDATE conversations SET deleted_at = ? WHERE conversation_id = 'g1'`)
-      .run(LATER);
+    // MUTATION: `requested_by = user_id` dropped — the invitation counts as a request this account made.
     expect(await listed()).toEqual([]);
   });
 
   it("agrees with the public groups list's read of the same row, state by state", async () => {
-    // The public groups list reads `participantRepo.find(group, me)` and offers
-    // "Cancel request" for a PENDING row that is not left; for a request this
-    // account made, the Sent list holds the same groups.
+    // The public groups list reads `participantRepo.find(group, me)` and shows
+    // "Request sent" for a PENDING row that is not left; for a request this
+    // account made, the open-request predicate holds the same groups.
     const states: Array<[string, Parameters<typeof row>[2]]> = [
       ["open", {}],
       ["approved", { acceptance_status: "ACCEPTED" }],
@@ -245,98 +192,91 @@ describe("the Sent list's join requests", () => {
   });
 });
 
-describe("withdrawing from the Requests screen", () => {
-  it("marks the row left and queues the same self remove as the public groups list", async () => {
-    group("g1");
-    row("g1", ME);
-    const { deps, queued } = recorder();
-    const done = await withdrawOpenJoinRequestWithin(
-      db.tx() as never,
-      { conversationId: "g1", userId: ME, at: LATER },
-      deps as never,
-    );
-    expect(done).toBe(true);
-    expect(queued).toEqual([
-      {
-        op: "participant.remove",
-        payload: { conversation_id: "g1", target_user_id: ME, removed_at: LATER },
-      },
-    ]);
-    expect(await listed()).toEqual([]);
-    // The hook re-reads on this.
-    expect(db.emitted.map(e => e.topic)).toContain("conversations_changed");
-  });
-
-  it("writes nothing when the request was approved before the tap: the account stays a member", async () => {
-    group("g1");
-    row("g1", ME, { acceptance_status: "ACCEPTED" });
-    const { deps, queued } = recorder();
-    const done = await withdrawOpenJoinRequestWithin(
-      db.tx() as never,
-      { conversationId: "g1", userId: ME, at: LATER },
-      deps as never,
-    );
-    // MUTATION: the open-request guard dropped — a late tap removes a new member.
-    expect(done).toBe(false);
-    expect(queued).toEqual([]);
-    const r = await new ConversationParticipantRepository(db as never).find("g1", ME);
-    expect(r?.left_at).toBeNull();
-  });
-
-  it("writes nothing for an invitation (that is declined, not withdrawn)", async () => {
-    group("g1");
-    row("g1", ME, { requested_by: null, invited_by: OWNER });
-    const { deps, queued } = recorder();
-    expect(
-      await withdrawOpenJoinRequestWithin(
-        db.tx() as never,
-        { conversationId: "g1", userId: ME, at: LATER },
-        deps as never,
-      ),
-    ).toBe(false);
-    expect(queued).toEqual([]);
-  });
-});
-
 describe("the screen and the hook, held as source", () => {
   const read = (rel: string) => readFileSync(join(__dirname, "../../src", rel), "utf8");
 
-  it("the public groups list's cancel and the screen's withdraw are one write", () => {
-    // MUTATION: a second copy of the cancel — the two drift apart.
-    expect(read("presentation/hooks/useJoinRequest.ts")).toContain("withdrawJoinRequestWithin(");
-    expect(read("presentation/hooks/useMessageRequests.ts")).toContain(
-      "withdrawOpenJoinRequestWithin(",
-    );
+  it("no screen or hook takes a join request back", () => {
+    // MUTATION: the withdraw back — a cancel and a request a second apart ring every admin again.
+    expect(read("presentation/hooks/useJoinRequest.ts")).not.toMatch(/cancelRequestToJoin/);
+    expect(read("presentation/hooks/useMessageRequests.ts")).not.toMatch(/withdrawJoinRequest/);
+    expect(() => read("core/use-cases/groups/withdrawJoinRequest.ts")).toThrow();
+    expect(read("features/chats/components/PublicGroupsModal.tsx")).not.toMatch(/onCancelRequest/);
+    expect(read("app/g/[slug].tsx")).not.toMatch(/handleCancelRequest/);
+    // The hook that asks queues no self remove: a withdrawal is gone.
+    expect(read("presentation/hooks/useJoinRequest.ts")).not.toMatch(/cancel-join/);
   });
 
-  it("the hook reads the list from the shared query and counts it in Sent, not in the badge", () => {
+  it("while a request waits, its button is a state that says so and cannot be pressed", () => {
+    const link = read("app/g/[slug].tsx");
+    // MUTATION: pressable while pending — a second tap sends nothing and alerts "already pending".
+    expect(link).toMatch(/disabled=\{isPending && !locked\}/);
+    expect(link).toContain('isPending ? "Request sent" : "Request to Join"');
+    const list = read("features/chats/components/PublicGroupsModal.tsx");
+    expect(list).toContain('buttonLabel = "Request sent";');
+    // The app press primitive carries the prop, so the wait is dimmed as on the page.
+    expect(list).toMatch(/<Pressable[^>]*?disabled=\{membership === "PENDING"\}/);
+    expect(list).toMatch(/if \(membership === "PENDING"\) return;/);
+  });
+
+  it("the hook holds no join request the account made: Sent is the message requests only", () => {
     const hook = read("presentation/hooks/useMessageRequests.ts");
-    expect(hook).toContain("OWN_JOIN_REQUESTS_SQL");
-    expect(hook).toContain(
-      "pendingSentCount: pendingSentRequests.length + sentJoinRequests.length",
+    // MUTATION: the own join requests read back — a row nobody can take back stays for good.
+    expect(hook).not.toMatch(
+      /OWN_JOIN_REQUESTS_SQL|sentJoinRequests|SentJoinRequest|PARTICIPANTS_CHANGED/,
     );
+    expect(hook).toContain("pendingSentCount: pendingSentRequests.length,");
+    expect(() => read("data/sql/ownJoinRequests.ts")).toThrow();
     expect(hook).toMatch(
       /totalPendingCount:\s*pendingDirectRequests\.length \+ pendingGroupRequests\.length \+ incomingJoinRequests\.length,/,
     );
   });
 
-  it("the Sent section draws each with the group's name, a group avatar and a Cancel Request asked first", () => {
+  it("the Requests screen draws no join request the account made", () => {
     const screen = read("features/chats/screens/MessageRequestsScreen.tsx");
-    expect(screen).toContain("sentJoinRequests.map(");
-    expect(screen).toMatch(
-      /recipientName=\{groupName\}[\s\S]*?avatarUrl=\{request\.group_avatar_url\}[\s\S]*?isGroup/,
-    );
-    expect(screen).toContain("Cancel your request to join ${groupName}?");
+    expect(screen).not.toContain("sentJoinRequests");
+    expect(screen).not.toContain("isGroup");
+    expect(screen).not.toContain("Cancel your request to join");
     const card = read("features/chats/components/SentRequestCard/SentRequestCard.tsx");
-    expect(card).toContain('isGroup ? "Waiting for approval" : "Waiting for response"');
-    expect(card).toContain("Cancel Request");
+    expect(card).not.toContain("Waiting for approval");
+    expect(card).not.toContain("isGroup");
+  });
+
+  it("the list's waiting button is the page's: outline, theme text, dimmed by the disabled press", () => {
+    const list = read("features/chats/components/PublicGroupsModal.tsx");
+    const link = read("app/g/[slug].tsx");
+    // MUTATION: the orange tint back — the two doors into a group draw the wait apart.
+    expect(list).not.toMatch(/FF9500/);
+    expect(list).toContain('membership === "PENDING" && styles.pendingButton');
+    // The dim is the app press primitive's disabled opacity, the page's own.
+    expect(list).toMatch(/import \{[^}]*\bPressable\b[^}]*\} from "@\/ui\/motion";/);
+    const outline =
+      /pendingButton: \{[^}]*backgroundColor: "transparent",\s*borderWidth: 1,\s*borderColor: theme\.colors\.border,/;
+    expect(list).toMatch(outline);
+    expect(link).toMatch(outline);
+  });
+
+  it("Open is the secondary button; Request to Join keeps the primary", () => {
+    const list = read("features/chats/components/PublicGroupsModal.tsx");
+    // MUTATION: Open drawn cyan — a member's row reads like a request.
+    expect(list).toContain('membership === "ACTIVE" && styles.openButton');
+    expect(list).toMatch(
+      /openButton: \{\s*backgroundColor: theme\.colors\.surface,\s*borderWidth: 1,\s*borderColor: theme\.colors\.border,/,
+    );
+    expect(list).toMatch(/actionButton: \{[^}]*backgroundColor: theme\.colors\.primary,/);
+  });
+
+  it("a message request keeps its Cancel", () => {
+    const screen = read("features/chats/screens/MessageRequestsScreen.tsx");
+    // MUTATION: the message request's Cancel removed with the group's.
+    expect(screen).toContain("Cancel your message request to ${recipientName}?");
+    expect(read("presentation/hooks/useMessageRequests.ts")).toContain("cancelSentRequest");
   });
 });
 
 describe("a group the account was in before, left, and asked to join again", () => {
   // The public groups list draws the group from `discovery.search-groups`; the
-  // request lays that same card on the local row (useJoinRequest), and the Sent
-  // list reads it there. Leaving the group arms the erase of its local copy;
+  // request lays that same card on the local row (useJoinRequest), and the
+  // request's own screens read it there. Leaving the group arms the erase of its local copy;
   // when the request is written before that erase runs, the erase must not take
   // the card the request just laid.
   const CARD = {
@@ -428,31 +368,28 @@ describe("a group the account was in before, left, and asked to join again", () 
       dismissNotifications: async () => undefined,
     } as never);
 
-  const sent = () =>
-    db.getAll<{ conversation_id: string; name: string | null; avatar_url: string | null }>(
-      OWN_JOIN_REQUESTS_SQL,
-      [ME],
+  /** The group's public card on this device. */
+  const card = () =>
+    db.get<{ name: string | null; avatar_url: string | null }>(
+      `SELECT name, public_avatar_cid AS avatar_url FROM conversations
+        WHERE conversation_id = 'g-left'`,
     );
 
-  it("asked again after the erase ran: the request lays the card and Sent shows its name", async () => {
+  it("asked again after the erase ran: the request lays the group's public card", async () => {
     wasMember();
     await left();
     expect((await erase()).wiped).toBe(1);
     await askAgain();
-    expect(await sent()).toEqual([
-      expect.objectContaining({ name: "Climbers", avatar_url: "bafy-climbers" }),
-    ]);
+    expect(await card()).toEqual({ name: "Climbers", avatar_url: "bafy-climbers" });
   });
 
-  it("asked again before the erase ran: Sent still shows the group's name and avatar", async () => {
+  it("asked again before the erase ran: the group's public card is kept", async () => {
     wasMember();
     await left();
     await askAgain();
     expect((await erase()).wiped).toBe(1);
-    // MUTATION: the erase clears the public card under an open request — Sent says "Group".
-    expect(await sent()).toEqual([
-      expect.objectContaining({ name: "Climbers", avatar_url: "bafy-climbers" }),
-    ]);
+    // MUTATION: the erase clears the public card under an open request — the group has no name.
+    expect(await card()).toEqual({ name: "Climbers", avatar_url: "bafy-climbers" });
     // What only a member holds is erased as before.
     const row = await db.get<Record<string, unknown>>(
       `SELECT background_id, avatar_encryption_key, last_message_at
@@ -473,6 +410,5 @@ describe("a group the account was in before, left, and asked to join again", () 
       `SELECT name, slug FROM conversations WHERE conversation_id = 'g-left'`,
     );
     expect(row).toEqual({ name: null, slug: null });
-    expect(await sent()).toEqual([]);
   });
 });

@@ -193,8 +193,8 @@ export default function PublicGroupScreen() {
   }, [slug, userId, attempt, liveInfra]);
 
   // Re-derive membership when this group's participant rows change. A
-  // request withdrawn by the outbox compensation must not leave the button on
-  // "Cancel request", and an approval that lands while the preview is open takes
+  // request the server refused (the outbox compensation) or an admin rejected must
+  // not leave the button on "Request sent", and an approval that lands while the preview is open takes
   // the user into the chat — the same as opening the link as a member does above,
   // rather than showing "Request to Join" to someone who is already in.
   useEffect(() => {
@@ -221,7 +221,7 @@ export default function PublicGroupScreen() {
     }
     try {
       await joinRequest.requestToJoinGroup(conversationId, conversation as any);
-      // Feedback is the button flipping to "Cancel request" — no blocking Alert
+      // Feedback is the button turning to "Request sent" — no blocking Alert
       // (an Alert over a fresh screen/sheet is disruptive, esp. on iOS).
       setMembershipStatus("PENDING");
     } catch (err) {
@@ -233,20 +233,6 @@ export default function PublicGroupScreen() {
       );
     }
   }, [userId, conversationId, joinRequest, conversation]);
-
-  const handleCancelRequest = useCallback(async () => {
-    try {
-      await joinRequest.cancelRequestToJoin(conversationId);
-      setMembershipStatus("NONE");
-    } catch (err) {
-      showAlert(
-        "Could not cancel",
-        formatUserError(
-          humanizeError(err, { message: "Couldn't cancel. Try again.", code: "GRP-005" }),
-        ),
-      );
-    }
-  }, [conversationId, joinRequest]);
 
   // A lookup of a few milliseconds shows nothing; a slow one, the one spinner.
   const spinnerShown = useDelayedFlag(loading);
@@ -429,7 +415,7 @@ export default function PublicGroupScreen() {
         <Pressable
           style={[
             styles.joinButton,
-            isPending && styles.cancelButton,
+            isPending && styles.pendingButton,
             locked && {
               backgroundColor: `${restrictionAccent}26`,
               borderWidth: 1,
@@ -437,15 +423,14 @@ export default function PublicGroupScreen() {
             },
             submitting && styles.joinButtonDisabled,
           ]}
-          onPress={
-            locked
-              ? () => setUpgradeVisible(true)
-              : isPending
-                ? handleCancelRequest
-                : handleRequestJoin
-          }
+          // A request stays until an admin answers it: while it waits the button is a state,
+          // not an action.
+          // MUTATION: pressable while pending — a second tap sends nothing and alerts "already
+          // pending".
+          disabled={isPending && !locked}
+          onPress={locked ? () => setUpgradeVisible(true) : handleRequestJoin}
           busy={submitting}
-          haptic={locked ? "light" : isPending ? "warning" : "success"}
+          haptic={locked ? "light" : "success"}
           accessibilityRole="button"
         >
           <BusyLabel busy={submitting} tone={isPending ? "muted" : "onPrimary"}>
@@ -457,8 +442,8 @@ export default function PublicGroupScreen() {
                 </Text>
               </View>
             ) : (
-              <Text style={[styles.joinButtonText, isPending && styles.cancelButtonText]}>
-                {isPending ? "Cancel request" : "Request to Join"}
+              <Text style={[styles.joinButtonText, isPending && styles.pendingButtonText]}>
+                {isPending ? "Request sent" : "Request to Join"}
               </Text>
             )}
           </BusyLabel>
@@ -728,7 +713,7 @@ function createStyles(theme: any) {
       alignSelf: "stretch",
       alignItems: "center",
     },
-    cancelButton: {
+    pendingButton: {
       // Pending: a quiet outline (the orange block shouted).
       backgroundColor: "transparent",
       borderWidth: 1,
@@ -746,7 +731,7 @@ function createStyles(theme: any) {
       fontSize: 16,
       fontWeight: "600",
     },
-    cancelButtonText: {
+    pendingButtonText: {
       color: theme.colors.text,
     },
     lockedContent: {

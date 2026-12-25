@@ -10,7 +10,6 @@ import { canJoinByTiers, subscriptionService, type Tier } from "@/features/subsc
 import { generateUUID } from "@/shared/uuid";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { logger } from "@/infrastructure/logger";
-import { withdrawJoinRequestWithin } from "@/core/use-cases/groups/withdrawJoinRequest";
 import { writeJoinRequest } from "@/core/use-cases/groups/writeJoinRequest";
 import { setUpProfileFirst } from "@/presentation/prompts/setUpProfileFirst";
 
@@ -36,8 +35,6 @@ interface UseJoinRequestReturn {
     conversationId: string,
     fallbackConversation?: DiscoveredGroup,
   ) => Promise<void>;
-  /** Withdraw my own still-pending join request. */
-  cancelRequestToJoin: (conversationId: string) => Promise<void>;
   checkExistingMembership: (conversationId: string) => Promise<{
     isMember: boolean;
     status: "ACTIVE" | "PENDING" | "DECLINED" | "NONE";
@@ -157,7 +154,7 @@ export function useJoinRequest(userId: string): UseJoinRequestReturn {
             },
             tx,
           );
-          // The Requests screen lists the request under Sent: it re-reads on this.
+          // The request laid the group's public card: its readers re-read on this.
           tx.emit("conversations_changed", { conversationId });
         });
 
@@ -171,35 +168,13 @@ export function useJoinRequest(userId: string): UseJoinRequestReturn {
     [userId, checkExistingMembership],
   );
 
-  const cancelRequestToJoin = useCallback(
-    async (conversationId: string) => {
-      const infra = getLocalFirstInfra();
-      const ts = nowIso();
-      // Withdraw my own pending request: set left_at locally + ship a
-      // participant.remove (self) so the server drops me from the pending
-      // set. The owner's incomingJoinRequests filters `left_at IS NULL`, so
-      // the request leaves their inbox; my own row becomes re-requestable
-      // (insertLocal ON CONFLICT clears left_at on the next request).
-      await infra.db.runInTransaction(tx =>
-        withdrawJoinRequestWithin(
-          tx,
-          { conversationId, userId, at: ts },
-          { participantRepo: infra.participantRepo, outbox: infra.outboxRepo },
-        ),
-      );
-      setState("idle");
-    },
-    [userId],
-  );
-
   return useMemo(
     () => ({
       state,
       error,
       requestToJoinGroup,
-      cancelRequestToJoin,
       checkExistingMembership,
     }),
-    [state, error, requestToJoinGroup, cancelRequestToJoin, checkExistingMembership],
+    [state, error, requestToJoinGroup, checkExistingMembership],
   );
 }

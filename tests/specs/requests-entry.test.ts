@@ -57,7 +57,6 @@ import {
 import { makeTestDb, type TestDb } from "../helpers/sqlite";
 import { actionsBadgeText, badgeText } from "@/ui/UniversalActionButton/badge";
 import { INCOMING_JOIN_REQUESTS_SQL } from "@/data/sql/incomingJoinRequests";
-import { OWN_JOIN_REQUESTS_SQL } from "@/data/sql/ownJoinRequests";
 import { PARTICIPANTS_CHANGED } from "@/data/repositories/ParticipantRoomRepositories";
 import { useMessageRequests } from "@/presentation/hooks/useMessageRequests";
 import { projectRecord } from "@/infrastructure/records/recordProjections";
@@ -251,8 +250,6 @@ interface Fake {
   group: string[];
   sent: string[];
   join: string[];
-  /** The account's own open join requests to public groups (Sent). */
-  ownJoin?: string[];
   /**
    * Which invitation each group row is, as GROUP_INVITATIONS_SQL reads it. A group
    * not named here is a private group's invitation at rev 1.
@@ -345,9 +342,6 @@ function fakeInfra(initial: Fake) {
           return result;
         },
         getAll: async (sql: string) => {
-          if (sql === OWN_JOIN_REQUESTS_SQL) {
-            return rows(data.ownJoin ?? [], { name: "g", avatar_url: null, requested_at: "t" });
-          }
           if (sql === INCOMING_JOIN_REQUESTS_SQL) {
             return rows(data.join, { name: "g", requester_user_id: "u", requested_at: "t" });
           }
@@ -569,32 +563,22 @@ describe("the counts are live", () => {
     await act(async () => m.root.unmount());
   });
 
-  it("a join request the account made counts in sent, never in the badge, and leaves when answered", async () => {
-    const m = await mount({ direct: ["d1"], group: [], sent: ["s1"], join: [], ownJoin: ["p1"] });
-    // MUTATION: the own join requests counted as received — the badge says 2.
-    expect(m.drawn()).toMatchObject({ detail: "1 received · 2 sent", badge: "1" });
-
-    // An answer from the server touches only the participant row: it says
-    // participants_changed for that group, and the list is read again.
+  it("a member row moving reads nothing again: Sent holds the message requests only", async () => {
+    const m = await mount({ direct: ["d1"], group: [], sent: ["s1"], join: [] });
+    expect(m.drawn()).toMatchObject({ detail: "1 received · 1 sent", badge: "1" });
     let reads = 0;
     const getAll = m.db.infra.db.getAll;
     m.db.infra.db.getAll = async (sql: string) => {
-      if (sql === OWN_JOIN_REQUESTS_SQL) reads += 1;
+      reads += 1;
       return getAll(sql);
     };
     await act(async () => {
-      // Another group's member row moving reads nothing again.
-      m.db.infra.emitter.emit(PARTICIPANTS_CHANGED, { conversationId: "other" });
-      await new Promise(resolve => setTimeout(resolve, 0));
-    });
-    expect(reads).toBe(0);
-    await act(async () => {
-      m.db.data.ownJoin = [];
-      // MUTATION: the participants_changed listener dropped — the answered request stays.
+      // MUTATION: the own join requests' participants_changed listener back — every
+      // member row moving in any group reads the whole Requests list again.
       m.db.infra.emitter.emit(PARTICIPANTS_CHANGED, { conversationId: "p1" });
       await new Promise(resolve => setTimeout(resolve, 0));
     });
-    expect(reads).toBe(1);
+    expect(reads).toBe(0);
     expect(m.drawn()).toMatchObject({ detail: "1 received · 1 sent", badge: "1" });
     await act(async () => m.root.unmount());
   });
@@ -958,7 +942,7 @@ describe("every action is still reachable", () => {
   });
 
   it("it counts the sent ones, so a screen holding only sent requests stays open", () => {
-    expect(screen).toMatch(/incomingJoinRequests\.length \+\s*pendingSentRequests\.length/);
+    expect(screen).toMatch(/incomingJoinRequests\.length \+\s*pendingSentRequests\.length;/);
   });
 
   it("a request push still opens the requests screen, untouched", () => {

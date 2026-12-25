@@ -34,7 +34,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { Spinner } from "@/ui/motion";
+import { Pressable, Spinner } from "@/ui/motion";
 import { PrivateTextInput } from "@/ui/PrivateTextInput";
 import { showAlert } from "@/shared/alert";
 import { humanizeError, formatUserError } from "@/shared/errorMessages";
@@ -47,7 +47,6 @@ interface PublicGroupsModalProps {
 interface GroupRowProps {
   group: Conversation;
   onRequestJoin: (conversationId: string) => Promise<void>;
-  onCancelRequest: (conversationId: string) => Promise<void>;
   onOpenChat: (conversationId: string) => void;
   onOpenPreview: (group: Conversation) => void;
   membership: "ACTIVE" | "PENDING" | "DECLINED" | "NONE";
@@ -59,7 +58,6 @@ interface GroupRowProps {
 function GroupRow({
   group,
   onRequestJoin,
-  onCancelRequest,
   onOpenChat,
   onOpenPreview,
   membership,
@@ -86,11 +84,8 @@ function GroupRow({
       onOpenChat(group.conversation_id);
       return;
     }
-    if (membership === "PENDING") {
-      // Tapping a pending request withdraws it.
-      onCancelRequest(group.conversation_id);
-      return;
-    }
+    // A pending request stays until an admin answers it: its row is a state, never pressed.
+    if (membership === "PENDING") return;
     if (!tierAllowed) {
       onTierBlocked(requiredTier);
       return;
@@ -103,20 +98,14 @@ function GroupRow({
     requiredTier,
     onTierBlocked,
     onRequestJoin,
-    onCancelRequest,
     onOpenChat,
   ]);
 
   let buttonLabel = "Request to Join";
-  let buttonDisabled = isPending;
   if (membership === "ACTIVE") {
     buttonLabel = "Open";
-    buttonDisabled = false;
   } else if (membership === "PENDING") {
-    // Tappable: withdraws the pending request. Disabled only mid-flight
-    // (isPending) so a double-tap can't fire the cancel twice.
-    buttonLabel = "Cancel request";
-    buttonDisabled = isPending;
+    buttonLabel = "Request sent";
   } else if (!tierAllowed) {
     buttonLabel = restrictionLabel;
   }
@@ -151,10 +140,10 @@ function GroupRow({
           </Text>
         )}
       </View>
-      <TouchableOpacity
+      <Pressable
         style={[
           styles.actionButton,
-          buttonDisabled && membership !== "PENDING" && styles.actionButtonDisabled,
+          isPending && styles.actionButtonDisabled,
           // Apply the locked-state tint for both NONE and DECLINED so we don't
           // leak the default cyan `actionButton` background through.
           !tierAllowed &&
@@ -163,16 +152,17 @@ function GroupRow({
               borderWidth: 1,
               borderColor: `${restrictionAccent}55`,
             },
-          // Pending state — orange tint to signal waiting for owner approval.
-          membership === "PENDING" && {
-            backgroundColor: "#FF950026",
-            borderWidth: 1,
-            borderColor: "#FF950055",
-          },
+          // Already a member: the quiet secondary button, so it reads apart from a request.
+          membership === "ACTIVE" && styles.openButton,
+          // Waiting for an admin: the group page's outline, dimmed as a disabled press.
+          membership === "PENDING" && styles.pendingButton,
         ]}
         onPress={handlePress}
-        disabled={buttonDisabled}
-        activeOpacity={0.7}
+        // The request waits for an admin; nothing to press.
+        // MUTATION: pressable — a second tap sends nothing and alerts "already pending".
+        disabled={membership === "PENDING"}
+        busy={isPending}
+        accessibilityRole="button"
       >
         {isPending ? (
           <Spinner size={20} tone="onPrimary" />
@@ -186,11 +176,13 @@ function GroupRow({
             </Text>
           </View>
         ) : membership === "PENDING" ? (
-          <Text style={[styles.actionButtonText, { color: "#FF9500" }]}>{buttonLabel}</Text>
+          <Text style={[styles.actionButtonText, styles.pendingButtonText]}>{buttonLabel}</Text>
+        ) : membership === "ACTIVE" ? (
+          <Text style={[styles.actionButtonText, styles.openButtonText]}>{buttonLabel}</Text>
         ) : (
           <Text style={styles.actionButtonText}>{buttonLabel}</Text>
         )}
-      </TouchableOpacity>
+      </Pressable>
     </View>
   );
 }
@@ -353,7 +345,7 @@ export function PublicGroupsModal({ visible, onClose }: PublicGroupsModalProps) 
           next.set(conversationId, "PENDING");
           return next;
         });
-        // Feedback is the button flipping to "Cancel request" — no blocking
+        // Feedback is the button turning to "Request sent" — no blocking
         // Alert (iOS re-presents the sheet over it) and no parent refresh: a
         // PENDING request doesn't change the chats list, and the local
         // setMemberships above already updates this row. Refreshing the parent
@@ -375,30 +367,6 @@ export function PublicGroupsModal({ visible, onClose }: PublicGroupsModalProps) 
       }
     },
     [joinRequest, groups],
-  );
-
-  const handleCancelRequest = useCallback(
-    async (conversationId: string) => {
-      try {
-        setSubmittingFor(conversationId);
-        await joinRequest.cancelRequestToJoin(conversationId);
-        setMemberships(prev => {
-          const next = new Map(prev);
-          next.set(conversationId, "NONE");
-          return next;
-        });
-      } catch (err) {
-        showAlert(
-          "Could not cancel",
-          formatUserError(
-            humanizeError(err, { message: "Couldn't cancel. Try again.", code: "GRP-005" }),
-          ),
-        );
-      } finally {
-        setSubmittingFor(null);
-      }
-    },
-    [joinRequest],
   );
 
   // Close the sheet, then navigate AFTER its dismiss animation settles. Doing
@@ -497,7 +465,6 @@ export function PublicGroupsModal({ visible, onClose }: PublicGroupsModalProps) 
                 membership={memberships.get(g.conversation_id || "") || "NONE"}
                 isPending={submittingFor === g.conversation_id}
                 onRequestJoin={handleRequestJoin}
-                onCancelRequest={handleCancelRequest}
                 onOpenChat={handleOpenChat}
                 onOpenPreview={handleOpenPreview}
                 myTier={myTier}
@@ -632,6 +599,24 @@ function createStyles(theme: any) {
     },
     actionButtonDisabled: {
       opacity: 0.6,
+    },
+    // The app's secondary button (a request card's Decline).
+    openButton: {
+      backgroundColor: theme.colors.surface,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+    },
+    openButtonText: {
+      color: theme.colors.text,
+    },
+    // The group page's waiting button: a quiet outline.
+    pendingButton: {
+      backgroundColor: "transparent",
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+    },
+    pendingButtonText: {
+      color: theme.colors.text,
     },
     actionButtonText: {
       color: "#000",

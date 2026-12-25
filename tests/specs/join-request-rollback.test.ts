@@ -4,7 +4,7 @@
  * requestToJoinGroup writes a PENDING self-request locally before the server
  * sees it. The server can refuse it for good — TIER_GATE when the group does not
  * admit this tier — and until now nothing undid the local row: the button kept
- * reading "Cancel request", the owner never saw a request, and nothing told the
+ * reading "Request sent", the owner never saw a request, and nothing told the
  * user why. These run the real compensation against the real schema.
  *
  * RULE FOR THIS FILE: every assertion traces to that shipped bug or to an
@@ -95,8 +95,8 @@ it("withdraws my still-pending self-request, the way my own cancel does", async 
 
   expect(await run()).toBe(true);
 
-  // left_at, not a delete: useJoinRequest.cancelRequestToJoin withdraws with
-  // left_at and insertLocal clears it on the next request, so the group stays
+  // left_at, not a delete: a closed request is marked left and insertLocal
+  // clears it on the next request, so the group stays
   // re-requestable after an upgrade.
   expect(leftAt(ME)).toBe(LATER.toISOString());
 });

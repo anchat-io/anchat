@@ -282,12 +282,11 @@ describe("the public group page", () => {
     expect(src.indexOf("<ClampedDescription")).toBeLessThan(src.indexOf("Request to Join"));
   });
 
-  it("keeps the join, pending, cancel and tier-lock states and their words", () => {
+  it("keeps the join, pending and tier-lock states and their words", () => {
     for (const s of [
-      'isPending ? "Cancel request" : "Request to Join"',
+      'isPending ? "Request sent" : "Request to Join"',
       "joinLockFor(membershipStatus, myTier, conversation.join_allowed_tiers)",
       "() => setUpgradeVisible(true)",
-      "handleCancelRequest",
       "handleRequestJoin",
       "JOIN_PRESET_HELP[joinTiersToPreset(conversation.join_allowed_tiers)]",
       "Your request is pending the group owner's approval.",

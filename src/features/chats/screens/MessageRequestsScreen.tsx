@@ -2,8 +2,9 @@
  * MessageRequestsScreen
  * Every request the user has, in one place: the ones waiting for
  * their answer (direct requests, group invitations, join requests: accept,
- * decline, block) and the ones they sent: message requests (cancel) and join
- * requests to public groups (withdraw). Opened from the compact
+ * decline, block) and the message requests they sent (cancel). A join request
+ * they made to a public group is not listed: it cannot be taken back, and its
+ * state shows where it was asked, on the group. Opened from the compact
  * "Requests" row, the plus menu and a request push.
  */
 
@@ -79,7 +80,6 @@ export default function MessageRequestsScreen() {
     pendingDirectRequests,
     pendingGroupRequests,
     pendingSentRequests,
-    sentJoinRequests,
     incomingJoinRequests,
     receivedKeys,
     seenKeys,
@@ -96,7 +96,6 @@ export default function MessageRequestsScreen() {
     rejectJoinRequest,
     banJoinRequestUser,
     cancelSentRequest,
-    withdrawJoinRequest,
     refresh,
   } = useMessageRequestsContext();
 
@@ -186,8 +185,7 @@ export default function MessageRequestsScreen() {
     pendingDirectRequests.length +
     pendingGroupRequests.length +
     incomingJoinRequests.length +
-    pendingSentRequests.length +
-    sentJoinRequests.length;
+    pendingSentRequests.length;
 
   // Update ref when we have requests
   useEffect(() => {
@@ -421,40 +419,6 @@ export default function MessageRequestsScreen() {
     [cancelSentRequest],
   );
 
-  // Withdraw a join request I made to a public group (the public groups list's
-  // cancel), asked first.
-  const handleWithdrawJoin = useCallback(
-    (conversationId: string, groupName: string) => {
-      showAlert("Cancel Request", `Cancel your request to join ${groupName}?`, [
-        { text: "No", style: "cancel" },
-        {
-          text: "Yes, Cancel",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              await withdrawJoinRequest(conversationId);
-            } catch (error) {
-              logger.error(
-                "requests.join_withdraw_failed",
-                error instanceof Error ? error : new Error(String(error)),
-              );
-              showAlert(
-                "Error",
-                formatUserError(
-                  humanizeError(error, {
-                    message: "Couldn't withdraw. Try again.",
-                    code: "GRP-005",
-                  }),
-                ),
-              );
-            }
-          },
-        },
-      ]);
-    },
-    [withdrawJoinRequest],
-  );
-
   const hasRequests = totalRequests > 0;
 
   const handleBack = useCallback(() => {
@@ -508,7 +472,7 @@ export default function MessageRequestsScreen() {
                 <Text style={styles.emptyTitle}>No Requests</Text>
                 <Text style={styles.emptySubtitle}>
                   When someone new messages you or invites you to a group, it will appear here, and
-                  so will the requests you send until they are answered.
+                  so will the message requests you send until they are answered.
                 </Text>
               </View>
             ) : (
@@ -642,8 +606,8 @@ export default function MessageRequestsScreen() {
                   </View>
                 )}
 
-                {/* Sent — message and join requests I made that nobody has answered yet */}
-                {(pendingSentRequests.length > 0 || sentJoinRequests.length > 0) && (
+                {/* Sent — message requests I made that nobody has answered yet */}
+                {pendingSentRequests.length > 0 && (
                   <View style={styles.sectionContainer}>
                     <Text style={styles.sectionTitle}>Sent</Text>
                     {pendingSentRequests.map(request => (
@@ -664,19 +628,6 @@ export default function MessageRequestsScreen() {
                         sendHold={request.send_hold}
                       />
                     ))}
-                    {sentJoinRequests.map(request => {
-                      const groupName = request.group_name || "Group";
-                      return (
-                        <SentRequestCard
-                          key={`join-${request.conversation_id}`}
-                          conversationId={request.conversation_id}
-                          recipientName={groupName}
-                          avatarUrl={request.group_avatar_url}
-                          isGroup
-                          onCancel={() => handleWithdrawJoin(request.conversation_id, groupName)}
-                        />
-                      );
-                    })}
                   </View>
                 )}
               </>

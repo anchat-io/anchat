@@ -1,8 +1,7 @@
 /**
  * SentRequestCard Component
- * A request this account sent and nobody has answered, with the button that takes
- * it back: a message request to a person (Cancel), or a join request to a public
- * group (Cancel Request, with the group's name and avatar).
+ * A message request this account sent and nobody has answered, with the button that
+ * takes it back (Cancel Request).
  */
 
 import React, { useMemo } from "react";
@@ -40,8 +39,6 @@ interface SentRequestCardProps {
   onCancel: () => void;
   /** Why the request has not left this phone: held by the account's suspension. */
   sendHold?: SendHold;
-  /** A join request to a group: the group's avatar, its own words and button. */
-  isGroup?: boolean;
 }
 
 export function SentRequestCard({
@@ -53,7 +50,6 @@ export function SentRequestCard({
   messagePreview,
   onCancel,
   sendHold,
-  isGroup = false,
 }: SentRequestCardProps) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -70,10 +66,9 @@ export function SentRequestCard({
               displayName={recipientName}
               size={50}
               userId={recipientId}
-              variant={isGroup ? "rounded" : "circular"}
-              isGroupAvatar={isGroup}
-              encryptionKey={isGroup ? undefined : avatarInfo.encryptionKey}
-              isUserAvatar={isGroup ? false : avatarInfo.isCustomAvatar}
+              variant="circular"
+              encryptionKey={avatarInfo.encryptionKey}
+              isUserAvatar={avatarInfo.isCustomAvatar}
             />
           </View>
           <View style={styles.headerText}>
@@ -86,7 +81,7 @@ export function SentRequestCard({
               </Text>
             ) : (
               <Text style={styles.subtitle} numberOfLines={1}>
-                {isGroup ? "Waiting for approval" : "Waiting for response"}
+                Waiting for response
               </Text>
             )}
           </View>
@@ -104,12 +99,7 @@ export function SentRequestCard({
 
         {/* Cancel button */}
         <View style={styles.actions}>
-          <Pressable
-            style={styles.cancelButton}
-            onPress={onCancel}
-            accessibilityRole="button"
-            testID={isGroup ? "sent-join-request-withdraw" : undefined}
-          >
+          <Pressable style={styles.cancelButton} onPress={onCancel} accessibilityRole="button">
             <Text style={styles.cancelText}>Cancel Request</Text>
           </Pressable>
         </View>

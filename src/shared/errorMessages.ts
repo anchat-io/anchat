@@ -323,10 +323,6 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
     summary: "Send join request failed",
     where: "PublicGroupsModal, g/[slug], useOutboxFailureHandler (refused join-request.create)",
   },
-  "GRP-005": {
-    summary: "Cancel join request failed",
-    where: "PublicGroupsModal, g/[slug], MessageRequestsScreen",
-  },
   "GRP-006": {
     summary: "Block user/group failed",
     where: "MessageRequestsScreen (block a person or a group)",
