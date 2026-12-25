@@ -1881,10 +1881,10 @@ export default function GroupProfileScreen() {
                 onPress={handleLeaveGroup}
                 haptic="warning"
                 accessibilityRole="button"
-                style={styles.deleteCard}
+                style={styles.dangerCard}
               >
                 <IconSymbol name="rectangle.portrait.and.arrow.right" size={16} color="#FF3B30" />
-                <Text style={styles.deleteCardText}>
+                <Text style={styles.dangerCardText}>
                   {isOwner && adminCandidates.length === 0
                     ? "Leave and Delete Group"
                     : "Leave Group"}

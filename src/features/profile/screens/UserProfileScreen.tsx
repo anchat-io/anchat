@@ -759,10 +759,10 @@ export default function UserProfileScreen() {
               onPress={handleDeleteConversation}
               accessibilityRole="button"
               haptic="warning"
-              style={styles.deleteCard}
+              style={styles.dangerCard}
             >
               <IconSymbol name="trash.fill" size={18} color="#FF3B30" />
-              <Text style={styles.deleteCardText}>Delete friend</Text>
+              <Text style={styles.dangerCardText}>Delete friend</Text>
             </Pressable>
           </View>
         )}
@@ -923,6 +923,22 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255, 59, 48, 0.08)",
   },
   deleteCardText: {
+    color: "#FF3B30",
+    fontSize: 15,
+    fontWeight: "600",
+    letterSpacing: 0.2,
+  },
+  // The one action that ends the conversation itself: the Vanish button's red.
+  dangerCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 14,
+    backgroundColor: "rgba(255, 59, 48, 0.25)",
+  },
+  dangerCardText: {
     color: "#FF3B30",
     fontSize: 15,
     fontWeight: "600",

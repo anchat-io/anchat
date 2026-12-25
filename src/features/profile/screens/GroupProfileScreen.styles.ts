@@ -676,4 +676,20 @@ export const styles = StyleSheet.create({
     fontWeight: "600",
     letterSpacing: 0.2,
   },
+  // The one action that ends the conversation itself: the Vanish button's red.
+  dangerCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: 14,
+    backgroundColor: "rgba(255, 59, 48, 0.25)",
+  },
+  dangerCardText: {
+    color: "#FF3B30",
+    fontSize: 15,
+    fontWeight: "600",
+    letterSpacing: 0.2,
+  },
 });
