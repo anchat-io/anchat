@@ -12,6 +12,12 @@
  * withheld, not dropped: when the lock comes down with the chat still in front
  * it is sent, once.
  *
+ * The same for an app that is not in front. A chat left open when the app went to
+ * the background stays focused, and the app keeps receiving there: a message that
+ * landed then was marked read and the sender saw "read" while the phone was in a
+ * pocket. Only an ACTIVE app reads what is on screen; a read withheld while it was
+ * not is sent once when it comes back with the chat still in front.
+ *
  * The lock is NOT modelled a second time here. The question "does the lock let
  * this account be shown as present" is `standingAllowsOnline` in presenceGate,
  * and this module reuses it as it is: `resolving` (the lock is not known yet)
@@ -45,16 +51,25 @@ import {
 } from "@/shared/presenceGate";
 
 /** "locked" and "resolving" are two facts: one is a lock that stands, the other is not knowing. */
-type ReadWithheldReason = "not_focused" | "resolving" | "locked";
+type ReadWithheldReason = "not_focused" | "background" | "resolving" | "locked";
+
+/** Whether the app is in front (`active`), and its changes. */
+export interface AppActivity {
+  isActive(): boolean;
+  subscribe(listener: (active: boolean) => void): () => void;
+}
 
 type OnScreenReadVerdict = { allowed: true } | { allowed: false; reason: ReadWithheldReason };
 
 /** May a read inferred from the chat being on screen be sent now? `reason` names the first thing that says no. */
 export function onScreenReadVerdict(input: {
   focused: boolean;
+  active: boolean;
   standing: LockStanding;
 }): OnScreenReadVerdict {
   if (!input.focused) return { allowed: false, reason: "not_focused" };
+  // MUTATION: not asked — a message landing while the app is in the background is read.
+  if (!input.active) return { allowed: false, reason: "background" };
   if (standingAllowsOnline(input.standing)) return { allowed: true };
   return { allowed: false, reason: input.standing === "resolving" ? "resolving" : "locked" };
 }
@@ -77,6 +92,8 @@ interface OnScreenReaderDeps {
   /** The conversation on screen now, or null when there is none to read. */
   onScreen: () => ConversationOnScreen | null;
   standing: { get(): LockStanding; subscribe(listener: LockStandingListener): () => void };
+  /** Whether the app is in front: only an active app reads what is on screen. */
+  activity: AppActivity;
   /** Where a failed read is reported; a read that fails is never silent. */
   onFailed: (error: unknown) => void;
 }
@@ -96,11 +113,12 @@ export class OnScreenReader {
   private focused = false;
   /** Per conversation, the reads in flight. A settled one is removed. */
   private readonly flights = new Map<string, Flight[]>();
-  /** A read was asked for while the lock stood and has not been sent. */
+  /** A read was asked for while the lock stood or the app was not in front, and has not been sent. */
   private pending = false;
-  /** The withheld read of this lock period has been logged. */
+  /** The withheld read of this period has been logged. */
   private withheldLogged = false;
   private unsubscribe: (() => void) | null = null;
+  private unsubscribeActivity: (() => void) | null = null;
 
   constructor(private readonly deps: OnScreenReaderDeps) {}
 
@@ -111,6 +129,10 @@ export class OnScreenReader {
     this.unsubscribe = this.deps.standing.subscribe((_previous, next) =>
       this.standingChanged(next),
     );
+    this.unsubscribeActivity?.();
+    this.unsubscribeActivity = this.deps.activity.subscribe(active => {
+      if (active) this.release("active");
+    });
   }
 
   /** The chat left the front (or unmounted): a read withheld meanwhile is not owed. */
@@ -120,14 +142,21 @@ export class OnScreenReader {
     this.withheldLogged = false;
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.unsubscribeActivity?.();
+    this.unsubscribeActivity = null;
+  }
+
+  private verdict(): OnScreenReadVerdict {
+    return onScreenReadVerdict({
+      focused: this.focused,
+      active: this.deps.activity.isActive(),
+      standing: this.deps.standing.get(),
+    });
   }
 
   /** The screen would mark itself read now. */
   request(): void {
-    const verdict = onScreenReadVerdict({
-      focused: this.focused,
-      standing: this.deps.standing.get(),
-    });
+    const verdict = this.verdict();
     if (verdict.allowed) {
       this.pending = false;
       this.send();
@@ -144,10 +173,19 @@ export class OnScreenReader {
 
   private standingChanged(next: LockStanding): void {
     if (!standingAllowsOnline(next)) return;
+    this.release("unlocked");
+  }
+
+  /**
+   * The lock came down or the app came back in front: a read withheld meanwhile is sent,
+   * once, only when nothing else still withholds it (the app still away, the lock still up).
+   */
+  private release(why: "unlocked" | "active"): void {
+    if (!this.verdict().allowed) return;
     this.withheldLogged = false;
     if (!this.pending) return;
     this.pending = false;
-    logger.debug("chat.read_released", { standing: next });
+    logger.debug("chat.read_released", { why });
     this.send();
   }
 

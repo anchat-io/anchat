@@ -168,6 +168,7 @@ import { useChatScroll } from "../hooks/useChatScroll";
 import { useUnreadAnchor } from "../hooks/useUnreadAnchor";
 import { logger } from "@/infrastructure/logger";
 import { lockStanding } from "@/shared/presenceGate";
+import { appActivity } from "@/features/chats/appActivity";
 import { OnScreenReader } from "@/features/chats/onScreenRead";
 import { useChatScrollTracking } from "../hooks/useChatScrollTracking";
 import { useChatPresenceTracking } from "../hooks/useChatPresenceTracking";
@@ -608,13 +609,15 @@ export default function ChatScreen() {
     onScreenReadRef.current = onScreenRead;
   }, [onScreenRead]);
   // Every read the screen infers from being on screen goes through this one
-  // reader, which withholds it while App Lock covers the chat and folds a
+  // reader, which withholds it while App Lock covers the chat or the app is not
+  // in front, and folds a
   // request into a read already in flight that covers it.
   const [onScreenReader] = useState(
     () =>
       new OnScreenReader({
         onScreen: () => onScreenReadRef.current?.() ?? null,
         standing: lockStanding,
+        activity: appActivity,
         onFailed: err =>
           logger.warn("chat.mark_as_read_failed", {
             error: err instanceof Error ? err.message : String(err),

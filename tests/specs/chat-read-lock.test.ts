@@ -12,6 +12,9 @@ import { resolve } from "node:path";
 import { onScreenReadVerdict, OnScreenReader } from "@/features/chats/onScreenRead";
 import { LockStandingStore, type LockStanding } from "@/shared/presenceGate";
 
+/** An app in front the whole time: these specs are about other reasons. */
+const ALWAYS_ACTIVE = { isActive: () => true, subscribe: () => () => undefined };
+
 function harness(initial: LockStanding) {
   const standing = new LockStandingStore();
   standing.set(initial);
@@ -30,6 +33,7 @@ function harness(initial: LockStanding) {
       },
     }),
     standing,
+    activity: ALWAYS_ACTIVE,
     onFailed: err => failures.push(err),
   });
   return {
@@ -52,27 +56,31 @@ const flush = async () => {
 
 describe("the decision", () => {
   it("locked is withheld, as locked", () => {
-    expect(onScreenReadVerdict({ focused: true, standing: "locked" })).toEqual({
+    expect(onScreenReadVerdict({ focused: true, active: true, standing: "locked" })).toEqual({
       allowed: false,
       reason: "locked",
     });
   });
 
   it("resolving is withheld, as resolving (not knowing is not permission, nor a lock)", () => {
-    expect(onScreenReadVerdict({ focused: true, standing: "resolving" })).toEqual({
+    expect(onScreenReadVerdict({ focused: true, active: true, standing: "resolving" })).toEqual({
       allowed: false,
       reason: "resolving",
     });
   });
 
   it("unlocked and no_lock are allowed while focused", () => {
-    expect(onScreenReadVerdict({ focused: true, standing: "unlocked" })).toEqual({ allowed: true });
-    expect(onScreenReadVerdict({ focused: true, standing: "no_lock" })).toEqual({ allowed: true });
+    expect(onScreenReadVerdict({ focused: true, active: true, standing: "unlocked" })).toEqual({
+      allowed: true,
+    });
+    expect(onScreenReadVerdict({ focused: true, active: true, standing: "no_lock" })).toEqual({
+      allowed: true,
+    });
   });
 
   it("not focused is withheld whatever the lock says", () => {
     for (const standing of ["no_lock", "unlocked", "locked", "resolving"] as const) {
-      expect(onScreenReadVerdict({ focused: false, standing })).toEqual({
+      expect(onScreenReadVerdict({ focused: false, active: true, standing })).toEqual({
         allowed: false,
         reason: "not_focused",
       });

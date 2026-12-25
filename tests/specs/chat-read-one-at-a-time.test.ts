@@ -20,6 +20,9 @@ import { ConversationParticipantRepository } from "@/data/repositories/Participa
 import { OutboxRepository } from "@/data/repositories/OutboxRepository";
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 
+/** An app in front the whole time: these specs are about other reasons. */
+const ALWAYS_ACTIVE = { isActive: () => true, subscribe: () => () => undefined };
+
 const flush = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 };
@@ -60,6 +63,7 @@ function harness(initial: LockStanding = "no_lock") {
       };
     },
     standing,
+    activity: ALWAYS_ACTIVE,
     onFailed: err => failures.push(err),
   });
   reader.focus();
@@ -95,7 +99,7 @@ describe("folding", () => {
     h.reader.request();
     h.reader.request();
     await flush();
-    // MUTATION (the fold dropped): two reads, two transactions at an open.
+    // MUTATION: the fold dropped — two reads, two transactions at an open.
     expect(h.runs).toHaveLength(1);
   });
 
@@ -133,7 +137,7 @@ describe("folding", () => {
     h.drop(); // the message at 2 is erased: the newest is 1 again
     h.reader.request();
     await flush();
-    // MUTATION (fold on `>=`): folded into the read through 2, which may move nothing now.
+    // MUTATION: fold on `>=` — folded into the read through 2, which may move nothing now.
     expect(h.runs.map(r => r.through)).toEqual([2, 1]);
   });
 
@@ -214,7 +218,7 @@ describe("a read that fails", () => {
     await h.fail(0);
     h.reader.request();
     await flush();
-    // MUTATION (a failed flight left registered): the next request is folded into a read
+    // MUTATION: a failed flight left registered — the next request is folded into a read
     // that is over, and never runs.
     expect(h.runs).toHaveLength(2);
   });
@@ -241,6 +245,7 @@ describe("a read that fails", () => {
         throw new Error("no account");
       },
       standing,
+      activity: ALWAYS_ACTIVE,
       onFailed: err => failures.push(err),
     });
     reader.focus();
@@ -277,7 +282,7 @@ describe("focus and the lock, as before", () => {
     // The open's read fails: its retry reads through what it was asked for, never the
     // message that landed under the lock.
     await h.fail(0);
-    // MUTATION (the retry reads the newest message at its own time): through 2.
+    // MUTATION: the retry reads the newest message at its own time — through 2.
     expect(h.runs.map(r => r.through)).toEqual([1, 1]);
     await h.settle(1);
     h.standing.set("unlocked");
@@ -293,7 +298,7 @@ describe("focus and the lock, as before", () => {
     h.switchTo("conv-2");
     h.reader.request(); // the same position, another conversation
     await flush();
-    // MUTATION (folding across conversations): conv-2 is answered by conv-1's read.
+    // MUTATION: folding across conversations — conv-2 is answered by conv-1's read.
     expect(h.runs.map(r => [r.key, r.through])).toEqual([
       ["conv-1", 1],
       ["conv-2", 1],
@@ -360,6 +365,7 @@ describe("on the real database", () => {
         },
       }),
       standing,
+      activity: ALWAYS_ACTIVE,
       onFailed: err => failures.push(err),
     });
     reader.focus();
@@ -445,6 +451,7 @@ describe("on the real database, a private group whose newest message goes during
         },
       }),
       standing,
+      activity: ALWAYS_ACTIVE,
       onFailed: err => failures.push(err),
     });
     const until = async (done: () => boolean) => {
@@ -463,7 +470,7 @@ describe("on the real database, a private group whose newest message goes during
 
     expect(failures).toEqual([]);
     expect(settled).toEqual([10, 20]);
-    // MUTATION (fold on `>=`): the g-10 request is folded into the read through g-20,
+    // MUTATION: fold on `>=` — the g-10 request is folded into the read through g-20,
     // which moves nothing, and g-10 stays unread.
     expect(
       f.raw
