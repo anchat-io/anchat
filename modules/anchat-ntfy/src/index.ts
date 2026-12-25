@@ -19,6 +19,7 @@
 import { Platform } from "react-native";
 import type {
   IAnchatNtfy,
+  NtfyCallDecline,
   NtfyCallLaunch,
   NtfyCallPushEvent,
   NtfyDepositWakeEvent,
@@ -32,6 +33,7 @@ import type {
 
 export type {
   NtfyWakeMark,
+  NtfyCallDecline,
   NtfyCallLaunch,
   NtfyCallPushEvent,
   NtfyMessageTapEvent,
@@ -327,6 +329,34 @@ export function addNtfyKeyguardListener(listener: (locked: boolean) => void): ()
 export async function consumePendingNtfyCallAction(): Promise<NtfyPendingCallAction | null> {
   if (!nativeModule) return null;
   return nativeModule.consumePendingCallAction();
+}
+
+/**
+ * Every Decline pressed on the incoming-call notification that is still owed to its caller
+ * (`CallDeclineLedger.kt`), oldest first. Empty where the module is absent (iOS: CallKit's End
+ * is its own path).
+ */
+export async function listNtfyCallDeclines(): Promise<NtfyCallDecline[]> {
+  if (!nativeModule) return [];
+  return nativeModule.callDeclines();
+}
+
+/** The decline of `callId` went, or the call was settled otherwise: the ledger forgets it. */
+export async function settleNtfyCallDecline(callId: string): Promise<void> {
+  if (!nativeModule) return;
+  await nativeModule.settleCallDecline(callId);
+}
+
+/**
+ * An account leaves this phone: the declines made under it go (`CallDeclineLedger.erase`). With
+ * `accountId` null, the launch sweep: the declines of accounts not in `keepAccountIds` go.
+ */
+export async function eraseNtfyCallDeclines(
+  accountId: string | null,
+  keepAccountIds: string[] | null,
+): Promise<void> {
+  if (!nativeModule) return;
+  await nativeModule.eraseCallDeclines(accountId, keepAccountIds);
 }
 
 /**

@@ -413,6 +413,26 @@ class AnchatNtfyModule : Module() {
       mapOf("action" to pending.first, "payload" to pending.second, "ts" to pending.third)
     }
 
+    // The notification's Declines still owed to their callers (CallDeclineLedger), oldest
+    // first: read by the decline task, by the call manager at its seat (marked declined before
+    // it judges an invite) and by the app at every start and foreground (each entry replayed).
+    AsyncFunction("callDeclines") {
+      CallDeclineLedger.list(context).map {
+        mapOf("callId" to it.callId, "payload" to it.payload, "at" to it.at.toDouble(), "ran" to it.ran)
+      }
+    }
+
+    // The decline of `callId` went, or the server settled the call otherwise: forgotten.
+    AsyncFunction("settleCallDecline") { callId: String ->
+      CallDeclineLedger.settle(context, callId)
+    }
+
+    // An account leaves this phone: its declines go with it (CallDeclineLedger.erase). With
+    // `accountId` null, the launch sweep: only the declines of accounts not in `keepAccountIds`.
+    AsyncFunction("eraseCallDeclines") { accountId: String?, keepAccountIds: List<String>? ->
+      CallDeclineLedger.erase(context, accountId, keepAccountIds)
+    }
+
     // Post the incoming-call full-screen-intent for a call that arrived over WS
     // while the app was alive in the background (no ntfy push fires then). JS
     // (CallKeepService.android) calls this from the incoming-ring path when

@@ -9,7 +9,7 @@
  * overlay already consumes on iOS:
  *
  *  - live `onCallPush` module events (invite/cancel from the stream,
- *    accept/open/decline from notification actions while JS is alive) and the
+ *    accept/open from notification actions while JS is alive) and the
  *    persisted pending action (consumed once at init — the cold-start path,
  *    Android's analogue of iOS pendingAnswerCallUUID except the payload
  *    travels WITH the action so no cross-time stash is needed) both route
@@ -18,6 +18,11 @@
  *    emits `callAnswered`, which the overlay routes to manager.acceptCall and
  *    the existing deferred-answer machinery (the SDP offer arrives via the
  *    caller's invite retransmit).
+ *  - the notification's Decline is native: it takes the ring down, writes the
+ *    decline to the native ledger and starts the headless task that sends it
+ *    (`runHeadlessCallDecline`), which declines through
+ *    `declineFromNotification`. The app replays every entry still held at
+ *    its start and every foreground (`replayHeldDeclines`).
  *  - reportCallEnded(callId) cancels the native notification (id = callId),
  *    which also gives CallManager's unconditional ghost-ring dismissal on
  *    dropped invites a real effect on Android.
@@ -34,6 +39,7 @@
 
 import { logger } from "@/infrastructure/logger";
 import { AppState } from "react-native";
+import { onAppStanding } from "@/infrastructure/lifecycle/appExcursion";
 import {
   addNtfyCallPushListener,
   addNtfyCallTaskRemovedListener,
@@ -58,11 +64,20 @@ import { EventEmitter } from "@/shared/EventEmitter";
 import { CallState, type CallInvitePayload } from "../types/CallTypes";
 import type { CallManager } from "../managers/CallManager";
 import type { NativeDeclineOutcome } from "../managers/nativeDecline";
-import type { ICallKeepService, NativeCallEnded } from "./CallKeepService.types";
+import type {
+  ICallKeepService,
+  NativeCallEnded,
+  NotificationDeclineTaken,
+} from "./CallKeepService.types";
+import { declinedRingOfEntry, listCallDeclines, settleCallDecline } from "./callDeclineLedger";
+import { MESH_DECLINE_HOLD_MS } from "../mesh/meshDeclines";
 import { DIRECT_RING, type NativeRing } from "./callKitRing";
 import { accountForWakeTag, ringAccountId, ringAccountOf } from "./ringAccount";
 
 type SeatOutcome = "seated" | "refused" | "failed" | "not_ready";
+
+/** How long the app's start waits for a replayed decline to reach its caller. */
+const REPLAY_DELIVERY_MS = 25_000;
 
 class CallKeepService extends EventEmitter implements ICallKeepService {
   private static instance: CallKeepService | null = null;
@@ -78,6 +93,10 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
   // FSI again. Cleared on EVERY end path so a later call from the same person
   // is not silently de-duped and never surfaced.
   private presentedCallIds = new Set<string>();
+
+  /** The notification's declines a replay is waiting on (`replayHeldDeclines`). */
+  private replaysWaiting = new Set<string>();
+  private removeForegroundListener: (() => void) | null = null;
 
   private constructor() {
     super();
@@ -96,6 +115,13 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
 
     this.removePushListener = addNtfyCallPushListener(e => {
       void this.handleCallPush(e);
+    });
+    // Every return to the app replays the declines the ledger still holds: one whose task Android
+    // refused to start, with the app's JS alive behind, is sent the moment the app is opened. The
+    // app's standing, not the raw AppState: a photo picked is no return.
+    // MUTATION: at the start only — a refused start beside a live JS waits for the next cold start.
+    this.removeForegroundListener = onAppStanding(edge => {
+      if (edge === "return") void this.replayHeldDeclines().catch(() => undefined);
     });
     // Swiped away from Recents during a call: the call ends as a hang-up. Straight to the
     // manager, not through a screen: the Activity, and every screen with it, is gone.
@@ -134,6 +160,60 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
       }
     } catch (err) {
       console.error("[CallKeepService.android] Pending call action failed:", err);
+    }
+    await this.replayHeldDeclines().catch((err: unknown) =>
+      logger.warn("call.notification_decline_replay_failed", {
+        error: err instanceof Error ? err.name : "unknown",
+      }),
+    );
+  }
+
+  /**
+   * Every Decline the notification's ledger still holds, declined again through the manager: at
+   * the app's start (`flushPendingCallActions`) and at every foreground. An entry stays until its
+   * decline went, so this is what carries one its task could not send — Android refused to start
+   * the task, the process died under it, the network was gone — and a ring posted before the
+   * first unlock, opened only here, whose real call id is marked declined only now. Not one whose
+   * task runs in this process now, nor one a replay is still waiting on. Not waited for: the app
+   * is in front and its timers run; each entry is settled once its decline reached the caller.
+   * A second decline of the same ring is harmless: the caller drops a replayed reject.
+   * MUTATION: entries whose task started skipped — a task that could not settle leaves its decline
+   *   to nothing, and the ring, opened later, is missed.
+   */
+  async replayHeldDeclines(): Promise<void> {
+    const { declineTaskRunning } = await import("../delivery/runHeadlessCallDecline");
+    for (const entry of await listCallDeclines()) {
+      if (declineTaskRunning(entry.callId) || this.replaysWaiting.has(entry.callId)) continue;
+      // A group ring's decline is owed only as long as such a ring can ring: past that, the
+      // server's ring window settled it (MISSED), and nothing here can send it any more.
+      // MUTATION: replayed whatever its age — a group decline is declined and pulled again at
+      //   every foreground for a day.
+      if (
+        declinedRingOfEntry(entry)?.ring.kind === "mesh" &&
+        Date.now() - entry.at > MESH_DECLINE_HOLD_MS
+      ) {
+        await settleCallDecline(entry.callId);
+        continue;
+      }
+      logger.info("call.notification_decline_replayed", { callId: entry.callId, ran: entry.ran });
+      const taken = await this.declineFromNotification(entry.payload).catch((err: unknown) => {
+        logger.warn("call.notification_decline_replay_failed", {
+          callId: entry.callId,
+          error: err instanceof Error ? err.name : "unknown",
+        });
+        return undefined;
+      });
+      if (taken === undefined) continue;
+      if (taken === null) {
+        // Nothing this phone can read of the ring: there is nothing to send, ever.
+        await settleCallDecline(entry.callId);
+        continue;
+      }
+      const { settleWhenDelivered } = await import("./notificationDecline");
+      this.replaysWaiting.add(entry.callId);
+      void settleWhenDelivered(entry.callId, taken, REPLAY_DELIVERY_MS).finally(() =>
+        this.replaysWaiting.delete(entry.callId),
+      );
     }
   }
 
@@ -286,35 +366,6 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
           }
           void cancelNtfyCallNotification(payload.callId);
           this.emit("callAnswered", { callId: payload.callId, callUUID: payload.callId });
-          this.discardPersistedDuplicate();
-          await this.settleLaunch(parsed.callId);
-          return;
-        }
-        case "decline": {
-          const outcome = await this.declineCall(
-            payload.callId,
-            await this.recipientOf(e.payload),
-            ringOfInvite(payload),
-          );
-          if (outcome === "held") {
-            // Only in memory: no infra yet and no outbox to carry it. The
-            // persisted copy is the one record that survives the process dying,
-            // so it stays — a boot replays it. (A replayed copy is already
-            // consumed when it is read: the native module has no call to write
-            // it back, so on that path the in-memory hold is all there is.)
-            //
-            // When the infra watch records the held decline later, this copy is
-            // NOT discarded: the module's only call is consume, which reads and
-            // deletes whatever action is persisted, and by then the slot may
-            // hold another call's action that was never handled. So it stays, and
-            // the next boot replays it — harmless: the replay is the same
-            // call.end under the same key, which the server answers as already
-            // ended (call-end's idempotent `deduped`), and the id is cancelled
-            // before anything can ring.
-            logger.warn("call.decline_held_persisted_kept", { callId: payload.callId });
-            await this.settleLaunch(parsed.callId);
-            return;
-          }
           this.discardPersistedDuplicate();
           await this.settleLaunch(parsed.callId);
           return;
@@ -482,15 +533,66 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
   }
 
   /**
-   * The notification's Decline (live, or the persisted action replayed at a cold
-   * start). A decline is a decline whether or not this process holds the call: the call manager's entry takes a seated call through the reject
-   * (server first, then the frame), records one it does not hold from the id
-   * alone, and holds one made before the manager existed until it does. The
-   * caller hears it either way, instead of ringing out to NO_ANSWER.
-   *
-   * Says what became of it: the persisted action is dropped only once it is no
-   * longer the only record (handleCallPush). A failure is the caller's to see
-   * (handleCallPush logs it) and the persisted action is then kept too.
+   * The notification's Decline, from the ring's payload as the ledger kept it: the ring opened
+   * (a ring posted before the first unlock is opened now), the account it is for on this phone,
+   * and the manager's decline (`declineCall`). The launch the notification began for this ring
+   * (an Open, then a Decline from the shade) is settled. Null when the payload names no ring this
+   * phone can read.
+   */
+  async declineFromNotification(payloadJson: string): Promise<NotificationDeclineTaken | null> {
+    const parsed = this.parseEnvelope(payloadJson);
+    if (!parsed) {
+      logger.warn("call.notification_decline_unreadable", {});
+      return null;
+    }
+    // A ring posted before the first unlock opens only with the account's stack: none yet is no
+    // answer about the ring, and the decline is kept for a later replay, never settled.
+    // MUTATION: read as unopened — a decline made before the app's stack was built is dropped.
+    if (await this.lockedWithoutStack(payloadJson)) throw new LockedRingNoStackError();
+    const payload = await this.openLockedRing(parsed, payloadJson);
+    if (!payload) return null;
+    const account = await this.recipientOf(payloadJson);
+    const ring = ringOfInvite(payload);
+    const outcome = await this.declineCall(payload.callId, account, ring);
+    if (ring.kind === "direct") await this.holdDeclineOnManager(payload.callId, account);
+    if (outcome === "held") logger.warn("call.native_decline", { callId: payload.callId, outcome });
+    else logger.info("call.native_decline", { callId: payload.callId, outcome });
+    await this.settleLaunch(parsed.callId);
+    return { callId: payload.callId, account, ring, outcome };
+  }
+
+  /** A ring posted before the first unlock, with no account stack up to open it. */
+  private async lockedWithoutStack(payloadJson: string): Promise<boolean> {
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(payloadJson) as Record<string, unknown>;
+    } catch {
+      return false;
+    }
+    if (data.ringState !== "unopened_locked") return false;
+    const { tryGetLocalFirstInfra } = await import("@/infrastructure/CompositionRoot");
+    return tryGetLocalFirstInfra() === null;
+  }
+
+  /**
+   * The ring stays declined on this account's manager for as long as the ledger holds its decline
+   * (`CallManager.holdNotificationDecline`), not the 60 s of a remembered id: its deposit may be
+   * opened much later. No manager yet: its seat reads the ledger itself.
+   */
+  private async holdDeclineOnManager(callId: string, account: string | null): Promise<void> {
+    const { peekCallManager } = await import("../managers/CallManager");
+    const manager = peekCallManager();
+    if (!manager || (account !== null && account !== manager.getUserId())) return;
+    manager.holdNotificationDecline(callId);
+  }
+
+  /**
+   * The manager's decline of a ring. A decline is a decline whether or not this process holds
+   * the call: the call manager's entry takes a seated call through the reject (server first,
+   * then the frame), records one it does not hold from the id alone, and holds one made before
+   * the manager existed until it does. The caller hears it either way, instead of ringing out to
+   * NO_ANSWER. Says what became of it: the ledger's entry is settled only once the decline is no
+   * longer owed (`settleWhenDelivered`). A failure is the caller's to see, and the entry stays.
    */
   private async declineCall(
     callId: string,
@@ -762,6 +864,8 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
     this.removePushListener = null;
     this.removeTaskListener?.();
     this.removeTaskListener = null;
+    this.removeForegroundListener?.();
+    this.removeForegroundListener = null;
     this.initialized = false;
     this.managerListenerAttached = false;
     this.presentedCallIds.clear();
@@ -778,6 +882,14 @@ export function getCallKeepService(): ICallKeepService {
 }
 
 export default CallKeepService;
+
+/** A ring posted before the first unlock cannot be opened yet: no account stack is up. */
+export class LockedRingNoStackError extends Error {
+  constructor() {
+    super("a ring posted before the first unlock opens only with the account's stack");
+    this.name = "LockedRingNoStackError";
+  }
+}
 
 /**
  * The ring a parsed call push names, for its decline: a group ring

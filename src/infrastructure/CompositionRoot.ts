@@ -321,6 +321,7 @@ import {
 } from "@/data/repositories/MailboxStateRepository";
 import { DeviceSessionBindingRepository } from "@/data/repositories/DeviceSessionBindingRepository";
 import { HeldCallRingRepository } from "@/data/repositories/HeldCallRingRepository";
+import { eraseCallDeclinesOf } from "@/calling/native/callDeclineLedger";
 import { headlessCallJudgeFor } from "@/calling/delivery/headlessRingWiring";
 import { lateMissedNotices } from "@/calling/lateMissedNotices";
 import {
@@ -8381,7 +8382,21 @@ export async function createLocalFirstInfra(
         "notification directory": async () => {
           await notificationDirectory?.stop();
           await peekShare?.stop();
-          if (opts.currentUserId) await eraseNotificationDirectory(opts.currentUserId);
+          // The declines its notification kept to send (Android) are erased whatever becomes
+          // of the directory's erase (whose failure the quiesce says).
+          const declines = () =>
+            opts.currentUserId
+              ? eraseCallDeclinesOf(opts.currentUserId).catch((err: unknown) =>
+                  logger.warn("teardown.call_declines_not_erased", {
+                    error: err instanceof Error ? err.name : "unknown",
+                  }),
+                )
+              : Promise.resolve();
+          try {
+            if (opts.currentUserId) await eraseNotificationDirectory(opts.currentUserId);
+          } finally {
+            await declines();
+          }
         },
       },
       // Two facts, two shapes: every stop settled, or these outlived / failed.

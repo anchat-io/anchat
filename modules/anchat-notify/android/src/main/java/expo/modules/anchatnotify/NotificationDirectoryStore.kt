@@ -48,8 +48,15 @@ object NotificationDirectoryStore {
   private const val TAG_BITS = 128
   private val ACCOUNT_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
 
-  class DirectoryUnreadableException(message: String, cause: Throwable? = null) :
-    Exception(message, cause)
+  /**
+   * A file or record that does not open. [permanent]: it never will (unknown format, its key gone,
+   * bytes that fail the tag), as against a Keystore that failed this once.
+   */
+  class DirectoryUnreadableException(
+    message: String,
+    cause: Throwable? = null,
+    val permanent: Boolean = false,
+  ) : Exception(message, cause)
 
   /** Seals [json] for [accountId] and replaces the account's file atomically. */
   fun write(ctx: Context, accountId: String, json: String) {
@@ -99,6 +106,59 @@ object NotificationDirectoryStore {
     } catch (e: RuntimeException) {
       throw DirectoryUnreadableException("the Keystore failed: ${e.javaClass.simpleName}", e)
     }
+  }
+
+  /**
+   * The same seal, for another small record of this phone that must not be plaintext at rest
+   * (the notification's call declines, `CallDeclineLedger`): [plain] sealed under this store's
+   * Keystore key named [name] (its own alias, of this store's prefix, so [eraseAll] destroys it
+   * with every directory), [name] bound in as additional authenticated data. Same format as a
+   * directory file. Throws when the Keystore fails: the caller keeps nothing in the clear.
+   */
+  fun sealRecord(name: String, plain: ByteArray): ByteArray {
+    requireAccountId(name)
+    val cipher = Cipher.getInstance(TRANSFORMATION)
+    cipher.init(Cipher.ENCRYPT_MODE, keyFor(name, create = true))
+    cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+    val sealed = cipher.doFinal(plain)
+    val iv = cipher.iv
+    check(iv.size == IV_BYTES) { "the Keystore chose an IV of ${iv.size} bytes" }
+    return byteArrayOf(FORMAT_VERSION) + iv + sealed
+  }
+
+  /**
+   * [sealRecord]'s bytes opened under the key named [name]. Throws [DirectoryUnreadableException]
+   * with the reason when they do not open (key gone, bytes altered, the Keystore failing).
+   */
+  fun openRecord(name: String, bytes: ByteArray): ByteArray {
+    requireAccountId(name)
+    if (bytes.size < 1 + IV_BYTES + TAG_BITS / 8 || bytes[0] != FORMAT_VERSION) {
+      throw DirectoryUnreadableException("unknown record format (${bytes.size} bytes)", permanent = true)
+    }
+    try {
+      val key = keyFor(name, create = false)
+        ?: throw DirectoryUnreadableException("the record's key is gone from the Keystore", permanent = true)
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 1, IV_BYTES))
+      cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+      return cipher.doFinal(bytes, 1 + IV_BYTES, bytes.size - 1 - IV_BYTES)
+    } catch (e: javax.crypto.AEADBadTagException) {
+      throw DirectoryUnreadableException("the record does not open under its key", e, permanent = true)
+    } catch (e: GeneralSecurityException) {
+      throw DirectoryUnreadableException("the record does not open under its key", e)
+    } catch (e: ProviderException) {
+      throw DirectoryUnreadableException("the Keystore failed: ${e.javaClass.simpleName}", e)
+    } catch (e: RuntimeException) {
+      throw DirectoryUnreadableException("the Keystore failed: ${e.javaClass.simpleName}", e)
+    }
+  }
+
+  /** Deletes the Keystore key of [sealRecord]'s [name]: whatever it sealed opens no more. Idempotent. */
+  fun eraseRecordKey(name: String) {
+    requireAccountId(name)
+    val store = keyStore()
+    val alias = aliasFor(name)
+    if (store.containsAlias(alias)) store.deleteEntry(alias)
   }
 
   /**

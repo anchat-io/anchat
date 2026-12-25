@@ -202,6 +202,29 @@ caught a `message.new` wake's feed up; read by it to know where to catch up from
 position throws). Erased with the directory (`erase`, `eraseAll`), and listed by `listAccounts`
 for the launch sweep. The iPhone's extension keeps its own (`<accountId>.feed`, "The peek share").
 
+### Sealed records (`sealRecord` / `openRecord`)
+
+Small records of this phone that must not be plaintext at rest use the directory's seal: the
+same format `0x01 | iv(12) | ciphertext | tag(16)`, AES-256-GCM under a non-exportable Android
+Keystore key with no user authentication. Each record has its own name: its key's alias is
+`anchat_notify_directory_v1_<name>` (this store's prefix), and the name's UTF-8 bytes are bound
+in as additional authenticated data. The store seals and opens bytes; the file is the caller's.
+`openRecord` says whether a record that does not open never will (`permanent`: unknown format,
+key gone, bad tag) or the Keystore failed this once.
+
+Today there is one: `call-declines`, the notification's pending call declines
+(`CallDeclineLedger`, anchat-ntfy), at most 16 entries, none older than 24 h. It lives at
+`noBackupFilesDir/call-declines.bin`, outside `notify-directory/`, so the launch sweep of
+directories (`listAccounts`) does not take it for an account. A record that never opens is
+deleted at once; one the Keystore failed on is kept for the next read, until its file is older
+than 24 h or an account is erased, when it goes whole with its key. Its entries are erased with
+their account at sign-out, Forget, Vanish, device removal, and at launch for an account no
+longer on the phone (`sweepFilesOfUnknownAccounts`). An account's erase also takes the entries
+that name no account (a ring declined before the first unlock); the launch sweep leaves those.
+When an erase leaves none, the file and then the key go; a ledger emptied by a sent or expired
+decline loses its file only. `eraseAll` destroys its key with every directory's (by prefix);
+the file left behind opens no more and is deleted at the next read.
+
 ## The push tag table
 
 No wake names an account (a deposit's, a ring's and every other

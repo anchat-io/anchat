@@ -18,6 +18,10 @@
 import { eraseOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
 import { erasePresealedUploads } from "@/shared/presealedMemos";
 import { eraseNotificationDirectory, listNotificationDirectoryAccounts } from "anchat-notify";
+import {
+  eraseCallDeclinesOf,
+  eraseCallDeclinesOfUnknownAccounts,
+} from "@/calling/native/callDeclineLedger";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system/legacy";
 import { SeedStorage } from "@/data/crypto/mnemonic/SeedStorage";
@@ -269,6 +273,9 @@ export async function eraseAccountFiles(accountId: string): Promise<void> {
   // The names its pushes were composed from: sealed, but a record
   // of who the account talks to, and its key goes with it.
   await quietly(() => eraseNotificationDirectory(accountId));
+  // The declines its notification kept to send (Android, sealed): its call and deposit ids go
+  // with it, and the record's key once none is left.
+  await quietly(() => eraseCallDeclinesOf(accountId));
   // Inside the guard too: even naming the directories can fail (no cache
   // directory), and this must never stop the teardown that calls it.
   await quietly(async () => {
@@ -419,6 +426,13 @@ export async function sweepFilesOfUnknownAccounts(
     return;
   }
   if (!known) return;
+
+  // The declines the notification kept for accounts no longer on this phone (Android): an erase
+  // cut short. By the device's registry, never by who is signed in — which the launch may not
+  // know yet. MUTATION: by the signed-in account — before the session is restored it is nobody,
+  // and every pending decline goes.
+  const onDevice = known;
+  await quietly(() => eraseCallDeclinesOfUnknownAccounts(onDevice));
 
   const knownSanitized = new Set([...known].map(safeName));
   for (const { dir, names, sanitized } of listed) {

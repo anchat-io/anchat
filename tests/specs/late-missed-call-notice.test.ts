@@ -337,6 +337,7 @@ function puller(opts: {
             blob: "x",
             deposited_min: 1,
             door_kind: "contact",
+            deposit_id: seq.toString(16).padStart(32, "0"),
           })),
           pruned_below: 0,
           next_seq: (next.seqs[next.seqs.length - 1] ?? row.after_seq) + 1,

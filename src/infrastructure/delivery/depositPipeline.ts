@@ -103,6 +103,11 @@ export interface PulledDeposit {
   deposited_min: number;
   /** The kind of door it came through (the server's word; never the sender). */
   door_kind: DoorKind;
+  /**
+   * The sender's random key for it (32 lowercase hex). Carried past the pipeline for a call's
+   * deposit alone: a declined ring is found by it (its ring seal names it). Never logged.
+   */
+  deposit_id: string;
 }
 
 /**
@@ -422,7 +427,7 @@ export interface DepositPipelineDeps {
   calls?: {
     deposited(
       opened: OpenedDeposit,
-      at: { depositedMin: number },
+      at: { depositedMin: number; depositId: string },
     ): Promise<"held_for_app" | "settled">;
   };
   now?: () => number;
@@ -1033,7 +1038,10 @@ export class DepositPipeline {
       // Settled whatever the verdict: a headless stack keeps a ring that may be live for the app
       // in the database, so a call's deposit never stops the page. A failure to
       // keep it throws, and the page stops unsettled there.
-      await this.deps.calls.deposited(opened, { depositedMin: d.deposited_min });
+      await this.deps.calls.deposited(opened, {
+        depositedMin: d.deposited_min,
+        depositId: d.deposit_id,
+      });
       return;
     }
 

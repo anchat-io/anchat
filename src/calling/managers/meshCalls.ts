@@ -44,6 +44,7 @@
  */
 
 import { logger } from "@/infrastructure/logger";
+import { settleCallDecline } from "@/calling/native/callDeclineLedger";
 import { RpcError } from "@/infrastructure/sync/types";
 import type { GroupRosterSeat } from "@/data/crypto/v2/callEvent";
 import { DoorSocketError } from "@/infrastructure/delivery/DoorSocketPool";
@@ -1406,10 +1407,16 @@ export class MeshCalls {
     try {
       await this.host.groupCalls().seats.decline(ring.callId, ring.seat);
       settleMeshDecline(ring.callId, ring.seat.seatId, "sent");
+      // Android's notification ledger: the decline is done with (a no-op elsewhere).
+      // MUTATION: not settled — the group ring's decline is replayed at every start.
+      void settleCallDecline(ring.callId);
     } catch (err) {
       // A decline that never reached the server is its MISSED at the ring window.
       const refused = err instanceof RpcError && !err.retryable;
-      if (refused) settleMeshDecline(ring.callId, ring.seat.seatId, "refused");
+      if (refused) {
+        settleMeshDecline(ring.callId, ring.seat.seatId, "refused");
+        void settleCallDecline(ring.callId);
+      }
       logger.warn("call.mesh.decline_failed", {
         error: err instanceof RpcError ? err.code : err instanceof Error ? err.name : "unknown",
       });

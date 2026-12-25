@@ -185,6 +185,9 @@ export interface MailboxPullerDeps {
   firstRoundEnded?: () => void;
 }
 
+/** A deposit's id as the server keeps it: 32 lowercase hex. */
+const DEPOSIT_ID = /^[0-9a-f]{32}$/;
+
 function readDeposits(deposits: unknown[]): void {
   for (const d of deposits as Array<Partial<PulledDeposit> | null>) {
     if (
@@ -192,7 +195,10 @@ function readDeposits(deposits: unknown[]): void {
       typeof d.seq !== "number" ||
       typeof d.blob !== "string" ||
       typeof d.deposited_min !== "number" ||
-      !["contact", "intro", "qr"].includes(d.door_kind as string)
+      !["contact", "intro", "qr"].includes(d.door_kind as string) ||
+      // MUTATION: not required — a declined ring's deposit is found by nothing.
+      typeof d.deposit_id !== "string" ||
+      !DEPOSIT_ID.test(d.deposit_id)
     ) {
       throw new Error("mailbox.pull answered a deposit of another shape");
     }

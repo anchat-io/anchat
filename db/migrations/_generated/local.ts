@@ -130,4 +130,9 @@ export const LOCAL_MIGRATIONS: ReadonlyArray<LocalMigration> = [
     name: "peer_verification_seen_roster_local",
     sql: "-- @target: local\n--\n-- THE DEVICE LIST LAST SEEN ON A CONTACT'S SAFETY PAGE.\n--\n-- After the user verified a contact, a change of that contact's devices shows a \"New device on\n-- this contact\" notice in their chat until the user confirms it on the safety page. Looking at\n-- the page is not a confirmation, but the notice had nothing more to tell once the user had\n-- seen the list: it stayed in the chat. `seen_rc_value` is the roster commitment of the device\n-- list the page showed (the same value `rc_value` holds for the verified list). The notice\n-- shows only while the current list differs from both; the verification itself never moves.\n-- NULL: no list seen since this verification. It lives and goes with the verification row.\n\nALTER TABLE peer_verifications ADD COLUMN seen_rc_value TEXT;\n",
   },
+  {
+    version: 374,
+    name: "call_rings_held_deposit_id_local",
+    sql: "-- @target: local\n--\n-- THE DEPOSIT ID OF A RING KEPT FOR THE APP.\n--\n-- A headless pull keeps a call handshake that may still be a live ring here, unopened\n-- (`call_rings_held`). A ring the person declined on the notification is found among the kept\n-- ones by its deposit's id, the sender's random 32-hex key that `mailbox.pull` states for every\n-- deposit and that the ring's own seal names: exactly, and before anything is opened.\n-- NULL: kept by a build that did not read the id; such a ring is never taken for a declined one.\n\nALTER TABLE call_rings_held ADD COLUMN deposit_id TEXT\n  CHECK (deposit_id IS NULL OR length(deposit_id) = 32);\n",
+  },
 ];

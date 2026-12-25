@@ -17,7 +17,20 @@
  *     the local row and the "Missed call" notice;
  *   - a past ring from a blocked caller or a non-contact, a past frame that is no ring, and an own
  *     sibling's frame record nothing and are settled.
+ *   - a ring declined on the notification (Android) is found by the deposit id its seal named,
+ *     opened, verified as that ring, and answered with the decline: the account's word, the
+ *     `call.reject` (accepted by the caller's real `CallSignaling`), a DECLINED row, the ledger
+ *     settled; never kept, never missed, never told. No other deposit is opened for it, and with
+ *     no pending decline the judge is what it was.
  */
+// The caller's real CallSignaling (the decline's real-crypto case) is handed its infra.
+jest.mock("@/infrastructure/CompositionRoot", () => ({
+  getLocalFirstInfra: () => {
+    throw new Error("the test hands CallSignaling its infra");
+  },
+  tryGetLocalFirstInfra: () => null,
+}));
+jest.mock("@/calling/ownRingWord", () => ({ sayOwnRingWord: async () => undefined }));
 const mockOpened = { value: null as unknown };
 jest.mock("@/data/crypto/v2/deposit", () => {
   const actual = jest.requireActual("@/data/crypto/v2/deposit");
@@ -40,11 +53,23 @@ import {
 import { STALE_INVITE_MS } from "@/calling/managers/constants";
 import { DEPOSIT_KIND, DEPOSIT_TELL, type OpenedDeposit } from "@/data/crypto/v2/deposit";
 import { DepositPipeline, type PulledDeposit } from "@/infrastructure/delivery/depositPipeline";
+import * as SecureStore from "expo-secure-store";
+import { CallSignaling } from "@/calling/managers/CallSignaling";
+import { CallType } from "@/calling/types/CallTypes";
+import { answerDeclinedRing, type DeclinedRing } from "@/calling/delivery/declinedRingAnswer";
+import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
+import { __resetSendHighwaterCache } from "@/data/crypto/v2/sendHighwater";
+import { ALICE, ALICE_DEVICE, BOB, party } from "../helpers/v2Party";
+import { deviceCrypto } from "../helpers/callDeviceCrypto";
+import { CallDoorsNet, until } from "../helpers/callDoorsNet";
+import type { PendingRingDecline } from "@/calling/native/callDeclineLedger";
 
 const NOW = 1_800_000_000_000;
 const NOW_MIN = Math.floor(NOW / 60_000);
 const PAST_MIN = NOW_MIN - 10;
 const CALL_ID = "0b6f3c1e-1d2a-4c55-9a77-2f3b9d0e8a11";
+const RING_DEPOSIT = "5e".repeat(16);
+const REAL_CALL = "53179d38-91f7-4714-8242-b02ceb97b3e6";
 
 const ring = (overrides: Record<string, unknown> = {}) => ({
   call_id: CALL_ID,
@@ -61,18 +86,28 @@ function harness(
     contact?: string | null;
     callsOff?: boolean;
     seenElsewhere?: boolean;
+    pending?: PendingRingDecline[];
+    sender?: string;
+    answerFails?: boolean;
   } = {},
 ) {
   const kept: Array<{ frame: InboundCallFrame; firstSeenMs: number }> = [];
   const missed: unknown[] = [];
   const notices: unknown[] = [];
   const opens: unknown[] = [];
+  const steps: string[] = [];
+  const declined: unknown[] = [];
+  const answered: DeclinedRing[] = [];
   const deps: HeadlessRingDeps = {
     callCrypto: {
       selfDeviceId: async () => "bob-phone",
       open: (async (...args: unknown[]) => {
         opens.push(args);
-        return { ok: true, data: opts.data ?? ring(), senderDeviceId: "alice-phone" };
+        return {
+          ok: true,
+          data: opts.data ?? ring(),
+          senderDeviceId: opts.sender ?? "alice-phone",
+        };
       }) as unknown as HeadlessRingDeps["callCrypto"]["open"],
     },
     selfUserId: "bob",
@@ -91,10 +126,40 @@ function harness(
     holdForApp: async (f, firstSeenMs) => {
       kept.push({ frame: f, firstSeenMs });
     },
+    pendingDeclines: async () => opts.pending ?? [],
+    answerDeclined: async r => {
+      if (opts.answerFails) throw new Error("door closed");
+      steps.push("reject");
+      answered.push(r);
+    },
+    sayDeclined: async callId => void steps.push(`word:${callId}`),
+    recordDeclined: async d => {
+      steps.push("declined_row");
+      declined.push(d);
+    },
+    settleDecline: async callId => void steps.push(`settle:${callId}`),
     now: () => NOW,
   };
-  return { judge: new HeadlessCallJudge(deps), missed, notices, opens, kept };
+  return {
+    judge: new HeadlessCallJudge(deps),
+    missed,
+    notices,
+    opens,
+    kept,
+    steps,
+    declined,
+    answered,
+  };
 }
+
+/** A ring declined on the notification, as the ledger names it. */
+const declinedRing = (over: Partial<PendingRingDecline> = {}): PendingRingDecline => ({
+  callId: CALL_ID,
+  ringDepositId: RING_DEPOSIT,
+  ring: { kind: "direct" },
+  account: "bob",
+  ...over,
+});
 
 const frame = (over: Partial<InboundCallFrame> = {}): InboundCallFrame => ({
   senderUserId: "alice",
@@ -207,6 +272,7 @@ describe("the headless inbox and the pipeline", () => {
     blob: "AA==",
     deposited_min: depositedMin,
     door_kind: "contact",
+    deposit_id: seq.toString(16).padStart(32, "0"),
   });
 
   it("settles the whole page past a ring the headless stack keeps for the app", async () => {
@@ -234,6 +300,7 @@ describe("the headless inbox and the pipeline", () => {
     });
     const judge = new HeadlessCallJudge({
       ...({} as HeadlessRingDeps),
+      pendingDeclines: async () => [],
       selfUserId: "bob",
       holdForApp: async () => {
         throw new Error("disk full");
@@ -278,6 +345,7 @@ describe("the app's inbox and the rings a headless pull kept", () => {
     envelope: Buffer.from([7]).toString("base64"),
     deposited_min: NOW_MIN,
     first_seen_ms: NOW - 10_000,
+    deposit_id: null,
     ...over,
   });
   const store = (rows: Row[]) => {
@@ -314,7 +382,10 @@ describe("the app's inbox and the rings a headless pull kept", () => {
       body: Uint8Array.from([8]),
       tell: DEPOSIT_TELL.NOTHING,
     };
-    await inbox.deposited(mockOpened.value as OpenedDeposit, { depositedMin: NOW_MIN });
+    await inbox.deposited(mockOpened.value as OpenedDeposit, {
+      depositedMin: NOW_MIN,
+      depositId: RING_DEPOSIT,
+    });
     await settle();
     // MUTATION: the kept rings not read — the ring the headless pull settled never rings.
     expect(seen).toEqual(["ring:7", "frame:8"]);
@@ -353,5 +424,254 @@ describe("the app's inbox and the rings a headless pull kept", () => {
     inbox.attach({ hasCall: () => false, receive: async () => {} });
     await settle();
     expect(kept.removed).toEqual([]);
+  });
+});
+
+describe("a ring declined on the notification", () => {
+  const live = (over: Partial<InboundCallFrame> = {}) =>
+    frame({ depositedMin: NOW_MIN, depositId: RING_DEPOSIT, ...over });
+
+  it("is found by its deposit id, opened, and answered: DECLINED row, word, reject, settled", async () => {
+    const h = harness({ pending: [declinedRing()] });
+    expect(await h.judge.judge(live())).toBe("settled");
+    // MUTATION: judged by the rule — kept for the app, and the caller rings on.
+    expect(h.kept).toEqual([]);
+    expect(h.opens).toHaveLength(1);
+    // The row first, as the app writes it when a declined ring opens; the word before the
+    // caller's frame; the ledger settled last.
+    // MUTATION: the row after the send — a send that throws leaves no history of the decline.
+    expect(h.steps).toEqual(["declined_row", `word:${CALL_ID}`, "reject", `settle:${CALL_ID}`]);
+    expect(h.answered).toMatchObject([
+      { callId: CALL_ID, callerUserId: "alice", callerDeviceId: "alice-phone" },
+    ]);
+    // MUTATION: recorded missed — a call the person declined shows as missed, with a notice.
+    expect(h.missed).toEqual([]);
+    expect(h.notices).toEqual([]);
+    expect(h.declined).toEqual([
+      {
+        callId: CALL_ID,
+        conversationId: "dm-alice-bob",
+        media: "VIDEO",
+        callerUserId: "alice",
+        startedAtMs: NOW - 600_000,
+      },
+    ]);
+  });
+
+  it("opens no deposit but the one the ring's seal named, and only a handshake", async () => {
+    for (const f of [live({ depositId: "77".repeat(16) }), live({ depositId: undefined })]) {
+      const h = harness({ pending: [declinedRing()] });
+      // MUTATION: matched by the caller's device and time — another ring of the caller is opened
+      //   (its prekey spent) and taken for the declined one.
+      expect(await h.judge.judge(f)).toBe("held_for_app");
+      expect(h.opens).toHaveLength(0);
+      expect(h.steps).toEqual([]);
+    }
+    const h = harness({ pending: [declinedRing()] });
+    expect(await h.judge.judge(live({ handshake: false }))).toBe("settled");
+    expect(h.opens).toHaveLength(0);
+  });
+
+  it("answers the caller and device the opened handshake proved, never the ledger's word", async () => {
+    const h = harness({ pending: [declinedRing()], sender: "alice-tablet" });
+    expect(await h.judge.judge(live())).toBe("settled");
+    // MUTATION: the device from anywhere but the handshake — the reject is sealed for a device
+    //   that holds no session of the ring, and the caller rings on.
+    expect(h.answered).toMatchObject([{ callerUserId: "alice", callerDeviceId: "alice-tablet" }]);
+  });
+
+  it("is verified after opening: another call under its id, or no ring, is never answered, and spent", async () => {
+    for (const h of [
+      harness({ pending: [declinedRing()], data: ring({ call_id: "another-call" }) }),
+      harness({ pending: [declinedRing()], data: ring({ type: "call.cancel", body: {} }) }),
+    ]) {
+      expect(await h.judge.judge(live())).toBe("settled");
+      // MUTATION: not verified — a deposit under the declined ring's id is answered as that ring.
+      expect(h.answered).toEqual([]);
+      expect(h.missed).toEqual([]);
+      // Opened: nothing can open it again, so the decline goes with it.
+      // MUTATION: kept — an entry no deposit can ever answer is replayed at every start.
+      expect(h.steps).toEqual([`settle:${CALL_ID}`]);
+    }
+  });
+
+  it("sends nothing for a ring the app would drop, and settles the decline", async () => {
+    for (const h of [
+      harness({ pending: [declinedRing()], blocked: true }),
+      harness({ pending: [declinedRing()], contact: null }),
+      harness({ pending: [declinedRing()], callsOff: true }),
+    ]) {
+      expect(await h.judge.judge(live())).toBe("settled");
+      // MUTATION: the gates skipped — a blocked caller learns of the decline.
+      expect(h.answered).toEqual([]);
+      expect(h.steps).toEqual([`settle:${CALL_ID}`]);
+    }
+  });
+
+  it("a reject that could not go is said by name; the DECLINED row stands and the decline is spent", async () => {
+    const h = harness({ pending: [declinedRing()], answerFails: true });
+    expect(await h.judge.judge(live())).toBe("settled");
+    expect(h.steps).toEqual(["declined_row", `word:${CALL_ID}`, `settle:${CALL_ID}`]);
+    expect(h.declined).toHaveLength(1);
+    expect(h.missed).toEqual([]);
+  });
+
+  it("past its window it is still the decline it was: DECLINED, never missed", async () => {
+    const h = harness({ pending: [declinedRing()] });
+    await h.judge.settlePast(frame({ depositId: RING_DEPOSIT }));
+    // MUTATION: settled as past first — the ring the person declined is a missed call here.
+    expect(h.missed).toEqual([]);
+    expect(h.declined).toHaveLength(1);
+  });
+
+  it("a group ring's deposit is never opened for its decline: the rule keeps it for the app", async () => {
+    const h = harness({ pending: [declinedRing({ ring: { kind: "mesh", ringId: "seat-1" } })] });
+    expect(await h.judge.judge(live())).toBe("held_for_app");
+    // MUTATION: matched as any decline — the group ring is opened here, and lost for the app.
+    expect(h.opens).toHaveLength(0);
+    expect(h.answered).toEqual([]);
+  });
+
+  it("answers a kept ring that was declined first, removes it, and leaves the others kept", async () => {
+    const h = harness({ pending: [declinedRing()] });
+    const row = (digest: string, depositId: string, byte: number) => ({
+      envelope_digest: digest,
+      sender_user_id: "alice",
+      sender_device_id: "alice-phone",
+      envelope: Buffer.from([byte]).toString("base64"),
+      deposited_min: NOW_MIN,
+      first_seen_ms: NOW,
+      deposit_id: depositId,
+    });
+    const rows = [row("other", "77".repeat(16), 1), row("declined", RING_DEPOSIT, 2)];
+    const removed: string[] = [];
+    const answered = await h.judge.answerKeptDeclines({
+      list: async () => rows,
+      remove: async d => void removed.push(d),
+    });
+    // MUTATION: the kept rings not read — a ring a deposit wake kept before the decline rings
+    //   again when the app opens.
+    expect(answered).toBe(1);
+    expect(removed).toEqual(["declined"]);
+    expect(h.opens).toHaveLength(1);
+  });
+
+  it("with no pending decline the judge is what it was", async () => {
+    const h = harness({ pending: [] });
+    expect(await h.judge.judge(live())).toBe("held_for_app");
+    expect(await h.judge.answerKeptDeclines({ list: async () => [], remove: async () => {} })).toBe(
+      0,
+    );
+    expect(h.opens).toHaveLength(0);
+  });
+});
+
+describe("a declined ring answered on the real call crypto", () => {
+  // The caller's real CallSignaling rings the callee's phone, whose app is not running: the ring's
+  // envelope stays a deposit. The headless judge opens it with the phone's real call crypto and
+  // answers it through the real door path (`answerDeclinedRing`).
+  jest.setTimeout(20_000);
+  beforeAll(() => runRngHealthCheck());
+
+  it("the caller's CallSignaling takes the reject as the callee's decline, once", async () => {
+    (SecureStore as unknown as { __store: Map<string, string> }).__store.clear();
+    __resetSendHighwaterCache();
+    const alice = party(ALICE, ALICE_DEVICE, 0x10);
+    const phone = party(BOB, "bob-phone", 0x40);
+    const roster = new Map([
+      [ALICE, [alice]],
+      [BOB, [phone]],
+    ]);
+    const net = new CallDoorsNet();
+    net.devicesOf.set(ALICE, [alice.deviceId]);
+    net.devicesOf.set(BOB, [phone.deviceId]);
+    const aliceCrypto = await deviceCrypto(alice, roster, []);
+    const phoneCrypto = await deviceCrypto(phone, roster, []);
+    const caller = new CallSignaling(ALICE, () => net.infraFor(alice, aliceCrypto));
+    net.sinks.set(alice.deviceId, { userId: ALICE, sig: caller });
+    const rejects: unknown[] = [];
+    caller.on("reject", (p: unknown) => void rejects.push(p));
+    try {
+      caller.setPeer(REAL_CALL, BOB);
+      await caller.sendInviteToUser(BOB, {
+        callId: REAL_CALL,
+        conversationId: "dm-ab",
+        callerId: ALICE,
+        callType: CallType.AUDIO,
+        isGroupCall: false,
+        sdpOffer: "offer-sdp",
+        timestamp: Date.now(),
+      });
+      const rung = net.carried.find(c => c.to === phone.deviceId && c.handshake)!;
+      expect(rung).toBeDefined();
+
+      const steps: string[] = [];
+      const declined: unknown[] = [];
+      const judge = new HeadlessCallJudge({
+        callCrypto: phoneCrypto,
+        selfUserId: BOB,
+        activeContactConversation: async () => "dm-ab",
+        blocked: async () => false,
+        callsOff: async () => false,
+        callerName: async () => null,
+        recordMissed: async () => {
+          throw new Error("a declined ring is no missed call");
+        },
+        noticeMissed: () => {
+          throw new Error("a declined ring is never told");
+        },
+        holdForApp: async () => {
+          throw new Error("a declined ring is never kept");
+        },
+        pendingDeclines: async () => [
+          {
+            callId: REAL_CALL,
+            ringDepositId: RING_DEPOSIT,
+            ring: { kind: "direct" },
+            account: BOB,
+          },
+        ],
+        answerDeclined: r =>
+          answerDeclinedRing(
+            {
+              callCrypto: phoneCrypto,
+              callDoors: net.infraFor(phone, phoneCrypto).callDoors as never,
+            },
+            r,
+          ),
+        sayDeclined: async () => void steps.push("word"),
+        recordDeclined: async d => void declined.push(d),
+        settleDecline: async () => void steps.push("settle"),
+      });
+      expect(
+        await judge.judge({
+          senderUserId: ALICE,
+          senderDeviceId: alice.deviceId,
+          envelope: rung.envelope,
+          handshake: true,
+          via: "stored",
+          depositedMin: Math.floor(Date.now() / 60_000),
+          depositId: RING_DEPOSIT,
+        }),
+      ).toBe("settled");
+      await until(() => rejects.length === 1, "the caller hears the decline");
+      // MUTATION: sealed on a fresh store, or with another counter — the caller cannot open it
+      //   on the ring's session, and rings on.
+      expect(rejects[0]).toMatchObject({ callId: REAL_CALL });
+      const reject = net.carried.find(c => c.from === phone.deviceId)!;
+      // Stored through the caller's door, on the ring's session (no second handshake).
+      expect(reject.route).toEqual({ kind: "stored" });
+      expect(reject.handshake).toBe(false);
+      expect(steps).toEqual(["word", "settle"]);
+      expect(declined).toHaveLength(1);
+
+      // Replayed (a decline sent twice), the caller drops it as a replay.
+      await net.deliverAgain(reject);
+      await new Promise(r => setTimeout(r, 20));
+      // MUTATION: the counter not judged — a replayed reject ends the caller's next call.
+      expect(rejects).toHaveLength(1);
+    } finally {
+      caller.cleanup();
+    }
   });
 });

@@ -56,6 +56,13 @@ jest.mock("@/calling/native/CallKeepService", () => {
   return { getCallKeepService: () => keep };
 });
 jest.mock("expo-audio", () => ({}));
+// Android's notification ledger (`CallDeclineLedger.kt`), scripted.
+const mockLedger: { callId: string; payload: string; at: number; ran: boolean }[] = [];
+jest.mock("anchat-ntfy", () => ({
+  listNtfyCallDeclines: async () => [...mockLedger],
+  settleNtfyCallDecline: async () => undefined,
+  setNtfyPipPlaceholder: async () => undefined,
+}));
 jest.mock("expo-image-picker", () => ({}));
 jest.mock("@/auth/getAuthToken", () => ({ getAuthToken: async () => null }));
 jest.mock("react-native-webrtc", () => ({
@@ -74,6 +81,8 @@ import {
   resetCallManager,
 } from "@/calling/managers/CallManager";
 import { OutboxRepository } from "@/data/repositories/OutboxRepository";
+import { Platform } from "react-native";
+import { MESH_DECLINE_HOLD_MS, takeMeshDecline } from "@/calling/mesh/meshDeclines";
 import { CallType } from "@/calling/types/CallTypes";
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 
@@ -398,5 +407,183 @@ describe("the hand-over", () => {
 
     // Its ring is not open here yet: the reject goes when it opens.
     expect(await declineFromNativeSurface("c1", "me")).toBe("queued");
+  });
+});
+
+describe("the notification's declines Android keeps (its ledger)", () => {
+  const ringPayload = (over: Record<string, unknown>) =>
+    JSON.stringify({ ringState: "opened", recipientUserId: "me", callerUserId: "bob", ...over });
+  beforeEach(() => {
+    (Platform as { OS: string }).OS = "android";
+    mockLedger.length = 0;
+  });
+  afterEach(() => {
+    (Platform as { OS: string }).OS = "ios";
+  });
+
+  it("are read beside the seat, and no invite is judged before they are marked", async () => {
+    mockLedger.push(
+      { callId: "n1", payload: ringPayload({ callId: "n1" }), at: Date.now(), ran: true },
+      // Declined under another account: not this manager's.
+      {
+        callId: "n2",
+        payload: ringPayload({ callId: "n2", recipientUserId: "acct-2" }),
+        at: Date.now(),
+        ran: true,
+      },
+    );
+    // The ledger answers only after the manager subscribed: the invite that the subscription
+    // brings at once must still find the decline.
+    let release: () => void = () => undefined;
+    const read = new Promise<void>(r => (release = r));
+    const listed = jest.fn(async () => {
+      await read;
+      return [...mockLedger];
+    });
+    const ntfy = jest.requireMock("anchat-ntfy") as { listNtfyCallDeclines: () => unknown };
+    const original = ntfy.listNtfyCallDeclines;
+    ntfy.listNtfyCallDeclines = listed;
+    let inviteJudged: Promise<unknown> | null = null;
+    const invite = {
+      callId: "n1",
+      conversationId: "dm-1",
+      callerId: "bob",
+      callerName: "Bob",
+      callType: CallType.AUDIO,
+      isGroupCall: false,
+      timestamp: Date.now(),
+    };
+    mockOnSubscribe = () => {
+      inviteJudged = peekCallManager()!.processIncomingInvite(invite);
+    };
+    try {
+      const seated = initializeCallManager(config(jest.fn(async (..._a: unknown[]) => ({}))));
+      // The seat waits for no native read: the manager is seated at once.
+      // MUTATION: the read awaited before the seat — the seat is slower, and a reset in that gap
+      //   leaves a subscribed manager nobody holds.
+      expect(peekCallManager()).not.toBeNull();
+      const manager = await seated;
+      expect(inviteJudged).not.toBeNull();
+      release();
+      // MUTATION: the invite judged before the marks — the ring declined while the app was
+      //   killed, opened by the app's first pull, rings again.
+      expect(await inviteJudged).toEqual({ busy: false, dropped: true, declined: true });
+      expect(declinedIn(manager, "n2")).toBe(false);
+    } finally {
+      ntfy.listNtfyCallDeclines = original;
+    }
+  });
+
+  it("a native read that never answers holds the judging no longer than its bound", async () => {
+    const ntfy = jest.requireMock("anchat-ntfy") as { listNtfyCallDeclines: () => unknown };
+    const original = ntfy.listNtfyCallDeclines;
+    ntfy.listNtfyCallDeclines = () => new Promise(() => undefined);
+    try {
+      const manager = await initializeCallManager(
+        config(jest.fn(async (..._a: unknown[]) => ({}))),
+      );
+      const startedAt = Date.now();
+      // A ring long over: judged (and dropped as stale) once the gate lets it through.
+      const result = await manager.processIncomingInvite({
+        callId: "old-call",
+        conversationId: "dm-1",
+        callerId: "bob",
+        callerName: "Bob",
+        callType: CallType.AUDIO,
+        isGroupCall: false,
+        timestamp: Date.now() - 10 * 60_000,
+      });
+      // MUTATION: unbounded — a hung read leaves every call unanswerable.
+      expect(Date.now() - startedAt).toBeLessThan(4_500);
+      expect(result).toEqual({ busy: false, dropped: true });
+    } finally {
+      ntfy.listNtfyCallDeclines = original;
+    }
+  }, 10_000);
+
+  it("stay declined for the life of the entry, not the 60 s of a remembered id", async () => {
+    mockLedger.push({ callId: "n4", payload: ringPayload({ callId: "n4" }), at: 1, ran: true });
+    const manager = await initializeCallManager(config(jest.fn(async (..._a: unknown[]) => ({}))));
+    await flush();
+    const later = Date.now() + 10 * 60_000;
+    const now = jest.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      // MUTATION: held as a remembered id only — the ring, opened minutes later, is missed.
+      expect(
+        manager.judgeInvite({
+          callId: "n4",
+          conversationId: "dm-1",
+          callerId: "bob",
+          callType: CallType.AUDIO,
+          isGroupCall: false,
+          timestamp: later,
+        }),
+      ).toBe("declined_here");
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("opens a ring posted before the first unlock at the seat, and holds its real id declined", async () => {
+    const r = Buffer.alloc(797, 7).toString("base64");
+    mockLedger.push({
+      callId: "locked-id",
+      payload: JSON.stringify({ callId: "locked-id", ringState: "unopened_locked", r, t: "tag" }),
+      at: Date.now(),
+      ran: true,
+    });
+    const opened: string[] = [];
+    mockInfra = {
+      ...infraOf("me"),
+      callDoors: {
+        openRingSeal: async (bytes: Uint8Array) => {
+          opened.push(Buffer.from(bytes).toString("base64"));
+          return { phase: "start", callKind: "p2p", callId: "real-call" };
+        },
+      },
+    };
+    const manager = await initializeCallManager(config(jest.fn(async (..._a: unknown[]) => ({}))));
+    // The first invite waits for the marks, which opened the ring with this account's keys.
+    const result = await manager.processIncomingInvite({
+      callId: "real-call",
+      conversationId: "dm-1",
+      callerId: "bob",
+      callerName: "Bob",
+      callType: CallType.AUDIO,
+      isGroupCall: false,
+      timestamp: Date.now(),
+    });
+    // MUTATION: the locked id only — the ring, opened by the app's first pull, rings again.
+    expect(opened).toEqual([r]);
+    expect(result).toEqual({ busy: false, dropped: true, declined: true });
+  });
+
+  it("a group ring's decline is noted from the moment it was made", async () => {
+    const now = Date.now();
+    mockLedger.push(
+      {
+        callId: "g1",
+        payload: ringPayload({ callId: "g1", callKind: "mesh", startedAt: "seat-1" }),
+        at: now,
+        ran: true,
+      },
+      {
+        callId: "g2",
+        payload: ringPayload({ callId: "g2", callKind: "mesh", startedAt: "seat-2" }),
+        at: now - MESH_DECLINE_HOLD_MS - 1,
+        ran: true,
+      },
+    );
+    await initializeCallManager(config(jest.fn(async (..._a: unknown[]) => ({}))));
+    expect(takeMeshDecline("g1", "seat-1", "me", now + 1)).toBe(true);
+    // MUTATION: noted as made now — a decline older than any ring declines a later ring of it.
+    expect(takeMeshDecline("g2", "seat-2", "me", now + 1)).toBe(false);
+  });
+
+  it("are not read on iOS", async () => {
+    (Platform as { OS: string }).OS = "ios";
+    mockLedger.push({ callId: "n3", payload: ringPayload({ callId: "n3" }), at: 1, ran: true });
+    const manager = await initializeCallManager(config(jest.fn(async (..._a: unknown[]) => ({}))));
+    expect(declinedIn(manager, "n3")).toBe(false);
   });
 });

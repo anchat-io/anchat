@@ -111,3 +111,20 @@ AppRegistry.registerHeadlessTask(WAKE_POSITION_TASK, () => async (data: unknown)
     pushTopicPassBeside(HEADLESS_POSITION_BUDGET_MS),
   ]);
 });
+
+/**
+ * Sends a Decline pressed on the incoming-call notification (Android): the native receiver wrote
+ * it to its ledger and started this task (`AnchatCallDeclineTaskService.TASK_NAME`, anchat-ntfy).
+ * The data is `{ call_id }`: the ledger's entry. No topic pass beside it: the decline's budget is
+ * the caller's ring window, and nothing else may hold the network meanwhile.
+ */
+export const CALL_DECLINE_TASK = "AnchatCallDecline";
+
+AppRegistry.registerHeadlessTask(CALL_DECLINE_TASK, () => async (data: unknown) => {
+  const named = data as { call_id?: unknown } | null;
+  if (typeof named?.call_id !== "string") {
+    throw new Error(`${CALL_DECLINE_TASK}: started without a call`);
+  }
+  const { runHeadlessCallDecline } = await import("@/calling/delivery/runHeadlessCallDecline");
+  await runHeadlessCallDecline({ callId: named.call_id });
+});

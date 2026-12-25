@@ -3,8 +3,11 @@
  * Decline) that the call manager has not taken yet.
  *
  * What lives here is what does not need a manager: the declines held for one,
- * the outbox row that makes a decline durable, and the row written before any
- * manager exists. The decision itself (a seated call is rejected, an unseated
+ * and what a decline queues before any manager exists (a group ring's decline,
+ * noted for its ring; a 1:1 ring's decline writes no row: its `call.reject` goes
+ * when its ring opens). What makes a decline outlive the process is the
+ * platform's: Android's notification keeps it in a native ledger
+ * (`callDeclineLedger.ts`) until it went; iOS keeps nothing. The decision itself (a seated call is rejected, an unseated
  * one is recorded from its id) stays on CallManager, because it reads the
  * manager's private state — the seated call, the answer under way, the server
  * request, the cancelled and declined ids.
@@ -88,20 +91,22 @@ export function clearHeldDeclines(): void {
 }
 
 /**
- * The decline's row, in the outbox of the infra up now — and only if that infra
- * is `account`'s: the outbox is the infra's account's and a row there is sent as
- * that account. A 1:1 call's is the `call.end` DECLINED row; a group ring's is
- * its `group-call.decline`, noted until its ring opens (the 1:1 row names a call the server's
- * call_history does not hold, and was refused). The infra can change under a decline that waited on
- * the server (an account switch during the request); the decline is then held
- * under its own account and the caller is told `held` — the one outcome that is
- * in memory only.
+ * Queue the decline on the infra up now — and only if that infra is `account`'s.
+ * A 1:1 ring's decline writes no outbox row: it is the `call.reject` its ring is
+ * answered with when it opens (the manager asks for the pull), and here only the
+ * history is asked for, which records nothing without the ring's details
+ * (`call.history_decline_unrecorded`; the DECLINED row is written when the ring
+ * opens). A group ring's is its `group-call.decline`, noted until its ring opens.
+ * With no infra of that account (none yet, or an account switch during the
+ * request) the decline is held under its own account and the caller is told
+ * `held` — the one outcome that is in memory only.
  *
  * Such a hold survives only until a manager of that account takes it, and the
  * switch's own teardown clears every held decline (clearHeldDeclines, from
  * resetCallManager / endCallsForAccountTeardown): if that runs first, the
- * decline is lost. Android keeps its persisted notification action meanwhile and
- * replays it at the next boot; iOS has no such copy, and CallKit may ring again.
+ * decline is lost here. Android's notification Decline keeps its own record in
+ * the native ledger meanwhile, marked at the next manager's seat; iOS has no
+ * such copy, and CallKit may ring again.
  */
 export async function queueDecline(
   callId: string,
@@ -144,15 +149,14 @@ export async function queueDecline(
 
 /**
  * A decline made while no call manager exists (the app is cold-starting): held
- * for the manager, and — when it can be written to the right place — queued in
- * the outbox at once, so it survives the process dying before one exists.
+ * for the manager, and — when the infra up now is the account the push named —
+ * queued at once (`queueDecline`: a group ring's noted for its ring; a 1:1
+ * ring's is answered when the manager that takes the hold, which marks the id
+ * declined before it subscribes, opens its ring).
  *
- * The row is written only for the account the push named, and only if the infra
- * up now is that account's: the outbox is the infra's account's, and a row
- * there is sent as that account. A decline that names no account (a replayed
- * CallKit End knows only the call's id) is held and not queued: the manager that
- * takes it records it under its own account, and the server refuses it unless
- * that account is a party to the call.
+ * A decline that names no account (a replayed CallKit End knows only the call's
+ * id) is held and not queued: the manager that takes it records it under its own
+ * account, and the server refuses it unless that account is a party to the call.
  */
 export async function declineBeforeManager(
   callId: string,

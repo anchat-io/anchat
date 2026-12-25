@@ -174,6 +174,7 @@ describe("the receiver: a message waiting on its key asks the sender device", ()
       seq,
       deposited_min: Math.floor(clock / 60_000),
       door_kind: "contact",
+      deposit_id: seq.toString(16).padStart(32, "0"),
       blob: toBase64(
         sealDeposit({
           suite: 1,

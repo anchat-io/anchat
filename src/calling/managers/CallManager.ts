@@ -53,6 +53,7 @@ import {
   type NativeDeclineOutcome,
 } from "./nativeDecline";
 import { DIRECT_RING, ringFields, type NativeRing } from "../native/callKitRing";
+import { noteMeshDecline } from "@/calling/mesh/meshDeclines";
 import { recordCallLocal } from "@/core/use-cases/calls";
 import { holdBackgroundTimeUntil } from "@/calling/endBackgroundTime";
 import { endSpace, type SpaceDeps } from "@/core/use-cases/spaces";
@@ -169,6 +170,11 @@ export interface CallManagerConfig {
 // =============================================================================
 // Call Manager Class
 // =============================================================================
+
+/** The notification's declines a manager holds by id: the ledger's bound, a locked ring twice. */
+const MAX_NOTIFICATION_DECLINES = 32;
+/** How long the manager's judging waits for the notification's declines to be read and marked. */
+const NOTIFICATION_DECLINES_BOUND_MS = 3_000;
 
 /** The states a deferred camera may be acquired in (the keep-awake hook's set). */
 const DEFERRED_VIDEO_STATES: ReadonlySet<CallState> = new Set([
@@ -288,6 +294,15 @@ export class CallManager extends EventEmitter {
   // for a cancelled call is dropped in silence (its caller already knows), one
   // for a call this device declined is answered with the decline.
   private recentlyDeclinedCallIds: Map<string, number> = new Map();
+  /**
+   * The 1:1 rings declined on Android's notification (`callDeclineLedger.ts`): declined here for
+   * the manager's life, not the 60 s of a call id remembered declined (a call id never comes
+   * back). Bounded at `MAX_NOTIFICATION_DECLINES` (twice the ledger's: a locked ring's id and its
+   * real one), the oldest let go first.
+   */
+  private notificationDeclined = new Set<string>();
+  /** The notification's declines being read and marked (Android, at the seat); null once marked. */
+  private notificationDeclines: Promise<void> | null = null;
 
   // callIds another device of this account answered, whichever way the
   // word came: its `call.ring-word` (ownRingWord.ts), the caller's `call.taken` over a
@@ -482,11 +497,11 @@ export class CallManager extends EventEmitter {
       });
       // A group call's ring, control frames and unconfirmed joins.
       signaling.on("mesh_ring", (ring: GroupCallRing) => {
-        void this.mesh
-          .onRing(ring)
-          .catch((err: unknown) =>
-            logger.warn("call.mesh.ring_failed_here", { error: String(err) }),
-          );
+        // After the notification's declines are marked (Android), as an invite is.
+        const marked = this.notificationDeclines;
+        void (marked ? marked.then(() => this.mesh.onRing(ring)) : this.mesh.onRing(ring)).catch(
+          (err: unknown) => logger.warn("call.mesh.ring_failed_here", { error: String(err) }),
+        );
       });
       signaling.on("group_event", (evt: GroupCallEvent) => {
         void this.mesh
@@ -989,6 +1004,11 @@ export class CallManager extends EventEmitter {
     payload: CallInvitePayload,
     via: RingVia = "push",
   ): Promise<{ busy: boolean; call?: Call; dropped?: boolean; declined?: boolean }> {
+    // Android: the notification's declines are marked first (read beside the seat). Null on iOS
+    // and once marked: nothing is waited for.
+    // MUTATION: not waited for — a ring declined while the app was killed, opened at once by the
+    //   app's first pull, rings again.
+    if (this.notificationDeclines) await this.notificationDeclines;
     // Cross-account guard (multi-account on one device). processIncomingInvite is
     // the single converged entry for EVERY incoming-call source (WS signaling,
     // VoIP push, cold-start), so it is the one reliable place to key the ring on
@@ -1213,7 +1233,10 @@ export class CallManager extends EventEmitter {
    */
   judgeInvite(payload: CallInvitePayload): "declined_here" | "cancelled" | "stale" | null {
     if (payload.callKind !== "mesh") {
-      if (this.wasCallIdDeclined(payload.callId)) return "declined_here";
+      // MUTATION: the notification's decline held 60 s only — its ring, opened later, is missed.
+      if (this.wasCallIdDeclined(payload.callId) || this.notificationDeclined.has(payload.callId)) {
+        return "declined_here";
+      }
       if (this.wasCallIdCancelled(payload.callId)) return "cancelled";
     }
     return this.isStaleInvite(payload) ? "stale" : null;
@@ -1321,6 +1344,48 @@ export class CallManager extends EventEmitter {
    */
   markCallIdCancelled(callId: string): void {
     this.rememberCallId(this.recentlyCancelledCallIds, callId);
+  }
+
+  /**
+   * A ring declined on Android's notification, held by its ledger: declined here for as long as
+   * this manager lives (a call id never comes back), not the 60 s of a remembered id. Bounded at
+   * `MAX_NOTIFICATION_DECLINES`, the oldest let go first.
+   */
+  holdNotificationDecline(callId: string): void {
+    this.markCallIdDeclined(callId);
+    this.notificationDeclined.delete(callId);
+    this.notificationDeclined.add(callId);
+    while (this.notificationDeclined.size > MAX_NOTIFICATION_DECLINES) {
+      const oldest = this.notificationDeclined.values().next().value;
+      if (oldest === undefined) break;
+      this.notificationDeclined.delete(oldest);
+    }
+  }
+
+  /**
+   * Judge no invite or group ring before `marking` (the notification's declines, read at the seat)
+   * settles. Never rejects: a read that failed is said, and the judging goes on.
+   */
+  judgeAfterNotificationDeclines(marking: Promise<void>): void {
+    // Bounded: a native read that never answers must not hold every invite.
+    // MUTATION: unbounded — a hung read leaves every call unanswerable.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>(resolve => {
+      timer = setTimeout(() => {
+        logger.warn("call.notification_declines_late", { boundMs: NOTIFICATION_DECLINES_BOUND_MS });
+        resolve();
+      }, NOTIFICATION_DECLINES_BOUND_MS);
+    });
+    const settled: Promise<void> = Promise.race([marking.finally(() => clearTimeout(timer)), late])
+      .catch((err: unknown) =>
+        logger.warn("call.notification_declines_unread", {
+          error: err instanceof Error ? err.name : "unknown",
+        }),
+      )
+      .then(() => {
+        if (this.notificationDeclines === settled) this.notificationDeclines = null;
+      });
+    this.notificationDeclines = settled;
   }
 
   /**
@@ -3705,6 +3770,16 @@ async function seatAndInitialize(
   const recordHeld = takeHeldFor(manager);
   // After the held declines are marked, so a subscriber that acts on the seat
   // can never get ahead of them; still before initialize() is awaited.
+  // The notification's declines this phone keeps (Android): read from the native ledger beside the
+  // seat, never in front of it — the seat and the subscription wait for nothing; the manager judges
+  // no invite and no group ring before they are marked (`processIncomingInvite`). iOS: nothing
+  // is read, nothing is waited for.
+  // MUTATION: not marked — a ring declined while the app was killed rings again (or is missed) when
+  //   the app's pull opens it. MUTATION: awaited here — the seat waits for a native read, and a
+  //   reset in that gap leaves a subscribed manager nobody holds.
+  if (Platform.OS === "android") {
+    manager.judgeAfterNotificationDeclines(markNotificationDeclines(manager));
+  }
   if (announce) announceSeat();
   try {
     await manager.initialize();
@@ -3745,8 +3820,9 @@ export async function declineFromNativeSurface(
     // The push was for another account than the manager's: not its decline to
     // record. Held under the account it was made under, in memory only: lost if
     // the switch's teardown clears the held declines (clearHeldDeclines) before a
-    // manager of that account takes it. Android keeps its persisted action and
-    // replays it at the next boot; iOS keeps nothing, and CallKit may ring again.
+    // manager of that account takes it. Android's notification keeps the decline in
+    // its native ledger until it went, and the app replays it; iOS keeps nothing,
+    // and CallKit may ring again.
     holdDecline(callId, account, ring);
     logger.warn("call.decline_held_other_account", { callId });
     return "held";
@@ -3772,6 +3848,49 @@ function takeHeldFor(manager: CallManager): () => void {
       });
     }
   };
+}
+
+/**
+ * Mark every Decline Android's notification keeps (`callDeclineLedger.ts`) on `manager`: a 1:1
+ * ring's id declined for as long as the ledger holds it, a group ring's decline noted from the
+ * moment it was made (it is held only as long as such a ring can ring). One made under another
+ * account is not this manager's. A ring posted before the first unlock is opened here, and its
+ * real id held.
+ */
+async function markNotificationDeclines(manager: CallManager): Promise<void> {
+  const { listCallDeclines, declinedRingOfEntry, lockedRingOfEntry } =
+    await import("../native/callDeclineLedger");
+  for (const entry of await listCallDeclines()) {
+    const declined = declinedRingOfEntry(entry);
+    if (!declined) continue;
+    if (declined.account !== null && declined.account !== manager.getUserId()) continue;
+    if (declined.ring.kind === "mesh") {
+      noteMeshDecline(declined.callId, declined.ring.ringId, declined.account, entry.at);
+      continue;
+    }
+    // A ring posted before the first unlock names its locked id alone: opened now, with this
+    // account's ring keys, so its real id is declined before any of its frames is judged.
+    // MUTATION: the locked id only — the ring, opened by the app's first pull, rings again.
+    const locked = lockedRingOfEntry(entry);
+    const callId = locked ? await openedLockedRing(manager, locked) : declined.callId;
+    if (callId) manager.holdNotificationDecline(callId);
+  }
+}
+
+/** The real call id of a ring posted before the first unlock, opened on `manager`'s stack; null if it does not open. */
+async function openedLockedRing(manager: CallManager, r: string): Promise<string | null> {
+  const infra = tryGetLocalFirstInfra();
+  if (!infra || infra.selfUserId() !== manager.getUserId()) return null;
+  try {
+    const { ringFromWire } = await import("@/data/crypto/v2/ringSeal");
+    const opened = await infra.callDoors.openRingSeal(ringFromWire(r));
+    return opened && opened.phase === "start" && opened.callKind === "p2p" ? opened.callId : null;
+  } catch (err) {
+    logger.warn("call.ring_locked_unopened", {
+      error: err instanceof Error ? err.name : "unknown",
+    });
+    return null;
+  }
 }
 
 let infraWatch: (() => void) | null = null;

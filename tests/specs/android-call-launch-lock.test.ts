@@ -104,7 +104,7 @@ describe("JS settles the launch when the replay is over, in every outcome", () =
 
   it("a live notification action settles too, but not an Accept left for the overlay", () => {
     const svc = read("src/calling/native/CallKeepService.android.ts");
-    const accept = between(svc, 'case "accept": {', 'case "decline": {');
+    const accept = between(svc, 'case "accept": {', "default:");
     const kept = between(accept, 'if (outcome === "not_ready")', "}");
     expect(kept).not.toMatch(/settleLaunch/);
     const forOverlay = between(accept, 'this.listenerCount("callAnswered") === 0', "}");
@@ -115,10 +115,12 @@ describe("JS settles the launch when the replay is over, in every outcome", () =
     expect(between(svc, 'case "open": {', 'case "accept": {')).toMatch(
       /settleLaunch\(parsed\.callId\)/,
     );
+    // The notification's Decline (its task's, or the start's replay) settles the launch it began.
     expect(
-      between(svc, 'case "decline": {', "default:").match(/settleLaunch\(parsed\.callId\)/g)
-        ?.length,
-    ).toBe(2);
+      between(svc, "async declineFromNotification(", "return { callId").match(
+        /settleLaunch\(parsed\.callId\)/g,
+      )?.length,
+    ).toBe(1);
     expect(svc).toMatch(/seated = getCallManager\(\)\.isInCall\(\);/);
   });
 

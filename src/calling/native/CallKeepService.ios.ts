@@ -1336,6 +1336,10 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
    */
   async flushPendingCallActions(): Promise<void> {}
 
+  async declineFromNotification(): Promise<null> {
+    return null;
+  }
+
   /**
    * No-op on iOS: there is no persisted-notification-action store to drain.
    * PushKit/CallKit cold-start replays arrive via the async native bridge, and

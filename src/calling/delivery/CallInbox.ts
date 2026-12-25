@@ -54,6 +54,11 @@ export interface InboundCallFrame {
   via: "stored" | "relayed";
   /** The minute the server stored it (stored frames). */
   depositedMin?: number;
+  /**
+   * The deposit's id as `mailbox.pull` stated it (stored frames; absent for a ring an older build
+   * kept): what a ring declined on the notification is found by (`declinedRingOf`). Never logged.
+   */
+  depositId?: string;
 }
 
 /** The calling side's reader of frames (`CallSignaling`). */
@@ -150,7 +155,7 @@ export class CallInbox {
    */
   async deposited(
     opened: OpenedDeposit,
-    at: { depositedMin: number },
+    at: { depositedMin: number; depositId: string },
   ): Promise<HeadlessCallVerdict> {
     if (!isCallDepositKind(opened.kind)) {
       throw new Error(`call inbox: kind 0x${opened.kind.toString(16)} is no call kind`);
@@ -164,6 +169,8 @@ export class CallInbox {
         handshake: opened.kind === DEPOSIT_KIND.CALL_HANDSHAKE,
         via: "stored",
         depositedMin: at.depositedMin,
+        // MUTATION: not handed on — a ring declined on the notification is never found.
+        depositId: at.depositId,
       });
     }
     if (this.alreadySeen(opened.body)) {
@@ -177,6 +184,7 @@ export class CallInbox {
       handshake: opened.kind === DEPOSIT_KIND.CALL_HANDSHAKE,
       via: "stored",
       depositedMin: at.depositedMin,
+      depositId: at.depositId,
     };
     const sink = this.sink;
     if (!sink) {
@@ -269,6 +277,7 @@ export class CallInbox {
         handshake: true,
         via: "stored",
         depositedMin: row.deposited_min,
+        ...(row.deposit_id ? { depositId: row.deposit_id } : {}),
       };
       try {
         if (ringMayBeLive(row.deposited_min, this.now(), row.first_seen_ms)) {

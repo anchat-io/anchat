@@ -198,6 +198,7 @@ describe("a key before the group's first state, through the pipeline", () => {
     seq,
     deposited_min: NOW_MIN,
     door_kind: "contact",
+    deposit_id: seq.toString(16).padStart(32, "0"),
     blob: toBase64(
       sealDeposit({
         suite: 1,

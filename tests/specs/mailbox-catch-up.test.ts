@@ -401,7 +401,15 @@ describe("the puller tells the tip", () => {
           if (++pulls === 1) {
             return {
               mailbox_id: MAILBOX,
-              deposits: [{ seq: 1, blob: "x", deposited_min: 1, door_kind: "contact" }],
+              deposits: [
+                {
+                  seq: 1,
+                  blob: "x",
+                  deposited_min: 1,
+                  door_kind: "contact",
+                  deposit_id: "1".padStart(32, "0"),
+                },
+              ],
               pruned_below: 0,
               next_seq: 9,
               more: true,
@@ -445,7 +453,15 @@ describe("the puller tells the tip", () => {
           if (++pulls === 1) {
             return {
               mailbox_id: MAILBOX,
-              deposits: [{ seq: 1, blob: "x", deposited_min: 1, door_kind: "contact" }],
+              deposits: [
+                {
+                  seq: 1,
+                  blob: "x",
+                  deposited_min: 1,
+                  door_kind: "contact",
+                  deposit_id: "1".padStart(32, "0"),
+                },
+              ],
               pruned_below: 0,
               next_seq: 9,
               more: true,

@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 24 migration(s) applied, through 0373_peer_verification_seen_roster_local.sql.
+-- 25 migration(s) applied, through 0374_call_rings_held_deposit_id_local.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -170,7 +170,8 @@ CREATE TABLE call_rings_held (
     envelope         TEXT NOT NULL,
     deposited_min    INTEGER NOT NULL,
     first_seen_ms    INTEGER NOT NULL
-);
+, deposit_id TEXT
+  CHECK (deposit_id IS NULL OR length(deposit_id) = 32));
 
 CREATE TABLE call_veto_asks (
     adder_user_id TEXT NOT NULL,

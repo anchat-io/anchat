@@ -13,7 +13,15 @@ export interface ServedDeposit {
   blob: string;
   deposited_min: number;
   door_kind: string;
+  /** The sender's key for it; when a spec names none, one of its own per seq (`depositIdOf`). */
+  deposit_id?: string;
 }
+
+/** A deposit's id as the server states it when a spec names none: 32 hex, one per seq. */
+export const depositIdOf = (seq: number): string => seq.toString(16).padStart(32, "0");
+
+/** A deposit as `mailbox.pull` states it: every one carries its id. */
+const served = (d: ServedDeposit) => ({ ...d, deposit_id: d.deposit_id ?? depositIdOf(d.seq) });
 
 export interface AckBody {
   after_seq: number;
@@ -71,7 +79,7 @@ export class FakeMailboxServer {
         const found = this.deposits.filter(d => seqs.includes(d.seq));
         return {
           mailbox_id: this.mailboxId,
-          deposits: found,
+          deposits: found.map(served),
           missing: seqs.filter(s => !found.some(d => d.seq === s)),
           pruned_below: this.prunedBelow,
           next_seq: next,
@@ -83,7 +91,7 @@ export class FakeMailboxServer {
       const rest = this.deposits.filter(d => d.seq > after).sort((a, b) => a.seq - b.seq);
       return {
         mailbox_id: this.mailboxId,
-        deposits: rest.slice(0, limit),
+        deposits: rest.slice(0, limit).map(served),
         pruned_below: this.prunedBelow,
         next_seq: next,
         more: rest.length > limit,

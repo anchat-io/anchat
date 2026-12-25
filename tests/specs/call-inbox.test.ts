@@ -34,6 +34,7 @@ import { toBase64 } from "@/data/crypto/utils/encoding";
 import { unwrapEventFrame } from "@/infrastructure/sync/WsRpcClient";
 
 const MAILBOX = "a".repeat(32);
+const DEPOSIT_ID = "d".repeat(32);
 
 /**
  * The bytes the server publishes for `mailbox.relay` (serverless/mailbox-relay: `oh.PublishWake(
@@ -96,7 +97,10 @@ describe("the call inbox", () => {
     const box = inbox();
     const s = sink();
     box.attach(s);
-    await box.deposited(opened([1], DEPOSIT_KIND.CALL_HANDSHAKE), { depositedMin: 9 });
+    await box.deposited(opened([1], DEPOSIT_KIND.CALL_HANDSHAKE), {
+      depositedMin: 9,
+      depositId: DEPOSIT_ID,
+    });
     expect(s.got).toEqual([
       {
         senderUserId: "alice",
@@ -105,16 +109,72 @@ describe("the call inbox", () => {
         handshake: true,
         via: "stored",
         depositedMin: 9,
+        // MUTATION: not carried — a ring declined on the notification is never found by its deposit.
+        depositId: DEPOSIT_ID,
       },
     ]);
+  });
+
+  it("hands a headless stack's judge the stored frame with its deposit id, and a kept ring with its own", async () => {
+    const judged: InboundCallFrame[] = [];
+    const judge = {
+      judge: async (f: InboundCallFrame) => {
+        judged.push(f);
+        return "settled" as const;
+      },
+    };
+    const box = inbox();
+    box.serveHeadless(judge as never);
+    await box.deposited(opened([4], DEPOSIT_KIND.CALL_HANDSHAKE), {
+      depositedMin: 3,
+      depositId: DEPOSIT_ID,
+    });
+    // MUTATION: the headless frame built without it — the killed app's judge never finds the ring.
+    expect(judged.map(f => f.depositId)).toEqual([DEPOSIT_ID]);
+
+    const past: InboundCallFrame[] = [];
+    const app = new CallInbox({
+      deliveryKeys: async () => ({}) as never,
+      ownMailboxId: async () => MAILBOX,
+      heldRings: {
+        list: async () => [
+          {
+            envelope_digest: "k1",
+            sender_user_id: "alice",
+            sender_device_id: "alice-phone",
+            envelope: toBase64(Uint8Array.from([5])),
+            deposited_min: 0,
+            first_seen_ms: 0,
+            deposit_id: DEPOSIT_ID,
+          },
+          {
+            envelope_digest: "k2",
+            sender_user_id: "alice",
+            sender_device_id: "alice-phone",
+            envelope: toBase64(Uint8Array.from([6])),
+            deposited_min: 0,
+            first_seen_ms: 0,
+            deposit_id: null,
+          },
+        ],
+        remove: async () => undefined,
+      },
+      now: () => 10 * 60_000,
+    });
+    app.servePastRings({ settlePast: async (f: InboundCallFrame) => void past.push(f) } as never);
+    app.attach(sink(false));
+    await new Promise(r => setTimeout(r, 0));
+    // MUTATION: the kept row's id dropped — a ring a deposit wake kept is never found as declined;
+    //   one kept by an older build carries none, and is never taken for one.
+    expect(past.map(f => f.depositId)).toEqual([DEPOSIT_ID, undefined]);
   });
 
   it("holds a stored frame for the call manager, and drops one held past the bound", async () => {
     const now = { ms: 0 };
     const box = inbox(now);
-    await box.deposited(opened([1]), { depositedMin: 0 });
+    await box.deposited(opened([1]), { depositedMin: 0, depositId: DEPOSIT_ID });
     now.ms = UNATTACHED_HOLD_MS + 1;
-    await box.deposited(opened([2]), { depositedMin: 0 });
+    await box.deposited(opened([2]), { depositedMin: 0, depositId: DEPOSIT_ID });
     const s = sink();
     // MUTATION: nothing held — a ring pulled before the manager exists is lost (the mailbox
     // already acknowledged it).
@@ -127,7 +187,7 @@ describe("the call inbox", () => {
     const box = inbox();
     const s = sink();
     box.attach(s);
-    await box.deposited(opened([7]), { depositedMin: 0 });
+    await box.deposited(opened([7]), { depositedMin: 0, depositId: DEPOSIT_ID });
     mockOpened.value = opened([7]);
     await box.relayed(relayWake(MAILBOX, Uint8Array.from([1, 2])));
     // MUTATION: no digest — the second copy is opened on a stepped session and fails, by name.
@@ -169,8 +229,11 @@ describe("the call inbox", () => {
 
   it("hands held frames over in the order they came, each after the one before", async () => {
     const box = inbox();
-    await box.deposited(opened([1], DEPOSIT_KIND.CALL_HANDSHAKE), { depositedMin: 0 });
-    await box.deposited(opened([2]), { depositedMin: 0 });
+    await box.deposited(opened([1], DEPOSIT_KIND.CALL_HANDSHAKE), {
+      depositedMin: 0,
+      depositId: DEPOSIT_ID,
+    });
+    await box.deposited(opened([2]), { depositedMin: 0, depositId: DEPOSIT_ID });
     const order: string[] = [];
     let releaseRing: () => void = () => {};
     const ringJudged = new Promise<void>(r => (releaseRing = r));
@@ -195,7 +258,7 @@ describe("the call inbox", () => {
   it("is never handed another kind of deposit", async () => {
     const box = inbox();
     await expect(
-      box.deposited(opened([1], DEPOSIT_KIND.RATCHET), { depositedMin: 0 }),
+      box.deposited(opened([1], DEPOSIT_KIND.RATCHET), { depositedMin: 0, depositId: DEPOSIT_ID }),
     ).rejects.toThrow(/no call kind/);
   });
 });

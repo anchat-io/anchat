@@ -14,22 +14,34 @@ export interface HeldCallRingRow {
   envelope: string;
   deposited_min: number;
   first_seen_ms: number;
+  /**
+   * The deposit's id as `mailbox.pull` stated it (local 0374): a ring declined on the notification
+   * is found by it. Null for a ring an older build kept. Never logged.
+   */
+  deposit_id: string | null;
 }
 
 interface DbHandle {
-  execute: (sql: string, args?: readonly (string | number)[]) => Promise<unknown>;
+  execute: (sql: string, args?: readonly (string | number | null)[]) => Promise<unknown>;
   getAllFresh: <T>(sql: string, args?: readonly (string | number)[]) => Promise<T[]>;
 }
+
+/**
+ * A ring to keep, as the judge hands it: the row with its deposit's id named `depositId` (the
+ * column is `deposit_id`, written here alone).
+ */
+export type HeldCallRingInput = Omit<HeldCallRingRow, "deposit_id"> & { depositId: string | null };
 
 export class HeldCallRingRepository {
   constructor(private readonly db: DbHandle) {}
 
   /** Keeps a ring; the same envelope kept twice is one row, its first sighting kept. */
-  async hold(row: HeldCallRingRow): Promise<void> {
+  async hold(row: HeldCallRingInput): Promise<void> {
     await this.db.execute(
       `INSERT INTO call_rings_held
-         (envelope_digest, sender_user_id, sender_device_id, envelope, deposited_min, first_seen_ms)
-       VALUES (?, ?, ?, ?, ?, ?)
+         (envelope_digest, sender_user_id, sender_device_id, envelope, deposited_min, first_seen_ms,
+          deposit_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(envelope_digest) DO NOTHING`,
       [
         row.envelope_digest,
@@ -38,6 +50,7 @@ export class HeldCallRingRepository {
         row.envelope,
         row.deposited_min,
         row.first_seen_ms,
+        row.depositId,
       ],
     );
   }

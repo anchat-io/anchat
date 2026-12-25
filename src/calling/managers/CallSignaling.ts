@@ -79,7 +79,6 @@ import {
   CallFrameCounter,
   CallFrameSequence,
   decodeCallEvent,
-  encodeCallEvent,
   type CallEvent,
   type CallEventBodies,
   type CallEventType,
@@ -104,6 +103,14 @@ import {
   type CallRoute,
 } from "@/calling/delivery/CallOverDoors";
 import type { CallFrameSink, CallInbox, InboundCallFrame } from "@/calling/delivery/CallInbox";
+import {
+  deviceBehind,
+  DeviceNotBehindDoorError,
+  sealCallEvent,
+  throughCallDoor,
+  type CallDoor,
+} from "@/calling/delivery/callEventSend";
+export { DeviceNotBehindDoorError } from "@/calling/delivery/callEventSend";
 import {
   CallEndReason,
   CallType,
@@ -446,30 +453,6 @@ export function ringBudgetRefusal(err: unknown): { retryAfterSeconds: number | n
   if (reason !== RING_BUDGET_REASON && reason !== CALL_KEY_CLAIM_BUDGET_REASON) return null;
   const after = err.details?.retry_after;
   return { retryAfterSeconds: typeof after === "number" && after >= 0 ? after : null };
-}
-
-/**
- * `deviceId` as `link`'s door lists it. A door read again (`throughDoor`) that no longer lists
- * the device fails the send by name.
- */
-function deviceBehind(link: CallLink, deviceId: string): CallDevice {
-  const device = link.devices.find(d => d.deviceId === deviceId);
-  if (!device) throw new DeviceNotBehindDoorError();
-  return device;
-}
-
-/** A door read again no longer lists the device a frame was sealed for. */
-export class DeviceNotBehindDoorError extends Error {
-  readonly code = "DEVICE_NOT_BEHIND_DOOR";
-  constructor() {
-    super("DEVICE_NOT_BEHIND_DOOR: the door read again does not list the device");
-    this.name = "DeviceNotBehindDoorError";
-  }
-}
-
-/** The server's answer that a door opens nothing any more (revoked, expired, or renewed). */
-function isDoorClosed(err: unknown): boolean {
-  return err instanceof RpcError && (err.code as string) === "DOOR_CLOSED";
 }
 
 /** What a failed ring of one device logs: the server's code and reason, when it named them. */
@@ -1004,32 +987,12 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
    * hands out no other door, or a second DOOR_CLOSED, is the send's failure, by name.
    * MUTATION: read again on every DOOR_CLOSED — a door that stays closed loops for ever.
    */
-  private async throughDoor<T>(
+  private throughDoor<T>(
     type: string,
-    door: { read: () => Promise<CallLink>; drop: (closed: CallLink) => Promise<void> },
+    door: CallDoor,
     send: (link: CallLink) => Promise<T>,
   ): Promise<T> {
-    const link = await door.read();
-    try {
-      return await send(link);
-    } catch (err) {
-      if (!isDoorClosed(err)) throw err;
-      await this.doors().doorClosed(link);
-      await door.drop(link);
-      let next: CallLink | null = null;
-      try {
-        next = await door.read();
-      } catch (readErr) {
-        logger.info("call.door_reread_failed", {
-          type,
-          error: readErr instanceof Error ? readErr.name : "unknown",
-        });
-      }
-      const reopened = next !== null && next.door.doorId !== link.door.doorId;
-      logger.info("call.door_closed", { type, reopened });
-      if (!next || !reopened) throw err;
-      return send(next);
-    }
+    return throughCallDoor(this.doors(), type, door, send);
   }
 
   /** A group call party's door, as `throughDoor` reads and drops it (`meshLink`). */
@@ -2067,16 +2030,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
     const out = new Map<string, Uint8Array>();
     for (const target of targets) {
       const event = { call_id: callId, n: taken ?? ctx.seq.take(), type, body } as CallEvent;
-      // Checked as the receiver will read it: a frame the receiver refuses is never sent.
-      encodeCallEvent(event);
-      const { frame } = await this.callCrypto().seal(
-        store,
-        event as unknown as Record<string, unknown>,
-        [target],
-      );
-      const envelope = parseCallFrame(frame).envelopes.get(target.deviceId)?.envelope;
-      if (!envelope) throw new Error("[CallSignaling] the seal carries no envelope for its device");
-      out.set(target.deviceId, envelope);
+      out.set(target.deviceId, await sealCallEvent(this.callCrypto(), store, event, target));
     }
     return out;
   }

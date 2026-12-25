@@ -485,6 +485,35 @@ describe("pull and ack", () => {
     expect(await cursor()).toBe(7);
   });
 
+  it("refuses a page whose deposit states no deposit id, or one that is not 32 lowercase hex", async () => {
+    for (const bad of [undefined, "", "A".repeat(32), "a".repeat(31)]) {
+      const { puller } = build();
+      await puller.register();
+      server.deposits = [
+        {
+          seq: 1,
+          blob: depositFrom(1),
+          deposited_min: NOW_MIN,
+          door_kind: "contact",
+          deposit_id: bad as string,
+        },
+      ];
+      // The fake server names an id of its own when the spec names none: strip it as a server
+      // of another shape would.
+      const handle = server.handle.bind(server);
+      server.handle = (op, payload) => {
+        const answer = handle(op, payload) as { deposits?: Record<string, unknown>[] } | undefined;
+        if (op === "mailbox.pull" && answer?.deposits) {
+          for (const d of answer.deposits) d.deposit_id = bad;
+        }
+        return answer;
+      };
+      // MUTATION: the id not required — a page the device reads without it finds no declined ring.
+      await expect(puller.pull("wake")).rejects.toThrow(/another shape/);
+      expect(opened).toEqual([]);
+    }
+  });
+
   it("reads nothing before the device's mailbox is registered", async () => {
     const { puller } = build();
     serve(1);

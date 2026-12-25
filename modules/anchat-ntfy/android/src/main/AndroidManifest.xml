@@ -75,6 +75,16 @@
       android:name="expo.modules.anchatntfy.AnchatMailboxTaskService"
       android:exported="false" />
 
+    <!-- Headless JS task that sends a Decline pressed on the incoming-call notification
+         (CallActionReceiver writes it to CallDeclineLedger, then starts this): beside the app's
+         stack it proves the socket and declines through it; with no app it answers the
+         declined ring on a stack it builds and tears down. No UI. Not exported: only our own
+         process starts it. Kept in every build (the Play build removes the ntfy transport
+         alone): started inside the notification action's allowance. -->
+    <service
+      android:name="expo.modules.anchatntfy.AnchatCallDeclineTaskService"
+      android:exported="false" />
+
     <!-- Headless JS task that reads an account wake's item at its position on the account's own
          feed (a wake names no id, PositionWake) and posts it through the
          composer. No UI. Not exported: only our own process starts it. -->

@@ -14,6 +14,8 @@
  */
 import { EventEmitter } from "@/shared/EventEmitter";
 import type { CallEndReason } from "../types/CallTypes";
+import type { NativeDeclineOutcome } from "../managers/nativeDecline";
+import type { NativeRing } from "./callKitRing";
 
 export interface CallKeepConfig {
   appName: string;
@@ -40,6 +42,16 @@ export interface NativeCallEnded {
   ringEnd?: { own: boolean };
 }
 
+/** A Decline of Android's incoming-call notification, as the call manager took it. */
+export interface NotificationDeclineTaken {
+  /** The ring's call id (a ring posted before the first unlock: opened now). */
+  callId: string;
+  /** The account the ring is for on this phone, or null when it names none. */
+  account: string | null;
+  ring: NativeRing;
+  outcome: NativeDeclineOutcome;
+}
+
 /**
  * Public contract both platform implementations satisfy. Extends EventEmitter so
  * subscribers (`.on("incomingCall", …)` etc.) keep working on both platforms
@@ -55,6 +67,13 @@ export interface ICallKeepService extends EventEmitter {
    * calls and emits callAnswered, and emits into zero listeners are lost.
    */
   flushPendingCallActions(): Promise<void>;
+  /**
+   * Decline the ring a Decline of Android's incoming-call notification names, from its payload
+   * (the ledger's entry): the call manager's decline, whether or not the call is seated. Null
+   * when the payload names no ring this phone can read (said by name). iOS: null (CallKit's End
+   * is its own path).
+   */
+  declineFromNotification(payloadJson: string): Promise<NotificationDeclineTaken | null>;
   /**
    * Drain and DISCARD any persisted pending call action WITHOUT handling it.
    * Called on a non-cold-start init (an account switch within a live process):

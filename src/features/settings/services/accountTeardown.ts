@@ -20,6 +20,7 @@
  */
 
 import { eraseNotificationDirectory } from "anchat-notify";
+import { eraseCallDeclinesOf } from "@/calling/native/callDeclineLedger";
 import { clearNtfyMessageNotifications } from "anchat-ntfy";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
@@ -883,6 +884,13 @@ async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntr
         await eraseNotificationDirectory(userId);
       } catch (error) {
         teardownLog.error("teardown.notification_directory_not_erased", error);
+      }
+      // The declines its notification kept to send (Android): an account nobody is signed in to
+      // sends none, and its call and deposit ids go with it. A refusal is finished by the sweep.
+      try {
+        await eraseCallDeclinesOf(userId);
+      } catch (error) {
+        teardownLog.error("teardown.call_declines_not_erased", error);
       }
     }
 

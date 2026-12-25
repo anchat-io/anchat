@@ -1301,7 +1301,8 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
 
         // LAST step, after EVERY callKeep + manager listener above is wired:
         // replay the cold-start notification action (Android: persisted
-        // Accept/open/decline from the incoming-call notification). It seats
+        // Accept/open from the incoming-call notification; its Declines are
+        // the native ledger's, replayed after it). It seats
         // the call and emits callAnswered SYNCHRONOUSLY — flushing any
         // earlier would fire those emits into zero listeners (lost accept,
         // call seated with no UI).

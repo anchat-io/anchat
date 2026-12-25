@@ -106,6 +106,7 @@ const deposit = (seq: number, kind: number, body: Uint8Array): PulledDeposit => 
   seq,
   deposited_min: NOW_MIN,
   door_kind: "contact",
+  deposit_id: seq.toString(16).padStart(32, "0"),
   blob: toBase64(
     sealDeposit({
       suite: 1,

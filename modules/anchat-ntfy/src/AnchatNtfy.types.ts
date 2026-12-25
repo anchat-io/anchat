@@ -69,6 +69,18 @@ export interface NtfyPendingCallAction {
 }
 
 /**
+ * A Decline pressed on the incoming-call notification that is still owed to its caller
+ * (`CallDeclineLedger.kt`): the ring's payload as the notification carried it, when it was
+ * declined (ms), and whether its headless task was started.
+ */
+export interface NtfyCallDecline {
+  callId: string;
+  payload: string;
+  at: number;
+  ran: boolean;
+}
+
+/**
  * A message-notification TAP delivered live by the native side (warm path).
  * `payload` is a JSON string `{conversationId, messageId, roomConversationId, type, accountId}` —
  * the JS deep-link handler routes on `type` (group_invitation / message_request →
@@ -255,6 +267,16 @@ export interface IAnchatNtfy {
   dismissTypeNotifications(types: string[]): Promise<void>;
   /** Read-and-clear the persisted incoming-call notification action. */
   consumePendingCallAction(): Promise<NtfyPendingCallAction | null>;
+  /** Every notification Decline still owed to its caller, oldest first. */
+  callDeclines(): Promise<NtfyCallDecline[]>;
+  /** The decline of `callId` went (or the call was settled otherwise): forgotten. */
+  settleCallDecline(callId: string): Promise<void>;
+  /**
+   * An account leaves this phone: its declines go (and any that names no account). With
+   * `accountId` null, the launch sweep: the declines of every account not in `keepAccountIds`
+   * go, and those that name no account stay. Nothing left: record and key go.
+   */
+  eraseCallDeclines(accountId: string | null, keepAccountIds: string[] | null): Promise<void>;
   /** The unsettled call launch (synchronous), or null. */
   pendingCallLaunch(): NtfyCallLaunch | null;
   /**

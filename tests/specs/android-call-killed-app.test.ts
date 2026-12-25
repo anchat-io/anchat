@@ -98,7 +98,7 @@ describe("an Accept that lands while the overlay is not wired is kept for it", (
   it("no listener: the persisted copy stays for the overlay's replay", () => {
     const svc = read("src/calling/native/CallKeepService.android.ts");
     const accept = svc.slice(svc.indexOf('case "accept": {'));
-    const body = accept.slice(0, accept.indexOf('case "decline":'));
+    const body = accept.slice(0, accept.indexOf("default:"));
     // MUTATION: emitted into no listener and the copy discarded — accepted twice; or the
     // notification cancelled first, whose native cancel clears the kept copy.
     expect(body).toMatch(

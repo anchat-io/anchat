@@ -13,7 +13,9 @@
 
 import { tryGetLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { waitMeshDecline } from "@/calling/mesh/meshDeclines";
+import { settleCallDecline } from "@/calling/native/callDeclineLedger";
 import { logger } from "@/infrastructure/logger";
+import { STALE_INVITE_MS } from "./constants";
 
 /**
  * What became of the wait.
@@ -67,8 +69,26 @@ export async function deliverMeshDeclineNow(
  */
 const directDeclineWaiters = new Map<string, Set<() => void>>();
 
-/** The reject of `callId` went (SignalingHandler's answer to a declined ring). */
-export function noteDirectDeclineSent(callId: string): void {
+/**
+ * Rejects that went, kept as long as a ring can still be answered (`STALE_INVITE_MS`): the reject
+ * can leave BEFORE the wait for it begins (the ring opened at the pull the decline asked for
+ * while the decline was still being recorded). A wait that begins after reads it, instead of
+ * holding the process for its whole budget and saying "not delivered" of a decline that was.
+ * MUTATION: not kept — "a reject sent before its wait began is read as sent" fails.
+ */
+const directDeclinesSent = new Map<string, number>();
+const SENT_KEPT_MS = STALE_INVITE_MS;
+
+/**
+ * The reject of `callId` went (SignalingHandler's answer to a declined ring): its waiters are
+ * told, and the notification's record of the decline is settled (Android's ledger; a no-op on iOS).
+ */
+export function noteDirectDeclineSent(callId: string, now: number = Date.now()): void {
+  for (const [id, at] of directDeclinesSent)
+    if (now - at > SENT_KEPT_MS) directDeclinesSent.delete(id);
+  directDeclinesSent.set(callId, now);
+  // MUTATION: not settled — a decline the app answered is replayed at every start.
+  void settleCallDecline(callId);
   const waiting = directDeclineWaiters.get(callId);
   if (!waiting) return;
   directDeclineWaiters.delete(callId);
@@ -78,7 +98,10 @@ export function noteDirectDeclineSent(callId: string): void {
 export async function deliverDirectDeclineNow(
   callId: string,
   budgetMs: number,
+  now: number = Date.now(),
 ): Promise<"sent" | "unsent"> {
+  const sentAt = directDeclinesSent.get(callId);
+  if (sentAt !== undefined && now - sentAt <= SENT_KEPT_MS) return "sent";
   return new Promise(resolve => {
     const waiting = directDeclineWaiters.get(callId) ?? new Set<() => void>();
     directDeclineWaiters.set(callId, waiting);
