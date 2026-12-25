@@ -91,7 +91,16 @@ export type PeerTrustStatus =
    * The account key still matches; the device set does not. The cheap,
    * specific case: "X added or removed a device — confirm."
    */
-  | { kind: "roster-changed"; verifiedAtVersion: number; currentVersion: number };
+  | {
+      kind: "roster-changed";
+      verifiedAtVersion: number;
+      currentVersion: number;
+      /**
+       * The current device list is the one last seen on the safety page: the chat's notice has
+       * nothing more to say. Still not confirmed: the kind stays `roster-changed`.
+       */
+      seen: boolean;
+    };
 
 interface PeerTrustInputs {
   /** Null until this device has fetched the peer's anchor and roster. */
@@ -107,6 +116,8 @@ interface PeerTrustInputs {
     rcValue: string;
     rcRosterVersion: number;
     verifiedAt: string;
+    /** The commitment of the device list last seen on the safety page; null when none. */
+    seenRcValue: string | null;
   } | null;
 }
 
@@ -162,12 +173,17 @@ export function derivePeerTrustStatus(inputs: PeerTrustInputs): PeerTrust {
   if (inputs.verified.peerAccountPublicKey !== inputs.current.peerAccountPublicKey) {
     return { status: { kind: "account-key-changed" }, devices };
   }
-  if (toBase64(rosterCommitment(inputs.current.roster).value) !== inputs.verified.rcValue) {
+  const currentRc = toBase64(rosterCommitment(inputs.current.roster).value);
+  if (currentRc !== inputs.verified.rcValue) {
     return {
       status: {
         kind: "roster-changed",
         verifiedAtVersion: inputs.verified.rcRosterVersion,
         currentVersion: inputs.current.roster.rosterVersion,
+        // By the commitment, never a flag or a version: the next change of the device list
+        // no longer matches and the notice comes back by itself.
+        // MUTATION: a stored "dismissed" flag — the next new device shows no notice.
+        seen: inputs.verified.seenRcValue === currentRc,
       },
       devices,
     };

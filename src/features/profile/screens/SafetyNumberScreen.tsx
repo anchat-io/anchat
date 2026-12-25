@@ -24,7 +24,7 @@
  * the digits still work over a phone call, where a camera does not.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 import { Spinner } from "@/ui/motion";
 import { Stack } from "expo-router";
@@ -50,6 +50,7 @@ import {
 import QRCode from "react-native-qrcode-svg";
 import { SafetyNumberScanner } from "./SafetyNumberScanner";
 import { createStyles } from "./SafetyNumberScreen.styles";
+import { markNow, visitMayMark } from "./safetyVisitMark";
 
 const HEADER_CLEARANCE = 72;
 
@@ -71,6 +72,7 @@ export default function SafetyNumberScreen() {
     safetyNumberDigits,
     verificationCode,
     submitScannedCode,
+    markRosterChangeSeen,
     // The one caller that prints the number, so the one caller that pays for it.
   } = usePeerTrust(peerUserId, { withNumber: true });
   const [busy, setBusy] = useState(false);
@@ -81,13 +83,32 @@ export default function SafetyNumberScreen() {
   // screen says so instead of showing it.
   const [notShared, setNotShared] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
+  // The opening refresh has ended, answered or not: what is drawn from then on is what this
+  // visit shows.
+  const [openRefreshSettled, setOpenRefreshSettled] = useState(false);
+  // This visit's decision, taken once when the opening refresh ended (`visitMayMark`):
+  // undefined until then. And whether it marked.
+  const visitLatchRef = useRef<number | null | undefined>(undefined);
+  const seenMarkedRef = useRef(false);
 
   // Refreshed on open rather than on every render of every conversation: this
   // is the one place the user is actively looking at the numbers, so it is the
   // one place worth spending a round trip to make sure they are current.
   useEffect(() => {
     if (!peerUserId) return;
+    const peer = peerUserId;
+    // A new contact on the same screen is a new visit.
+    visitLatchRef.current = undefined;
+    seenMarkedRef.current = false;
+    setOpenRefreshSettled(false);
     void (async () => {
+      try {
+        await openRefresh();
+      } finally {
+        setOpenRefreshSettled(true);
+      }
+    })();
+    async function openRefresh(): Promise<void> {
       try {
         const result = await refresh();
         setNotShared(false);
@@ -105,7 +126,7 @@ export default function SafetyNumberScreen() {
           setScanning(false);
           const infra = tryGetLocalFirstInfra();
           if (infra) {
-            void infra.relations.reconnect(peerUserId).then(
+            void infra.relations.reconnect(peer).then(
               outcome => logger.info("safetyNumber.reconnect", { outcome }),
               e =>
                 logger.warn("safetyNumber.reconnect_failed", {
@@ -128,8 +149,47 @@ export default function SafetyNumberScreen() {
           error: err instanceof Error ? err.message : String(err),
         });
       }
-    })();
+    }
   }, [peerUserId, refresh]);
+
+  // The changed device list drawn on this page has been seen: the chat's "new device" notice
+  // is not shown again for it. Not a confirmation (the card and its confirm stay). Once per
+  // visit, for the list drawn when the opening refresh ended; a change that lands while the
+  // page stays open is not marked (a page left open in a pocket saw nothing).
+  // MUTATION: marked before the refresh settled — a list the user never saw is marked seen.
+  const cardDrawn =
+    openRefreshSettled &&
+    !scanning &&
+    !notShared &&
+    !reconnecting &&
+    !loading &&
+    safetyNumberDigits !== null &&
+    trust.status.kind === "roster-changed";
+  const shownVersion = trust.status.kind === "roster-changed" ? trust.status.currentVersion : null;
+  const alreadySeen = trust.status.kind === "roster-changed" && trust.status.seen;
+  if (openRefreshSettled && !loading && visitLatchRef.current === undefined) {
+    visitLatchRef.current = visitMayMark(trust.status);
+  }
+  useEffect(() => {
+    if (
+      alreadySeen ||
+      shownVersion === null ||
+      !markNow({
+        latched: visitLatchRef.current,
+        cardDrawn,
+        shownVersion,
+        marked: seenMarkedRef.current,
+      })
+    ) {
+      return;
+    }
+    seenMarkedRef.current = true;
+    markRosterChangeSeen(shownVersion).catch(err =>
+      logger.warn("safetyNumber.mark_seen_failed", {
+        error: err instanceof Error ? err.name : "unknown",
+      }),
+    );
+  }, [cardDrawn, alreadySeen, shownVersion, markRosterChangeSeen]);
 
   const commitVerification = useCallback(async () => {
     setBusy(true);

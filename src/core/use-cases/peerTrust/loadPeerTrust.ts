@@ -65,6 +65,7 @@ export async function loadPeerTrust(
           rcValue: verification.rc_value,
           rcRosterVersion: verification.rc_roster_version,
           verifiedAt: verification.verified_at,
+          seenRcValue: verification.seen_rc_value ?? null,
         }
       : null,
   });

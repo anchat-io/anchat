@@ -108,6 +108,7 @@ export function usePeerTrustBadges(
             rcValue: v.rc_value,
             rcRosterVersion: v.rc_roster_version,
             verifiedAt: v.verified_at,
+            seenRcValue: v.seen_rc_value ?? null,
           },
         });
         if (

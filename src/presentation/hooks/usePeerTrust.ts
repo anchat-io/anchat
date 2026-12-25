@@ -40,6 +40,10 @@ import { loadPeerTrust } from "@/core/use-cases/peerTrust/loadPeerTrust";
 import { type RefreshPeerTrustResult } from "@/core/use-cases/peerTrust/refreshPeerTrust";
 import { refreshPeerTrustCoalesced } from "@/presentation/hooks/peerTrustRefreshGate";
 import { unverifyPeer, verifyPeer } from "@/core/use-cases/peerTrust/verifyPeer";
+import {
+  markRosterChangeSeen,
+  type RosterSeenOutcome,
+} from "@/core/use-cases/peerTrust/markRosterChangeSeen";
 import { loadSelfIdentity } from "@/core/use-cases/peerTrust/selfIdentity";
 
 const UNKNOWN: PeerTrust = { status: { kind: "unknown" }, devices: null };
@@ -66,6 +70,11 @@ interface UsePeerTrustReturn {
   refresh: () => Promise<RefreshPeerTrustResult | null>;
   verify: () => Promise<void>;
   unverify: () => Promise<void>;
+  /**
+   * The safety page drew the changed device list at `shownRosterVersion`: the chat's notice is
+   * not shown again for it. Not a confirmation.
+   */
+  markRosterChangeSeen: (shownRosterVersion: number) => Promise<RosterSeenOutcome | null>;
   /**
    * Judge a scanned QR and, on a match, record the verification.
    *
@@ -203,6 +212,18 @@ export function usePeerTrust(
     await unverifyPeer(peerUserId, { db: infra.db, peerTrust: infra.peerTrustRepo });
   }, [peerUserId]);
 
+  const markSeen = useCallback(
+    async (shownRosterVersion: number): Promise<RosterSeenOutcome | null> => {
+      if (!peerUserId) return null;
+      const infra = getLocalFirstInfra();
+      return markRosterChangeSeen(
+        { peerUserId, shownRosterVersion },
+        { db: infra.db, peerTrust: infra.peerTrustRepo },
+      );
+    },
+    [peerUserId],
+  );
+
   const submitScannedCode = useCallback(
     async (text: string): Promise<ScannedCodeOutcome> => {
       if (!peerUserId) return { kind: "not-ready" };
@@ -221,6 +242,7 @@ export function usePeerTrust(
     refresh,
     verify,
     unverify,
+    markRosterChangeSeen: markSeen,
     submitScannedCode,
   };
 }

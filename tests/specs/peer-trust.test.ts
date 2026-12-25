@@ -95,12 +95,13 @@ describe("derivePeerTrustStatus", () => {
   const peerKey = toBase64(peer.identity.publicKey);
   const current = { peerAccountPublicKey: peerKey, roster };
 
-  function attest(over: Partial<{ key: string; rc: string; version: number }> = {}) {
+  function attest(over: Partial<{ key: string; rc: string; version: number; seen: string }> = {}) {
     return {
       peerAccountPublicKey: over.key ?? peerKey,
       rcValue: over.rc ?? toBase64(rosterCommitment(roster).value),
       rcRosterVersion: over.version ?? 1,
       verifiedAt: "2026-09-02T10:00:00.000Z",
+      seenRcValue: over.seen ?? null,
     };
   }
 
@@ -152,7 +153,41 @@ describe("derivePeerTrustStatus", () => {
       kind: "roster-changed",
       verifiedAtVersion: 1,
       currentVersion: 2,
+      seen: false,
     });
+  });
+
+  it("a device list seen on the safety page is seen, and still a roster change", () => {
+    const seenRc = toBase64(rosterCommitment(v2).value);
+    const t = derivePeerTrustStatus({
+      current: { ...current, roster: v2 },
+      verified: attest({ seen: seenRc }),
+    });
+    // MUTATION: turned into `verified` — a look confirms a device nobody confirmed.
+    expect(t.status).toEqual({
+      kind: "roster-changed",
+      verifiedAtVersion: 1,
+      currentVersion: 2,
+      seen: true,
+    });
+  });
+
+  it("a list seen before the devices changed again is not seen", () => {
+    const v3 = next(peer, v2, { add: [evil], by: phoneA });
+    const t = derivePeerTrustStatus({
+      current: { ...current, roster: v3 },
+      verified: attest({ seen: toBase64(rosterCommitment(v2).value) }),
+    });
+    // MUTATION: seen kept as a flag or by version — the next new device shows no notice.
+    expect(t.status.kind === "roster-changed" && t.status.seen).toBe(false);
+  });
+
+  it("a replaced identity is a key change whatever was seen", () => {
+    const t = derivePeerTrustStatus({
+      current: { ...current, peerAccountPublicKey: toBase64(attacker.identity.publicKey) },
+      verified: attest({ seen: toBase64(rosterCommitment(roster).value) }),
+    });
+    expect(t.status.kind).toBe("account-key-changed");
   });
 
   it("stays verified across an expiry refresh — RC covers the active set only", () => {

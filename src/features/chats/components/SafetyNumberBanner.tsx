@@ -33,6 +33,7 @@ import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { useTheme } from "@/ui/theme";
 import { IconSymbol } from "@/ui/IconSymbol/IconSymbol";
 import { usePeerTrust } from "@/presentation/hooks/usePeerTrust";
+import { safetyBannerKind } from "../safetyBannerKind";
 
 /**
  * What the banner occupies when it is showing, so whatever floats beneath it
@@ -58,7 +59,9 @@ interface Props {
 export function useSafetyNumberBannerVisible(peerUserId: string | null | undefined): boolean {
   const { trust } = usePeerTrust(peerUserId);
   if (!peerUserId) return false;
-  return trust.status.kind === "account-key-changed" || trust.status.kind === "roster-changed";
+  // The same rule the banner draws by: the pinned message below moves exactly when it goes.
+  // MUTATION: restated here — a seen device list leaves a gap above the pinned message.
+  return safetyBannerKind(trust.status) !== null;
 }
 
 /** Matches ChatHeader / PinnedMessageBanner's three-way per-device material. */
@@ -86,14 +89,15 @@ export function SafetyNumberBanner({ peerUserId, top, onPress }: Props) {
 
   if (!peerUserId) return null;
 
+  const kind = safetyBannerKind(trust.status);
   const copy =
-    trust.status.kind === "account-key-changed"
+    kind === "key-changed"
       ? {
           tint: theme.colors.error,
           title: "Safety number changed",
           body: "Verify before sending anything sensitive.",
         }
-      : trust.status.kind === "roster-changed"
+      : kind === "new-device"
         ? {
             tint: theme.colors.warning,
             title: "New device on this contact",

@@ -71,6 +71,12 @@ interface PeerVerificationRow {
   rc_value: string;
   rc_roster_version: number;
   verified_at: string;
+  /**
+   * The roster commitment of the device list last seen on the safety page (local 0373): the
+   * "new device" notice is not shown again for it. Not a confirmation; NULL when no list has
+   * been seen since this verification.
+   */
+  seen_rc_value: string | null;
 }
 
 interface DbHandle {
@@ -278,11 +284,23 @@ export class PeerTrustRepository {
 
   // -- what the user attested ----------------------------------------------
 
-  async findVerification(peerUserId: string): Promise<PeerVerificationRow | null> {
-    return this.db.get<PeerVerificationRow>(
+  async findVerification(peerUserId: string, via?: ReadVia): Promise<PeerVerificationRow | null> {
+    return this.readOne<PeerVerificationRow>(
       `SELECT * FROM peer_verifications WHERE peer_user_id = ?`,
       [peerUserId],
+      via,
     );
+  }
+
+  /**
+   * The device list with commitment `rcValue` was seen on the safety page. Only the mark moves:
+   * the verification stays what the user confirmed.
+   */
+  async markRosterSeen(peerUserId: string, rcValue: string, tx: Tx): Promise<void> {
+    await tx.execute(`UPDATE peer_verifications SET seen_rc_value = ? WHERE peer_user_id = ?`, [
+      rcValue,
+      peerUserId,
+    ]);
   }
 
   /**
@@ -293,7 +311,7 @@ export class PeerTrustRepository {
    * Unlike the anchor pin there is nothing here worth preserving — the old
    * attestation was about material that no longer exists.
    */
-  async recordVerification(row: PeerVerificationRow, tx: Tx): Promise<void> {
+  async recordVerification(row: Omit<PeerVerificationRow, "seen_rc_value">, tx: Tx): Promise<void> {
     await tx.execute(
       `INSERT INTO peer_verifications
          (peer_user_id, sn_value, peer_account_public_key, rc_value, rc_roster_version, verified_at)
@@ -303,7 +321,8 @@ export class PeerTrustRepository {
          peer_account_public_key = excluded.peer_account_public_key,
          rc_value               = excluded.rc_value,
          rc_roster_version      = excluded.rc_roster_version,
-         verified_at            = excluded.verified_at`,
+         verified_at            = excluded.verified_at,
+         seen_rc_value          = NULL`,
       [
         row.peer_user_id,
         row.sn_value,

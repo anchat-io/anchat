@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 22 migration(s) applied, through 0371_snapshot_marks_local.sql.
+-- 23 migration(s) applied, through 0373_peer_verification_seen_roster_local.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -1305,7 +1305,7 @@ CREATE TABLE peer_verifications (
     rc_value           TEXT    NOT NULL,  -- base64 SHA-256, §9.1 RC
     rc_roster_version  INTEGER NOT NULL,
     verified_at        TEXT    NOT NULL
-, peer_account_public_key TEXT NOT NULL DEFAULT '');
+, peer_account_public_key TEXT NOT NULL DEFAULT '', seen_rc_value TEXT);
 
 CREATE TABLE profile_grants_out (
     epoch               INTEGER NOT NULL,
