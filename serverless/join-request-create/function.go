@@ -6,7 +6,10 @@
 // One commit: the request, its
 // event on the group's ADMINS' topic, the push trigger, and the write's record.
 // A request sent again is answered from its record — never made PENDING again
-// over an answer an admin gave in between.
+// over an answer an admin gave in between. A request made again while the
+// caller's own request is still open changes nothing: no seq, no event, no
+// push; it is answered done with `already_pending`. A request is a request of
+// its own only after the one before it closed (withdrawn, declined, left).
 //
 // A REQUEST IS ADMINS-ONLY DATA: its event never rides the
 // conversation's topic, which every member syncs — a member stored it, and
@@ -27,6 +30,8 @@
 package main
 
 import (
+	"encoding/json"
+
 	oh "anchat/serverless/oramahost"
 )
 
@@ -147,10 +152,17 @@ func main() {
 	// record and nothing else, and is answered done with `already_member`, so
 	// "the request is waiting" and "you are in" are told apart.
 	//
-	// Every other row is a request now: a fresh one, a request made again (a
-	// fresh attempt), a former member's (left_at set — re-approval needed, and
-	// any ADMIN/OWNER role they held is gone), an invitation the user answers
-	// by asking instead.
+	// AN OPEN REQUEST ASKED AGAIN CHANGES NOTHING: the caller's own request
+	// still PENDING and not left is not stamped again, announced again or pushed
+	// again — every tap of an older client's Request button over its own open
+	// request rang every admin. It writes its record and nothing else, answered
+	// done with `already_pending`, still naming the admins (the requester's
+	// device grants them its card on that answer).
+	//
+	// Every other row is a request now: a fresh one, a request made again after
+	// the one before it closed (withdrawn or declined), a former member's
+	// (left_at set — re-approval needed, and any ADMIN/OWNER role they held is
+	// gone), an invitation the user answers by asking instead.
 	home := "conversation/" + req.ConversationID
 	applied := w.Applied()
 	pid := requestRowID(req.ConversationID, req.UserID)
@@ -180,6 +192,14 @@ func main() {
 	owe = append(owe, w.OwePushTrigger(home, "requests:join", "join-request.created", ids)...)
 
 	notBanned := oh.NotBanned(req.ConversationID, req.UserID)
+	open := openOwnRequest(req.ConversationID, req.UserID)
+	pending, _ := json.Marshal(oh.Done(map[string]interface{}{
+		"request_id": pid, "already_pending": true, "admin_user_ids": adminIDs}))
+	member, _ := json.Marshal(oh.Done(map[string]interface{}{
+		"request_id": pid, "already_member": true, "admin_user_ids": adminIDs}))
+	// MUTATION: the two answers swapped — a member is told its request waits.
+	standing := oh.RefusedFrom(`CASE WHEN `+open.SQL+` THEN ? ELSE ? END`,
+		append(append([]interface{}{}, open.Args...), string(pending), string(member))...)
 	w.Commit(oh.Write{
 		Home: home,
 		// Not a current member, and not banned as the commit starts: a ban that
@@ -189,8 +209,12 @@ func main() {
 		Guard: oh.AndCond(openForRequests(req.ConversationID), oh.Cond{SQL: `NOT EXISTS (SELECT 1 FROM conversation_participants
 		                 WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL
 		                   AND COALESCE(acceptance_status, 'ACCEPTED') = 'ACCEPTED')
+		                 AND NOT ` + open.SQL + `
 		                 AND ` + notBanned.SQL,
-			Args: append([]interface{}{req.ConversationID, req.UserID}, notBanned.Args...)}),
+			// MUTATION: the open-request term dropped — an open request is stamped
+			// again, announced to every admin and pushed.
+			Args: append(append([]interface{}{req.ConversationID, req.UserID}, open.Args...),
+				notBanned.Args...)}),
 		// The request and the seq it is announced at commit together: the row
 		// records the conversation seq this commit allocated.
 		//
@@ -225,8 +249,19 @@ func main() {
 		Owe: owe,
 	}, oh.Done(map[string]interface{}{"request_id": pid, "admin_user_ids": adminIDs}),
 		oh.RefusalUnless(openForRequests(req.ConversationID), "AUTH_FORBIDDEN", reasonNotAcceptingRequests,
-			oh.JoinRequestRefusal(req.ConversationID, req.UserID,
-				oh.Done(map[string]interface{}{"request_id": pid, "already_member": true, "admin_user_ids": adminIDs}))))
+			oh.JoinRequestRefusal(req.ConversationID, req.UserID, standing)))
+}
+
+// openOwnRequest holds when the caller's row in the group is an open request of
+// its own: PENDING, asked by the caller, not left. A withdrawn request (left),
+// a declined one, a former member's row and an invitation (asked by no one) do
+// not match: asking after any of them is a request of its own.
+func openOwnRequest(conversationID, userID string) oh.Cond {
+	return oh.Cond{SQL: `EXISTS (SELECT 1 FROM conversation_participants
+	                 WHERE conversation_id = ? AND user_id = ? AND left_at IS NULL
+	                   AND acceptance_status = 'PENDING'
+	                   AND COALESCE(requested_by, '') = user_id)`,
+		Args: []interface{}{conversationID, userID}}
 }
 
 // requestRowID is the id a new request row is written under: the one every

@@ -157,6 +157,39 @@ func TestJoinRequest_aCurrentMembersRequestIsAnsweredApartAndAnnouncesNothing(t 
 	}
 }
 
+func TestJoinRequest_aRequestOverAnOpenOneAnnouncesNothingAndStillNamesTheAdmins(t *testing.T) {
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-2"
+	oh.Host.QueryResults = reads(openGroup)
+	oh.Host.TxResults = []string{budget, oh.TxAutoRefused}
+
+	oh.RunMain(t, main, body)
+
+	commit := oh.CommitWith(t, "INSERT INTO idempotency_log")
+	rec := oh.SQLOf(commit, "INSERT INTO idempotency_log")
+	// MUTATION: the term dropped — an open request is stamped again, announced to
+	// every admin and pushed.
+	// The open-request term is in the guard (beside the answer's CASE): the record's guard
+	// copies and the CASE all hold it.
+	if strings.Count(rec, "COALESCE(requested_by, '') = user_id") < 2 ||
+		!strings.Contains(rec, "AND NOT EXISTS (SELECT 1 FROM conversation_participants") {
+		t.Fatalf("the guard holds the caller's own open request apart: %s", rec)
+	}
+	args := oh.ArgsOf(commit, "INSERT INTO idempotency_log")
+	// MUTATION: the answer without admin_user_ids — the requester's device keeps the
+	// row in flight and never shows itself.
+	if !strings.Contains(args, `already_pending`) || !strings.Contains(args, `admin_user_ids`) {
+		t.Fatalf("an open request asked again is answered already_pending, naming the admins: %s", args)
+	}
+	// MUTATION: the two answers swapped — a member is told its request waits.
+	if !strings.Contains(args, "already_member") {
+		t.Fatalf("a member asking again is still answered as one: %s", args)
+	}
+	if len(oh.Host.Publishes) != 0 {
+		t.Fatalf("nothing is announced; got %v", oh.Host.Publishes)
+	}
+}
+
 func TestJoinRequest_aRequestMadeAlreadyIsAnsweredAsItWasEvenByAGroupClosedSince(t *testing.T) {
 	oh.ResetHost()
 	oh.Host.CallerJWT = "wallet-2"

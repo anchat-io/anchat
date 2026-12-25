@@ -225,6 +225,8 @@ describe("a join request", () => {
   });
 
   test("over an invitation is a request now, never both", () => {
+    // MUTATION: the open-request term on PENDING alone — an invitee who asks is told a request
+    // waits.
     db.exec(`INSERT INTO conversation_participants
                (participant_id, conversation_id, user_id, role, joined_at, acceptance_status, invited_by)
              VALUES ('g1:user-2', 'g1', 'user-2', 'MEMBER', 't', 'PENDING', 'admin-1')`);
@@ -238,6 +240,73 @@ describe("a join request", () => {
       requested_by: "user-2",
       server_seq: 1,
     });
+  });
+
+  test("over the requester's own open request touches nothing, announces nothing, owes no push, and still names the admins", () => {
+    db.exec(`INSERT INTO conversation_participants
+               (participant_id, conversation_id, user_id, role, joined_at, acceptance_status, requested_by, server_seq)
+             VALUES ('g1:user-2', 'g1', 'user-2', 'MEMBER', 't', 'PENDING', 'user-2', 2)`);
+    const before = requester();
+
+    committed(OPS);
+
+    // MUTATION: the open-request term dropped — the row is stamped again, and every admin
+    // is told and pushed once more for a request that was already waiting.
+    expect(requester()).toEqual(before);
+    const rec = one(`SELECT applied, server_seq, answer FROM idempotency_log`);
+    expect(rec).toMatchObject({ applied: 0, server_seq: null });
+    expect(json(rec?.answer)).toEqual({
+      result: {
+        request_id: "g1:user-2",
+        already_pending: true,
+        admin_user_ids: ["admin-1", "owner-1"],
+      },
+    });
+    nothingAnnounced();
+  });
+
+  test("asked twice with no close between: one event, one push, the second answered already_pending", () => {
+    committed(OPS);
+    const seqAfterFirst = one(`SELECT next_seq FROM event_seq WHERE topic = 'conversation/g1'`);
+
+    committed(VECTORS["user-2 asks again"]);
+
+    expect(all(`SELECT type FROM events`).map(e => e.type)).toEqual(["join-request.created"]);
+    expect(all(`SELECT kind FROM fanout_owed ORDER BY kind`).map(o => o.kind)).toEqual([
+      "publish",
+      "wake",
+    ]);
+    expect(one(`SELECT next_seq FROM event_seq WHERE topic = 'conversation/g1'`)).toEqual(
+      seqAfterFirst,
+    );
+    const answers = all(`SELECT answer FROM idempotency_log ORDER BY rowid`).map(
+      r => json(r.answer).result as Record<string, unknown>,
+    );
+    expect(answers[1]).toMatchObject({ already_pending: true });
+  });
+
+  test("after a withdrawal is a request of its own", () => {
+    db.exec(`INSERT INTO conversation_participants
+               (participant_id, conversation_id, user_id, role, joined_at, left_at, acceptance_status, requested_by, server_seq)
+             VALUES ('g1:user-2', 'g1', 'user-2', 'MEMBER', 't', 'left', 'PENDING', 'user-2', 2)`);
+
+    committed(OPS);
+
+    // MUTATION: the term without left_at — a person who withdrew can never ask again.
+    expect(requester()).toMatchObject({ acceptance_status: "PENDING", left_at: null });
+    expect(all(`SELECT type FROM events`).map(e => e.type)).toEqual(["join-request.created"]);
+  });
+
+  test("after a decline is a request of its own", () => {
+    db.exec(`INSERT INTO conversation_participants
+               (participant_id, conversation_id, user_id, role, joined_at, left_at, acceptance_status, requested_by, server_seq)
+             VALUES ('g1:user-2', 'g1', 'user-2', 'MEMBER', 't', 'declined', 'DECLINED', 'user-2', 2)`);
+
+    committed(OPS);
+
+    // MUTATION: the term on requested_by alone — a declined person is told a request waits.
+    expect(requester()).toMatchObject({ acceptance_status: "PENDING", left_at: null });
+    expect(all(`SELECT type FROM events`).map(e => e.type)).toEqual(["join-request.created"]);
   });
 
   test("by a current member touches nothing and announces nothing, and is answered apart", () => {

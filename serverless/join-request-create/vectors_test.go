@@ -78,6 +78,17 @@ func TestJoinRequest_vectors(t *testing.T) {
 		`"requested_at":"2026-10-28T13:00:00.000Z"}`)
 	got = append(got, sqlVector{"user-1 asks conv-1", lastCommit(t)})
 
+	// user-2 asks again, a later attempt, while its first request may still be open:
+	// tests/specs/join-request-create-sql.test.ts runs it after the first.
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-2"
+	oh.Host.ClockMs = 1760000060000
+	oh.Host.QueryResults = reads(openGroup)
+	oh.Host.TxResults = []string{budget, oh.TxAuto}
+	oh.RunMain(t, main, `{"conversation_id":"g1","user_id":"user-2","participant_id":"p-2",`+
+		`"requested_at":"2026-10-06T10:05:00.000Z"}`)
+	got = append(got, sqlVector{"user-2 asks again", lastCommit(t)})
+
 	out, err := json.MarshalIndent(got, "", "  ")
 	if err != nil {
 		t.Fatal(err)
