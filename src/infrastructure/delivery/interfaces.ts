@@ -378,8 +378,10 @@ export interface DepositParked {
    * is locked; kept and applied again at the unlock.
    * `contact-pending`: a contact-only event from the party this account
    * asked, ahead of its accept; kept and applied again when the accept is applied.
+   * `dm-pending`: an event of a direct conversation this device does not hold yet, from a
+   * party it may still be laid with; kept and applied again when the conversation is laid.
    */
-  park: "group-state-ahead" | "history-locked" | "contact-pending";
+  park: "group-state-ahead" | "history-locked" | "contact-pending" | "dm-pending";
   /**
    * A sender key parked because no state of its group was read here yet:
    * the slot it fills, kept on the row in the clear so that a later key of the same device
@@ -392,6 +394,13 @@ export interface DepositParked {
    * later deposit) replacing the older.
    */
   contactSlot?: { type: string; version: number | null };
+  /** A `dm-pending` event's conversation: in the clear on the row, so its laying finds it. */
+  dmConversation?: string;
+  /**
+   * A `dm-pending` event due at once: an edit or a delete behind a kept event of its chat,
+   * applied after it in mailbox order (the chat is laid already).
+   */
+  dueNow?: boolean;
 }
 
 /**

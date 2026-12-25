@@ -390,6 +390,12 @@ export const DEPOSITS_WAITING = {
    */
   heldPerSender: 2_048,
   heldTotal: 16_384,
+  /**
+   * Events of a direct conversation not held here yet, kept for its laying (`dm-pending`), at
+   * most this many under one sender: the bound a sender's held deposits already have. Past it
+   * that sender's oldest kept event is dropped by name.
+   */
+  dmPendingPerSender: 2_048,
 } as const;
 
 /** Control events seen, kept past the deposit retention so a replay is known. */

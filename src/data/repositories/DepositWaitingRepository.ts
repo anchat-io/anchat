@@ -20,7 +20,7 @@
  *             opened"): the server's copy can never be opened again here, so this sealed copy is
  *             the only one. `roster-ahead`, `update-required`, `group-state-ahead`,
  *             `group-message-pending`, `sender-credential-pending`, `history-locked`,
- *             `contact-pending`.
+ *             `contact-pending`, `dm-pending`.
  *
  * ASKED AGAIN FAIRLY (local migration 0267). The sender a held wait names is
  * the deposit's outer HINT, which nothing authenticates, so no order may trust it for priority. A
@@ -70,7 +70,14 @@ export type WaitingReason =
    * again when the relation stands active (`releaseContactWaits`) or at the round, and refused by name
    * there if the relation ended instead.
    */
-  | "contact-pending";
+  | "contact-pending"
+  /**
+   * An opened event of a direct conversation this device does not hold yet, from this account
+   * or from an account with a relation here (local 0372): applied again in the wake of the
+   * transaction that lays that conversation (`releaseDmWaits`), never by the clock; removed at
+   * the retention.
+   */
+  | "dm-pending";
 
 export interface DepositWaitingRow {
   wait_id: string;
@@ -381,8 +388,9 @@ async function keepHeldBound(tx: Tx, senderUserId: string, nowMs: number): Promi
 }
 
 /**
- * Told after the commit of a transaction that made a peer's `contact-pending` events due: the
- * parked lane applies them at once (`wireDelivery`), never behind the retry pass's held reads.
+ * Told after the commit of a transaction that made kept events due — a peer's `contact-pending`
+ * events, or the `dm-pending` messages of a conversation just laid: the parked lane applies them
+ * at once (`wireDelivery`), never behind the retry pass's held reads.
  */
 export const CONTACT_WAITS_DUE = "contact_waits_due";
 
@@ -410,6 +418,97 @@ export async function releaseContactWaits(
     tx.emit(CONTACT_WAITS_DUE);
   }
   return res.rowsAffected;
+}
+
+/**
+ * The direct conversation `conversationId` was laid IN `tx`: what arrived for it before it was
+ * (`dm-pending`) is due in that transaction, so a lane that dies after the commit leaves it due
+ * for the next pass, and `CONTACT_WAITS_DUE` asks the parked lane after the commit. They are
+ * applied in mailbox order, so an edit or a reaction comes after its message. Answers how many.
+ * MUTATION: not made due — the messages kept for the chat wait out the retention and are lost.
+ */
+export async function releaseDmWaits(
+  tx: Tx,
+  conversationId: string,
+  nowMs: number,
+): Promise<number> {
+  const res = await tx.execute(
+    `UPDATE deposits_waiting SET next_try_ms = ?
+      WHERE form = 'opened' AND reason = 'dm-pending'
+        AND json_extract(payload, '$.dm_conversation') = ?
+        AND next_try_ms > ?`,
+    [nowMs, conversationId, nowMs],
+  );
+  if (res.rowsAffected > 0) {
+    logger.info("dm_waits.due", { count: res.rowsAffected });
+    tx.emit(CONTACT_WAITS_DUE);
+  }
+  return res.rowsAffected;
+}
+
+/**
+ * The relation of `conversationId` ended (the chat erased, a refused request closed) IN `tx`: what
+ * was kept for it (`dm-pending`) can never be applied and goes now, by name, not at the retention.
+ * Answers the mailbox positions dropped.
+ * MUTATION: left — a refused requester's messages stay on the device, sealed, for 30 days.
+ */
+export async function dropDmWaits(tx: Tx, conversationId: string): Promise<number[]> {
+  const rows = await tx.getAll<{ wait_id: string; mailbox_seq: number }>(
+    `SELECT wait_id, mailbox_seq FROM deposits_waiting
+      WHERE form = 'opened' AND reason = 'dm-pending'
+        AND json_extract(payload, '$.dm_conversation') = ?`,
+    [conversationId],
+  );
+  for (const row of rows) {
+    await tx.execute(`DELETE FROM deposits_waiting WHERE wait_id = ?`, [row.wait_id]);
+  }
+  if (rows.length > 0) {
+    logger.info("dm_waits.dropped", { count: rows.length, why: "relation-ended" });
+  }
+  return rows.map(r => r.mailbox_seq);
+}
+
+/**
+ * Whether an event of `conversationId` earlier in the mailbox than `mailboxSeq` is still kept
+ * (`dm-pending`): a later edit or delete of a message that has not been applied yet must run
+ * behind it, never be dropped for missing it.
+ */
+export async function dmKeptAhead(
+  tx: Tx,
+  conversationId: string,
+  mailboxSeq: number,
+): Promise<boolean> {
+  const row = await tx.get<{ n: number }>(
+    `SELECT 1 AS n FROM deposits_waiting
+      WHERE form = 'opened' AND reason = 'dm-pending'
+        AND json_extract(payload, '$.dm_conversation') = ? AND mailbox_seq < ?
+      LIMIT 1`,
+    [conversationId, mailboxSeq],
+  );
+  return row !== null;
+}
+
+/**
+ * Before a `dm-pending` event is kept, in `tx`: a sender already at `cap` kept events loses its
+ * OLDEST, so one readable sender never fills the device. Answers the mailbox positions dropped,
+ * for their names in the log.
+ * MUTATION: no bound — a co-member naming made-up conversations keeps everything for 30 days.
+ */
+export async function makeRoomForDmPending(
+  tx: Tx,
+  senderUserId: string,
+  cap: number,
+): Promise<number[]> {
+  const over = await tx.getAll<{ wait_id: string; mailbox_seq: number }>(
+    `SELECT wait_id, mailbox_seq FROM deposits_waiting
+      WHERE form = 'opened' AND reason = 'dm-pending' AND sender_user_id = ?
+      ORDER BY mailbox_seq DESC LIMIT -1 OFFSET ?`,
+    [senderUserId, Math.max(0, cap - 1)],
+  );
+  for (const row of over) {
+    await tx.execute(`DELETE FROM deposits_waiting WHERE wait_id = ?`, [row.wait_id]);
+  }
+  return over.map(row => row.mailbox_seq);
 }
 
 /**
@@ -583,14 +682,15 @@ export class DepositWaitingRepository {
 
   /**
    * The parked opened rows due at `nowMs` (`group-state-ahead`, `group-message-pending`,
-   * `contact-pending`), longest due first, at most `limit`: the parked lane's
+   * `contact-pending`, `dm-pending`), longest due first, at most `limit`: the parked lane's
    * (`DepositPipeline.applyParked`).
    */
   async dueParked(nowMs: number, limit: number): Promise<DepositWaitingRow[]> {
     return this.db.getAllFresh<DepositWaitingRow>(
       `SELECT ${ROW_COLUMNS} FROM deposits_waiting
         WHERE form = 'opened'
-          AND reason IN ('group-state-ahead', 'group-message-pending', 'contact-pending')
+          AND reason IN ('group-state-ahead', 'group-message-pending', 'contact-pending',
+                         'dm-pending')
           AND next_try_ms <= ?
         ORDER BY next_try_ms, mailbox_seq LIMIT ?`,
       [nowMs, limit],

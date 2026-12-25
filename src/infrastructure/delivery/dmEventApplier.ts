@@ -20,7 +20,9 @@
  *   - the conversation erased from this device (checked after the open, by
  *     necessity: the conversation id is inside the seal);
  *   - `DM_UNKNOWN_CONVERSATION`: an event about a conversation this device
- *     does not hold (only a `dm.request` creates one, and that is C3's);
+ *     does not hold, from a sender it could not be laid for (a stranger, a closed relation, a
+ *     chat a contact record says ended); from this account or an open relation it is kept
+ *     until the conversation is laid instead (`dm-pending`);
  *   - `DM_EVENT_NOT_PERMITTED`: a sender the rule of the event does not allow;
  *   - `POSITION_AHEAD`: a position past what the deposit could have been sealed at.
  */
@@ -37,7 +39,9 @@ import { conversationClosedIn, type DepositStanding } from "@/data/repositories/
 import { writeSyncedMessage } from "@/infrastructure/sync/backfillSnapshot";
 import { isPositionAhead, observePosition, positionMs } from "./dmClock";
 import { applyReadThrough } from "./readThrough";
-import type { DepositApplier, OpenedDmEvent } from "./interfaces";
+import type { DepositApplier, DepositParked, OpenedDmEvent } from "./interfaces";
+import { readContact } from "./doorKeeper";
+import { dmKeptAhead } from "@/data/repositories/DepositWaitingRepository";
 
 type Infra = ReturnType<typeof getLocalFirstInfra>;
 
@@ -106,7 +110,7 @@ async function authorsOf(
  * The checks every content event passes before it writes: readable, of the
  * type the pipeline routed, about a conversation held and not erased, from a
  * sender its rule allows, at a position the deposit could carry. Null = dropped
- * (logged here).
+ * (logged here); a park answer = kept until its conversation is laid (`dm-pending`).
  */
 async function admit(
   e: OpenedDmEvent,
@@ -114,7 +118,7 @@ async function admit(
   deps: DmApplierDeps,
   /** The facts the deposit's transaction already read: its conversation's closure among them. */
   standing?: DepositStanding,
-): Promise<{ read: DmEventRead; conversationId: string; peer: string } | null> {
+): Promise<{ read: DmEventRead; conversationId: string; peer: string } | DepositParked | null> {
   // Decoded once by the pipeline (`decodeDmEvent`): a malformed body was
   // refused there and never routed here.
   const read: DmEventRead = e.body;
@@ -139,6 +143,16 @@ async function admit(
   const self = deps.selfUserId();
   const held = await heldDm(tx, conversationId, self);
   if (!held) {
+    // The conversation may still be laid here by another road (a sibling's accept, the contact
+    // record, a request judged after its tier): its session already stepped, so this opened
+    // event is the only copy there is. It is kept for that laying when it comes from this
+    // account or from an account this device holds a relation with that is not closed; from
+    // anyone else it is dropped by name, as before.
+    // MUTATION: dropped — the first messages of a chat accepted on a sibling are lost here.
+    // MUTATION: kept for anyone — any readable stranger fills the device for 30 days.
+    if (await mayBeLaidHere(tx, e.sender.userId, self, conversationId)) {
+      return { park: "dm-pending", dmConversation: conversationId };
+    }
     drop(e, "DM_UNKNOWN_CONVERSATION", { conversationId });
     return null;
   }
@@ -148,6 +162,43 @@ async function admit(
     return null;
   }
   return { read, conversationId, peer: held.peer };
+}
+
+/**
+ * Whether a direct conversation with `sender` can still be laid on this device: no contact
+ * record says this conversation ended (closed on it, or ended for a peer who stays a group
+ * co-member), and the sender is this account (a sibling's own copy) or this device holds a
+ * contact record of theirs that is not closed. Read in the deposit's transaction, only on the
+ * road where the conversation is not held.
+ */
+async function mayBeLaidHere(
+  tx: Tx,
+  sender: string,
+  self: string,
+  conversationId: string,
+): Promise<boolean> {
+  // MUTATION: not read — an own copy of a chat closed on a sibling and never laid here is kept
+  //   for 30 days and never released.
+  if (await conversationEndedByRecord(tx, conversationId)) return false;
+  if (sender === self) return true;
+  const contact = await readContact(tx, sender);
+  return contact !== null && contact.state !== "closed";
+}
+
+/** Whether the newest contact record of any peer says this direct conversation ended. */
+async function conversationEndedByRecord(tx: Tx, conversationId: string): Promise<boolean> {
+  const row = await tx.get<{ one: number }>(
+    `SELECT 1 AS one FROM account_records_local r
+      WHERE r.kind = 'contact' AND r.deleted = 0
+        AND r.epoch = (SELECT MAX(n.epoch) FROM account_records_local n
+                        WHERE n.kind = 'contact' AND n.key = r.key)
+        AND ((json_extract(r.body, '$.state') = 'closed'
+              AND json_extract(r.body, '$.conversation_id') = ?)
+             OR json_extract(r.body, '$.ended_conv') = ?)
+      LIMIT 1`,
+    [conversationId, conversationId],
+  );
+  return row !== null;
 }
 
 /** The position an event carries, for the bound and the clock. */
@@ -201,6 +252,7 @@ function messageApplier(
   return {
     async apply(e, tx, standing) {
       const admitted = await admit(e, tx, deps, standing);
+      if (admitted && "park" in admitted) return admitted;
       if (
         !admitted ||
         (admitted.read.type !== "message.new" && admitted.read.type !== "message.edited")
@@ -233,6 +285,11 @@ function messageApplier(
           [fields.messageId, admitted.conversationId],
         );
         if (!held || held.created_seq === null) {
+          // Its message may be kept still, ahead of it, for a chat laid only now: it runs behind.
+          // MUTATION: dropped — an edit that overtook its kept message is lost.
+          if (await dmKeptAhead(tx, admitted.conversationId, e.mailboxSeq)) {
+            return { park: "dm-pending", dmConversation: admitted.conversationId, dueNow: true };
+          }
           drop(e, "message-not-held", { messageId: fields.messageId });
           return;
         }
@@ -275,11 +332,21 @@ function deletedApplier(deps: DmApplierDeps): DepositApplier {
   return {
     async apply(e, tx, standing) {
       const admitted = await admit(e, tx, deps, standing);
+      if (admitted && "park" in admitted) return admitted;
       if (!admitted || admitted.read.type !== "message.deleted") return;
       const { event } = admitted.read;
       const authors = await authorsOf(tx, admitted.conversationId, event.messageIds);
       // A delete of messages this device never held deletes nothing here; the
       // ones it holds must all be the sender's own.
+      // Some of its messages may be kept still, ahead of it, for a chat laid only now: the whole
+      // delete runs behind them, so none of them comes back once applied.
+      // MUTATION: only when none is held — a delete of a held and a kept message resurrects the kept.
+      if (
+        authors.size < event.messageIds.length &&
+        (await dmKeptAhead(tx, admitted.conversationId, e.mailboxSeq))
+      ) {
+        return { park: "dm-pending", dmConversation: admitted.conversationId, dueNow: true };
+      }
       if (authors.size === 0) {
         drop(e, "message-not-held", { count: event.messageIds.length });
         return;
@@ -302,6 +369,7 @@ function reactionApplier(deps: DmApplierDeps): DepositApplier {
   return {
     async apply(e, tx, standing) {
       const admitted = await admit(e, tx, deps, standing);
+      if (admitted && "park" in admitted) return admitted;
       if (!admitted || admitted.read.type !== "reaction.set") return;
       const { event } = admitted.read;
       if (!permitted(e, "reaction.set", admitted.peer, deps.selfUserId(), [])) return;
@@ -340,6 +408,7 @@ function pinApplier(deps: DmApplierDeps): DepositApplier {
   return {
     async apply(e, tx, standing) {
       const admitted = await admit(e, tx, deps, standing);
+      if (admitted && "park" in admitted) return admitted;
       if (!admitted || admitted.read.type !== "pin.set") return;
       const { event } = admitted.read;
       if (!permitted(e, "pin.set", admitted.peer, deps.selfUserId(), [])) return;
@@ -382,6 +451,7 @@ function receiptApplier(deps: DmApplierDeps): DepositApplier {
       // receipt that moved nothing left no line, and a held read could not be told from it).
       // MUTATION: a silent return — a receipt that applied to no message reads as never opened.
       const admitted = await admit(e, tx, deps, standing);
+      if (admitted && "park" in admitted) return admitted;
       if (!admitted) return;
       if (admitted.read.type !== "receipt") {
         notApplied(e, "not-a-receipt");

@@ -64,7 +64,11 @@ import type {
   Filed,
   ReleaseReason,
 } from "@/data/repositories/DepositWaitingRepository";
-import { takeContactSlot } from "@/data/repositories/DepositWaitingRepository";
+import {
+  CONTACT_WAITS_DUE,
+  makeRoomForDmPending,
+  takeContactSlot,
+} from "@/data/repositories/DepositWaitingRepository";
 import type { DmEventsSeenRepository } from "@/data/repositories/DmEventsSeenRepository";
 import { isConversationClosed } from "@/data/repositories/conversationWipes";
 import { conversationClosedIn, DepositStanding } from "@/data/repositories/depositStanding";
@@ -320,13 +324,14 @@ function nextSweepAfter(verdict: UnjudgedVerdict, nowMs: number): number {
 }
 
 /**
- * The parked reasons (`group-state-ahead`, `group-message-pending`, `contact-pending`): local,
- * applied on their own lane.
+ * The parked reasons (`group-state-ahead`, `group-message-pending`, `contact-pending`,
+ * `dm-pending`): local, applied on their own lane.
  */
 export const PARKED_REASONS = [
   "group-state-ahead",
   "group-message-pending",
   "contact-pending",
+  "dm-pending",
 ] as const;
 
 /**
@@ -364,7 +369,11 @@ export type PipelineDrop =
   | "POSITION_AHEAD_GROUP"
   | "call-unwired"
   /** A contact-pending event a newer one of its sender and type already replaces. */
-  | "contact-pending-superseded";
+  | "contact-pending-superseded"
+  /** A kept event of a direct conversation not laid yet, past its sender's bound. */
+  | "dm-pending-cap"
+  /** A kept event of a direct conversation whose chat was not laid within the retention. */
+  | "dm-pending-expired";
 
 export interface DepositPipelineDeps {
   /**
@@ -1884,6 +1893,17 @@ export class DepositPipeline {
           return "dropped";
         }
       }
+      if (result.park === "dm-pending") {
+        if (!result.dmConversation) throw new Error(`a dm-pending ${event.type} names no chat`);
+        for (const seq of await makeRoomForDmPending(
+          tx,
+          event.sender.userId,
+          DEPOSITS_WAITING.dmPendingPerSender,
+        )) {
+          // The dropped row is an older event of this sender, of a type not read here.
+          this.drop(seq, "dm-pending-cap");
+        }
+      }
       await this.parkAhead(
         event,
         result.park,
@@ -1891,6 +1911,8 @@ export class DepositPipeline {
         createdMs,
         result.noStateKey,
         result.contactSlot,
+        result.dmConversation,
+        result.dueNow === true,
       );
       return "parked";
     }
@@ -1911,7 +1933,33 @@ export class DepositPipeline {
     createdMs?: number,
     noStateKey?: DepositParked["noStateKey"],
     contactSlot?: DepositParked["contactSlot"],
+    dmConversation?: DepositParked["dmConversation"],
+    dueNow = false,
   ): Promise<void> {
+    const firstMs = createdMs ?? this.now();
+    // Due with the kept events of its chat ahead of it, never before them: the parked lane runs
+    // the due rows by time, then by mailbox position.
+    // MUTATION: due at this moment — it can sort ahead of the kept message it edits or deletes.
+    const dueAt =
+      reason === "dm-pending" && dueNow && dmConversation
+        ? Math.max(
+            this.now(),
+            (
+              await tx.get<{ at: number | null }>(
+                `SELECT MAX(next_try_ms) AS at FROM deposits_waiting
+                  WHERE form = 'opened' AND reason = 'dm-pending'
+                    AND json_extract(payload, '$.dm_conversation') = ? AND mailbox_seq < ?`,
+                [dmConversation, event.mailboxSeq],
+              )
+            )?.at ?? 0,
+          )
+        : null;
+    // A kept event past its retention is not kept again: the parked lane would only take it
+    // round once more, and nothing could ever lay its chat in time.
+    if (reason === "dm-pending" && firstMs + DEPOSITS_WAITING.expireAfterMs <= this.now()) {
+      this.drop(event.mailboxSeq, "dm-pending-expired", event.type);
+      return;
+    }
     await this.deps.seen.forget(tx, event.eventId);
     await this.deps.waiting.insert(tx, {
       wait_id: toHex(randomBytes(16)),
@@ -1937,15 +1985,26 @@ export class DepositPipeline {
         ...(contactSlot
           ? { contact_slot: { type: contactSlot.type, version: contactSlot.version } }
           : {}),
+        // The conversation a dm-pending event waits for (`releaseDmWaits`): in the clear, as
+        // `no_state_key` carries its conversation; the event stays sealed.
+        ...(dmConversation ? { dm_conversation: dmConversation } : {}),
       }),
       sender_user_id: event.sender.userId,
       reason,
-      next_try_ms: this.now() + DEPOSITS_WAITING.retryEveryMs,
-      created_ms: createdMs ?? this.now(),
+      // A dm-pending event is never due by the clock: only the laying of its conversation makes
+      // it due; at the retention it is removed like every wait.
+      // MUTATION: the ten-minute round — every kept message is opened and sealed again each round.
+      next_try_ms:
+        reason !== "dm-pending"
+          ? this.now() + DEPOSITS_WAITING.retryEveryMs
+          : (dueAt ?? firstMs + DEPOSITS_WAITING.expireAfterMs),
+      created_ms: firstMs,
     });
     logger.info("mailbox.deposit_waits", { seq: event.mailboxSeq, reason, type: event.type });
     // Kept for the unlock: the vault's next opening makes it due.
     if (reason === "history-locked") armReopenJob(REOPEN_JOBS.keptDeliveries);
+    // Due at once behind the kept events of its chat: the parked lane takes it after them.
+    if (reason === "dm-pending" && dueNow) tx.emit(CONTACT_WAITS_DUE);
   }
 
   /**
@@ -2900,9 +2959,10 @@ export class DepositPipeline {
   }
 
   /**
-   * The event kept while the device was locked, or a contact's event kept until
-   * its accept (`contact-pending`): applied again now (it parks again if what it waits for is
-   * still not here; a relation that ended refuses it by name in its applier). Its kept copy
+   * The event kept while the device was locked, a contact's event kept until
+   * its accept (`contact-pending`), or a direct message kept until its conversation is laid
+   * (`dm-pending`): applied again now (it parks again if what it waits for is still not here; a
+   * relation that ended refuses it by name in its applier). Its kept copy
    * opens only unlocked (`HistoryLockedError` otherwise: the row stays for the next unlock).
    */
   private async retryKept(row: DepositWaitingRow): Promise<void> {
@@ -2937,9 +2997,13 @@ export class DepositPipeline {
       await this.retryMessagePending(row);
       return null;
     }
-    // MUTATION: `contact-pending` left out — the kept wallets is reverified as a plaintext and
-    //   throws, failing every pass until the retention drops it.
-    if (row.reason === "history-locked" || row.reason === "contact-pending") {
+    // MUTATION: `contact-pending` or `dm-pending` left out — the kept event is reverified as a
+    //   plaintext and throws, failing every pass until the retention drops it.
+    if (
+      row.reason === "history-locked" ||
+      row.reason === "contact-pending" ||
+      row.reason === "dm-pending"
+    ) {
       await this.retryKept(row);
       return null;
     }

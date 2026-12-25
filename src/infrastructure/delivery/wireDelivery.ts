@@ -541,8 +541,8 @@ export function wireDelivery(input: WireDeliveryInput): WiredDelivery {
   });
 
   // A relation this account asked for stands active (its accept applied, or the contact record
-  // laid it so): what the peer sent ahead of the accept (`contact-pending`) was made due in that
-  // transaction, and is applied now.
+  // laid it so), or a direct conversation was laid: what was kept for it (`contact-pending`,
+  // `dm-pending`) was made due in that transaction, and is applied now.
   // MUTATION: not listened to — an announcement that overtook the accept waits out the round.
   input.emitter.declareCommand(CONTACT_WAITS_DUE);
   const offContact = input.emitter.on(CONTACT_WAITS_DUE, () => {

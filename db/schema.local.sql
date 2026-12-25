@@ -4,7 +4,7 @@
 -- End state of the local (per-device expo-sqlite) schema.
 -- This file is never executed. Schema changes go in db/migrations/, not here.
 --
--- 23 migration(s) applied, through 0373_peer_verification_seen_roster_local.sql.
+-- 24 migration(s) applied, through 0373_peer_verification_seen_roster_local.sql.
 
 CREATE TABLE account_join_requests (
     user_id        TEXT    NOT NULL,
@@ -350,7 +350,7 @@ CREATE TABLE "deposits_waiting" (
                                        'update-required','group-state-ahead',
                                        'group-member-pending','group-message-pending',
                                        'sender-credential-pending','history-locked',
-                                       'contact-pending')),
+                                       'contact-pending','dm-pending')),
     next_try_ms    INTEGER NOT NULL,
     created_ms     INTEGER NOT NULL,
     woken_ms       INTEGER,

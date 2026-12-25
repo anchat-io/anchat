@@ -17,6 +17,7 @@
  * A DM's positions are the author's, so every DIRECT conversation is
  * written `seq_domain = 'author'`.
  */
+import { dropDmWaits, releaseDmWaits } from "@/data/repositories/DepositWaitingRepository";
 import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
 import type { OutboxOpInput } from "@/infrastructure/sync/types";
@@ -202,6 +203,10 @@ export async function projectDm(
   // until the chat was left and opened again (iPhone 13).
   tx.emit(`conversation_meta_changed:${id}`);
   tx.emit(`participants_changed:${id}`);
+  // What arrived for this DM before it was laid here (`dm-pending`) is due in this same
+  // transaction and applied after its commit, in mailbox order.
+  // MUTATION: not released — the first messages of a chat accepted on a sibling never show.
+  await releaseDmWaits(tx, id, Date.now());
 }
 
 /**
@@ -276,6 +281,12 @@ export async function layDmFromRecord(
       await eraseDm(tx, { selfUserId, conversationId: dm.conversation_id, reason: "deleted" });
       return said(`erased:${contact.state}`);
     }
+    // The DM it ended is not held here: what was kept for that chat goes, whether the record is
+    // closed or a co-member's (a peer who stays in a group with this account), and whatever
+    // other DM of the peer this device holds.
+    // MUTATION: only for a closed record — a chat deleted on a sibling with a peer who shares a
+    //   group stays sealed here for 30 days.
+    if (ended !== undefined) await dropDmWaits(tx, ended);
     // Held DMs it does not name are other relations: left, by name.
     if (held.length > 0) return said(`skipped:${contact.state}_other_dm`);
     return said(contact.state === "co_member" ? "skipped:co_member" : "skipped:closed_not_held");
@@ -293,6 +304,7 @@ export async function layDmFromRecord(
   if (contact.state === "closed") {
     // MUTATION: a closed record never erasing — a sibling's closed DM stays open here.
     if (held) await eraseDm(tx, { selfUserId, conversationId: id, reason: "deleted" });
+    else await dropDmWaits(tx, id);
     return said(held ? "erased" : "skipped:closed_not_held");
   }
   const replaced = await eraseReplacedDms(tx, {
@@ -497,6 +509,9 @@ export async function eraseDm(
     reason: input.reason === "peer_vanished" ? "peer_vanished" : "deleted",
     markSelfLeft: true,
   });
+  // What was kept for this chat before it was laid (`dm-pending`) can never be applied now.
+  // MUTATION: left — a refused requester's messages stay on the device, sealed, for 30 days.
+  await dropDmWaits(tx, input.conversationId);
   tx.emit("conversations_changed", { conversationId: input.conversationId });
   // This account's participation ended (`markSelfLeft`): the open chat of it hears
   // it, finds no role left and leaves — at the close, not when the wipe drain runs

@@ -46,6 +46,7 @@ const OPENED = [
   "sender-credential-pending",
   "history-locked",
   "contact-pending",
+  "dm-pending",
 ];
 
 describe("deposits_waiting, as the schema ends", () => {
@@ -102,8 +103,12 @@ describe("deposits_waiting, as the schema ends", () => {
 
   it("releases a held deposit once, and starts a mailbox's acknowledged window at 0", () => {
     const db = fresh();
-    db.prepare(`INSERT INTO mailbox_state (mailbox_id, after_seq, registered_at) VALUES ('m', 40, 1)`).run();
-    expect(db.prepare(`SELECT acked_through FROM mailbox_state`).get()).toEqual({ acked_through: 0 });
+    db.prepare(
+      `INSERT INTO mailbox_state (mailbox_id, after_seq, registered_at) VALUES ('m', 40, 1)`,
+    ).run();
+    expect(db.prepare(`SELECT acked_through FROM mailbox_state`).get()).toEqual({
+      acked_through: 0,
+    });
     db.prepare(
       `INSERT INTO mailbox_releases (mailbox_id, seq, reason, created_ms) VALUES ('m', 1, 'settled', 1)`,
     ).run();
