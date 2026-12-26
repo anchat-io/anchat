@@ -33,6 +33,14 @@ import type { CallManager } from "../managers/CallManager";
 
 const SILENT: DesiredAudio = { sessionActive: false, route: "earpiece", feedbackTone: "none" };
 
+/** The states a placed call is in once the other side answered. */
+const LIVE_AFTER_ANSWER: ReadonlySet<CallState> = new Set([
+  CallState.CONNECTING,
+  CallState.CONNECTED,
+  CallState.RECONNECTING,
+  CallState.ON_HOLD,
+]);
+
 export class CallAudioController {
   private readonly driver: CallAudioDriver;
   private current: DesiredAudio = SILENT;
@@ -48,7 +56,7 @@ export class CallAudioController {
     this.driver =
       Platform.OS === "ios"
         ? new IosCallAudioDriver(route => this.onObservedRoute(route))
-        : new AndroidCallAudioDriver();
+        : new AndroidCallAudioDriver(route => this.onObservedRoute(route));
   }
 
   attach(): void {
@@ -82,9 +90,10 @@ export class CallAudioController {
   }
 
   /**
-   * iOS: the native audio owner reports where the audio really goes (the user
+   * The native audio owner reports where the audio really goes (iOS: the user
    * pressed speaker in CallKit's own UI, a headset or Bluetooth took over, or our
-   * own route landed). The controller follows it and never writes it back, so the
+   * own route landed; Android: the route the system's call stack settled a call it
+   * owns on). The controller follows it and never writes it back, so the
    * speaker button always shows the real route and nothing loops.
    *
    * External hardware is recorded as "not the speaker": the user's forced route is
@@ -140,6 +149,15 @@ export class CallAudioController {
     });
 
     this.reconcileLive(desired, ctx);
+
+    // A placed call the other side answered (Android: the system's call becomes active).
+    if (
+      previousState === CallState.CALLING &&
+      call.direction === CallDirection.OUTGOING &&
+      LIVE_AFTER_ANSWER.has(call.state)
+    ) {
+      this.driver.reportAnswered?.(ctx);
+    }
 
     // CallKit must be told the moment media actually flows (iOS no-op on Android).
     if (call.state === CallState.CONNECTED && previousState !== CallState.CONNECTED) {

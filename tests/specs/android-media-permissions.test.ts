@@ -39,7 +39,6 @@ describe("No permission nothing uses", () => {
     "android.permission.CALL_PHONE",
     "android.permission.READ_PHONE_STATE",
     "android.permission.READ_PHONE_NUMBERS",
-    "android.permission.MANAGE_OWN_CALLS",
     "android.permission.FOREGROUND_SERVICE_PHONE_CALL",
     "android.permission.SYSTEM_ALERT_WINDOW",
     "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
@@ -50,6 +49,34 @@ describe("No permission nothing uses", () => {
     expect(blocked).toContain(`"${name}"`);
     const asked = config.match(/permissions: \[([\s\S]*?)\],/)?.[1] ?? "";
     expect(asked).not.toContain(`"${name.replace("android.permission.", "")}"`);
+  });
+
+  it("MANAGE_OWN_CALLS alone of the phone set: the call module declares it and nothing blocks it", () => {
+    // An answered or placed call is told to the system's call stack as a self-managed call
+    // (CallTelecom.kt), so a phone call in progress is put on hold. A normal permission: never
+    // asked for.
+    // MUTATION: blocked again — the account cannot register and no phone call is ever held.
+    const ntfy = readFileSync(
+      join(__dirname, "..", "..", "modules/anchat-ntfy/android/src/main/AndroidManifest.xml"),
+      "utf8",
+    );
+    expect(ntfy).toContain(
+      '<uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />',
+    );
+    expect(blocked).not.toContain('"android.permission.MANAGE_OWN_CALLS"');
+    const asked = config.match(/permissions: \[([\s\S]*?)\],/)?.[1] ?? "";
+    expect(asked).not.toContain('"MANAGE_OWN_CALLS"');
+  });
+
+  it("the system's call stack is optional: a phone without it installs and calls as before", () => {
+    const ntfy = readFileSync(
+      join(__dirname, "..", "..", "modules/anchat-ntfy/android/src/main/AndroidManifest.xml"),
+      "utf8",
+    );
+    // MUTATION: required — the app no longer installs on a phone without the call stack.
+    expect(ntfy).toMatch(
+      /<uses-feature android:name="android\.software\.telecom" android:required="false" \/>/,
+    );
   });
 
   it("the call's service is never of type phoneCall, which would need one back", () => {

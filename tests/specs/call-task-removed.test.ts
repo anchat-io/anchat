@@ -22,6 +22,10 @@ jest.mock("@/calling/native/CallKeepService", () => {
   const keep = new Proxy({}, { get: () => noop });
   return { getCallKeepService: () => keep };
 });
+jest.mock(
+  "@/calling/native/SystemCall",
+  () => require("../helpers/fakeSystemCall").systemCallModule,
+);
 jest.mock("expo-audio", () => ({
   getRecordingPermissionsAsync: async () => ({ status: "granted" }),
   requestRecordingPermissionsAsync: async () => ({ status: "granted" }),
@@ -39,6 +43,7 @@ jest.mock("react-native-webrtc", () => ({
 }));
 
 import { CallManager } from "@/calling/managers/CallManager";
+import { fakeSystemCall as system } from "../helpers/fakeSystemCall";
 import { endCallsOnBlock } from "@/calling/endCallsOnBlock";
 import {
   CallDirection,
@@ -105,6 +110,15 @@ describe("swiped away during a call", () => {
     expect(t.signaling.sendEnd).toHaveBeenCalledTimes(1);
   });
 
+  it("the call told to the system ends with it", async () => {
+    system.reset();
+    const t = setup({ direction: CallDirection.OUTGOING, state: CallState.CONNECTED });
+    system.begin("c1", "dialing", { video: false, speaker: false });
+    await t.manager.endedByTaskRemoval();
+    // MUTATION: the manager's system end removed — a phone call stays held after the swipe.
+    expect(system.ends.map(e => e.key)).toEqual(["c1"]);
+  });
+
   it("a call still ringing here, or none, is left alone", async () => {
     const t = setup({ direction: CallDirection.INCOMING, state: CallState.RINGING });
     await t.manager.endedByTaskRemoval();
@@ -121,6 +135,8 @@ describe("swiped away during a call", () => {
     const fn = removed.slice(0, removed.indexOf("\n  }\n"));
     // MUTATION: no onTaskRemoved — nothing hears the swipe.
     expect(fn).toContain("CallTaskRemoved.dispatch()");
+    // With no JavaScript to hear it, the call told to the system is closed natively.
+    expect(fn).toMatch(/if \(!CallTaskRemoved\.dispatch\(\)\) CallTelecom\.closeAny\(/);
     // Not stopped there: the leave must go out first.
     expect(fn).not.toMatch(/stopSelf|stopForeground/);
     const manifest = readFileSync(

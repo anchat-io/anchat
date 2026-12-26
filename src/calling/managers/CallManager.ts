@@ -44,6 +44,8 @@ import { meshCallTitle } from "@/calling/mesh/meshParticipants";
 import { AppState, Platform, type AppStateStatus } from "react-native";
 import { CallAudioController } from "../audio/CallAudioController";
 import { getCallKeepService } from "../native/CallKeepService";
+import { getSystemCall } from "../native/SystemCall";
+import { isOtherCallInTheWay } from "../systemLine";
 import {
   clearHeldDeclines,
   declineBeforeManager,
@@ -2073,6 +2075,32 @@ export class CallManager extends EventEmitter {
     await this.endCall();
   }
 
+  /**
+   * Android: the system's call stack ended the call it held for `key` (a phone call answered or
+   * resumed over it, a headset's or a car's hang-up). The AnChat call ends as this user's
+   * hang-up, also while its answer is still under way. Any other key is an earlier call's.
+   */
+  async endedBySystem(key: string): Promise<void> {
+    const call = this.currentCall;
+    if (!call || nativeCallIdOf(call) !== key || !this.isLive(call)) return;
+    logger.info("call.ended_by_system", { kind: callKind(call) });
+    await this.endCall();
+  }
+
+  /**
+   * Android: a car or a watch muted or unmuted the call the system holds for `key`. When it
+   * differs from the call's own state, it goes the way the mute button goes: the microphone, the
+   * other side and the screen follow.
+   */
+  systemMuted(key: string, muted: boolean): void {
+    const call = this.currentCall;
+    if (!call || nativeCallIdOf(call) !== key || !this.isLive(call)) return;
+    if (call.isLocalAudioMuted === muted) return;
+    logger.info("call.system_mute", { muted });
+    this.toggleMute();
+    this.emit("call:state_changed", { call, previousState: call.state });
+  }
+
   async endedOnNativeSurface(callId: string): Promise<void> {
     const call = this.currentCall;
     if (!call || nativeCallIdOf(call) !== callId) return;
@@ -2361,6 +2389,8 @@ export class CallManager extends EventEmitter {
       await this.mesh.accept(call);
     } catch (error) {
       if (!this.isLive(call)) return;
+      // Another call holds the microphone: the ring goes on and nothing was sent; the screen says why.
+      if (isOtherCallInTheWay(error)) throw error;
       this.emit("call:error", { call, error: error as Error });
       await this.endCallInternal(CallEndReason.ERROR);
       throw error;
@@ -2587,6 +2617,10 @@ export class CallManager extends EventEmitter {
     }
 
     this.emit("call:ended", { call, reason });
+    // The call told to the system ends with it, on every end path, whatever the audio driver
+    // did with its own end (it decides the tone; this one is a no-op then). By key: an older
+    // call's end never ends a newer call's.
+    getSystemCall().end(nativeCallIdOf(call));
     console.log("[CallManager] Call ended:", call.callId, "reason:", reason);
     // The end work is tracked until it settles, so an account teardown right
     // after a hang-up still waits for it. The call-history write
@@ -2751,6 +2785,9 @@ export class CallManager extends EventEmitter {
    * access needed" sheet) — never an unmuted call with a dead microphone.
    */
   private settleMicrophone(call: Call, muted: boolean): void {
+    // An unmute also clears a mute a car or a watch set on the system's call. The app never sets
+    // the system's mute: nothing of ours can leave the phone's microphone muted after a call.
+    if (!muted) getSystemCall().unmute(nativeCallIdOf(call));
     const settled = this.sfuClient
       ? this.sfuClient.setMuted(muted)
       : this.webrtcManager?.setAudioMuted(muted);
@@ -3507,6 +3544,8 @@ export class CallManager extends EventEmitter {
     keep.exitPip();
     keep.disarmPipOverlay();
     keep.setShowWhenLocked(false);
+    // No call told to the system outlives the manager.
+    getSystemCall().endAny("manager_cleanup");
     this.pip.reset();
     this.pipIdentities.clear();
     this.pipAvatar?.reset();

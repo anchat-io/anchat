@@ -5,7 +5,7 @@
  * A call refused before it exists (P2PCallHandler.initiateCall) names its own
  * reason: this account blocks the callee, blocks only the callee's calls, or its unblock of them has not landed yet — sending, or
  * parked until the next boot. A start asked while another is
- * being placed or is live names that (CallManager's single flight), and a call back with no conversation to call in says so. Read by
+ * being placed or is live names that (CallManager's single flight), a call back with no conversation to call in says so, and another call (a phone call) that could not be put on hold says to end it. Read by
  * `code`, not by class, so a screen can say it without loading the calling
  * stack's native modules. Anything else is the generic "couldn't connect".
  *
@@ -47,7 +47,18 @@ const NAMED: Record<string, (e: { unblock?: unknown }) => { title: string; body:
     title: "Can't call",
     body: "You can call only people you have a chat with.",
   }),
+  // Another call holds the microphone and could not be put on hold (Android).
+  OTHER_CALL_IN_THE_WAY: () => ({
+    title: "Can't call",
+    body: "End your other call to call.",
+  }),
 };
+
+/**
+ * Refusals the screen says nothing about: what replaced the start is on screen already (a ring
+ * that arrived while the call was being placed).
+ */
+const UNSAID: ReadonlySet<string> = new Set(["CALL_START_OVERTAKEN"]);
 
 function show(code: string, title: string, body: string): void {
   logger.info("call.not_started_alert", { code });
@@ -59,6 +70,10 @@ function show(code: string, title: string, body: string): void {
 export function alertCallNotStarted(error: unknown): void {
   const e = (error ?? {}) as { code?: unknown; unblock?: unknown };
   const code = typeof e.code === "string" ? e.code : null;
+  if (code && UNSAID.has(code)) {
+    logger.info("call.not_started", { code });
+    return;
+  }
   const named = code ? NAMED[code] : undefined;
   if (code && named) {
     logger.info("call.not_started", { code, unblock: e.unblock });

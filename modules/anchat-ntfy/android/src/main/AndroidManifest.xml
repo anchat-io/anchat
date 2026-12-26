@@ -19,6 +19,13 @@
        the ntfy service and the boot receiver from its merged manifest
        (plugins/withPushChannel.js, PLAY_REMOVES). -->
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+  <!-- The AnChat call told to the system's call stack (CallTelecom.kt) as a self-managed call,
+       so a phone call in progress is held while the AnChat call has the microphone. A normal
+       permission: never asked for. Nothing else of the phone set (no CALL_PHONE,
+       READ_PHONE_STATE, READ_PHONE_NUMBERS, no phoneCall service type). -->
+  <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+  <!-- Not required: a device without the call stack runs the call on the app's own audio. -->
+  <uses-feature android:name="android.software.telecom" android:required="false" />
 
   <application>
     <!-- Persistent ntfy subscription connection. specialUse (not dataSync) because

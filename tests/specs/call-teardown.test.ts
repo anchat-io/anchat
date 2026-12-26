@@ -35,6 +35,10 @@ jest.mock("@/calling/native/CallKeepService", () => {
   );
   return { getCallKeepService: () => keep };
 });
+jest.mock(
+  "@/calling/native/SystemCall",
+  () => require("../helpers/fakeSystemCall").systemCallModule,
+);
 jest.mock("expo-audio", () => ({
   getRecordingPermissionsAsync: async () => ({ status: "granted" }),
   requestRecordingPermissionsAsync: async () => ({ status: "granted" }),
@@ -58,6 +62,7 @@ jest.mock("react-native-webrtc", () => ({
 }));
 
 import { mediaDevices } from "react-native-webrtc";
+import { fakeSystemCall as system } from "../helpers/fakeSystemCall";
 import { CallManager } from "@/calling/managers/CallManager";
 import { WebRTCManager } from "@/calling/managers/WebRTCManager";
 import { SFUClient } from "@/calling/managers/SFUClient";
@@ -155,6 +160,20 @@ describe("hanging up with the signaling socket dead", () => {
     expect(ended).toHaveBeenCalledWith({ call, reason: CallEndReason.LOCAL_HANGUP });
     expect(manager.getCurrentCall()).toBeNull();
     expect(call.state).toBe(CallState.ENDED);
+    wire.resolve();
+  });
+
+  it("ends the call told to the system at once too, not after the end signal", async () => {
+    // Android: a phone call held under the call is not kept waiting on a dead socket.
+    system.reset();
+    const wire = pending();
+    const { manager } = setup(() => wire.promise);
+    system.begin("c1", "dialing", { video: true, speaker: true });
+
+    await manager.endCallInternal(CallEndReason.LOCAL_HANGUP);
+
+    // MUTATION: the system's end after the end signals — the phone call stays held meanwhile.
+    expect(system.ends.map(e => e.key)).toEqual(["c1"]);
     wire.resolve();
   });
 

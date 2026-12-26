@@ -57,10 +57,11 @@ class CallMediaForegroundService : Service() {
    * The app was swiped away from Recents during the call. The service is not stopped with the
    * task (`stopWithTask` defaults to false), so the process and its JavaScript live on: the
    * call is ended there as a hang-up (CallManager.endedByTaskRemoval), which sends its leave and
-   * stops this service. Not stopped here: the leave must go out first.
+   * stops this service. Not stopped here: the leave must go out first. With no JavaScript to
+   * hear it, the call told to the system is ended here, so no phone call stays held under it.
    */
   override fun onTaskRemoved(rootIntent: Intent?) {
-    CallTaskRemoved.dispatch()
+    if (!CallTaskRemoved.dispatch()) CallTelecom.closeAny("task_removed_no_js")
     super.onTaskRemoved(rootIntent)
   }
 

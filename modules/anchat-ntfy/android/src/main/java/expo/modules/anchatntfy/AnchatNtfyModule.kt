@@ -19,6 +19,7 @@ import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
 import com.facebook.react.bridge.ReactContext
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -78,7 +79,51 @@ class AnchatNtfyModule : Module() {
       "onKeyguardChanged",
       "onCallTaskRemoved",
       "onOpenedLink",
+      "onSystemCall",
     )
+
+    // The call told to the system's call stack (CallTelecom): a phone call in progress is held
+    // while an AnChat call is answered or placed. The bridge carries a counter the JavaScript
+    // mints per call (the token), the call's kind, two booleans and the words below — no id.
+    Function("systemCallSupported") {
+      CallTelecom.supported(context)
+    }
+    Function("systemCallOtherCallLive") {
+      CallTelecom.otherCallLive(context)
+    }
+    // The app's own audio starts or ends a call of ours: synchronous, so it is set before the
+    // audio starts and the ring never reads that call's mode as another call's.
+    Function("systemCallAppAudio") { on: Boolean ->
+      CallTelecom.appAudio(on)
+    }
+    AsyncFunction("systemCallBegin") {
+        token: Int, kind: String, video: Boolean, speaker: Boolean, otherCallLive: Boolean, promise: Promise ->
+      CallTelecom.begin(context, token, kind, video, speaker, otherCallLive) { word -> promise.resolve(word) }
+    }
+    AsyncFunction("systemCallActive") { token: Int, promise: Promise ->
+      CallTelecom.active(token) { active -> promise.resolve(active) }
+    }
+    AsyncFunction("systemCallSpeaker") { token: Int, on: Boolean ->
+      CallTelecom.speaker(token, on)
+    }
+    AsyncFunction("systemCallRingback") { token: Int, on: Boolean ->
+      CallTelecom.ringback(token, on)
+    }
+    AsyncFunction("systemCallUnmute") { token: Int ->
+      CallTelecom.unmute(token)
+    }
+    AsyncFunction("systemCallEnd") { token: Int, cause: String, tone: String ->
+      CallTelecom.end(token, cause, tone)
+    }
+    AsyncFunction("systemCallEndAny") { why: String ->
+      CallTelecom.closeAny(why)
+    }
+    OnStartObserving("onSystemCall") {
+      CallTelecom.listener = { event -> this@AnchatNtfyModule.sendEvent("onSystemCall", event) }
+    }
+    OnStopObserving("onSystemCall") {
+      CallTelecom.listener = null
+    }
 
     // A link another app opened AnChat with (LinkReceiveActivity): taken once, from memory.
     Function("takePendingOpenedLink") {
@@ -116,6 +161,8 @@ class AnchatNtfyModule : Module() {
       WakeDispatch.ensureChannels(app)
       // A wake after this is not one the process was started for ([WakeTimeline]).
       WakeTimeline.jsStarted = true
+      // The activity a system-owned call keeps the screen on for.
+      CallTelecom.activity = { appContext.currentActivity }
     }
 
     // One step of a wake's way to its notification is done ([WakeTimeline], the
@@ -297,6 +344,11 @@ class AnchatNtfyModule : Module() {
     OnDestroy {
       unregisterPipListener()
       CallTicker.stop()
+      // No system call outlives the JavaScript that owns it.
+      CallTelecom.listener = null
+      CallTelecom.activity = { null }
+      CallTelecom.appAudio(false)
+      CallTelecom.closeAny("module_destroy")
     }
 
     // The over-keyguard grant is native state projected by MainActivity's own lifecycle

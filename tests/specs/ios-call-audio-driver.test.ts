@@ -406,12 +406,15 @@ describe("source-level guarantees", () => {
   });
 
   it("Android keeps InCallManager and knows nothing of the module", () => {
-    const src = read("src/calling/audio/AndroidCallAudioDriver.ts");
+    // The app's own audio session is InCallManager's (AndroidAppAudioSession); the driver
+    // routes a call to it or to the system's call stack.
+    const src = read("src/calling/audio/AndroidAppAudioSession.ts");
     expect(src).toMatch(/react-native-incall-manager/);
     expect(src).not.toMatch(/anchat-call-audio/);
+    expect(read("src/calling/audio/AndroidCallAudioDriver.ts")).not.toMatch(/anchat-call-audio/);
     // The controller picks the driver per platform.
     expect(read("src/calling/audio/CallAudioController.ts")).toMatch(
-      /Platform\.OS === "ios"[\s\S]*new IosCallAudioDriver[\s\S]*new AndroidCallAudioDriver\(\)/,
+      /Platform\.OS === "ios"[\s\S]*new IosCallAudioDriver[\s\S]*new AndroidCallAudioDriver\(/,
     );
   });
 });

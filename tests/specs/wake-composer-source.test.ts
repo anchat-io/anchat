@@ -335,7 +335,8 @@ describe("review fixes held at the source", () => {
   });
 
   it("the ring takes no fallback name from JS: the driver passes the caller's real name or none", () => {
-    expect(read("src/calling/audio/AndroidCallAudioDriver.ts")).toContain(
+    // The ring is the app's own audio session's (AndroidAppAudioSession), for every call.
+    expect(read("src/calling/audio/AndroidAppAudioSession.ts")).toContain(
       "callerName: ctx.callerName",
     );
     expect(read("src/calling/audio/CallAudioController.ts")).toMatch(

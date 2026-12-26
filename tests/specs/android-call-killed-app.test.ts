@@ -38,7 +38,8 @@ describe("the ring's own call notification is kept", () => {
     const present = svc.slice(svc.indexOf("presentIncomingCall(payload"));
     // MUTATION: no callKind — `parseEnvelope` refuses the Accept as a wake built wrong.
     expect(present).toMatch(/callKind: mesh \? "mesh" : "p2p"/);
-    expect(read("src/calling/audio/AndroidCallAudioDriver.ts")).toMatch(/ringId: ctx\.ringId,/);
+    // The ring is the app's own audio session's (AndroidAppAudioSession), for every call.
+    expect(read("src/calling/audio/AndroidAppAudioSession.ts")).toMatch(/ringId: ctx\.ringId,/);
   });
 });
 

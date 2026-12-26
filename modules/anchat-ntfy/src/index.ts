@@ -28,6 +28,9 @@ import type {
   NtfyPendingMessageTap,
   NtfyPrekeysLowEvent,
   NtfyStartConfig,
+  NtfySystemCallEvent,
+  NtfySystemCallKind,
+  NtfySystemCallWord,
   NtfyWakeMark,
 } from "./AnchatNtfy.types";
 
@@ -41,6 +44,9 @@ export type {
   NtfyPendingMessageTap,
   NtfyPrekeysLowEvent,
   NtfyStartConfig,
+  NtfySystemCallEvent,
+  NtfySystemCallKind,
+  NtfySystemCallWord,
 } from "./AnchatNtfy.types";
 
 // The native module doubles as an event emitter for "onCallPush" + "onMessageTap"
@@ -71,6 +77,10 @@ type NativeModuleWithEvents = IAnchatNtfy & {
   addListener(event: "onCallLaunchChanged", listener: () => void): { remove(): void };
   addListener(event: "onCallTaskRemoved", listener: () => void): { remove(): void };
   addListener(event: "onOpenedLink", listener: () => void): { remove(): void };
+  addListener(
+    event: "onSystemCall",
+    listener: (e: NtfySystemCallEvent) => void,
+  ): { remove(): void };
   takePendingOpenedLink?(): string | null;
   addListener(
     event: "onKeyguardChanged",
@@ -575,6 +585,79 @@ export async function startNtfyCallMediaService(video: boolean): Promise<void> {
 export async function stopNtfyCallMediaService(): Promise<void> {
   if (!nativeModule) return;
   await nativeModule.stopCallMediaService();
+}
+
+/**
+ * The call told to the system's call stack (CallTelecom.kt), or null where the module or its
+ * functions are absent (iOS, or a binary built before them). Read once by the app's
+ * `SystemCall.android`, which calls only what this returns.
+ */
+export interface NtfySystemCallBridge {
+  supported(): boolean;
+  otherCallLive(): boolean;
+  appAudio(on: boolean): void;
+  begin(
+    token: number,
+    kind: NtfySystemCallKind,
+    video: boolean,
+    speaker: boolean,
+    otherCallLive: boolean,
+  ): Promise<NtfySystemCallWord>;
+  active(token: number): Promise<boolean>;
+  speaker(token: number, on: boolean): Promise<void>;
+  ringback(token: number, on: boolean): Promise<void>;
+  unmute(token: number): Promise<void>;
+  end(token: number, cause: "local" | "remote", tone: "none" | "busy" | "ended"): Promise<void>;
+  endAny(why: string): Promise<void>;
+  listen(listener: (e: NtfySystemCallEvent) => void): () => void;
+}
+
+export function ntfySystemCallBridge(): NtfySystemCallBridge | null {
+  const m = nativeModule;
+  if (
+    !m ||
+    typeof m.systemCallSupported !== "function" ||
+    typeof m.systemCallOtherCallLive !== "function" ||
+    typeof m.systemCallAppAudio !== "function" ||
+    typeof m.systemCallBegin !== "function" ||
+    typeof m.systemCallActive !== "function" ||
+    typeof m.systemCallSpeaker !== "function" ||
+    typeof m.systemCallRingback !== "function" ||
+    typeof m.systemCallUnmute !== "function" ||
+    typeof m.systemCallEnd !== "function" ||
+    typeof m.systemCallEndAny !== "function"
+  ) {
+    return null;
+  }
+  const {
+    systemCallSupported,
+    systemCallOtherCallLive,
+    systemCallAppAudio,
+    systemCallBegin,
+    systemCallActive,
+    systemCallSpeaker,
+    systemCallRingback,
+    systemCallUnmute,
+    systemCallEnd,
+    systemCallEndAny,
+  } = m;
+  return {
+    supported: () => systemCallSupported.call(m),
+    otherCallLive: () => systemCallOtherCallLive.call(m),
+    appAudio: on => systemCallAppAudio.call(m, on),
+    begin: (token, kind, video, speaker, other) =>
+      systemCallBegin.call(m, token, kind, video, speaker, other),
+    active: token => systemCallActive.call(m, token),
+    speaker: (token, on) => systemCallSpeaker.call(m, token, on),
+    ringback: (token, on) => systemCallRingback.call(m, token, on),
+    unmute: token => systemCallUnmute.call(m, token),
+    end: (token, cause, tone) => systemCallEnd.call(m, token, cause, tone),
+    endAny: why => systemCallEndAny.call(m, why),
+    listen: listener => {
+      const sub = m.addListener("onSystemCall", listener);
+      return () => sub.remove();
+    },
+  };
 }
 
 /**

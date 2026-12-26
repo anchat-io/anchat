@@ -42,4 +42,6 @@ dependencies {
   // resolve the WebRTC native module). React is provided by the app at runtime;
   // compile against it only. Version resolved from the app classpath.
   compileOnly "com.facebook.react:react-android:+"
+  // The pure call-route policy's behaviour tests (src/test), on the JVM.
+  testImplementation 'junit:junit:4.13.2'
 }

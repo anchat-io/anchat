@@ -137,6 +137,8 @@ import {
 import { WiringSlot, type ListenerScope } from "../managers/ListenerScope";
 import { sendBestEffort } from "../managers/CallSignaling";
 import { TurnUnavailableError, turnFailureText } from "@/infrastructure/turn";
+import { isOtherCallInTheWay } from "../systemLine";
+import { alertIfOtherCallInTheWay } from "../otherCallAlert";
 
 // Accept-side TURN preflight failures throw (P2PCallHandler.acceptCall) while
 // the call is still RINGING, so the call:error "Couldn't connect" alert (which
@@ -144,6 +146,9 @@ import { TurnUnavailableError, turnFailureText } from "@/infrastructure/turn";
 // silently from the callee's perspective. Surface the truth at the accept
 // catch sites instead.
 function alertIfCallingUnavailable(error: unknown): void {
+  // Another call holds the microphone and could not be put on hold (Android): the call keeps
+  // ringing, and is answered once that call has ended. Said once per refusal.
+  if (alertIfOtherCallInTheWay(error)) return;
   if (error instanceof TurnUnavailableError) {
     // The day's TURN limit is said by name (decision D6); anything else is "unavailable".
     const text = turnFailureText(error.reason);
@@ -596,10 +601,15 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
 
               await manager.acceptCall(callId);
             } catch (error) {
-              console.error(
-                "[GlobalCallOverlay] Failed to accept call from native surface:",
-                error,
-              );
+              if (isOtherCallInTheWay(error)) {
+                // An expected refusal, said to the user below.
+                logger.info("call.accept_refused_other_call", { via: "native_surface" });
+              } else {
+                console.error(
+                  "[GlobalCallOverlay] Failed to accept call from native surface:",
+                  error,
+                );
+              }
               alertIfCallingUnavailable(error);
             }
           });
@@ -1154,6 +1164,15 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
 
         // Listen for errors
         wire().on(manager, "call:error", ({ call, error }: { call: Call | null; error: Error }) => {
+          // A Space not started or joined because another call holds the microphone and could
+          // not be put on hold (Android). Once per call.
+          if (isOtherCallInTheWay(error)) {
+            if (call && lastErrorAlertCallIdRef.current === call.callId) return;
+            if (call) lastErrorAlertCallIdRef.current = call.callId;
+            console.log("[GlobalCallOverlay] Call not connected: another call is in progress");
+            showAlert("Space", "End your other call to call.");
+            return;
+          }
           // No signed-in session to show the SFU: not a network failure, and
           // "try again" would not fix it.
           // Once per call: the SFU's own "error" and the join's rethrow both
@@ -1568,7 +1587,12 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
       const manager = getCallManager();
       await manager.acceptCall(callInfo.callId);
     } catch (error) {
-      console.error("[GlobalCallOverlay] Failed to accept call:", error);
+      if (isOtherCallInTheWay(error)) {
+        // An expected refusal, said to the user below.
+        logger.info("call.accept_refused_other_call", { via: "in_app" });
+      } else {
+        console.error("[GlobalCallOverlay] Failed to accept call:", error);
+      }
       alertIfCallingUnavailable(error);
     } finally {
       acceptingCallRef.current = false;

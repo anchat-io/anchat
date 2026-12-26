@@ -14,13 +14,15 @@ object CallTaskRemoved {
   @Volatile
   var listener: (() -> Unit)? = null
 
-  fun dispatch() {
+  /** Whether JS heard it: with no listener nobody will end the call, so its owner must. */
+  fun dispatch(): Boolean {
     val l = listener
     if (l == null) {
       Log.w(TAG, "task removed during a call, no JS listener")
-      return
+      return false
     }
     Log.i(TAG, "task removed during a call: told to JS")
     l()
+    return true
   }
 }

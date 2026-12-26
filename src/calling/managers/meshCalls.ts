@@ -103,10 +103,13 @@ import { newAddTiming, newRingTiming, stopwatch, type AddTiming } from "./callTi
 import {
   CallEndReason,
   CallState,
+  CallType,
   isDepartingTile,
+  nativeCallIdOf,
   type Call,
   type CallInvitePayload,
 } from "../types/CallTypes";
+import { awaitSystemLine, beginSystemLine } from "../systemLine";
 
 /** What a group call needs of the infra: the seat ops, the judge, the ledger, the history. */
 export interface GroupCallKit {
@@ -1276,6 +1279,22 @@ export class MeshCalls {
   /** Answer the ring `call` on this device: take its seat, then offer to everyone joined. */
   async accept(call: Call): Promise<void> {
     const signaling = this.requireSignaling();
+    // Told to the system's call stack first (Android). With a phone call live the answer waits
+    // for it to be put on hold, and refused, throws by name before anything changes: the ring
+    // goes on, nothing is sent (CallManager.acceptMesh lets it through without ending the call).
+    const key = nativeCallIdOf(call);
+    const video = call.callType === CallType.VIDEO;
+    const line = beginSystemLine(key, "answering", { video, speaker: video });
+    if (line?.otherCallLive) {
+      try {
+        await awaitSystemLine(key, line);
+      } catch (error) {
+        // The ring ended while the hold was asked for: the call is over, nothing to say.
+        if (!this.host.isLive(call)) return;
+        throw error;
+      }
+      if (!this.host.isLive(call)) return;
+    }
     this.host.clearRingTimeout();
     this.host.updateCallState(CallState.CONNECTING);
     const seatId = call.mesh?.ringId;

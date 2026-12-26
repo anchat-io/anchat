@@ -376,7 +376,10 @@ const config = {
       "android.permission.CALL_PHONE",
       "android.permission.READ_PHONE_STATE",
       "android.permission.READ_PHONE_NUMBERS",
-      "android.permission.MANAGE_OWN_CALLS",
+      // MANAGE_OWN_CALLS is not blocked: an answered or placed AnChat call is told to the
+      // system's call stack as a self-managed call, so a phone call in progress is put on hold
+      // (anchat-ntfy CallTelecom.kt). A normal permission, never asked for. The rest of the
+      // phone set stays blocked.
       // The call's service is microphone|camera, deliberately not phoneCall
       // (CallMediaForegroundService.kt).
       "android.permission.FOREGROUND_SERVICE_PHONE_CALL",

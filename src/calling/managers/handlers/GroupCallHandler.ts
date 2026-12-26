@@ -42,6 +42,9 @@ import {
 } from "../../types/CallTypes";
 
 import type { CallManager } from "../CallManager";
+import { getSystemCall } from "../../native/SystemCall";
+import type { SystemTelling } from "../../native/SystemCall.types";
+import { awaitSystemLine, beginSystemLine } from "../../systemLine";
 
 /** How often a device in a Space says so; the server frees a seat silent for 90 s. */
 const HEARTBEAT_MS = 30_000;
@@ -145,11 +148,15 @@ export class GroupCallHandler {
       participants,
     });
 
+    // Told to the system's call stack (Android), not waited for here: the paint is not held
+    // up. The setup waits for it only when a phone call is live.
+    const line = beginSystemLine(call.callId, "joining", { video: true, speaker: true });
+
     // Paint CONNECTING NOW — before the server, TURN and the SFU join.
     this.manager.setCurrentCall(call);
     this.manager.updateCallState(CallState.CONNECTING);
 
-    void this.runGroupSetup(call);
+    void this.runGroupSetup(call, line);
     return call;
   }
 
@@ -170,7 +177,7 @@ export class GroupCallHandler {
    * when it failed with its outcome open (`mayHaveStarted`): the request may
    * have landed whatever the answer said.
    */
-  private async runGroupSetup(call: Call): Promise<void> {
+  private async runGroupSetup(call: Call, line: SystemTelling | null): Promise<void> {
     const isStillCurrent = () => this.manager.isLive(call);
     let started = false;
     let mayHaveStarted = false;
@@ -181,6 +188,14 @@ export class GroupCallHandler {
       // network preflights.
       await ensureMicrophonePermission();
       if (!isStillCurrent()) return;
+
+      // A phone call is live: the Space starts only once the system has put it on hold. Not
+      // held, it throws by name before anything is asked of the server (the catch below says it
+      // and ends the call here).
+      if (line?.otherCallLive) {
+        await awaitSystemLine(call.callId, line);
+        if (!isStillCurrent()) return;
+      }
 
       // Pre-flight TURN — relay-only: a failure aborts the call (no STUN-only). The Space's own
       // credential, the one its SFU connection uses.
@@ -210,6 +225,8 @@ export class GroupCallHandler {
         // device did not make it, so a setup that fails ends nothing — it may
         // be in use on the other device, and space-reap ends an empty one.
         logger.info("space.start_joined_own_live", { spaceId: live, asked: call.callId });
+        // The call told to the system follows the id, or no end would find it.
+        getSystemCall().rekey(call.callId, live);
         call.callId = live;
       }
       if (!isStillCurrent()) {
@@ -321,10 +338,14 @@ export class GroupCallHandler {
       participants,
     });
 
+    // Told to the system's call stack (Android); the join waits for it only when a phone call
+    // is live.
+    const line = beginSystemLine(call.callId, "joining", { video: true, speaker: true });
+
     this.manager.setCurrentCall(call);
     this.manager.updateCallState(CallState.CONNECTING);
     try {
-      await this.joinGroupCall();
+      await this.joinGroupCall(line);
     } catch (error) {
       if (!this.manager.isLive(call)) return;
       this.manager.emit("call:error", { call, error: error as Error });
@@ -338,7 +359,7 @@ export class GroupCallHandler {
    * microphone off and the camera off — the host included — and starts the
    * heartbeat. Throws when it cannot; a call that ended meanwhile is left alone.
    */
-  async joinGroupCall(): Promise<void> {
+  async joinGroupCall(line: SystemTelling | null = null): Promise<void> {
     const currentCall = this.manager.getCurrentCall();
     if (!currentCall) {
       throw new Error("No current call to join");
@@ -355,6 +376,13 @@ export class GroupCallHandler {
     if (!this.manager.isLive(currentCall)) {
       console.log("[GroupCallHandler] Join aborted — call ended during permission gate");
       return;
+    }
+
+    // A phone call is live: the Space is joined only once the system has put it on hold. Not
+    // held, it throws by name before the seat is taken.
+    if (line?.otherCallLive) {
+      await awaitSystemLine(currentCall.callId, line);
+      if (!this.manager.isLive(currentCall)) return;
     }
 
     // Pre-flight TURN check. Ended during the TURN fetch: joining from here

@@ -165,6 +165,31 @@ export const NTFY_WAKE_JS_MARKS = [
 
 export type NtfyWakeMark = (typeof NTFY_WAKE_JS_MARKS)[number];
 
+/** How a call is told to the system's call stack: answered, placed, or a Space started or joined. */
+export type NtfySystemCallKind = "answering" | "dialing" | "joining";
+
+/**
+ * What the system said about a call told to it. "owned": it has the call (answered, dialing or
+ * joined). "blocked": another call was live and the system did not take ours. "failed": no other
+ * call was live and the system did not take ours. `why` and `ms` are for the log only.
+ */
+export interface NtfySystemCallWord {
+  outcome: "owned" | "blocked" | "failed";
+  why: string;
+  ms: number;
+}
+
+/**
+ * What the system did to a call it holds, named by the token its begin carried: ended it (a
+ * phone call answered or resumed over it, a headset's hang-up), settled its route, muted or
+ * unmuted it (a car, a watch), or left a phone call on hold after it.
+ */
+export type NtfySystemCallEvent =
+  | { type: "ended"; token: number }
+  | { type: "route"; token: number; route: "speaker" | "earpiece" | "external" }
+  | { type: "mute"; token: number; muted: boolean }
+  | { type: "held"; token: number };
+
 export interface IAnchatNtfy {
   /**
    * One step of a wake's way to its notification is done (`WakeTimeline`): kept when a
@@ -320,6 +345,38 @@ export interface IAnchatNtfy {
   startCallMediaService(video: boolean): Promise<void>;
   /** Stop the call-media foreground service (on call end). */
   stopCallMediaService(): Promise<void>;
+  // The call told to the system's call stack (CallTelecom.kt). Optional: a binary built
+  // before them lacks them. `token` is a counter the app mints per call; it names nothing.
+  /** The device has the system's call stack. */
+  systemCallSupported?(): boolean;
+  /** Another call holds the audio and none of the app's is live (the audio mode; no permission). */
+  systemCallOtherCallLive?(): boolean;
+  /** The app's own audio starts (true) or ends (false) a call of ours; set before the audio starts. */
+  systemCallAppAudio?(on: boolean): void;
+  /** Tell the system about a call; resolves once with its word. */
+  systemCallBegin?(
+    token: number,
+    kind: NtfySystemCallKind,
+    video: boolean,
+    speaker: boolean,
+    otherCallLive: boolean,
+  ): Promise<NtfySystemCallWord>;
+  /** A placed call was answered: make it active. Resolves whether it became active. */
+  systemCallActive?(token: number): Promise<boolean>;
+  /** The loudspeaker (true) or the best private endpoint (false). */
+  systemCallSpeaker?(token: number, on: boolean): Promise<void>;
+  /** The placed call's ringback, wanted or not. */
+  systemCallRingback?(token: number, on: boolean): Promise<void>;
+  /** Clear a mute the system set on the call (a car, a watch). */
+  systemCallUnmute?(token: number): Promise<void>;
+  /** End the call; the tone plays before the disconnect. */
+  systemCallEnd?(
+    token: number,
+    cause: "local" | "remote",
+    tone: "none" | "busy" | "ended",
+  ): Promise<void>;
+  /** End whatever call is told to the system. */
+  systemCallEndAny?(why: string): Promise<void>;
   /**
    * Arm/disarm system PiP auto-enter for an active call (API 31+; always present
    * at minSdk 34). When armed, leaving the app shrinks the call Activity into a

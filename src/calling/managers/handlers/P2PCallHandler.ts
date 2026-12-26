@@ -14,6 +14,8 @@ import { WebRTCManager, ensureMediaPermissions, type IceRestartReason } from "..
 import { serializeSdpForWire } from "../utils/sdpUtils";
 import { newRingTiming, stopwatch } from "../callTiming";
 import { getCallKeepService } from "../../native/CallKeepService";
+import { getSystemCall } from "../../native/SystemCall";
+import { awaitSystemLine, beginSystemLine } from "../../systemLine";
 import {
   CONNECT_TIMEOUT_MS,
   ICE_RESTART_DELAY_MS,
@@ -47,6 +49,18 @@ import { sendBestEffort } from "../CallSignaling";
  * be proved, and is never held past it.
  */
 const CALL_ANSWER_LIVENESS_MS = 4000;
+
+/**
+ * A ring was seated here while a placed call waited for a phone call to be put on hold: the
+ * ring has the screen, and the start gives way to it. Read by `code`; nothing more is said.
+ */
+class CallStartOvertakenError extends Error {
+  readonly code = "CALL_START_OVERTAKEN";
+  constructor() {
+    super("A ring arrived while the call was being placed");
+    this.name = "CallStartOvertakenError";
+  }
+}
 
 /**
  * The caller blocks the callee: a block stops the conversation both ways, so
@@ -190,6 +204,23 @@ export class P2PCallHandler {
       audioLevel: 0,
       joinedAt: Date.now(),
     });
+
+    // Told to the system's call stack before the call exists (Android). With no other call live
+    // nothing waits: "Calling…" paints in the same turn as before. With a phone call live the
+    // call waits for it to be put on hold; refused, it throws by name before the call exists —
+    // no screen, no history row, nothing rung.
+    const video = callType === CallType.VIDEO;
+    const line = beginSystemLine(callId, "dialing", { video, speaker: video });
+    if (line?.otherCallLive) {
+      await awaitSystemLine(callId, line);
+      // A ring seated here while the hold was asked for has the screen now: this start gives
+      // way to it, and its system call goes.
+      // MUTATION: not asked — the new call overwrites the ringing one.
+      if (this.manager.isInCall()) {
+        getSystemCall().end(callId);
+        throw new CallStartOvertakenError();
+      }
+    }
 
     const call = this.manager.createCallObject({
       callId,
@@ -467,29 +498,65 @@ export class P2PCallHandler {
       return;
     }
 
-    // Pre-flight TURN check before accepting. Throws TurnUnavailableError so
-    // the accept caller (CallKit handler / UI) surfaces a user-visible Alert.
-    // The call's own credential: an app the ring started mints it here.
-    const turnCheck = await this.manager.getTurnService().ensureFresh(currentCall.callId);
-    if (!turnCheck.ok) {
-      await rejectAndEnd();
-      throw new TurnUnavailableError(turnCheck.reason, turnCheck.cause);
-    }
-    if (!isStillCurrent()) {
-      console.log("[P2PCallHandler] Accept aborted — call ended during TURN preflight");
-      return;
-    }
+    // The answer is told to the system's call stack (Android), beside the TURN check and the
+    // socket proof: with no other call live nothing waits for it (the audio session joins the
+    // word). After the permission gate, so no system call stands while its dialog is up.
+    const video = currentCall.callType === CallType.VIDEO;
+    const line = beginSystemLine(callId, "answering", { video, speaker: video });
+    try {
+      // Pre-flight TURN check before accepting. Throws TurnUnavailableError so
+      // the accept caller (CallKit handler / UI) surfaces a user-visible Alert.
+      // The call's own credential: an app the ring started mints it here.
+      const turnCheck = await this.manager.getTurnService().ensureFresh(currentCall.callId);
+      if (!turnCheck.ok) {
+        await rejectAndEnd();
+        throw new TurnUnavailableError(turnCheck.reason, turnCheck.cause);
+      }
+      if (!isStillCurrent()) {
+        console.log("[P2PCallHandler] Accept aborted — call ended during TURN preflight");
+        return;
+      }
 
-    // The claim and the answer go out on the signaling socket, which a phone
-    // that slept may have lost without knowing it. Prove it, bounded: the
-    // answer is never held past the bound, whatever the verdict. Before the
-    // CONNECTING transition, so the 20 s connect deadline does not run on it.
-    if (!(await this.manager.proveSignalingAlive(CALL_ANSWER_LIVENESS_MS))) {
-      logger.warn("call.answer_socket_unproven", { callId });
-    }
-    if (!isStillCurrent()) {
-      console.log("[P2PCallHandler] Accept aborted — call ended during the socket proof");
-      return;
+      // The claim and the answer go out on the signaling socket, which a phone
+      // that slept may have lost without knowing it. Prove it, bounded: the
+      // answer is never held past the bound, whatever the verdict. Before the
+      // CONNECTING transition, so the 20 s connect deadline does not run on it.
+      if (!(await this.manager.proveSignalingAlive(CALL_ANSWER_LIVENESS_MS))) {
+        logger.warn("call.answer_socket_unproven", { callId });
+      }
+      if (!isStillCurrent()) {
+        console.log("[P2PCallHandler] Accept aborted — call ended during the socket proof");
+        return;
+      }
+
+      // A phone call is live: the call connects only once the system has put it on hold. Not
+      // held, it throws by name: the call keeps ringing (the ring timeout stays armed), nothing
+      // is sent, and the user can end the other call and answer again.
+      if (line?.otherCallLive) {
+        try {
+          await awaitSystemLine(callId, line);
+        } catch (error) {
+          // The ring ended while the hold was asked for (its end refuses the word): nothing to
+          // say, the call is over.
+          // MUTATION: thrown on — "End your other call to answer." for a ring that is gone.
+          if (!isStillCurrent()) {
+            console.log(
+              "[P2PCallHandler] Accept aborted — call ended while the other call was held",
+            );
+            return;
+          }
+          throw error;
+        }
+        if (!isStillCurrent()) {
+          console.log("[P2PCallHandler] Accept aborted — call ended while the other call was held");
+          return;
+        }
+      }
+    } catch (error) {
+      // Every way out between the begin and CONNECTING ends the system call too: a phone call
+      // must never stay held under a call that still rings. (A no-op where it already ended.)
+      if (line) getSystemCall().end(callId);
+      throw error;
     }
 
     this.manager.clearRingTimeout();

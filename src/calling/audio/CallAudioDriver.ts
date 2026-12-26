@@ -6,8 +6,9 @@
  * There is exactly ONE implementation per platform — not a fallback chain:
  *   - iOS    → CallKit activates the session; the AnchatCallAudio native module owns it
  *              (configuration, WebRTC handoff, route, ringback)
- *   - Android → react-native-incall-manager (AVAudioSession has no analogue; tones
- *               are synthesized by ToneGenerator)
+ *   - Android → the system's call stack for a call it took, else react-native-incall-manager
+ *               (AndroidCallAudioDriver decides once per call; tones are synthesized by
+ *               ToneGenerator)
  * The asymmetry is intrinsic to the two telephony models, not a dual path.
  */
 
@@ -56,6 +57,12 @@ export interface CallAudioDriver {
 
   /** Mark the call connected (iOS: CallKit setCurrentCallActive). No-op on Android. */
   reportConnected(ctx: CallAudioContext): void;
+
+  /**
+   * A placed call was answered by the other side (it left CALLING). Android: the call told to
+   * the system's call stack becomes active. Absent on iOS.
+   */
+  reportAnswered?(ctx: CallAudioContext): void;
 
   /**
    * End the call: stop any tone, play the terminal one-shot if any, release the

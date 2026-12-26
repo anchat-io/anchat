@@ -18,7 +18,8 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
 describe("Android ringback", () => {
   it("the driver starts the bundled looping ringback, not the DTMF tone", () => {
-    const src = read("src/calling/audio/AndroidCallAudioDriver.ts");
+    // The app's own audio session (AndroidAppAudioSession), which the driver routes a call to.
+    const src = read("src/calling/audio/AndroidAppAudioSession.ts");
     expect(src).toContain('InCallManager.startRingback("_BUNDLE_")');
     expect(src).not.toContain('startRingback("_DTMF_")');
   });
