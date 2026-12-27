@@ -8,18 +8,26 @@
  *   - the sweep's call keeps a ring declined before the first unlock (it names no account): the
  *     native filter is pinned in call-decline-task-android.test.ts.
  *
+ * The phone's sealed records of rings, taps and pushes (Android, `PhoneRecords.kt`) go the same
+ * way, at the same two sites; the sign-out's and the removed device's call sites are pinned in
+ * native-stores-sealed.test.ts.
+ *
  * Runs the real `eraseAccountFiles` with the file system, the storage and the native module faked.
  */
 const mockErased: { accountId: string | null; keep: string[] | null }[] = [];
+const mockRecordsErased: { accountId: string | null; keep: string[] | null }[] = [];
 jest.mock("anchat-ntfy", () => ({
   eraseNtfyCallDeclines: async (accountId: string | null, keep: string[] | null) =>
     void mockErased.push({ accountId, keep }),
+  eraseNtfyPhoneRecords: async (accountId: string | null, keep: string[] | null) =>
+    void mockRecordsErased.push({ accountId, keep }),
   listNtfyCallDeclines: async () => [],
   settleNtfyCallDecline: async () => undefined,
 }));
 jest.mock("anchat-notify", () => ({
   eraseNotificationDirectory: async () => undefined,
-  listNotificationDirectoryAccounts: async () => [],
+  eraseNotificationDirectoriesExcept: async () => undefined,
+  logTagOf: () => "#nokey",
 }));
 jest.mock("expo-file-system/legacy", () => ({
   cacheDirectory: "file:///cache/",
@@ -56,6 +64,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   mockErased.length = 0;
+  mockRecordsErased.length = 0;
 });
 
 describe("the declines the notification kept go with their account", () => {
@@ -82,9 +91,37 @@ describe("the declines the notification kept go with their account", () => {
 
   it("the signed-in account not known yet erases nothing: the directory sweep never touches them", async () => {
     // The launch effect runs before the session is restored: nobody is signed in yet.
-    await sweepNotificationDirectories(() => null);
+    await sweepNotificationDirectories(
+      async () => undefined,
+      () => null,
+    );
     // MUTATION: swept beside the directories by the signed-in account — null is "keep nobody",
     //   and every owed decline and the ledger's key go at launch.
     expect(mockErased).toEqual([]);
+  });
+});
+
+describe("the phone's sealed records of rings, taps and pushes go the same way", () => {
+  it("an account erase erases what the records hold of it, as the declines are erased", async () => {
+    await eraseAccountFiles("alice");
+    // MUTATION: not called — an erased account's call, conversation and account ids and its push
+    //   topic outlive it in the records.
+    expect(mockRecordsErased).toEqual([{ accountId: "alice", keep: null }]);
+    expect(mockRecordsErased).toEqual(mockErased);
+  });
+
+  it("the launch sweep erases by the device's registry, never by the signed-in account", async () => {
+    await sweepFilesOfUnknownAccounts(async () => new Set(["alice", "bob"]));
+    expect(mockRecordsErased).toEqual([{ accountId: null, keep: ["alice", "bob"] }]);
+    await sweepNotificationDirectories(
+      async () => undefined,
+      () => null,
+    );
+    expect(mockRecordsErased).toEqual([{ accountId: null, keep: ["alice", "bob"] }]);
+  });
+
+  it("erases nothing when the accounts on this phone cannot be told", async () => {
+    await sweepFilesOfUnknownAccounts(async () => null);
+    expect(mockRecordsErased).toEqual([]);
   });
 });

@@ -3,6 +3,7 @@ import {
   readAccountsOnDevice,
   readAccountIdsOnDevice,
   sweepFilesOfUnknownAccounts,
+  sessionRestored,
   sweepNotificationDirectories,
   sweepPickerAvatarsOfUnknownAccounts,
 } from "@/features/settings/services/eraseAccountFiles";
@@ -293,9 +294,9 @@ async function syncEncryptionToNetwork(
     // because infra wasn't ready at the time (display name, bio, avatar).
     // Apply them now via the use case so they hit local DB + outbox.
     try {
-      const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
+      const phoneStorage = (await import("@/infrastructure/phoneStore/phoneStorage")).default;
       if (bailIfStale()) return;
-      const raw = await AsyncStorage.getItem("@anchat_registration_pending");
+      const raw = await phoneStorage.getItem("@anchat_registration_pending");
       if (bailIfStale()) return;
       if (raw) {
         const parsed = JSON.parse(raw) as { pendingProfileUpdate?: Record<string, string> };
@@ -313,7 +314,7 @@ async function syncEncryptionToNetwork(
           );
           // Clear the pending block (keep the rest of the registration record).
           delete parsed.pendingProfileUpdate;
-          await AsyncStorage.setItem("@anchat_registration_pending", JSON.stringify(parsed));
+          await phoneStorage.setItem("@anchat_registration_pending", JSON.stringify(parsed));
         }
       }
     } catch (drainErr) {
@@ -408,7 +409,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
       // login screen's own read of the accounts never queues behind these.
       await sweepFilesOfUnknownAccounts(async () => (await readAccountIdsOnDevice()).userIds);
       // The notification directories: all but the signed-in account's.
-      await sweepNotificationDirectories(() => authStore.getState().userId);
+        void sweepNotificationDirectories(
+          () => sessionRestored(authStore),
+          () => authStore.getState().userId,
+        );
       // The picker's copies of avatars, named by root id.
       await sweepPickerAvatarsOfUnknownAccounts(
         async () => (await readAccountIdsOnDevice()).rootIds,
@@ -502,7 +506,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   }, []);
 
   // Register this device with the gateway once the infra is up. Idempotent —
-  // a stable device_id from AsyncStorage means subsequent runs upsert.
+  // a stable device_id from the phone store means subsequent runs upsert.
   useDeviceRegistration({ userId, ready: deviceServing });
 
   // The NFT tier (VIP/PREMIUM) is the server's: each time the device starts serving
@@ -816,7 +820,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       // Bootstrap infra as soon as we have a userId, even during pending_encryption
       // (onboarding steps after user.create but before mnemonic confirm). Without
       // this, handleNameSubmit / handleBioSubmit / Avatar all timeout waiting for
-      // infra and fall back to AsyncStorage queueing — works but is racey UX.
+      // infra and fall back to phone-store queueing — works but is racey UX.
       if (
         (state.status === "authenticated" || state.status === "pending_encryption") &&
         state.userId &&

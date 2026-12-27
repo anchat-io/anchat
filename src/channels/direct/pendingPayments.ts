@@ -10,7 +10,7 @@
  * (`resumePayments`). A final refusal is kept (`refused`) until the person has
  * read it; a credit removes the entry (the line arrives by sync).
  *
- * Kept in AsyncStorage under the account's WALLET namespace
+ * Kept in the phone store under the account's WALLET namespace
  * (`wallet_<rootId>:`), which `PrefixedWalletStorage.clearForRootId` erases with
  * the account (Forget, Vanish): a payment's record is the wallet's, and goes with
  * it, without shared code naming anything of the APK's payments. Not the local
@@ -29,7 +29,7 @@ export interface PendingPayment {
   createdAt: number;
 }
 
-/** The slice of AsyncStorage this needs (injected in specs). */
+/** The slice of the phone store this needs (injected in specs). */
 export interface KeyValue {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;

@@ -5,7 +5,7 @@
  * app header — deliberate: it shows the privacy layer working, never the user's
  * real location. Only fetches when authenticated (proxy requires auth).
  *
- * OPTIMIZATION: Caches location in AsyncStorage with a 30-minute TTL to avoid
+ * OPTIMIZATION: Caches location in the phone store with a 30-minute TTL to avoid
  * a ~960ms network fetch on every cold start. Shows cached location instantly,
  * then refreshes in background.
  */
@@ -19,7 +19,7 @@ import React, {
   useRef,
   ReactNode,
 } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import {
   GEOJS_NO_LOCATION,
   keptLocation,
@@ -63,7 +63,7 @@ const LOCATION_RETRY_BACKOFF_MS = [5_000, 10_000, 20_000, 30_000];
 
 async function loadCachedLocation(): Promise<LocationData | null> {
   try {
-    const raw = await AsyncStorage.getItem(LOCATION_CACHE_KEY);
+    const raw = await phoneStorage.getItem(LOCATION_CACHE_KEY);
     if (!raw) return null;
     const cached: CachedLocation = JSON.parse(raw);
     if (Date.now() - cached.timestamp > LOCATION_CACHE_TTL_MS) return null;
@@ -79,7 +79,7 @@ async function loadCachedLocation(): Promise<LocationData | null> {
 async function saveCachedLocation(data: LocationData): Promise<void> {
   try {
     const cached: CachedLocation = { data: keptLocation(data), timestamp: Date.now() };
-    await AsyncStorage.setItem(LOCATION_CACHE_KEY, JSON.stringify(cached));
+    await phoneStorage.setItem(LOCATION_CACHE_KEY, JSON.stringify(cached));
   } catch {
     // Non-critical
   }

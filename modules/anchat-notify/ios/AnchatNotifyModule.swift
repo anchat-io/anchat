@@ -6,26 +6,83 @@ import os
 /// through `NotificationDirectoryStore`, so there is no `read` here: the names
 /// never travel back into JS.
 public final class AnchatNotifyModule: Module {
+    /// One lock for the directory handlers of every instance (a reload makes a new module).
+    static let directoryLock = NSLock()
     static let log = os.Logger(subsystem: "io.anchat.notify", category: "log-tag")
+
+    /// Every step of an erase runs, whatever an earlier one threw; the first failure is thrown
+    /// after: one store that fails never keeps another's secrets on the phone until the next launch.
+    static func eachThenThrow(_ steps: [() throws -> Void]) throws {
+        var failure: Error?
+        for step in steps {
+            do { try step() } catch { if failure == nil { failure = error } }
+        }
+        if let failure { throw failure }
+    }
 
     public func definition() -> ModuleDefinition {
         Name("AnchatNotify")
 
+        // The log tag's key lives while some account's directory does (LogTag): made with a
+        // directory, destroyed with the last one. One lock over these handlers, so a write and an
+        // erase or a sweep never interleave.
         AsyncFunction("write") { (accountId: String, json: String) in
+            AnchatNotifyModule.directoryLock.lock()
+            defer { AnchatNotifyModule.directoryLock.unlock() }
             try NotificationDirectoryStore.write(accountId: accountId, json: json)
+            // The tag is a diagnostic: a key that could not be made never fails the directory's
+            // write. Said by name.
+            do {
+                try LogTag.ensureKey()
+            } catch {
+                AnchatNotifyModule.log.error("log_tag.key_not_made")
+            }
         }
 
         // The account's erase covers what the extension is shared with it (the peek share):
-        // every path that erases the names erases the keys beside them.
+        // every path that erases the names erases the keys beside them. The last account's
+        // directory takes the log tag's key with it, key first; a failure of the key's erase is
+        // thrown once the directory's erase has run. When it cannot be told whether this is the
+        // last one, the key stays: the launch sweep takes it when none is left.
         AsyncFunction("erase") { (accountId: String) in
-            try NotificationDirectoryStore.erase(accountId: accountId)
-            try PeekShareStore.erase(accountId: accountId)
+            AnchatNotifyModule.directoryLock.lock()
+            defer { AnchatNotifyModule.directoryLock.unlock() }
+            let last = (try? NotificationDirectoryStore.holdsOnly(accountId: accountId)) ?? false
+            try AnchatNotifyModule.eachThenThrow([
+                { if last { try LogTag.erase() } },
+                { try NotificationDirectoryStore.erase(accountId: accountId) },
+                { try PeekShareStore.erase(accountId: accountId) },
+            ])
+        }
+
+        // The launch sweep: every directory and share but `keepAccountId`'s goes (nil: all). None
+        // left: no account is signed in, and a log tag key that an erase cut short goes now.
+        AsyncFunction("eraseExcept") { (keepAccountId: String?) in
+            AnchatNotifyModule.directoryLock.lock()
+            defer { AnchatNotifyModule.directoryLock.unlock() }
+            try AnchatNotifyModule.eachThenThrow([
+                { try NotificationDirectoryStore.eraseExcept(keepAccountId: keepAccountId) },
+                { try PeekShareStore.eraseExcept(keepAccountId: keepAccountId) },
+                { if try !NotificationDirectoryStore.any() { try LogTag.erase() } },
+            ])
+        }
+
+        // Whether the phone holds `accountId`'s directory: an erase that left it is still owed.
+        AsyncFunction("holds") { (accountId: String) -> Bool in
+            AnchatNotifyModule.directoryLock.lock()
+            defer { AnchatNotifyModule.directoryLock.unlock() }
+            return try NotificationDirectoryStore.holds(accountId: accountId)
         }
 
         AsyncFunction("eraseAll") { () in
-            try NotificationDirectoryStore.eraseAll()
-            try PeekShareStore.eraseAll()
-            try PushTagStore.erase()
+            AnchatNotifyModule.directoryLock.lock()
+            defer { AnchatNotifyModule.directoryLock.unlock() }
+            try AnchatNotifyModule.eachThenThrow([
+                { try LogTag.erase() },
+                { try NotificationDirectoryStore.eraseAll() },
+                { try PeekShareStore.eraseAll() },
+                { try PushTagStore.erase() },
+            ])
         }
 
         // The phone's push tag table: replaced whole; the extension maps a deposit's `t`.
@@ -57,8 +114,10 @@ public final class AnchatNotifyModule: Module {
             try NotificationShown.store(shown)
         }
 
-        AsyncFunction("listAccounts") { () -> [String] in
-            try NotificationDirectoryStore.listAccounts()
+        // The tag this phone writes `id` as in its logs (LogTag): "#" and 10 hex, or a fixed word
+        // when there is none. Synchronous: a log line asks once per id. Never makes a key.
+        Function("logTag") { (id: String) -> String in
+            LogTag.of(id)
         }
 
         // What the last ring pushes came to (RingTrace): taken, the trace is emptied.

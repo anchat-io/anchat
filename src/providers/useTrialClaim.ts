@@ -20,7 +20,7 @@
  */
 
 import { useEffect, useRef } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { getLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { claimTrial } from "@/core/use-cases/subscription/claimTrial";
 import { attestForCall } from "@/infrastructure/auth/deviceAttestation";
@@ -111,11 +111,11 @@ export function useTrialClaim({
             await queueTrialWelcome(
               rootId,
               { tier: result.tier === "VIP" ? "VIP" : "PREMIUM", days: result.days },
-              AsyncStorage,
+              phoneStorage,
             );
           }
           if (result.outcome === "device_used" && !disposed) {
-            await tellDeviceUsedOnce(rootId, { storage: AsyncStorage });
+            await tellDeviceUsedOnce(rootId, { storage: phoneStorage });
           }
         } catch (err) {
           logger.error("trial.welcome_queue_failed", err, { outcome: result.outcome });

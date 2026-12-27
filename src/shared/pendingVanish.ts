@@ -12,13 +12,15 @@
  *
  * THE TRADE-OFF, stated: until then everything stays on this phone, and this
  * entry records that a destruction was asked for — new information for a
- * forensic reader. It holds only ids, is removed the moment the vanish is sent,
- * and goes with the account's storage when the erase runs.
+ * forensic reader. It is kept in the phone store, encrypted at rest (a copy of
+ * the app's files does not read it; code that runs as the app on a phone
+ * unlocked since boot does). It holds only ids, is removed the moment the vanish
+ * is sent, and goes with the account's storage when the erase runs.
  *
  * One entry at most: a vanish is for the account signed in, and a second
  * request replaces the first.
  */
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 export const PENDING_VANISH_KEY = "@anchat:pending-vanish:v1";
 
@@ -37,14 +39,14 @@ function serial<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export function armPendingVanish(v: PendingVanish): Promise<void> {
-  return serial(() => AsyncStorage.setItem(PENDING_VANISH_KEY, JSON.stringify(v)));
+  return serial(() => phoneStorage.setItem(PENDING_VANISH_KEY, JSON.stringify(v)));
 }
 
 /** Removes the entry only if it is still the one for `rootId`. */
 export function disarmPendingVanish(rootId: string): Promise<void> {
   return serial(async () => {
     const current = await readRaw();
-    if (current && current.rootId === rootId) await AsyncStorage.removeItem(PENDING_VANISH_KEY);
+    if (current && current.rootId === rootId) await phoneStorage.removeItem(PENDING_VANISH_KEY);
   });
 }
 
@@ -53,7 +55,7 @@ export function readPendingVanish(): Promise<PendingVanish | null> {
 }
 
 async function readRaw(): Promise<PendingVanish | null> {
-  const raw = await AsyncStorage.getItem(PENDING_VANISH_KEY);
+  const raw = await phoneStorage.getItem(PENDING_VANISH_KEY);
   if (!raw) return null;
   const v = JSON.parse(raw) as Partial<PendingVanish>;
   if (typeof v.rootId !== "string" || typeof v.userId !== "string") {

@@ -3,7 +3,7 @@
  * method + require-unlock timing + destruct config. The SINGLE source of truth
  * that drives the gate, the lock-screen, and Settings.
  *
- * Stored in SecureStore (not AsyncStorage) so it is tamper-resistant and shares
+ * Stored in SecureStore (not the phone store) so it is tamper-resistant and shares
  * the kill-proof store the PIN fail-counter needs. NON-secret config only — the
  * PIN and duress salted hashes live in pinLock.
  *

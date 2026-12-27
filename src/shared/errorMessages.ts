@@ -590,7 +590,7 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
     where: "SettingsScreen (Keyboard suggestions)",
   },
   "PRIV-006": {
-    summary: "The link previews setting could not be stored (AsyncStorage)",
+    summary: "The link previews setting could not be stored (phone store)",
     where: "SettingsScreen (Link previews)",
   },
   "PRIV-007": {

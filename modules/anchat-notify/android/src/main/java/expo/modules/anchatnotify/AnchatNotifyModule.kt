@@ -21,27 +21,65 @@ class AnchatNotifyModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("AnchatNotify")
 
+    // The log tag's key lives while some account's directory does ([LogTag]): made with a
+    // directory, destroyed with the last one. One lock over these handlers, so a write and an
+    // erase or a sweep never interleave.
     AsyncFunction("write") { accountId: String, json: String ->
-      NotificationDirectoryStore.write(context, accountId, json)
+      synchronized(DIRECTORY_LOCK) {
+        NotificationDirectoryStore.write(context, accountId, json)
+        // The tag is a diagnostic: a key that could not be made never fails the directory's
+        // write. Said by name, the exception's class only.
+        try {
+          LogTag.ensureKey(context)
+        } catch (e: Exception) {
+          Log.w(LOG_TAG_TAG, "log_tag.key_not_made: ${e.javaClass.simpleName}")
+        }
+      }
     }
 
     AsyncFunction("erase") { accountId: String ->
-      NotificationDirectoryStore.erase(context, accountId)
+      synchronized(DIRECTORY_LOCK) {
+        // The last account's directory takes the log tag's key with it, key first. A failure of
+        // the key's erase is thrown once the directory's erase has run. When it cannot be told
+        // whether this is the last one, the key stays: the launch sweep takes it when none is left.
+        val last = try {
+          NotificationDirectoryStore.holdsOnly(context, accountId)
+        } catch (e: Exception) {
+          false
+        }
+        var keyFailure: Exception? = null
+        if (last) {
+          try {
+            LogTag.erase(context)
+          } catch (e: Exception) {
+            keyFailure = e
+          }
+        }
+        NotificationDirectoryStore.erase(context, accountId)
+        keyFailure?.let { throw it }
+      }
+    }
+
+    // The launch sweep: every directory but [keepAccountId]'s goes (null: all). None left: no
+    // account is signed in, and a log tag key that an erase cut short goes now.
+    AsyncFunction("eraseExcept") { keepAccountId: String? ->
+      synchronized(DIRECTORY_LOCK) {
+        NotificationDirectoryStore.eraseExcept(context, keepAccountId)
+        if (!NotificationDirectoryStore.any(context)) LogTag.erase(context)
+      }
+    }
+
+    // Whether the phone holds [accountId]'s directory: an erase that left it is still owed.
+    AsyncFunction("holds") { accountId: String ->
+      synchronized(DIRECTORY_LOCK) { NotificationDirectoryStore.holds(context, accountId) }
     }
 
     AsyncFunction("eraseAll") {
-      NotificationDirectoryStore.eraseAll(context)
-      PushTagStore.erase(context)
-    }
-
-    // The newest position of the account's own feed this phone told a
-    // notification of (null: none recorded), and its advance (never back). Erased with the
-    // account's directory.
-    AsyncFunction("feedToldThrough") { accountId: String ->
-      NotificationDirectoryStore.feedToldThrough(context, accountId)
-    }
-    AsyncFunction("advanceFeedToldThrough") { accountId: String, seq: Long ->
-      NotificationDirectoryStore.advanceFeedToldThrough(context, accountId, seq)
+      synchronized(DIRECTORY_LOCK) {
+        LogTag.erase(context)
+        NotificationDirectoryStore.eraseAll(context)
+        PushTagStore.erase(context)
+      }
     }
 
     // The phone's push tag table: replaced whole; the wake dispatch maps a deposit's `t`.
@@ -54,9 +92,12 @@ class AnchatNotifyModule : Module() {
     Function("getStoredNotificationShown") { NotificationShown.stored(context) }
     Function("setNotificationShown") { value: String -> NotificationShown.write(context, value) }
 
-    AsyncFunction("listAccounts") {
-      NotificationDirectoryStore.listAccounts(context)
-    }
+    // The tag this phone writes `id` as in its logs ([LogTag]): "#" and 10 hex, or a fixed word
+    // when there is none. Synchronous: a log line asks once per id. Never makes a key.
+    Function("logTag") { id: String -> LogTag.of(context, id) }
+
+    // The key-value database the phone store replaced ([RetiredKeyValueStore]): deleted once.
+    AsyncFunction("eraseRetiredKeyValueStore") { RetiredKeyValueStore.erase(context) }
 
     // What the last ring pushes came to ([RingTrace]): taken, the trace is emptied.
     AsyncFunction("takeRingOutcomes") {

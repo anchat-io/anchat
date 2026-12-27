@@ -608,13 +608,21 @@ describe("the native half of the catch-up", () => {
     );
   });
 
-  it("the told position lives beside the account's directory and is erased with it", () => {
-    const erase = store.slice(store.indexOf("fun erase("), store.indexOf("fun feedToldThrough("));
-    // MUTATION: the position outlives an erased account (its id in a file name).
-    expect(erase).toContain("feedFileFor(ctx, accountId)");
-    expect(store).toMatch(/fun listAccounts[\s\S]*FEED_SUFFIX/);
+  it("the told position is a sealed record of the phone, erased with its account", () => {
+    const ntfy = "modules/anchat-ntfy/android/src/main/java/expo/modules/anchatntfy";
+    const feed = read(`${ntfy}/FeedTold.kt`);
+    const records = read(`${ntfy}/PhoneRecords.kt`);
+    // Sealed, the account inside the seal: no file is named for it.
+    expect(records).toMatch(/slot\(app, FEED_TOLD, null, true\)/);
+    expect(feed).toContain('"""{"v":1,"account":"$accountId","seq":$seq}"""');
+    // MUTATION: the position outlives an erased account.
+    expect(records).toMatch(
+      /val feed = feedTold\(app\)[\s\S]{0,200}goes\(FeedTold\.accountOf\(feedText\)\)\) \{\s*attempt \{ feed\.erase\(\) \}/,
+    );
     // Never back.
-    expect(store).toContain("if (held != null && held >= seq) return");
+    expect(feed).toContain("if (held != null && held >= seq) return null");
+    // The directory's store keeps no position of its own any more.
+    expect(store).not.toMatch(/feedToldThrough|FEED_SUFFIX/);
   });
 });
 

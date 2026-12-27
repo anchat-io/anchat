@@ -23,7 +23,7 @@
  * the account, not of the wipe.
  */
 
-import { listNotificationDirectoryAccounts } from "anchat-notify";
+import { hasNotificationDirectory } from "anchat-notify";
 import * as FileSystem from "expo-file-system/legacy";
 import {
   deleteAccountProfileDirectory,
@@ -53,9 +53,9 @@ export async function eraseAccountDirectories(userId: string): Promise<void> {
   for (const [what, directory] of named) {
     if ((await FileSystem.getInfoAsync(directory)).exists) survived.push(what);
   }
-  // The notification directory is a file and a key outside these directories: looked for by listing, and a listing that cannot be made throws
-  // too — "could not tell" is not "gone".
-  if ((await listNotificationDirectoryAccounts()).includes(userId)) {
+  // The notification directory is a file and a key outside these directories: asked for, and an
+  // answer that cannot be given throws too — "could not tell" is not "gone".
+  if (await hasNotificationDirectory(userId)) {
     survived.push("notification directory");
   }
   if (survived.length > 0) {

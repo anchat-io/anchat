@@ -238,7 +238,7 @@ describe("3. a device account's sealed names survive a locked write", () => {
   });
 
   it("refuses a name write locked, writes a tier alone, and keeps the names", async () => {
-    await SeedStorage.addDeviceAccount({
+    await SeedStorage.registerDeviceAccount({
       rootId: ROOT,
       userId: "u-5",
       username: "alice",
@@ -247,9 +247,9 @@ describe("3. a device account's sealed names survive a locked write", () => {
     stub.__setLocked(true);
     // MUTATION (rewriting the item without the names it cannot read): alice is gone.
     await expect(
-      SeedStorage.addDeviceAccount({ rootId: ROOT, username: "alice2" }),
+      SeedStorage.updateDeviceAccount({ rootId: ROOT, username: "alice2" }),
     ).rejects.toBeInstanceOf(DeviceAccountNamesLockedError);
-    await SeedStorage.addDeviceAccount({ rootId: ROOT, userId: "u-5", tier: "VIP" });
+    await SeedStorage.registerDeviceAccount({ rootId: ROOT, userId: "u-5", tier: "VIP" });
     const locked = await SeedStorage.readDeviceAccountsStrict();
     expect(locked[0]).toMatchObject({
       rootId: ROOT,
@@ -273,10 +273,12 @@ describe("3. a device account's sealed names survive a locked write", () => {
 
     stub.__setLocked(false);
     const [moved] = await SeedStorage.readDeviceAccountsStrict();
-    expect(moved).toMatchObject({ rootId: ROOT, userId: "u-5", username: "bob" });
-    expect(JSON.parse((await AsyncStorage.getItem("anchat-device-accounts-v5"))!)).toEqual([
-      { rootId: ROOT, tier: "FREE" },
-    ]);
+    expect(moved).toMatchObject({ rootId: ROOT, userId: "u-5", username: "bob", tier: "FREE" });
+    // The old list goes once the names are in the item; the phone store keeps the attributes.
+    expect(await AsyncStorage.getItem("anchat-device-accounts-v5")).toBeNull();
+    expect(JSON.parse((await AsyncStorage.getItem("anchat-device-attributes-v1"))!)).toEqual({
+      [ROOT]: { tier: "FREE" },
+    });
   });
 });
 

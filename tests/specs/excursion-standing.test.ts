@@ -246,6 +246,9 @@ describe("who hears the raw AppState, and who the standing (sources)", () => {
     "providers/DeviceRemovedGate.tsx",
     "providers/deviceStopEraser.ts",
     "services/PushNotificationService.ts",
+    // A session's restore, or the phone store's open, that waits reads again on any edge into the
+    // foreground: they run only before the app's tree is shown, where no excursion is held.
+    "shared/foregroundNap.ts",
     "shared/hooks/useAppLifecycle.ts",
     // The code's screen light is given back on every inactive edge, a picker's included.
     "shared/hooks/useCodeOnScreen.ts",

@@ -18,12 +18,13 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SeedStorage } from "@/data/crypto/mnemonic/SeedStorage";
 import { autoUnlockTarget } from "@/features/auth/services/autoUnlockTarget";
 import { keptBySignOut } from "@/features/settings/services/logoutKeptStorage";
+import { forgetDeviceRegistry } from "../helpers/deviceRegistry";
 
 const ROOT = join(__dirname, "..", "..");
 const source = (path: string) => readFileSync(join(ROOT, path), "utf8");
 
 const register = (rootId: string) =>
-  SeedStorage.addDeviceAccount({ rootId, userId: `u-${rootId}`, username: rootId });
+  SeedStorage.registerDeviceAccount({ rootId, userId: `u-${rootId}`, username: rootId });
 
 /** What `clearAllCaches` does to AsyncStorage on any sign-out. */
 async function signOutSweep(): Promise<void> {
@@ -33,6 +34,7 @@ async function signOutSweep(): Promise<void> {
 
 beforeEach(async () => {
   await AsyncStorage.clear();
+  forgetDeviceRegistry();
 });
 
 describe("auto-unlock needs a registered, signed-in account", () => {

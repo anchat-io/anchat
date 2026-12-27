@@ -120,11 +120,11 @@ object CallNotifications {
   const val RING_STATE_OPENED = "opened"
   const val RING_STATE_LOCKED = "unopened_locked"
 
-  private const val PREFS = "anchat_ntfy"
-  private const val KEY_PENDING_ACTION = "pending_call_action"
-  private const val KEY_PENDING_PAYLOAD = "pending_call_payload"
-  private const val KEY_PENDING_TS = "pending_call_ts"
-  private const val PENDING_TTL_MS = 120_000L
+  // The pending action's record (`call-action`, [PhoneRecords]): sealed, and gone with its window.
+  private const val KEY_PENDING_ACTION = "action"
+  private const val KEY_PENDING_PAYLOAD = "payload"
+  private const val KEY_PENDING_AT = "at"
+  const val PENDING_TTL_MS = 120_000L
 
   // Recently-cancelled callIds (mirror of CallManager.markCallIdCancelled):
   // a call.ended that arrives before/without its invite must suppress a
@@ -734,46 +734,56 @@ object CallNotifications {
    * The payload travels WITH the action, so unlike iOS's pendingAnswerCallUUID
    * stash there is no cross-time correlation: JS seats the call from this very
    * payload and, when action == accept, answers it immediately.
+   *
+   * Sealed at rest (`call-action`, [PhoneRecords]). The trampoline calls this on the main thread:
+   * the record is in memory at once and its file follows behind, so the launch never waits on it.
    */
   fun persistPendingAction(ctx: Context, action: String, payload: String) {
-    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-      .putString(KEY_PENDING_ACTION, action)
-      .putString(KEY_PENDING_PAYLOAD, payload)
-      .putLong(KEY_PENDING_TS, System.currentTimeMillis())
-      .apply()
+    PhoneRecords.callAction(ctx).set(pendingRecord(action, payload, System.currentTimeMillis()))
   }
 
   /** Read-and-clear the pending action. Returns null when absent or expired. */
   fun consumePendingAction(ctx: Context): Triple<String, String, Long>? {
-    val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    val action = prefs.getString(KEY_PENDING_ACTION, null)
-    val payload = prefs.getString(KEY_PENDING_PAYLOAD, null)
-    val ts = prefs.getLong(KEY_PENDING_TS, 0L)
-    prefs.edit()
-      .remove(KEY_PENDING_ACTION)
-      .remove(KEY_PENDING_PAYLOAD)
-      .remove(KEY_PENDING_TS)
-      .apply()
-    if (action.isNullOrBlank() || payload.isNullOrBlank()) return null
+    val slot = PhoneRecords.callAction(ctx)
+    val text = slot.get()
+    // Read and clear whatever was read: an expired or unreadable one is spent too.
+    slot.set(null)
+    val o = parse(text) ?: return null
+    val action = o.optString(KEY_PENDING_ACTION)
+    val payload = o.optString(KEY_PENDING_PAYLOAD)
+    val ts = o.optLong(KEY_PENDING_AT, 0L)
+    if (action.isBlank() || payload.isBlank()) return null
     if (System.currentTimeMillis() - ts > PENDING_TTL_MS) return null
     return Triple(action, payload, ts)
   }
 
   fun clearPendingIfMatches(ctx: Context, callId: String) {
-    val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    val payload = prefs.getString(KEY_PENDING_PAYLOAD, null) ?: return
+    val slot = PhoneRecords.callAction(ctx)
+    val o = parse(slot.get()) ?: return
     val pendingCallId = try {
-      JSONObject(payload).optString("callId")
+      JSONObject(o.optString(KEY_PENDING_PAYLOAD)).optString("callId")
     } catch (_: Exception) {
       ""
     }
-    if (pendingCallId == callId) {
-      prefs.edit()
-        .remove(KEY_PENDING_ACTION)
-        .remove(KEY_PENDING_PAYLOAD)
-        .remove(KEY_PENDING_TS)
-        .apply()
-    }
+    if (pendingCallId == callId) slot.set(null)
+  }
+
+  /** The record of a pending action: `{"v":1,"action","payload","at"}`. */
+  fun pendingRecord(action: String, payload: String, at: Long): String =
+    JSONObject().put("v", 1).put(KEY_PENDING_ACTION, action).put(KEY_PENDING_PAYLOAD, payload)
+      .put(KEY_PENDING_AT, at).toString()
+
+  /** The account a pending action's ring was opened for, or null when it names none. */
+  fun pendingRecipientOf(record: String): String? = try {
+    JSONObject(JSONObject(record).optString(KEY_PENDING_PAYLOAD)).optString("recipientUserId").ifEmpty { null }
+  } catch (_: Exception) {
+    null
+  }
+
+  private fun parse(text: String?): JSONObject? = try {
+    text?.let { JSONObject(it) }
+  } catch (_: Exception) {
+    null
   }
 
   // ---------------------------------------------------------------------------

@@ -123,7 +123,10 @@ describe("an Android notification carries the account its tag mapped to", () => 
     );
     expect(notes).toContain("putExtra(EXTRA_ACCOUNT_ID, accountId)");
     expect(notes).toContain('.put("accountId", accountId)');
-    expect(notes).toContain(".putString(KEY_PENDING_ACCOUNT, accountId)");
+    expect(notes).toContain(".put(KEY_PENDING_ACCOUNT, tap.accountId)");
+    expect(notes).toMatch(
+      /PendingMessageTap\(conversationId, messageId, roomConversationId, type, accountId,/,
+    );
     expect(tap).toContain(
       "MessageNotifications.dispatchToJs(conversationId, messageId, roomConversationId, notifType, accountId)",
     );

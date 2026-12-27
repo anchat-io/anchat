@@ -7,14 +7,14 @@
  * `ntfy`), and the native foreground service (modules/anchat-ntfy) holds one
  * connection to that topic and hands each message to the wake dispatch.
  */
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { startNtfySubscription, stopNtfySubscription } from "anchat-ntfy";
 
 import { ENV } from "@/config/env";
 import { logger } from "@/infrastructure/logger";
 import type { PushChannel } from "../pushTypes";
+import { forgetTopics, topicFor } from "./ntfyTopics";
 
-// Random per-device ntfy topic, persisted per user.
+// Random per-device ntfy topic, one per account on this phone (`ntfyTopics`).
 //
 // WHY RANDOM (privacy): vanilla ntfy topics are unauthenticated-subscribable.
 // The previous deterministic scheme (`ns_{namespace}_u_{userId}`) was
@@ -25,23 +25,13 @@ import type { PushChannel } from "../pushTypes";
 // the server needs no change at all because the topic IS the registered
 // device token (the gateway POSTs to {ntfy_base_url}/{token} verbatim).
 //
-// Keyed per user so multi-account on one device gets isolated topics, and
-// stable across re-logins so the gateway's push_devices row (upserted by
-// device_id) keeps pointing at the topic the foreground service subscribes
-// to (incl. the BootReceiver's persisted copy).
-const NTFY_TOPIC_KEY_PREFIX = "@anchat:ntfy-topic:v1:";
-
-async function getOrCreateNtfyTopic(userId: string): Promise<string> {
-  const key = NTFY_TOPIC_KEY_PREFIX + userId;
-  const existing = await AsyncStorage.getItem(key);
-  // ntfy topic charset/length: ^[-_A-Za-z0-9]{1,64}$ (single segment).
-  if (existing && /^[-_A-Za-z0-9]{1,64}$/.test(existing)) return existing;
-  const { randomBytes } = await import("@/data/crypto/core");
-  const { toHex } = await import("@/data/crypto/utils/encoding");
-  const hex = toHex(randomBytes(16));
-  const topic = `anchat_${hex}`; // 39 chars, single segment — always valid
-  await AsyncStorage.setItem(key, topic);
-  return topic;
+// Kept per user so multi-account on one device gets isolated topics, and
+// stable while the account stays signed in so the gateway's push_devices row
+// (upserted by device_id) keeps pointing at the topic the foreground service
+// subscribes to (incl. the BootReceiver's persisted copy). Sealed: the
+// topic is a secret.
+function getOrCreateNtfyTopic(userId: string): Promise<string> {
+  return topicFor(userId);
 }
 
 /**
@@ -133,10 +123,17 @@ export const pushChannel = {
   syncReceiver: syncNtfySubscriptionToSettings,
   // Stops the foreground subscriber and clears its persisted topic, so a
   // device that stopped receiving stops listening (and BootReceiver won't
-  // resurrect it).
+  // resurrect it). The topics go too, whatever the stop came to: a sign-out
+  // needs none, and a device admitted to push again makes and registers a
+  // new one.
   async stopReceiver() {
-    await stopNtfySubscription();
+    try {
+      await stopNtfySubscription();
+    } finally {
+      await forgetTopics(null);
+    }
   },
+  forgetRegistrations: forgetTopics,
   // The topic is this device's own and never replaced by the transport.
   onRegistrationReplaced: () => () => {},
 } satisfies PushChannel;

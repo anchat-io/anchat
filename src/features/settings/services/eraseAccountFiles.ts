@@ -17,14 +17,19 @@
 
 import { eraseOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
 import { erasePresealedUploads } from "@/shared/presealedMemos";
-import { eraseNotificationDirectory, listNotificationDirectoryAccounts } from "anchat-notify";
+import { eraseNotificationDirectoriesExcept, eraseNotificationDirectory } from "anchat-notify";
 import {
   eraseCallDeclinesOf,
   eraseCallDeclinesOfUnknownAccounts,
 } from "@/calling/native/callDeclineLedger";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  erasePhoneRecordsOf,
+  erasePhoneRecordsOfUnknownAccounts,
+} from "@/infrastructure/notify/phoneRecords";
+import { pushChannel } from "@/channels/push";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import * as FileSystem from "expo-file-system/legacy";
-import { SeedStorage } from "@/data/crypto/mnemonic/SeedStorage";
+import { SeedStorage, type DeviceAccount } from "@/data/crypto/mnemonic/SeedStorage";
 import {
   libraryMediaDirs,
   sentThumbnailsDirFor,
@@ -276,6 +281,9 @@ export async function eraseAccountFiles(accountId: string): Promise<void> {
   // The declines its notification kept to send (Android, sealed): its call and deposit ids go
   // with it, and the record's key once none is left.
   await quietly(() => eraseCallDeclinesOf(accountId));
+  // What its rings, taps and pushes left in the phone's sealed records (Android): its call,
+  // conversation and account ids, and the push topic when it was the account signed in.
+  await quietly(() => erasePhoneRecordsOf(accountId));
   // Inside the guard too: even naming the directories can fail (no cache
   // directory), and this must never stop the teardown that calls it.
   await quietly(async () => {
@@ -300,7 +308,9 @@ export async function eraseAccountFiles(accountId: string): Promise<void> {
 }
 
 /** What the device knows of its accounts, read for the launch sweeps. */
-interface AccountsOnDevice {
+export interface AccountsOnDevice {
+  /** The registered accounts, as the registry read answered them. */
+  accounts: readonly DeviceAccount[];
   /** User ids whose database and files stay; null when that cannot be told. */
   userIds: Set<string> | null;
   /** Root ids whose keys stay. */
@@ -314,9 +324,10 @@ interface AccountsOnDevice {
 
 /**
  * Read which accounts are on this device: the registry, plus the last account
- * signed in (`@anchat:last_account`) — which a registry write that failed would
- * otherwise leave unprotected, losing the account's database on the next
- * launch. THROWS when either cannot be read: "could not tell" is never "none".
+ * signed in (`@anchat:last_account`) and the account of the stored session
+ * (`@anchat:auth_state`, when signed in) — which a registry write that failed
+ * would otherwise leave unprotected, losing the account's database on the next
+ * launch. THROWS when any cannot be read: "could not tell" is never "none".
  * A registry record without its user id makes the user ids untellable (null);
  * its root id still counts.
  */
@@ -345,12 +356,30 @@ async function readAccountsWith(
   let solAddresses: Set<string> | null = accounts.some(a => !a.solAddress)
     ? null
     : new Set(accounts.map(a => a.solAddress as string));
-  const raw = await AsyncStorage.getItem(LAST_ACCOUNT_KEY);
+  const [raw, session] = await Promise.all([
+    phoneStorage.getItem(LAST_ACCOUNT_KEY),
+    phoneStorage.getItem(AUTH_STATE_KEY),
+  ]);
+  // The stored session: an account signed in here is on this phone, whatever the registry
+  // holds of it (its entry not written yet, or lost). Read strictly: a session that does not
+  // parse is "could not tell", and the sweeps stop.
+  // MUTATION: the session not read — the account the launch restores is swept as unknown.
+  if (session !== null) {
+    const stored = JSON.parse(session) as { status?: unknown; userId?: unknown; rootId?: unknown };
+    if (stored.status === "authenticated") {
+      if (typeof stored.rootId === "string") rootIds.push(stored.rootId);
+      if (typeof stored.userId === "string") userIds?.add(stored.userId);
+      else userIds = null;
+      if (typeof stored.rootId !== "string" || !accounts.some(a => a.rootId === stored.rootId)) {
+        solAddresses = null;
+      }
+    }
+  }
   if (raw !== null) {
     const last = JSON.parse(raw) as { userId?: unknown; rootId?: unknown };
     // Written with the account's names by an earlier build: kept to its ids.
     if ("username" in last || "displayName" in last) {
-      await AsyncStorage.setItem(
+      await phoneStorage.setItem(
         LAST_ACCOUNT_KEY,
         JSON.stringify({ userId: last.userId, rootId: last.rootId }),
       );
@@ -364,10 +393,12 @@ async function readAccountsWith(
       solAddresses = null;
     }
   }
-  return { userIds, rootIds, solAddresses };
+  return { accounts, userIds, rootIds, solAddresses };
 }
 
 const LAST_ACCOUNT_KEY = "@anchat:last_account";
+/** The stored session (authStore's): its account is one on this phone. */
+const AUTH_STATE_KEY = "@anchat:auth_state";
 
 /**
  * At launch: delete the database and the files of every account no longer on
@@ -433,6 +464,10 @@ export async function sweepFilesOfUnknownAccounts(
   // and every pending decline goes.
   const onDevice = known;
   await quietly(() => eraseCallDeclinesOfUnknownAccounts(onDevice));
+  // The same for the phone's sealed records of rings, taps and pushes (Android), by the same registry.
+  await quietly(() => erasePhoneRecordsOfUnknownAccounts(onDevice));
+  // And what the app keeps of the push registrations of accounts no longer here (the APK's topics).
+  await quietly(() => pushChannel.forgetRegistrations(onDevice));
 
   const knownSanitized = new Set([...known].map(safeName));
   for (const { dir, names, sanitized } of listed) {
@@ -446,28 +481,46 @@ export async function sweepFilesOfUnknownAccounts(
 }
 
 /**
- * At launch: erase every notification directory but the signed-in account's. A sign-out erases its own, and an erase the platform refused is
- * finished here; the signed-in account's is rewritten from its database when it
- * goes live, so keeping only that one is always safe. The signed-in account is
- * read at the moment of each erase, after the listing, so an account that went
- * live meanwhile is spared. Said in development builds when the listing or an
+ * At launch: erase every notification directory but the signed-in account's. A sign-out erases its
+ * own, and an erase the platform refused is finished here; the signed-in account's is rewritten
+ * from its database when it goes live, so keeping only that one is always safe.
+ *
+ * It waits until the session's restore has answered (`restored`): before it, nobody is signed in
+ * yet, and the signed-in account's directory would be erased and written again a moment later
+ * (its log tag key made anew). Then who is signed in is read in the same turn the erase is asked
+ * for: the module puts directory writes and erases on one chain, so a directory written after
+ * that read is written after the erase, never before it. Said in development builds when the
  * erase fails (the next launch tries again).
  */
 export async function sweepNotificationDirectories(
+  restored: () => Promise<void>,
   signedInUserId: () => string | null,
 ): Promise<void> {
-  let accounts: string[];
-  try {
-    accounts = await listNotificationDirectoryAccounts();
-  } catch (err) {
-    teardownLog.warn("teardown.directory_sweep_unlisted", {
-      error: err instanceof Error ? err.message : String(err),
+  // MUTATION: no wait — before the restore nobody is signed in, and the account's directory goes.
+  await restored();
+  await quietly(() => eraseNotificationDirectoriesExcept(signedInUserId()));
+}
+
+/** The part of the auth store the launch sweep reads: who is signed in, and its changes. */
+interface SessionStatus {
+  getState(): { status: string };
+  subscribe(listener: (state: { status: string }) => void): () => unknown;
+}
+
+/** Who is signed in is known: not `loading`, nor `store_unopenable` (nobody can be told then). */
+const known = (status: string) => status !== "loading" && status !== "store_unopenable";
+
+/** Resolves once the session's restore has answered who is signed in. */
+export function sessionRestored(store: SessionStatus): Promise<void> {
+  if (known(store.getState().status)) return Promise.resolve();
+  return new Promise(resolve => {
+    const unsubscribe = store.subscribe(state => {
+      // MUTATION: an unopenable store taken as an answer — nobody is signed in, the sweep erases.
+      if (!known(state.status)) return;
+      unsubscribe();
+      resolve();
     });
-    return;
-  }
-  for (const id of accounts) {
-    if (id !== signedInUserId()) await quietly(() => eraseNotificationDirectory(id));
-  }
+  });
 }
 
 /**

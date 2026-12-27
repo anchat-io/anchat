@@ -41,15 +41,15 @@ export function useDeviceRegistration({ userId, ready }: UseDeviceRegistrationOp
       try {
         const infra = getLocalFirstInfra();
 
-        // Stable per-install device id. Persist in AsyncStorage so we send the
+        // Stable per-install device id. Persist in the phone store so we send the
         // SAME id on subsequent launches → server upserts instead of duplicating.
         let deviceId: string | null = null;
         try {
-          const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
-          deviceId = await AsyncStorage.getItem(DEVICE_ID_STORAGE_KEY);
+          const phoneStorage = (await import("@/infrastructure/phoneStore/phoneStorage")).default;
+          deviceId = await phoneStorage.getItem(DEVICE_ID_STORAGE_KEY);
           if (!deviceId) {
             deviceId = generateUUID();
-            await AsyncStorage.setItem(DEVICE_ID_STORAGE_KEY, deviceId);
+            await phoneStorage.setItem(DEVICE_ID_STORAGE_KEY, deviceId);
           }
         } catch {
           deviceId = generateUUID();

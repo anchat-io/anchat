@@ -6,7 +6,7 @@
 import React, { useMemo, useCallback, useState, useEffect, useRef } from "react";
 import { View, Text, Platform, Image, DeviceEventEmitter } from "react-native";
 import { PullToRefresh } from "@/ui/PullToRefresh";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import Animated from "react-native-reanimated";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
@@ -194,7 +194,8 @@ export default function WalletScreen() {
   // Load cached addresses for the current rootId (fires once rootId is known).
   useEffect(() => {
     if (!addressesCacheKey) return;
-    AsyncStorage.getItem(addressesCacheKey)
+    phoneStorage
+      .getItem(addressesCacheKey)
       .then((raw: string | null) => {
         if (raw)
           try {
@@ -214,7 +215,7 @@ export default function WalletScreen() {
       evm: activeAccount.addresses.evm || null,
       btc: activeAccount.addresses.bitcoin || null,
     };
-    AsyncStorage.setItem(addressesCacheKey, JSON.stringify(addrs)).catch(() => {});
+    phoneStorage.setItem(addressesCacheKey, JSON.stringify(addrs)).catch(() => {});
   }, [addressesCacheKey, activeAccount]);
 
   // Gate balance fetching on tier — a chain the tier does not unlock gets a null

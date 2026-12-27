@@ -161,6 +161,9 @@ class AnchatNtfyModule : Module() {
       WakeDispatch.ensureChannels(app)
       // A wake after this is not one the process was started for ([WakeTimeline]).
       WakeTimeline.jsStarted = true
+      // Behind: the sealed records are loaded (an earlier build's plaintext taken in and sealed)
+      // and the expired ones go, so no later read on the main thread opens one.
+      PhoneRecords.warm(app)
       // The activity a system-owned call keeps the screen on for.
       CallTelecom.activity = { appContext.currentActivity }
     }
@@ -419,7 +422,7 @@ class AnchatNtfyModule : Module() {
     // (WakeDispatch, whichever transport feeds it) can drop a background wake
     // whose tag maps to a different account on this device (multi-account guard; no wake names an account), and open that account's
     // notification directory.
-    // Pass null/"" to clear (logout). Best-effort, synchronous SharedPreferences.
+    // Pass null/"" to clear (logout). Sealed before the promise resolves (PhoneRecords).
     AsyncFunction("setActiveUser") { userId: String? ->
       WakeDispatch.setActiveUser(context, userId)
     }
@@ -483,6 +486,23 @@ class AnchatNtfyModule : Module() {
     // `accountId` null, the launch sweep: only the declines of accounts not in `keepAccountIds`.
     AsyncFunction("eraseCallDeclines") { accountId: String?, keepAccountIds: List<String>? ->
       CallDeclineLedger.erase(context, accountId, keepAccountIds)
+    }
+
+    // An account leaves this phone: what its rings, taps and pushes left here goes with it
+    // (PhoneRecords.erase). With `accountId` null, the launch sweep: only what belongs to accounts
+    // not in `keepAccountIds`.
+    AsyncFunction("erasePhoneRecords") { accountId: String?, keepAccountIds: List<String>? ->
+      PhoneRecords.erase(context, accountId, keepAccountIds)
+    }
+
+    // The newest position of the account's own feed this phone told a notification of (null:
+    // none recorded), and its advance (never back): a sealed record of the phone ([FeedTold]),
+    // erased with its account (PhoneRecords.erase).
+    AsyncFunction("feedToldThrough") { accountId: String ->
+      FeedTold.toldThrough(context, accountId)
+    }
+    AsyncFunction("advanceFeedToldThrough") { accountId: String, seq: Long ->
+      FeedTold.advance(context, accountId, seq)
     }
 
     // Post the incoming-call full-screen-intent for a call that arrived over WS

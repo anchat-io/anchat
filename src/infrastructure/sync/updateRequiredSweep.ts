@@ -30,11 +30,11 @@
  * own pass: this sweep moves its rows, it does not reopen them.
  *
  * Where the last build is kept: the account's boot flags, per-account
- * AsyncStorage (as the backfill's). A sign-out clears it, and the next boot then
+ * phone-store keys (as the backfill's). A sign-out clears it, and the next boot then
  * sweeps — harmless.
  */
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 import type { Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
@@ -65,7 +65,7 @@ export async function sweepUpdateRequiredAfterUpdate(
     return { kind: "build-unknown" };
   }
   const key = lastRunBuildKey(deps.userId);
-  const last = await AsyncStorage.getItem(key);
+  const last = await phoneStorage.getItem(key);
   if (last === deps.runningBuild) return { kind: "same-build" };
 
   const now = (deps.nowIso ?? (() => new Date().toISOString()))();
@@ -82,7 +82,7 @@ export async function sweepUpdateRequiredAfterUpdate(
     );
     return found?.n ?? 0;
   });
-  await AsyncStorage.setItem(key, deps.runningBuild);
+  await phoneStorage.setItem(key, deps.runningBuild);
   logger.info("messages.update_sweep", {
     from_build: last,
     to_build: deps.runningBuild,

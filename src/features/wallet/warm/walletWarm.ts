@@ -23,7 +23,7 @@
  * foreground burst — first paint, sync, the archive reopen — and every read and
  * lane turn of that burst, scheduled on the same thread, ran 3-6x slower (window
  * reads 600-980 ms for ~150, the reopen waiting 10 s for the write lane). The
- * scan holds no lane turn itself (the SDK's ledger lives in AsyncStorage,
+ * scan holds no lane turn itself (the SDK's ledger lives in the phone store,
  * `PrefixedWalletStorage`); it holds the thread the lane is driven from. Bitcoin
  * is the wallet screen's: it scans when the wallet is opened (`fetchBtcBalance`,
  * at most once per `BTC_SCAN_INTERVAL_MS`), and until then the screen shows the

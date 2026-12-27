@@ -67,15 +67,17 @@
  * The ledger holds only rootIds — the same identifier the surviving items are
  * named after. It is not free, though: surviving Keychain items are
  * indistinguishable from a live account, whereas this records THAT a
- * destruction was attempted and did not finish, in unencrypted storage. Under
- * the duress model that is new information for a forensic reader. The window is
- * short and permanent residue is worse, so the tradeoff holds — but it is a
- * tradeoff, not a freebie. Entries are removed the moment a purge completes.
+ * destruction was attempted and did not finish. It is kept in the phone store,
+ * encrypted at rest: a copy of the app's files does not read it, but code that
+ * runs as the app on a phone unlocked since boot does. Under the duress model
+ * that is new information for a forensic reader. The window is short and
+ * permanent residue is worse, so the tradeoff holds — but it is a tradeoff, not
+ * a freebie. Entries are removed the moment a purge completes.
  */
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 /**
- * Exported so the AsyncStorage sweeps can spare it. A sweep that deletes this
+ * Exported so the phone-store sweeps can spare it. A sweep that deletes this
  * key drops the retry silently, which is indistinguishable from the residue
  * never having existed.
  */
@@ -83,7 +85,7 @@ export const PENDING_PURGE_KEY = "@anchat:pending-purge:v1";
 
 /**
  * The directories an account left that are still owed an erase, by `userId`. Exported for the same reason as `PENDING_PURGE_KEY`: the
- * AsyncStorage sweeps spare it.
+ * phone-store sweeps spare it.
  */
 export const PENDING_ERASE_KEY = "@anchat:pending-erase:v1";
 
@@ -108,7 +110,7 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
 
 async function readLedger(key: string = PENDING_PURGE_KEY): Promise<Ledger> {
   try {
-    const raw = await AsyncStorage.getItem(key);
+    const raw = await phoneStorage.getItem(key);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     // A corrupt blob must not make the ledger permanently unusable — treat it
@@ -122,10 +124,10 @@ async function readLedger(key: string = PENDING_PURGE_KEY): Promise<Ledger> {
 
 async function writeLedger(ledger: Ledger, key: string = PENDING_PURGE_KEY): Promise<void> {
   if (Object.keys(ledger).length === 0) {
-    await AsyncStorage.removeItem(key);
+    await phoneStorage.removeItem(key);
     return;
   }
-  await AsyncStorage.setItem(key, JSON.stringify(ledger));
+  await phoneStorage.setItem(key, JSON.stringify(ledger));
 }
 
 /** Record that this account's wipe is in progress or unfinished. */
@@ -234,7 +236,7 @@ export function finishPendingErase(userId: string, erase: () => Promise<void>): 
 
 /**
  * The removals a Forget signed and the server has not answered yet. Spared
- * by the AsyncStorage sweeps like the two keys above.
+ * by the phone-store sweeps like the two keys above.
  */
 export const PENDING_SELF_REVOKE_KEY = "@anchat:pending-self-revoke:v1";
 
@@ -285,7 +287,7 @@ export const UNREADABLE_SELF_REVOKE_LEDGER = "*";
  * drop, since nothing can send it).
  */
 async function readSelfRevokeLedger(): Promise<{ ledger: SelfRevokeLedger; unreadable: string[] }> {
-  const raw = await AsyncStorage.getItem(PENDING_SELF_REVOKE_KEY);
+  const raw = await phoneStorage.getItem(PENDING_SELF_REVOKE_KEY);
   if (!raw) return { ledger: {}, unreadable: [] };
   let parsed: unknown;
   try {
@@ -311,10 +313,10 @@ async function readSelfRevokeLedger(): Promise<{ ledger: SelfRevokeLedger; unrea
 
 async function writeSelfRevokeLedger(ledger: SelfRevokeLedger): Promise<void> {
   if (Object.keys(ledger).length === 0) {
-    await AsyncStorage.removeItem(PENDING_SELF_REVOKE_KEY);
+    await phoneStorage.removeItem(PENDING_SELF_REVOKE_KEY);
     return;
   }
-  await AsyncStorage.setItem(PENDING_SELF_REVOKE_KEY, JSON.stringify(ledger));
+  await phoneStorage.setItem(PENDING_SELF_REVOKE_KEY, JSON.stringify(ledger));
 }
 
 /**

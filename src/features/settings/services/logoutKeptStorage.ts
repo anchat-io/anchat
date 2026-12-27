@@ -1,5 +1,5 @@
 /**
- * What a sign-out keeps in AsyncStorage (`clearAllCaches`): everything else is
+ * What a sign-out keeps in the phone store (`clearAllCaches`): everything else is
  * swept. Its own module so the rule can be read — and held by a spec — without
  * the teardown and everything it reaches (a phone signed out from
  * its admission screen must come back on the same device key, so the key's
@@ -27,10 +27,11 @@ import {
 // Not kept: the active-wallet pointer. It names the account signed in on this
 // device, so a sign-out sweeps it; the registry keeps the account for
 // the picker, and a sign-in or a picker tap sets it again.
-const KEPT_PREFIXES: readonly string[] = [
+export const KEPT_PREFIXES: readonly string[] = [
   "wallet:", // Root Wallet SDK data (legacy)
   "wallet_", // Root Wallet SDK data (prefixed per rootId)
-  "anchat-device-accounts-v5", // Device account registry
+  "anchat-device-accounts-v5", // Device account registry of older builds (migrated on read)
+  "anchat-device-attributes-v1", // What the account list shows (tier, waiting), by root id
   "anchat-confirmed-v5_", // Seed confirmation flags
   "anchat-fingerprint-v5_", // Encryption key fingerprints
   "anchat-wallet-list-v5", // Wallet list
@@ -68,7 +69,7 @@ const KEPT_PREFIXES: readonly string[] = [
   INTRO_OFFER_SEEN_PREFIX,
 ];
 
-/** Does a sign-out keep this AsyncStorage key? */
+/** Does a sign-out keep this phone-store key? */
 export function keptBySignOut(key: string): boolean {
   return KEPT_PREFIXES.some(prefix => key.startsWith(prefix));
 }

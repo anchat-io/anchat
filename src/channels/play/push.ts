@@ -30,5 +30,7 @@ export const pushChannel = {
   async stopReceiver() {
     await deleteFcmToken();
   },
+  // Nothing of the transport is kept by the app.
+  async forgetRegistrations() {},
   onRegistrationReplaced: listener => addFcmTokenListener(() => listener()),
 } satisfies PushChannel;

@@ -218,17 +218,20 @@ describe("the store never holds the names in plaintext", () => {
   );
   const swift = read("modules/anchat-notify/ios/NotificationDirectoryStore.swift");
 
-  it("Android seals with AES-GCM under a non-exportable Keystore key, binding the account id", () => {
+  it("Android seals with AES-GCM under a non-exportable Keystore key, the account inside the seal", () => {
     expect(android).toContain('"AES/GCM/NoPadding"');
     expect(android).toContain('"AndroidKeyStore"');
-    expect(android).toContain("updateAAD(accountId.toByteArray");
+    expect(android).toContain('private const val AAD = "anchat-notify-directory-v2"');
+    expect(android).toContain('cipher.doFinal("$accountId\\n$json".toByteArray(Charsets.UTF_8))');
     expect(android).not.toMatch(/writeText|FileWriter|\.writeBytes\(json/);
     expect(android).not.toContain("setUserAuthenticationRequired(true)");
   });
 
   it("iOS seals with AES-GCM in the App Group container under a shared-keychain key readable after first unlock", () => {
     expect(swift).toContain("AES.GCM.seal(");
-    expect(swift).toContain("authenticating: Data(accountId.utf8)");
+    expect(swift).toContain(
+      'Data("\\(accountId)\\n\\(json)".utf8), using: sealingKey, authenticating: additionalData',
+    );
     expect(swift).toContain(
       "add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly",
     );
@@ -293,7 +296,7 @@ describe("review fixes held at the source", () => {
     "modules/anchat-notify/android/src/main/java/expo/modules/anchatnotify/NotificationDirectoryStore.kt",
   );
   const directory = read(`${NTFY}/WakeDirectory.kt`);
-  const erase = store.slice(store.indexOf("fun erase(ctx"));
+  const erase = store.slice(store.indexOf("private fun destroyAccountFile(ctx"));
 
   it("an Android erase deletes the key BEFORE the file, and eraseAll sweeps orphan aliases by prefix", () => {
     const body = erase.slice(0, erase.indexOf("\n  }\n"));
@@ -368,20 +371,30 @@ describe("a subscription is never started without its account", () => {
       service.indexOf("fun persistConfig"),
       service.indexOf("fun clearConfig"),
     );
-    expect(persist).toContain(".putString(KEY_TOPIC, topic)");
+    expect(persist).toContain(
+      "PhoneRecords.pushSubscription(ctx).set(PhoneRecords.Subscription(baseUrl, topic, appName).record())",
+    );
     // MUTATION: the start no longer recording the account - a wake after it is composed with no names.
-    expect(persist).toContain("WakeDispatch.setActiveUser(ctx, userId)");
-    expect(persist).toContain("WakeDispatch.setAppName(ctx, appName)");
-    expect(service).toMatch(/fun clearConfig[^}]*\.clear\(\)/);
+    expect(persist).toContain("WakeDispatch.setState(ctx, userId, appName)");
+    // A stop clears the subscription's record only.
+    expect(service).toMatch(
+      /fun clearConfig\(ctx: Context\) \{\s*PhoneRecords\.pushSubscription\(ctx\)\.set\(null\)\s*\}/,
+    );
     expect(service).toContain("persistConfig(this, baseUrl, topic, appName, userId)");
-    // Its own file: the subscription's clear cannot reach it.
-    expect(dispatch).toContain('private const val PREFS = "anchat_wake"');
-    expect(service).toContain('private const val PREFS = "anchat_ntfy"');
+    // Its own record: the subscription's clear cannot reach it.
+    expect(dispatch).toContain("PhoneRecords.wakeState(ctx)");
+    expect(dispatch).not.toContain("pushSubscription");
   });
 
   it("a restart without the account in hand (boot, system restart) takes the recorded one, and none is no service", () => {
-    expect(service).toContain(
-      'intent?.getStringExtra(EXTRA_USER_ID) ?: WakeDispatch.activeUser(this) ?: ""',
+    const saved = service.slice(
+      service.indexOf("private fun startSaved()"),
+      service.indexOf("private fun startStreaming()"),
+    );
+    expect(saved).toContain("WakeDispatch.State.parse(wake.get()).activeUserId");
+    expect(saved).toMatch(/if \(saved != null && userId != null\) \{/);
+    expect(saved).toMatch(
+      /\(subscription\.loaded\(\) && saved == null\) \|\| \(wake\.loaded\(\) && userId == null\)\) \{\s*Log\.w\([^\n]*\n\s*withContext\(Dispatchers\.Main\) \{ stopEverything\(\) \}/,
     );
     expect(service).toMatch(
       /topic\.isBlank\(\) \|\| userId\.isBlank\(\)\) \{\s*Log\.w\([^\n]*\n\s*stopEverything\(\)/,
@@ -439,7 +452,7 @@ describe("a stream that was down catches the mailbox up once it reopens", () => 
       service.indexOf("private fun startStreaming"),
       service.indexOf("private suspend fun streamOnce"),
     );
-    expect(loop).toMatch(/catchUpOnOpen = true\s*\n\s*while \(isActive\)/);
+    expect(loop).toMatch(/catchUpOnOpen = true\s*\n\s*while \(coroutineContext\.isActive\)/);
     expect(loop.slice(loop.indexOf("catch (e: Exception)"))).toMatch(/catchUpOnOpen = true/);
     const once = service.slice(
       service.indexOf("private suspend fun streamOnce"),

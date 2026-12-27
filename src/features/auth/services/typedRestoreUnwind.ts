@@ -38,7 +38,7 @@
  * Never throws.
  */
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { ACTIVE_WALLET_KEY, SeedStorage } from "@/data/crypto/mnemonic/SeedStorage";
 import { walletStorage } from "@/infrastructure/sdk/PrefixedWalletStorage";
 import { getConnectionLayer } from "@/infrastructure/sync/connection/ConnectionLayer";
@@ -71,7 +71,7 @@ export async function noteBeforeTypedRestore(): Promise<BeforeTypedRestore> {
   try {
     // Not SeedStorage.getActiveWallet: it answers a failed read as "none",
     // and "none" would remove the pointer.
-    activeWallet = { read: true, rootId: await AsyncStorage.getItem(ACTIVE_WALLET_KEY) };
+    activeWallet = { read: true, rootId: await phoneStorage.getItem(ACTIVE_WALLET_KEY) };
   } catch (err) {
     logger.warn("auth.restore.active_wallet_unread", {
       error: err instanceof Error ? err.message : String(err),
@@ -150,8 +150,8 @@ export async function unwindTypedRestore(input: {
     const target = back(before.activeWallet.rootId);
     if (target) {
       await SeedStorage.setActiveWallet(target);
-    } else if ((await AsyncStorage.getItem(ACTIVE_WALLET_KEY)) === rootId) {
-      await AsyncStorage.removeItem(ACTIVE_WALLET_KEY);
+    } else if ((await phoneStorage.getItem(ACTIVE_WALLET_KEY)) === rootId) {
+      await phoneStorage.removeItem(ACTIVE_WALLET_KEY);
     }
   });
 

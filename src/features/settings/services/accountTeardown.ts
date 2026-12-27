@@ -21,6 +21,7 @@
 
 import { eraseNotificationDirectory } from "anchat-notify";
 import { eraseCallDeclinesOf } from "@/calling/native/callDeclineLedger";
+import { erasePhoneRecordsOf } from "@/infrastructure/notify/phoneRecords";
 import { clearNtfyMessageNotifications } from "anchat-ntfy";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
@@ -47,7 +48,7 @@ import type { SqlArg } from "@/infrastructure/db/types";
 import { groupFlowsOf } from "@/core/use-cases/groups/groupFlowsRuntime";
 import { leaveGroupsBeforeVanish } from "@/core/use-cases/groups/vanishProof";
 import { toBase64 } from "@/data/crypto/utils/encoding";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { armPendingPurge } from "@/shared/purgeLedger";
 import { keptBySignOut } from "./logoutKeptStorage";
 import { whileVanishing } from "@/shared/vanishInProgress";
@@ -191,7 +192,7 @@ export interface LogoutForgetOptions {
 export type TeardownRun = "ran" | "joined";
 
 /**
- * Clear caches + AsyncStorage (preserving wallet SDK data) + in-memory message
+ * Clear caches + the phone store (preserving wallet SDK data) + in-memory message
  * caches + SYNCED outbox rows. Shared by plain logout and Forget.
  */
 export async function clearAllCaches(): Promise<void> {
@@ -203,11 +204,11 @@ export async function clearAllCaches(): Promise<void> {
       console.warn("[Teardown] Could not clear KeyStore:", error);
     }
 
-    // Clear AsyncStorage BUT preserve what a sign-out keeps (`logoutKeptStorage`).
-    const allKeys = await AsyncStorage.getAllKeys();
+    // Clear the phone store BUT preserve what a sign-out keeps (`logoutKeptStorage`).
+    const allKeys = await phoneStorage.getAllKeys();
     const keysToRemove = allKeys.filter(key => !keptBySignOut(key));
     if (keysToRemove.length > 0) {
-      await AsyncStorage.multiRemove(keysToRemove);
+      await phoneStorage.multiRemove(keysToRemove);
     }
 
     // The outbox is NOT pruned here. This used to delete every SYNCED
@@ -231,6 +232,10 @@ export async function clearAllCaches(): Promise<void> {
     // (The group-info room strip is cleared by clearMessageCaches above. A
     // chat's sender rows ride on its messages, so the warm window cache cleared
     // there holds them: there is no store of senders of its own.)
+
+    // Last, so a failure here clears everything above all the same: the rows the sweep
+    // removed leave the phone store's log too.
+    await phoneStorage.compact();
   } catch (error) {
     console.error("[Teardown] Error clearing caches:", error);
     throw error;
@@ -764,7 +769,7 @@ async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntr
     }
 
     // Tell the server to revoke this device's refresh tokens. Must happen BEFORE
-    // we wipe AsyncStorage / lock the wallet. Swallows network errors internally.
+    // we wipe the phone store / lock the wallet. Swallows network errors internally.
     // A removed device's session is revoked at the gateway: the server is not
     // told, and the session's tokens on this device are cleared all the same.
     const serverLogout = !recordRemovedSkip("server_logout");
@@ -897,6 +902,13 @@ async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntr
       } catch (error) {
         teardownLog.error("teardown.call_declines_not_erased", error);
       }
+      // What its rings, taps and pushes left in the phone's sealed records (Android) goes too. A
+      // refusal is finished by the sweep.
+      try {
+        await erasePhoneRecordsOf(userId);
+      } catch (error) {
+        teardownLog.error("teardown.phone_records_not_erased", error);
+      }
     }
 
     // Local-DB wipe runs ONLY on Forget (and Vanish) — NOT on plain logout.
@@ -983,7 +995,7 @@ async function runLogoutAndForget(opts: LogoutForgetOptions, entry: TeardownEntr
           // and the active-wallet pointer. Shared with the vanish teardown so a
           // step added in one is added for both. Group keys are not
           // here: `clearAllCaches()` above already cleared them, before its own
-          // AsyncStorage sweep could destroy their index. Throws only after
+          // phone-store sweep could destroy their index. Throws only after
           // attempting every step; the enclosing catch logs and continues,
           // because an aborted wipe strands more than a partial one.
           //
@@ -1617,7 +1629,7 @@ async function eraseVanishedAccountOnce(opts: EraseVanishedOptions): Promise<voi
     // already torn down. One resolution, one
     // cleanup. This used to be followed by a second, inline copy of the same
     // deletions, which was not the safety net its comment claimed: it ran AFTER
-    // the service's AsyncStorage sweep had destroyed `@anchat:group-key-list`,
+    // the service's phone-store sweep had destroyed `@anchat:group-key-list`,
     // so its `clearPersisted()` could only ever find zero keys. Do not restore
     // it — add steps to purgeWalletArtifacts instead.
     await vanishUserAccount(userId, rootIdForCleanup || null, writersStopped);

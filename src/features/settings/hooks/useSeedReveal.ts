@@ -6,7 +6,7 @@
  *   3. Auto-hide after `autoHideMs` (default 60s), counted in wall-clock time,
  *      so time spent outside the app counts too
  *   4. The mnemonic words live in a `useRef` only — never in React state,
- *      never in any global store, never in AsyncStorage.
+ *      never in any global store, never in the phone store.
  *
  * The phrase is read from the Root Wallet SDK (`getMnemonic`), which holds the
  * only copy; the app writes none. An account imported from a

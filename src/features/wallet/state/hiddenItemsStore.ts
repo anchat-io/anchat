@@ -6,11 +6,11 @@
  *   • explicit "hidden" — user manually hid it
  *   • no preference     — fall back to spam auto-detection
  *
- * Persisted in AsyncStorage so preferences survive app restarts.
+ * Persisted in the phone store so preferences survive app restarts.
  */
 
 import { useSyncExternalStore, useCallback } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import type { WalletChain } from "@/features/subscription/gates";
 
 const STORAGE_KEY = "@anchat:wallet-item-visibility-v1";
@@ -35,10 +35,11 @@ function emit() {
   listeners.forEach(l => l());
 }
 function persist() {
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(state)).catch(() => {});
+  phoneStorage.setItem(STORAGE_KEY, JSON.stringify(state)).catch(() => {});
 }
 
-AsyncStorage.getItem(STORAGE_KEY)
+phoneStorage
+  .getItem(STORAGE_KEY)
   .then(raw => {
     if (!raw) return;
     try {

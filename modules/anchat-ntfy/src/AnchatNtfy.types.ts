@@ -302,6 +302,16 @@ export interface IAnchatNtfy {
    * go, and those that name no account stay. Nothing left: record and key go.
    */
   eraseCallDeclines(accountId: string | null, keepAccountIds: string[] | null): Promise<void>;
+  /**
+   * An account leaves this phone: what its rings, taps and pushes left in the phone's sealed
+   * records goes (`PhoneRecords.erase`). With `accountId` null, the launch sweep: only what names an
+   * account not in `keepAccountIds` goes; what names no account stays.
+   */
+  erasePhoneRecords(accountId: string | null, keepAccountIds: string[] | null): Promise<void>;
+  /** The account's told feed position (a sealed record of the phone), null when none was recorded. */
+  feedToldThrough(accountId: string): Promise<number | null>;
+  /** Moves the account's told feed position forward to `seq`, never back. */
+  advanceFeedToldThrough(accountId: string, seq: number): Promise<void>;
   /** The unsettled call launch (synchronous), or null. */
   pendingCallLaunch(): NtfyCallLaunch | null;
   /**

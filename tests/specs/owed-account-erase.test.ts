@@ -301,6 +301,18 @@ describe("the notification directory is part of the debt", () => {
     expect(notify.__directories.has(USER)).toBe(true);
   });
 
+  it("a look the keystore cannot answer is an error too: could not tell is not gone", async () => {
+    const holds = jest
+      .spyOn(
+        notify as unknown as { hasNotificationDirectory: () => Promise<boolean> },
+        "hasNotificationDirectory",
+      )
+      .mockRejectedValueOnce(new Error("keystore busy"));
+    // MUTATION: a failed look read as "not there" — the debt is paid while the directory may stay.
+    await expect(eraseAccountDirectories(USER)).rejects.toThrow("keystore busy");
+    holds.mockRestore();
+  });
+
   it("is paid on the retry, and another account's directory is untouched", async () => {
     notify.__directories.set(USER, "{}");
     notify.__directories.set(OTHER, "{}");

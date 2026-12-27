@@ -67,7 +67,7 @@ function row(over: Partial<OwnDeviceAdmissionRow>): OwnDeviceAdmissionRow {
 
 beforeEach(async () => {
   await AsyncStorage.clear();
-  await SeedStorage.addDeviceAccount({ rootId: ROOT, userId: USER, username: "ann" });
+  await SeedStorage.registerDeviceAccount({ rootId: ROOT, userId: USER, username: "ann" });
 });
 
 afterEach(() => {
@@ -90,7 +90,7 @@ describe("the registry's record of what an account waits for", () => {
     });
 
     // A later sign-in's merge keeps it: only a member's pass clears it.
-    await SeedStorage.addDeviceAccount({ rootId: ROOT, displayName: "Ann" });
+    await SeedStorage.updateDeviceAccount({ rootId: ROOT, displayName: "Ann" });
     expect((await entry())?.waiting).toEqual({ kind: "recovery", executeAfterMs: READY_AT });
 
     // MUTATION: clearing through the merge (`addDeviceAccount` skips undefined)
@@ -140,7 +140,7 @@ describe("the picker row of a waiting account", () => {
 
   it("is carried from the registry, and a member's row carries none", async () => {
     await SeedStorage.setDeviceAccountWaiting(ROOT, { kind: "join" });
-    await SeedStorage.addDeviceAccount({ rootId: "rootmember", userId: "u2", username: "bob" });
+    await SeedStorage.registerDeviceAccount({ rootId: "rootmember", userId: "u2", username: "bob" });
     const rows = await pickerAccountsOf(await SeedStorage.readDeviceAccountsStrict());
     expect(rows.find(r => r.rootId === ROOT)?.waitingLabel).toBe("Waiting for approval");
     expect(rows.find(r => r.rootId === "rootmember")?.waitingLabel).toBeUndefined();
@@ -169,7 +169,7 @@ describe("Use another account", () => {
       storage = require("@/data/crypto/mnemonic/SeedStorage").SeedStorage;
       raw = require("@react-native-async-storage/async-storage").default;
     });
-    await storage.addDeviceAccount({ rootId: ROOT, userId: USER, username: "ann" });
+    await storage.registerDeviceAccount({ rootId: ROOT, userId: USER, username: "ann" });
     const deps = { lockWallet: () => undefined, navigate: () => undefined };
     return { mod, calls, deps, storage, raw };
   }

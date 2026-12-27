@@ -142,7 +142,7 @@ describe("what the client does not ask for until the device serves the account",
 
   it("does not start it from the init paths", () => {
     const restore = provider.slice(provider.indexOf("const tryInitializeEncryption = async"));
-    expect(restore.slice(0, restore.indexOf("const restore = async"))).not.toContain(
+    expect(restore.slice(0, restore.indexOf("const restore ="))).not.toContain(
       "syncEncryptionToNetwork",
     );
   });

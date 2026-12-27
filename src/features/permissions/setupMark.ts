@@ -6,10 +6,10 @@
  *
  * One mark per ACCOUNT on the install (`perm_setup.v2.<rootId>`): a second account
  * signed in on the same phone is shown the step too (the mark
- * was per install and a second account never saw it). Kept in AsyncStorage, the
- * app sandbox an uninstall erases, because it stands for OS permissions that an
- * uninstall resets too: a Keychain item would outlive the app on iOS and skip the
- * step on a reinstall. A sign-out and a Vanish of another account keep it
+ * was per install and a second account never saw it). Kept in the phone store,
+ * a row in its file, which is in the app sandbox an uninstall erases, because it
+ * stands for OS permissions that an uninstall resets too: a Keychain item would
+ * outlive the app on iOS and skip the step on a reinstall. A sign-out and a Vanish of another account keep it
  * (`logoutKeptStorage`, `vanishUserService`); the account's own erase removes it
  * (`purgeWalletArtifacts`, by rootId).
  *
@@ -18,7 +18,7 @@
  * and an unknown mark never shows the step (not knowing whether the owner was told
  * is not permission to tell them again).
  */
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 /** Every account's mark starts with this; the sweeps keep it by prefix. */
 export const PERMISSIONS_SETUP_PREFIX = "perm_setup.v2.";
@@ -45,7 +45,7 @@ export class PermissionsSetupMarkCorruptError extends Error {
 export const LEGACY_PERMISSIONS_SETUP_KEY = "perm_setup.v1";
 
 async function migrateLegacyMark(rootId: string): Promise<boolean> {
-  const legacy = await AsyncStorage.getItem(LEGACY_PERMISSIONS_SETUP_KEY);
+  const legacy = await phoneStorage.getItem(LEGACY_PERMISSIONS_SETUP_KEY);
   if (legacy === null) return false;
   if (legacy !== DONE_VALUE) throw new PermissionsSetupMarkCorruptError();
   // The registry read throws rather than answer "no accounts": a mark not written for an account
@@ -53,13 +53,13 @@ async function migrateLegacyMark(rootId: string): Promise<boolean> {
   const { SeedStorage } = await import("@/data/crypto/mnemonic/SeedStorage");
   const accounts = await SeedStorage.readDeviceAccountsStrict();
   const roots = new Set([rootId, ...accounts.map(a => a.rootId).filter(Boolean)]);
-  for (const root of roots) await AsyncStorage.setItem(permissionsSetupKey(root), DONE_VALUE);
-  await AsyncStorage.removeItem(LEGACY_PERMISSIONS_SETUP_KEY);
+  for (const root of roots) await phoneStorage.setItem(permissionsSetupKey(root), DONE_VALUE);
+  await phoneStorage.removeItem(LEGACY_PERMISSIONS_SETUP_KEY);
   return true;
 }
 
 export async function isPermissionsSetupDone(rootId: string): Promise<boolean> {
-  const raw = await AsyncStorage.getItem(permissionsSetupKey(rootId));
+  const raw = await phoneStorage.getItem(permissionsSetupKey(rootId));
   if (raw === DONE_VALUE) return true;
   if (raw !== null) throw new PermissionsSetupMarkCorruptError();
   // MUTATION: no migration — every member who answered the step under v1 is asked again.
@@ -82,11 +82,11 @@ export function subscribePermissionsSetupMark(listener: () => void): () => void 
 
 /** The step was answered (or had nothing to ask) for this account on this install. */
 export async function markPermissionsSetupDone(rootId: string): Promise<void> {
-  await AsyncStorage.setItem(permissionsSetupKey(rootId), DONE_VALUE);
+  await phoneStorage.setItem(permissionsSetupKey(rootId), DONE_VALUE);
   for (const listener of [...markListeners]) listener();
 }
 
 /** The account's erase (`purgeWalletArtifacts`): its mark goes with it. */
 export async function erasePermissionsSetupMark(rootId: string): Promise<void> {
-  await AsyncStorage.removeItem(permissionsSetupKey(rootId));
+  await phoneStorage.removeItem(permissionsSetupKey(rootId));
 }

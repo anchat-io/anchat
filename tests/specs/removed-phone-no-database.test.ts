@@ -218,7 +218,7 @@ describe("a removed phone with no database for the account", () => {
   });
 
   it("compares the account's id when the device registry knows it", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: ROOT, userId: alice.userId } as never);
+    await SeedStorage.registerDeviceAccount({ rootId: ROOT, userId: alice.userId } as never);
     const did = await deviceIdOfSigner(await deviceSignerFor(ADDRESS));
 
     expect(
@@ -292,7 +292,7 @@ describe("a removed phone with no database for the account", () => {
   it("never erases on a statement while its own roster lists it — open or signed out", async () => {
     // Any seed holder signs this statement. The phone's own verified roster
     // says it stands: the roster decides, never the statement.
-    await SeedStorage.addDeviceAccount({ rootId: ROOT, userId: alice.userId } as never);
+    await SeedStorage.registerDeviceAccount({ rootId: ROOT, userId: alice.userId } as never);
     const did = await deviceIdOfSigner(await deviceSignerFor(ADDRESS));
     mockStanding = { kind: "member" };
 

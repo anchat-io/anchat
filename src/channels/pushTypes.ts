@@ -57,6 +57,12 @@ export interface PushChannel {
    */
   stopReceiver(): Promise<void>;
   /**
+   * What the app keeps of this device's registrations goes for every account but `keep`; with
+   * null, for all. The launch sweep passes the accounts on this phone, so an erase cut short is
+   * finished.
+   */
+  forgetRegistrations(keep: ReadonlySet<string> | null): Promise<void>;
+  /**
    * The transport replaced this device's address while the app runs: the
    * listener registers again. Returns the disposer.
    */

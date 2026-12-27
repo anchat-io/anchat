@@ -17,7 +17,7 @@
  */
 
 import { useEffect } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { SeedStorage } from "@/data/crypto";
 import { useInfra } from "@/presentation/hooks/useInfraReactivity";
 import { subscribeLockAppState } from "@/features/auth/appLock/lockAppStateSource";
@@ -77,7 +77,7 @@ export function useBackgroundWarm({ userId, ready }: UseBackgroundWarmOptions): 
               cachedAddresses: async (): Promise<WalletWarmAddresses | null> => {
                 const rootId = await SeedStorage.getActiveWallet();
                 if (!rootId) return null;
-                const raw = await AsyncStorage.getItem(walletAddressesCacheKey(rootId));
+                const raw = await phoneStorage.getItem(walletAddressesCacheKey(rootId));
                 return raw ? (JSON.parse(raw) as WalletWarmAddresses) : null;
               },
               fetchSol: async address => (await fetchSolanaTokens(address)).tokens,

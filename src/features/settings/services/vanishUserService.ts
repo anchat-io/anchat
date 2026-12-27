@@ -19,7 +19,7 @@ import {
   INTRO_OFFER_SEEN_PREFIX,
   PENDING_WELCOME_PREFIX,
 } from "@/features/subscription/trialWelcome/pendingWelcome";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { vanishUserMessages } from "./vanishMessagesService";
 import { purgeWalletArtifactsDurable } from "./walletArtifacts";
 import {
@@ -112,10 +112,10 @@ export async function vanishUserAccount(
       // Deliberately unreported: the launch sweep finishes it.
     }
 
-    // Persisted group keys. MUST run before the AsyncStorage sweep
+    // Persisted group keys. MUST run before the phone-store sweep
     // further down: those keys live in SecureStore under names built from
     // rootId + conversation + key version, and the ONLY index of those names is
-    // `@anchat:group-key-list` in AsyncStorage — expo-secure-store has no
+    // `@anchat:group-key-list` in the phone store — expo-secure-store has no
     // enumeration API. Without this the keys would only be deleted by the
     // launch sweep; with it they go now. The sweep below protects that entry,
     // so a key the Keychain refuses here stays named for the launch
@@ -203,16 +203,17 @@ export async function vanishUserAccount(
     // cleared by the next bootstrap. Nothing to do here in the local-first
     // architecture.
 
-    // Clear AsyncStorage — but preserve OTHER wallets' data
+    // Clear the phone store — but preserve OTHER wallets' data
     // Only remove keys that are NOT prefixed with wallet_ (those belong to other accounts)
     // and NOT device-level account registry
     // Guarded on its own, like every step here: a throw would skip the file
     // erase and the session clear below, and surface as a failed vanish.
     try {
-      const asyncKeys = await AsyncStorage.getAllKeys();
+      const asyncKeys = await phoneStorage.getAllKeys();
       const protectedPrefixes = [
         "wallet_", // SDK data for ALL wallets (per-rootId namespaced)
-        "anchat-device-accounts-v5", // Device account registry
+        "anchat-device-accounts-v5", // Device account registry of older builds (migrated on read)
+        "anchat-device-attributes-v1", // What the account list shows, by root id
         "anchat-seed-v5_", // Seeds (per-rootId)
         "anchat-confirmed-v5_", // Confirmation flags
         "anchat-fingerprint-v5_", // Fingerprints
@@ -249,8 +250,10 @@ export async function vanishUserAccount(
         key => !protectedPrefixes.some(prefix => key.startsWith(prefix)),
       );
       if (keysToRemove.length > 0) {
-        await AsyncStorage.multiRemove(keysToRemove);
+        await phoneStorage.multiRemove(keysToRemove);
       }
+      // The removed rows' earlier images leave the store's log too.
+      await phoneStorage.compact();
     } catch {
       // Deliberately unreported.
     }

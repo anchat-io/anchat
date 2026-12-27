@@ -110,11 +110,20 @@ describe("the badge base the iPhone extension adds to", () => {
     expect(hook.match(/await setBadge\(/g)!.length).toBeGreaterThanOrEqual(8);
   });
 
-  it("the counter file is erased with the account's share and never listed as an account", () => {
+  it("the counter records are erased with the account's share", () => {
     const store = read("modules/anchat-notify/ios/PeekShareStore.swift");
-    // The told feed position (the catch-up) goes with them.
-    expect(store).toContain("for suffix in [publicSuffix, toldSuffix, badgeSuffix, feedSuffix]");
-    expect(store).toContain("!$0.hasSuffix(badgeSuffix)");
+    const current = store.slice(
+      store.indexOf("private static func eraseCurrent("),
+      store.indexOf("/// Whose a sealed record is"),
+    );
+    // The told position, the badge count and the told feed position go with the share, when
+    // they are the leaving account's or open for nobody.
+    expect(current).toContain("for kind in [Kind.told, .badge, .feed]");
+    expect(current).toMatch(/recordOwner\(sealed, kind: kind\)\.map\(goes\) \?\? true/);
+    // What an earlier build left, by its four names, goes too.
+    expect(store).toContain(
+      "for suffix in [retiredToldSuffix, retiredBadgeSuffix, retiredPublicSuffix, retiredFeedSuffix]",
+    );
   });
 
   it("the extension sets the badge only on a composed notification", () => {

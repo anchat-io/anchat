@@ -360,8 +360,15 @@ describe("the format file documents what the Swift and the TS agree on", () => {
     expect(store).toContain('directoryName = "notify-peek"');
     for (const token of [
       "io.anchat.notify.peek.v1",
-      "notify-peek/<accountId>.json",
-      "notify-peek/<accountId>.told.json",
+      // One share and one directory, named for no account (the account inside the seal).
+      "account.told",
+      "account.badge",
+      "account.feed",
+      "anchat-notify-peek-v2",
+      "notify-directory/account.bin",
+      "anchat-notify-directory-v2",
+      "anchat_notify_directory_v1_.account",
+      "feed-told",
       "peekSeed",
       "mlkemSeed",
       "mailboxId",

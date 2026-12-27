@@ -113,6 +113,8 @@ describe("another person's name goes through peerDisplayName", () => {
     "providers/useDeviceAccountAvatarSync.ts":
       "the user's own name, for the account registry (its one writer)",
     "features/auth/hooks/useAuthFlow.ts": "the user's own name, at sign-in and finalize",
+    "features/auth/services/registerSignedInAccount.ts":
+      "the user's own name, for the account registry at sign-in",
     "core/use-cases/profile/profileContent.ts": "the owner's own profile content, sealed",
     "features/settings/components/JoinRequestAlert.tsx": "a DEVICE's name, not a person's",
     "ui/ChatInput/mentionEligibility.ts": "a match key for the mention query, not drawn",

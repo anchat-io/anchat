@@ -173,6 +173,8 @@ describe("files are written decrypted only through the gate", () => {
     "shared/plainMedia.ts",
     // Reads the first 16 bytes of the database to tell a plain file from a wrong key.
     "infrastructure/db/LocalDb.ts",
+    // The same, for the phone store's database.
+    "infrastructure/phoneStore/phoneStoreEngine.ts",
     // Ciphertext for upload (outgoing/*.bin, the avatar's envelope), the picked
     // photo it reads, the public group image (public by design) and the fetched
     // blob (still the sender's ciphertext). The sender's own copy goes through

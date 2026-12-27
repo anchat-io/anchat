@@ -390,7 +390,7 @@ describe("5. nothing leaks, and no other door is left", () => {
 
   it("it is kept in memory only", () => {
     for (const src of sources) {
-      expect(src).not.toMatch(/AsyncStorage|SecureStore|expo-sqlite|@\/db\b/);
+      expect(src).not.toMatch(/AsyncStorage|phoneStorage|SecureStore|expo-sqlite|@\/db\b/);
     }
   });
 

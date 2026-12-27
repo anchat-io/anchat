@@ -1,5 +1,5 @@
 /**
- * useBootFlags - Simple AsyncStorage-based boot optimization
+ * useBootFlags - Simple phone-store-based boot optimization
  *
  * Prevents redundant initializations across app reloads by persisting flags:
  * - encryptionDone: encryption upsert already completed for this user/version
@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useState } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 interface BootFlags {
   encryptionDone?: boolean;
@@ -28,7 +28,7 @@ export function useBootFlags(userId?: string, appVersion?: string) {
   useEffect(() => {
     const loadFlags = async () => {
       try {
-        const raw = await AsyncStorage.getItem(BOOT_FLAGS_KEY);
+        const raw = await phoneStorage.getItem(BOOT_FLAGS_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as BootFlags;
           // Reset flags if user changed or app version changed
@@ -38,7 +38,7 @@ export function useBootFlags(userId?: string, appVersion?: string) {
             !parsed.timestamp ||
             Date.now() - parsed.timestamp > 3600000 // 1 hour stale
           ) {
-            await AsyncStorage.removeItem(BOOT_FLAGS_KEY);
+            await phoneStorage.removeItem(BOOT_FLAGS_KEY);
             setFlags({});
           } else {
             setFlags(parsed);
@@ -55,7 +55,7 @@ export function useBootFlags(userId?: string, appVersion?: string) {
     const newFlags = { ...flags, [key]: value, timestamp: Date.now(), userId, appVersion };
     setFlags(newFlags);
     try {
-      await AsyncStorage.setItem(BOOT_FLAGS_KEY, JSON.stringify(newFlags));
+      await phoneStorage.setItem(BOOT_FLAGS_KEY, JSON.stringify(newFlags));
     } catch (e) {
       console.warn("[useBootFlags] Failed to persist flags:", e);
     }
@@ -64,7 +64,7 @@ export function useBootFlags(userId?: string, appVersion?: string) {
   const clearFlags = async () => {
     setFlags({});
     try {
-      await AsyncStorage.removeItem(BOOT_FLAGS_KEY);
+      await phoneStorage.removeItem(BOOT_FLAGS_KEY);
     } catch (e) {
       console.warn("[useBootFlags] Failed to clear flags:", e);
     }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -67,10 +68,8 @@ class NtfyForegroundService : Service() {
     const val SERVICE_CHANNEL_ID_LEGACY = "anchat_ntfy_service"
     const val SERVICE_NOTIFICATION_ID = 4040
 
-    private const val PREFS = "anchat_ntfy"
-    private const val KEY_BASE_URL = "baseUrl"
-    private const val KEY_TOPIC = "topic"
-    private const val KEY_APP_NAME = "appName"
+    /** The stream's reconnect backoff, and a saved config's re-read, at most this long apart. */
+    private const val MAX_BACKOFF_MS = 60_000L
 
     /**
      * The subscription, and with it the account its topic belongs to: the
@@ -80,40 +79,30 @@ class NtfyForegroundService : Service() {
      * The account and the title live with the dispatch ([WakeDispatch]), which
      * the Play build's transport writes too; a stop clears the subscription
      * (`clearConfig`) and leaves them, for they are not the subscription's.
+     *
+     * Sealed at rest (`push-subscription`, [PhoneRecords]): the topic is this phone's push
+     * secret. Called on the main thread by a start: memory at once, the files behind.
      */
     fun persistConfig(ctx: Context, baseUrl: String, topic: String, appName: String, userId: String) {
-      ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-        .putString(KEY_BASE_URL, baseUrl)
-        .putString(KEY_TOPIC, topic)
-        .putString(KEY_APP_NAME, appName)
-        .apply()
-      WakeDispatch.setAppName(ctx, appName)
-      WakeDispatch.setActiveUser(ctx, userId)
+      PhoneRecords.pushSubscription(ctx).set(PhoneRecords.Subscription(baseUrl, topic, appName).record())
+      WakeDispatch.setState(ctx, userId, appName)
     }
 
+    /** The subscription's record goes; the account and the title are the dispatch's and stay. */
     fun clearConfig(ctx: Context) {
-      ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+      PhoneRecords.pushSubscription(ctx).set(null)
     }
-
-    fun savedTopic(ctx: Context): String? =
-      ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_TOPIC, null)
-
-    fun savedBaseUrl(ctx: Context): String? =
-      ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_BASE_URL, null)
 
     /**
-     * Whether a start with no extras has everything it subscribes with: the
-     * server, the topic and the account the wakes are for. The ONE check for
-     * whoever starts the service without them (BootReceiver), the same the
-     * service makes: a start that would stop at once is not made.
+     * Whether a start with no extras may find everything it subscribes with: the server, the
+     * topic and the account the wakes are for. The ONE check for whoever starts the service
+     * without them (BootReceiver): false only when the subscription or the account is known to
+     * be absent, so a start that would stop at once is not made. Nothing is opened here (the
+     * receiver runs on the main thread): a record the Keystore cannot read now counts as "may be
+     * there", and the service reads it itself, off the main thread.
      */
     fun hasSavedConfig(ctx: Context): Boolean =
-      !savedBaseUrl(ctx).isNullOrBlank() &&
-        !savedTopic(ctx).isNullOrBlank() &&
-        !WakeDispatch.activeUser(ctx).isNullOrBlank()
-
-    fun savedAppName(ctx: Context): String =
-      ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_APP_NAME, "AnChat") ?: "AnChat"
+      PhoneRecords.pushSubscription(ctx).mayHold() && PhoneRecords.wakeState(ctx).mayHold()
 
     @Volatile
     var isRunning: Boolean = false
@@ -143,6 +132,8 @@ class NtfyForegroundService : Service() {
 
   override fun onCreate() {
     super.onCreate()
+    // Behind: the records this process reads on a wake's way are loaded before the first wake.
+    PhoneRecords.warm(this)
     createChannels()
   }
 
@@ -161,12 +152,14 @@ class NtfyForegroundService : Service() {
       return START_NOT_STICKY
     }
 
-    // Config priority: explicit intent extras (from JS start()) else persisted
-    // (BootReceiver / system-restart after kill). If neither, nothing to do.
-    baseUrl = intent?.getStringExtra(EXTRA_BASE_URL) ?: savedBaseUrl(this) ?: ""
-    topic = intent?.getStringExtra(EXTRA_TOPIC) ?: savedTopic(this) ?: ""
-    appName = intent?.getStringExtra(EXTRA_APP_NAME) ?: savedAppName(this)
-    val userId = intent?.getStringExtra(EXTRA_USER_ID) ?: WakeDispatch.activeUser(this) ?: ""
+    // A start from JS carries the whole config in its intent. A start with none (the boot
+    // receiver, an update, a restart after the process was killed) reads the saved one, off the
+    // main thread, inside the stream's coroutine ([startSaved]), under the default title until then.
+    val extras = intent?.hasExtra(EXTRA_TOPIC) == true
+    baseUrl = intent?.getStringExtra(EXTRA_BASE_URL) ?: ""
+    topic = intent?.getStringExtra(EXTRA_TOPIC) ?: ""
+    appName = intent?.getStringExtra(EXTRA_APP_NAME) ?: WakeDispatch.DEFAULT_APP_NAME
+    val userId = intent?.getStringExtra(EXTRA_USER_ID) ?: ""
 
     // FOREGROUND FIRST, whatever comes next. Every start of this service is a
     // `startForegroundService` (the module's start, BootReceiver), and Android
@@ -176,6 +169,14 @@ class NtfyForegroundService : Service() {
     // next app update once they were not (seen on a device: "Context.
     // startForegroundService() did not then call Service.startForeground()").
     startForegroundServiceNotification()
+
+    if (!extras) {
+      Log.i(TAG, "onStartCommand: subscribing with the saved config")
+      acquireWakeLock()
+      startSaved()
+      isRunning = true
+      return START_STICKY
+    }
 
     if (baseUrl.isBlank() || topic.isBlank() || userId.isBlank()) {
       Log.w(TAG, "onStartCommand: nothing to subscribe to (base=${baseUrl.isNotBlank()} topic=${topic.isNotBlank()} account=${userId.isNotBlank()}), stopping")
@@ -220,36 +221,77 @@ class NtfyForegroundService : Service() {
     }
   }
 
-  private fun startStreaming() {
+  /**
+   * A start with no config in hand: the saved one is read here, off the main thread, then
+   * streamed. Three outcomes: a subscription and an account → the stream; either known absent →
+   * the service stops; the Keystore failing this once → read again on the stream's own backoff
+   * (1 s doubling to 60 s), said by name each time, until it reads or is known gone. Without the
+   * wait, a Keystore slow to start after a boot would leave the APK with no pushes until the app
+   * is opened.
+   */
+  private fun startSaved() {
     connectJob?.cancel()
     val s = CoroutineScope(Dispatchers.IO + Job())
     scope = s
     connectJob = s.launch {
       var backoffMs = 1000L
-      val maxBackoff = 60_000L
-      // The first stream of this process may follow anything (a reboot, a
-      // killed process): what came meanwhile is caught up once it is open.
-      catchUpOnOpen = true
       while (isActive) {
-        try {
-          streamOnce()
-          // Clean stream end (server closed) — reconnect after a short delay.
-          backoffMs = 1000L
-        } catch (e: CancellationException) {
-          throw e // never swallow cancellation — let the coroutine stop
-        } catch (e: Exception) {
-          // Network / host error — back off then retry. Never swallow into a
-          // permanent dead state: the loop keeps the subscription alive.
-        Log.w(TAG, "stream error; reconnecting in ${backoffMs}ms: ${e.javaClass.simpleName}")
-          // Wakes published while the stream was down are not replayed (no
-          // since=: a replay would ring calls that ended), so the reopened
-          // stream pulls the mailbox once instead.
-          catchUpOnOpen = true
+        val subscription = PhoneRecords.pushSubscription(this@NtfyForegroundService)
+        val saved = PhoneRecords.Subscription.parse(subscription.get())
+        val wake = PhoneRecords.wakeState(this@NtfyForegroundService)
+        val userId = WakeDispatch.State.parse(wake.get()).activeUserId
+        if (saved != null && userId != null) {
+          baseUrl = saved.baseUrl
+          topic = saved.topic
+          appName = saved.appName
+          streamLoop()
+          return@launch
         }
-        if (!isActive) break
+        // Known absent: a record read that holds none. One that could not be read is not known.
+        if ((subscription.loaded() && saved == null) || (wake.loaded() && userId == null)) {
+          Log.w(TAG, "onStartCommand: nothing saved to subscribe to (subscription=${saved != null} account=${userId != null}), stopping")
+          withContext(Dispatchers.Main) { stopEverything() }
+          return@launch
+        }
+        Log.w(TAG, "ntfy.subscription_unreadable: read again in ${backoffMs}ms")
         delay(backoffMs)
-        backoffMs = (backoffMs * 2).coerceAtMost(maxBackoff)
+        backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
       }
+    }
+  }
+
+  private fun startStreaming() {
+    connectJob?.cancel()
+    val s = CoroutineScope(Dispatchers.IO + Job())
+    scope = s
+    connectJob = s.launch { streamLoop() }
+  }
+
+  /** The stream, reconnected with backoff for as long as the service runs. */
+  private suspend fun streamLoop() {
+    var backoffMs = 1000L
+    // The first stream of this process may follow anything (a reboot, a
+    // killed process): what came meanwhile is caught up once it is open.
+    catchUpOnOpen = true
+    while (coroutineContext.isActive) {
+      try {
+        streamOnce()
+        // Clean stream end (server closed) — reconnect after a short delay.
+        backoffMs = 1000L
+      } catch (e: CancellationException) {
+        throw e // never swallow cancellation — let the coroutine stop
+      } catch (e: Exception) {
+        // Network / host error — back off then retry. Never swallow into a
+        // permanent dead state: the loop keeps the subscription alive.
+        Log.w(TAG, "stream error; reconnecting in ${backoffMs}ms: ${e.javaClass.simpleName}")
+        // Wakes published while the stream was down are not replayed (no
+        // since=: a replay would ring calls that ended), so the reopened
+        // stream pulls the mailbox once instead.
+        catchUpOnOpen = true
+      }
+      if (!coroutineContext.isActive) break
+      delay(backoffMs)
+      backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
     }
   }
 

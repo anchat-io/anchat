@@ -5,7 +5,7 @@
  * account, told when the screen is the user's (`screenReady`).
  *
  * Whether it shows is `introWelcomeStep` (pure, `introWelcome.ts`); this reads
- * the facts it needs, each from where it lives: the "seen" mark (AsyncStorage,
+ * the facts it needs, each from where it lives: the "seen" mark (the phone store,
  * per account, `pendingWelcome.ts`), the snapshot's done-mark, the account's
  * local `subscriptions`, and the store, asked once per launch and account. It is
  * marked seen the moment it is on screen, whatever the person chooses.
@@ -15,7 +15,7 @@
  * the claim, the finish, every outcome its own sentence.
  */
 import React, { useEffect, useRef, useState } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { logger } from "@/infrastructure/logger";
 import { showAlert } from "@/shared/alert";
 import { isInitialBackfillDone } from "@/infrastructure/sync/backfillSnapshot";
@@ -80,7 +80,7 @@ export function makeStoreIntroWelcome(store: StoreKind) {
   async function decide(db: AccountDb, userId: string, rootId: string): Promise<Decided> {
     const facts = {
       screenReady: true,
-      seen: await readIntroOfferSeen(rootId, AsyncStorage),
+      seen: await readIntroOfferSeen(rootId, phoneStorage),
       snapshotIn: await isInitialBackfillDone(db),
       holdsAnyLine: await holdsAnyLine(db, userId),
       store: null as StoreAnswer | null,
@@ -146,7 +146,7 @@ export function makeStoreIntroWelcome(store: StoreKind) {
       if (!offer || open || !screenReady) return;
       setOpen(true);
       logger.info("payments.store_intro_welcome_shown", { store });
-      markIntroOfferSeen(rootId, AsyncStorage).catch(err =>
+      markIntroOfferSeen(rootId, phoneStorage).catch(err =>
         logger.error("payments.store_intro_welcome_mark_failed", err, { store }),
       );
     }, [offer, open, screenReady, rootId]);

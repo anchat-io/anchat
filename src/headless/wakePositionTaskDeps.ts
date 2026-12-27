@@ -7,8 +7,13 @@
  */
 
 import { isOwnLinkJoinAlert, SECURITY_ALERT_PUSH_TYPE } from "@/features/deviceLink/linkApproving";
-import { dropNtfyOwnLinkAlert, postNtfyFeedWakes, postNtfyResolvedWake } from "anchat-ntfy";
-import { advanceFeedToldThrough, feedToldThrough } from "anchat-notify";
+import {
+  advanceFeedToldThrough,
+  dropNtfyOwnLinkAlert,
+  feedToldThrough,
+  postNtfyFeedWakes,
+  postNtfyResolvedWake,
+} from "anchat-ntfy";
 import {
   appInfraState,
   appOwnsInfra,

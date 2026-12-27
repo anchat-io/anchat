@@ -38,7 +38,7 @@ import { useAuthUser } from "@/shared/hooks/useAuthUser";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
 import { usePrivacyExceptions } from "@/presentation/hooks/usePrivacyExceptions";
 import { SpotlightOnboardingSheet } from "@/features/touchReveal/onboarding/SpotlightOnboardingSheet";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { devTools } from "@/variants/devTools";
 
 interface PremiumSectionProps {
@@ -720,10 +720,10 @@ function TouchRevealRow({
       try {
         await setEnabled(next);
         if (next) {
-          const seen = await AsyncStorage.getItem(SPOTLIGHT_ONBOARDED_KEY);
+          const seen = await phoneStorage.getItem(SPOTLIGHT_ONBOARDED_KEY);
           if (!seen) {
             setOnboardingVisible(true);
-            await AsyncStorage.setItem(SPOTLIGHT_ONBOARDED_KEY, "1");
+            await phoneStorage.setItem(SPOTLIGHT_ONBOARDED_KEY, "1");
           }
         }
       } catch (err) {

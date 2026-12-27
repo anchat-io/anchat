@@ -16,7 +16,7 @@ import android.util.Log
  * start the service the same way, under the same check: it only fires if the
  * service's whole config was persisted (server, topic and account: the user is
  * logged in + subscribed; logout clears it); the service reads its config from
- * SharedPreferences when started without intent extras.
+ * its sealed records ([PhoneRecords]) when started without intent extras.
  */
 class BootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
@@ -27,6 +27,9 @@ class BootReceiver : BroadcastReceiver() {
     ) {
       return
     }
+    // Behind: the records are loaded, and after an update an earlier build's plaintext is taken
+    // in and sealed, without the app being opened.
+    PhoneRecords.warm(context)
     // The Play build has no subscription to restart (FCM wakes it, and its
     // manifest does not declare this receiver: plugins/withPushChannel.js).
     if (!BuildChannel.holdsNtfySubscription(context)) return

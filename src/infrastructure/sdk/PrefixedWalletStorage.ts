@@ -2,16 +2,24 @@
  * PrefixedWalletStorage
  *
  * Storage adapter that prefixes all keys with a rootId namespace.
- * Allows multiple wallets to coexist in the same AsyncStorage.
+ * Allows multiple wallets to coexist in the same phone store.
  *
  * Each rootId gets its own namespace:
  *   wallet_{rootId}:data
  *   wallet_{rootId}:accounts
  *   wallet_{rootId}:key_params
  *   wallet_{rootId}:salt
+ *
+ * The instance's methods are the wallet SDK's storage: its provider probes it as it mounts and
+ * throws the probe's failure into React. They answer once the phone store is open
+ * (`afterPhoneStoreOpen`): the app's tree mounts while the store is still opening, and a store
+ * that does not open is drawn by its gate (`PhoneStoreGate`), never thrown by the wallet. The
+ * static helpers (account creation, the erase and the launch's sweeps) read the store directly:
+ * a reset sweeps before the store is open again, and must not wait for it.
  */
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
+import { afterPhoneStoreOpen } from "@/infrastructure/phoneStore/phoneStoreVerdict";
 
 export class PrefixedWalletStorage {
   private prefix = "wallet_default:";
@@ -57,15 +65,18 @@ export class PrefixedWalletStorage {
   }
 
   async setItem(key: string, value: string): Promise<void> {
-    await AsyncStorage.setItem(this.prefix + key, value);
+    const name = this.prefix + key;
+    await afterPhoneStoreOpen(() => phoneStorage.setItem(name, value));
   }
 
   async getItem(key: string): Promise<string | null> {
-    return AsyncStorage.getItem(this.prefix + key);
+    const name = this.prefix + key;
+    return afterPhoneStoreOpen(() => phoneStorage.getItem(name));
   }
 
   async removeItem(key: string): Promise<void> {
-    await AsyncStorage.removeItem(this.prefix + key);
+    const name = this.prefix + key;
+    await afterPhoneStoreOpen(() => phoneStorage.removeItem(name));
   }
 
   async hasItem(key: string): Promise<boolean> {
@@ -74,19 +85,23 @@ export class PrefixedWalletStorage {
   }
 
   async getAllKeys(prefix?: string): Promise<string[]> {
-    const allKeys = await AsyncStorage.getAllKeys();
-    const ours = allKeys.filter(k => k.startsWith(this.prefix));
-    const stripped = ours.map(k => k.substring(this.prefix.length));
+    const own = this.prefix;
+    const allKeys = await afterPhoneStoreOpen(() => phoneStorage.getAllKeys());
+    const ours = allKeys.filter(k => k.startsWith(own));
+    const stripped = ours.map(k => k.substring(own.length));
     return prefix ? stripped.filter(k => k.startsWith(prefix)) : stripped;
   }
 
   async clear(): Promise<void> {
-    const allKeys = await AsyncStorage.getAllKeys();
-    const ours = allKeys.filter(k => k.startsWith(this.prefix));
-    if (ours.length > 0) {
-      await AsyncStorage.multiRemove(ours);
-      console.log(`[PrefixedWalletStorage] Cleared ${ours.length} keys`);
-    }
+    const own = this.prefix;
+    await afterPhoneStoreOpen(async () => {
+      const allKeys = await phoneStorage.getAllKeys();
+      const ours = allKeys.filter(k => k.startsWith(own));
+      if (ours.length > 0) {
+        await phoneStorage.multiRemove(ours);
+        console.log(`[PrefixedWalletStorage] Cleared ${ours.length} keys`);
+      }
+    });
   }
 
   async checkHealth(): Promise<{
@@ -102,13 +117,13 @@ export class PrefixedWalletStorage {
    * Used after create() to move from temp namespace to rootId namespace.
    */
   static async renamePrefix(fromPrefix: string, toPrefix: string): Promise<void> {
-    const allKeys = await AsyncStorage.getAllKeys();
+    const allKeys = await phoneStorage.getAllKeys();
     const matching = allKeys.filter(k => k.startsWith(fromPrefix));
 
     if (matching.length === 0) return;
 
     // Read all values, write under new prefix, delete old
-    const pairs = await AsyncStorage.multiGet(matching);
+    const pairs = await phoneStorage.multiGet(matching);
     const newPairs: [string, string][] = [];
     for (const [key, value] of pairs) {
       if (value !== null) {
@@ -117,9 +132,9 @@ export class PrefixedWalletStorage {
     }
 
     if (newPairs.length > 0) {
-      await AsyncStorage.multiSet(newPairs);
+      await phoneStorage.multiSet(newPairs);
     }
-    await AsyncStorage.multiRemove(matching);
+    await phoneStorage.multiRemove(matching);
 
     console.log(`[PrefixedWalletStorage] Renamed ${matching.length} keys`);
   }
@@ -128,7 +143,7 @@ export class PrefixedWalletStorage {
    * Check if any wallet data exists for a given rootId.
    */
   static async hasWalletData(rootId: string): Promise<boolean> {
-    const allKeys = await AsyncStorage.getAllKeys();
+    const allKeys = await phoneStorage.getAllKeys();
     return allKeys.some(k => k.startsWith(`wallet_${rootId}:`));
   }
 
@@ -137,10 +152,10 @@ export class PrefixedWalletStorage {
    */
   static async clearForRootId(rootId: string): Promise<void> {
     const prefix = `wallet_${rootId}:`;
-    const allKeys = await AsyncStorage.getAllKeys();
+    const allKeys = await phoneStorage.getAllKeys();
     const matching = allKeys.filter(k => k.startsWith(prefix));
     if (matching.length > 0) {
-      await AsyncStorage.multiRemove(matching);
+      await phoneStorage.multiRemove(matching);
       console.log(`[PrefixedWalletStorage] Cleared ${matching.length} keys for rootId`);
     }
   }

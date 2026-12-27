@@ -313,6 +313,6 @@ describe("wiring", () => {
     const lines = read("app/_layout.tsx")
       .split("\n")
       .filter(l => l.includes("<TrialWelcomeHost"));
-    expect(lines).toEqual(["          <TrialWelcomeHost />"]);
+    expect(lines.map(l => l.trim())).toEqual(["<TrialWelcomeHost />"]);
   });
 });

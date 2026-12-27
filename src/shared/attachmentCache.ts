@@ -214,7 +214,7 @@ export async function cacheAttachment(
           ? "audio"
           : "document";
 
-  // Cache the URI with metadata (persists to AsyncStorage). The hash is the
+  // Cache the URI with metadata (persists to the phone store). The hash is the
   // plaintext's SHA-256, the one the sender computed for `file_hash`.
   assertMediaAccountStill(account);
   await persistentCache.set(cacheKey, {

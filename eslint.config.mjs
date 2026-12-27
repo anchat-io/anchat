@@ -73,6 +73,15 @@ const RESTRICTED_IMPORT_PATHS = [
   },
 ];
 
+// The key-value storage the phone store replaced: read once by the carry-over and removed. Only
+// `retiredAsyncStorage.ts` may import it (its own block below); anything else keeps what it stores
+// in the encrypted phone store.
+const RETIRED_STORAGE_IMPORT = {
+  name: "@react-native-async-storage/async-storage",
+  message:
+    "Use phoneStorage from @/infrastructure/phoneStore/phoneStorage: the same calls, encrypted at rest. Only the carry-over (retiredAsyncStorage.ts) reads the old storage.",
+};
+
 const LEGACY_REPOSITORIES = {
   group: ["@/db/repositories/*", "**/db/repositories/*"],
   message:
@@ -204,7 +213,10 @@ export default [
       // `client.db.*` access from render / use-case code.
       "no-restricted-imports": [
         "error",
-        { paths: RESTRICTED_IMPORT_PATHS, patterns: [LEGACY_REPOSITORIES, CHANNEL_DIRECTORIES] },
+        {
+          paths: [...RESTRICTED_IMPORT_PATHS, RETIRED_STORAGE_IMPORT],
+          patterns: [LEGACY_REPOSITORIES, CHANNEL_DIRECTORIES, VARIANT_DIRECTORIES],
+        },
       ],
       "no-restricted-syntax": ["error", DIRECT_RQLITE_ACCESS],
       "no-debugger": "error",
@@ -354,6 +366,52 @@ export default [
       "no-restricted-imports": [
         "error",
         { paths: RESTRICTED_IMPORT_PATHS, patterns: [LEGACY_REPOSITORIES] },
+      ],
+    },
+  },
+  // The channels keep the retired storage out too (the block above gives them back the channel
+  // directories, and with them the base paths only), and the developer tools out.
+  {
+    files: ["src/channels/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [...RESTRICTED_IMPORT_PATHS, RETIRED_STORAGE_IMPORT],
+          patterns: [LEGACY_REPOSITORIES, VARIANT_DIRECTORIES],
+        },
+      ],
+    },
+  },
+  // The carry-over: the one file that reads the retired storage.
+  {
+    files: ["src/infrastructure/phoneStore/retiredAsyncStorage.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: RESTRICTED_IMPORT_PATHS,
+          patterns: [LEGACY_REPOSITORIES, CHANNEL_DIRECTORIES, VARIANT_DIRECTORIES],
+        },
+      ],
+    },
+  },
+  // The variant seam and the developer routes: the one site that imports `@variant/dev-tools`,
+  // the development directory's own files, and the routes that draw its screens. Nothing else
+  // (the production directory included) is exempt.
+  {
+    files: [
+      "src/variants/devTools.ts",
+      "src/variants/development/**/*.{ts,tsx}",
+      "src/app/dev-tools/**/*.{ts,tsx}",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [...RESTRICTED_IMPORT_PATHS, RETIRED_STORAGE_IMPORT],
+          patterns: [LEGACY_REPOSITORIES, CHANNEL_DIRECTORIES],
+        },
       ],
     },
   },

@@ -3,7 +3,7 @@
  * Handles cache cleanup operations based on user settings
  */
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import persistentCache, { type CacheEntry } from "@/shared/persistentCache";
 import {
   type StorageSettings,
@@ -305,12 +305,12 @@ function getKeepDaysForEntry(entry: CacheEntry, settings: StorageSettings): numb
  * enforced automatically, not only when the user taps "Smart Cleanup".
  *
  * Fire-and-forget from app boot (see useStorageAutoCleanup). Local-only — never
- * touches the network. Reads the SAME AsyncStorage key as useStorageSettings.
+ * touches the network. Reads the SAME phone-store key as useStorageSettings.
  */
 export async function runStorageAutoCleanup(): Promise<CleanupResult | null> {
   let settings: StorageSettings = DEFAULT_SETTINGS;
   try {
-    const stored = await AsyncStorage.getItem(STORAGE_SETTINGS_KEY);
+    const stored = await phoneStorage.getItem(STORAGE_SETTINGS_KEY);
     if (stored) {
       settings = { ...DEFAULT_SETTINGS, ...(JSON.parse(stored) as StorageSettings) };
     }

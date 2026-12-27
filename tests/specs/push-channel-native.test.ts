@@ -553,7 +553,7 @@ describe("one dispatch for both transports", () => {
   });
 
   it("the dispatch holds the account, the foreground state, the channels and the rolling id", () => {
-    expect(dispatch).toContain('private const val PREFS = "anchat_wake"');
+    expect(dispatch).toContain("PhoneRecords.wakeState(ctx)");
     expect(dispatch).toContain("fun setActiveUser(ctx: Context, userId: String?)");
     expect(dispatch).toContain("fun activeUser(ctx: Context): String?");
     expect(dispatch).toMatch(/@Volatile\s+var appForeground: Boolean = false/);
@@ -577,10 +577,12 @@ describe("one dispatch for both transports", () => {
   });
 
   it("the account is not the ntfy subscription's to forget: a stop clears the topic, not the account", () => {
-    // The ntfy file is cleared whole on a stop; the account lives in the dispatch's own.
-    expect(service).toMatch(/fun clearConfig[^}]*getSharedPreferences\(PREFS,[^}]*\.clear\(\)/);
-    expect(service).toContain('private const val PREFS = "anchat_ntfy"');
-    // MUTATION: the account kept in "anchat_ntfy" - a Play build has no start to write it, and a stop wipes it.
+    // A stop clears the subscription's record; the account lives in the dispatch's own.
+    expect(service).toMatch(
+      /fun clearConfig\(ctx: Context\) \{\s*PhoneRecords\.pushSubscription\(ctx\)\.set\(null\)\s*\}/,
+    );
+    // MUTATION: the account kept in the subscription's record - a Play build has no start to write it, and a stop wipes it.
+    expect(dispatch).not.toContain("pushSubscription");
     expect(dispatch).not.toContain('"anchat_ntfy"');
     expect(kotlin("AnchatNtfyModule.kt")).toMatch(
       /AsyncFunction\("setActiveUser"\) \{ userId: String\? ->\s*WakeDispatch\.setActiveUser\(context, userId\)/,
@@ -662,10 +664,13 @@ describe("the ntfy service keeps Android's foreground-service contract", () => {
     expect(boot).not.toContain("savedTopic(");
     const check = service.slice(
       service.indexOf("fun hasSavedConfig"),
-      service.indexOf("fun savedAppName"),
+      service.indexOf("var isRunning"),
     );
-    for (const part of ["savedBaseUrl(ctx)", "savedTopic(ctx)", "WakeDispatch.activeUser(ctx)"]) {
-      expect(check).toContain(part);
-    }
+    // Both records, the subscription and the account; neither opened on the receiver's main
+    // thread (a record that cannot be read now counts as "may be there").
+    expect(check).toContain(
+      "PhoneRecords.pushSubscription(ctx).mayHold() && PhoneRecords.wakeState(ctx).mayHold()",
+    );
+    expect(check).not.toContain(".get()");
   });
 });

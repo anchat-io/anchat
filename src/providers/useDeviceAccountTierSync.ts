@@ -15,7 +15,7 @@
  * (`subscription_changed`) syncs — it re-resolves the SELF tier and writes it
  * back to the device account. So the moment `nft.reconcile` lands and the profile
  * update applies, the picker badge self-corrects. It only writes when the tier
- * actually changes (a display cache — no need to hammer AsyncStorage).
+ * actually changes (a display cache — no need to hammer the phone store).
  *
  * Mounted next to `useNftTierReconciliation` in AuthProvider (same
  * "authenticated + infra-ready" slot).
@@ -35,7 +35,8 @@ interface UseDeviceAccountTierSyncOptions {
 }
 
 export function useDeviceAccountTierSync({ userId, ready }: UseDeviceAccountTierSyncOptions): void {
-  const lastWrittenRef = useRef<Tier | null>(null);
+  // The tier last written, and for which root: an account switch never skips the new root's write.
+  const lastWrittenRef = useRef<{ rootId: string; tier: Tier } | null>(null);
 
   useEffect(() => {
     if (!userId || !ready) return;
@@ -60,12 +61,16 @@ export function useDeviceAccountTierSync({ userId, ready }: UseDeviceAccountTier
         // used to arrive at a database that had been closed underneath it.
         if (cancelled) return;
         const { tier } = await subscriptionService.resolveTier(userId, { fresh });
-        if (cancelled || tier === lastWrittenRef.current) return;
-        lastWrittenRef.current = tier;
+        const last = lastWrittenRef.current;
+        if (cancelled || (last?.rootId === rootId && last.tier === tier)) return;
         // Partial update — merges onto the existing device account by rootId,
-        // leaving username/avatar/key intact (addDeviceAccount only touches the
-        // avatar key when a new avatarUrl is supplied, which we don't pass).
-        await SeedStorage.addDeviceAccount({ rootId, userId, tier });
+        // leaving its names and avatar intact. An update only: an account erased
+        // while this ran is not brought back (updateDeviceAccount).
+        // Remembered only once written: a refused or failed write is asked again next time.
+        // MUTATION: remembered before the write — a refused write is never retried.
+        if (await SeedStorage.updateDeviceAccount({ rootId, userId, tier })) {
+          lastWrittenRef.current = { rootId, tier };
+        }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         // A local DB that is gone is not a failure to resolve the tier — it is

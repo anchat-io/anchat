@@ -2,7 +2,7 @@
  * The trial welcome, wired to the app. The decision is
  * `trialWelcomeVerdict`; this reads what it needs from where each fact lives:
  *
- *   - the welcome: AsyncStorage, per account (`pendingWelcome`), re-read when the
+ *   - the welcome: the phone store, per account (`pendingWelcome`), re-read when the
  *     claim queues one;
  *   - the account and the surfaces: the auth store, `useDeviceServing`,
  *     `admissionCover`, `useAppLockActive`, the call store and the route;
@@ -19,7 +19,7 @@
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useSegments } from "expo-router";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 import { selectHasActiveCall, useCallStore } from "@/calling/state/callStore";
 import {
@@ -61,7 +61,7 @@ function usePendingWelcome(rootId: string | null): PendingWelcome | null {
     if (!rootId) return;
     let cancelled = false;
     const load = () => {
-      readPendingWelcomeOrErase(rootId, AsyncStorage).then(
+      readPendingWelcomeOrErase(rootId, phoneStorage).then(
         pending => {
           if (!cancelled) setState({ rootId, pending });
         },
@@ -168,7 +168,7 @@ export function useTrialWelcome(surfaceWanted: boolean): TrialWelcome {
     if (!rootId || !shown) return;
     logger.info("trialWelcome.dismissed", { kind: shown.kind });
     // The welcome stays up when the write fails: it is owed until it is cleared.
-    dismissWelcome(rootId, shown, AsyncStorage).catch(err => {
+    dismissWelcome(rootId, shown, phoneStorage).catch(err => {
       logger.error("trialWelcome.dismiss_failed", { err: String(err) });
     });
   }, [rootId, shown]);

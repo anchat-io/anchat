@@ -2,7 +2,7 @@
  * pinLock — per-account (rootId) PIN secret + verification.
  *
  * SECURITY CONTRACT (per project rules — no plaintext, no fallback-swallow):
- *  - The PIN is NEVER stored in plaintext and NEVER in AsyncStorage. What
+ *  - The PIN is NEVER stored in plaintext and NEVER in the phone store. What
  *    SecureStore keeps is a record `{ v: 2, kdf: "argon2id", m, t, p, salt, tag,
  *    kind, key }` (+ `length` for the unlock PIN): `k = Argon2id(PIN, salt)`
  *    (64 MiB, 3 passes, 1 lane, in the native core on a worker thread), and

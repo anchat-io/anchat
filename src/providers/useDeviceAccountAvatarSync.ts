@@ -89,7 +89,7 @@ export function useDeviceAccountAvatarSync({
           // Only a row that holds the decrypted profile names the account: a row seeded at
           // sign-in has none yet, and writing its blanks would be "no name" for "not read yet".
           if (user.profile_version !== null) {
-            await SeedStorage.addDeviceAccount({
+            await SeedStorage.updateDeviceAccount({
               rootId,
               userId,
               username: user.username || undefined,

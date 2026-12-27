@@ -80,11 +80,15 @@ function verifies(jwk: Record<string, string>, message: string, sig: string): bo
   } as never);
 }
 
+import { forgetDeviceRegistry } from "../helpers/deviceRegistry";
+
 beforeEach(async () => {
   keys.clear();
   failDeletes(null);
   failReads(null);
   await AsyncStorage.clear();
+  // The accounts are listed in the secure store, beside their keys: cleared with the phone store.
+  forgetDeviceRegistry();
   mockSdkAuth.challenge.mockReset();
   mockSdkAuth.verify.mockReset();
   mockSdkAuth.setDeviceSigner.mockReset();
@@ -304,7 +308,7 @@ describe("the session's device id belongs to the account's session", () => {
     // MUTATION: the slot left as it was — the refresh finds no token, and
     // every resume costs a wallet sign-in.
     const resume = flow.slice(flow.indexOf("const resumeKnownAccount = useCallback"));
-    const slot = resume.indexOf("getConnectionLayer().setSessionAccount(known.rootId);");
+    const slot = resume.indexOf("getConnectionLayer().setSessionAccount(known.rootId)");
     const refresh = resume.indexOf("getJwtSessionManager().requestRefresh()");
     expect(slot).toBeGreaterThan(-1);
     expect(slot).toBeLessThan(refresh);
@@ -321,7 +325,7 @@ describe("the session's device id belongs to the account's session", () => {
     storage.setSessionRootId("root-a");
     expect(await storage.get("deviceId")).toBe("device-of-a");
     await storage.clearSessionKeysForRootId("root-a");
-    expect(await storage.get("deviceId")).toBe("");
+    expect(await storage.get("deviceId")).toBeNull();
   });
 
   it("moves from the device-wide slot into the account's at boot, as the tokens do", async () => {
@@ -346,7 +350,7 @@ describe("the session's device id belongs to the account's session", () => {
 
 describe("a forgotten account's device key goes with it", () => {
   async function register(rootId: string, solAddress: string | undefined): Promise<void> {
-    await SeedStorage.addDeviceAccount({
+    await SeedStorage.registerDeviceAccount({
       rootId,
       userId: `u-${rootId}`,
       username: rootId,

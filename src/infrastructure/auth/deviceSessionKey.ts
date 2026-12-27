@@ -51,7 +51,7 @@ import {
   type AuthClient,
   type DeviceSigner,
 } from "@orama-network/orama";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { ENV } from "@/config/env";
@@ -114,7 +114,7 @@ function parseRecord(raw: string): DeviceKeyRecord {
  * not read it" is never "no record", which would read as "not made here".
  */
 export async function readDeviceKeyRecord(address: string): Promise<DeviceKeyRecord | null> {
-  const raw = await AsyncStorage.getItem(
+  const raw = await phoneStorage.getItem(
     DEVICE_KEY_RECORD_PREFIX + deviceKeyAlias(ENV.NAMESPACE, address),
   );
   return raw === null ? null : parseRecord(raw);
@@ -141,7 +141,7 @@ export async function claimDeviceKey(
     throw new Error("the device key was taken by another AnChat device");
   }
   if (record?.deviceId === deviceId) return;
-  await AsyncStorage.setItem(DEVICE_KEY_RECORD_PREFIX + alias, JSON.stringify({ did, deviceId }));
+  await phoneStorage.setItem(DEVICE_KEY_RECORD_PREFIX + alias, JSON.stringify({ did, deviceId }));
 }
 
 /** Where this install records the retirement of the account's key: the app's own storage. */
@@ -169,14 +169,14 @@ function parseEnd(raw: string): DeviceKeyEnd {
 
 /** The retirement recorded for the account's key, or null. Strict, as the key's record is. */
 export async function readDeviceKeyEnd(address: string): Promise<DeviceKeyEnd | null> {
-  const raw = await AsyncStorage.getItem(
+  const raw = await phoneStorage.getItem(
     DEVICE_KEY_END_PREFIX + deviceKeyAlias(ENV.NAMESPACE, address),
   );
   return raw === null ? null : parseEnd(raw);
 }
 
 async function writeDeviceKeyEnd(address: string, end: DeviceKeyEnd): Promise<void> {
-  await AsyncStorage.setItem(
+  await phoneStorage.setItem(
     DEVICE_KEY_END_PREFIX + deviceKeyAlias(ENV.NAMESPACE, address),
     JSON.stringify(end),
   );
@@ -202,7 +202,7 @@ export function recordDeviceKeyEnded(address: string, did: string): Promise<void
  * end can never be made now, so the record of it owing one goes.
  */
 export async function dropDeviceKeyEnd(address: string): Promise<void> {
-  await AsyncStorage.removeItem(DEVICE_KEY_END_PREFIX + deviceKeyAlias(ENV.NAMESPACE, address));
+  await phoneStorage.removeItem(DEVICE_KEY_END_PREFIX + deviceKeyAlias(ENV.NAMESPACE, address));
 }
 
 // ONE KEY OPERATION PER ALIAS AT A TIME. A retired key's delete and a sign-in
@@ -245,7 +245,7 @@ async function deleteRetiredKey(alias: string, address: string, did: string): Pr
   }
   // The record first, as forgetDeviceKey does: a delete the Keychain refuses
   // leaves a key no new identity takes. The retirement stays: "ended".
-  await AsyncStorage.removeItem(DEVICE_KEY_RECORD_PREFIX + alias);
+  await phoneStorage.removeItem(DEVICE_KEY_RECORD_PREFIX + alias);
   await deleteDeviceKey(alias);
   await SecureStore.deleteItemAsync(appAttestKeyIdName(address), APP_ATTEST_KEY_ID_OPTS);
   return true;
@@ -321,7 +321,7 @@ async function findOrMakeKey(alias: string, address: string): Promise<DeviceKey>
   }
   const made = await ensureDeviceKey(alias);
   const did = await deviceIdOf({ kty: "EC", crv: "P-256", x: made.x, y: made.y });
-  await AsyncStorage.setItem(
+  await phoneStorage.setItem(
     DEVICE_KEY_RECORD_PREFIX + alias,
     JSON.stringify({ did, deviceId: null } satisfies DeviceKeyRecord),
   );
@@ -477,10 +477,10 @@ export const APP_ATTEST_KEY_ID_OPTS: SecureStore.SecureStoreOptions = {
  */
 export async function forgetDeviceKey(address: string): Promise<void> {
   const alias = deviceKeyAlias(ENV.NAMESPACE, address);
-  await AsyncStorage.removeItem(DEVICE_KEY_RECORD_PREFIX + alias);
+  await phoneStorage.removeItem(DEVICE_KEY_RECORD_PREFIX + alias);
   const end = await readDeviceKeyEnd(address);
   if (end) {
-    await AsyncStorage.removeItem(DEVICE_KEY_END_PREFIX + alias);
+    await phoneStorage.removeItem(DEVICE_KEY_END_PREFIX + alias);
     if (end.state === "owed") logger.warn("device_key.end_dropped_with_account", {});
   }
   await deleteDeviceKey(alias);
@@ -502,7 +502,7 @@ export async function sweepDeviceKeysOfUnknownAccounts(
   readKnownAddresses: () => Promise<Set<string> | null>,
 ): Promise<void> {
   const held = await listDeviceKeys();
-  const stored = await AsyncStorage.getAllKeys();
+  const stored = await phoneStorage.getAllKeys();
   const aliasesUnder = (prefix: string) =>
     stored.filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length));
   const recorded = aliasesUnder(DEVICE_KEY_RECORD_PREFIX);
@@ -518,8 +518,8 @@ export async function sweepDeviceKeysOfUnknownAccounts(
     // MUTATION: the live check dropped — a sign-up's key is deleted mid sign-up.
     await inLane(alias, async () => {
       if (liveAliases.has(alias)) return;
-      if (recorded.includes(alias)) await AsyncStorage.removeItem(DEVICE_KEY_RECORD_PREFIX + alias);
-      if (retired.includes(alias)) await AsyncStorage.removeItem(DEVICE_KEY_END_PREFIX + alias);
+      if (recorded.includes(alias)) await phoneStorage.removeItem(DEVICE_KEY_RECORD_PREFIX + alias);
+      if (retired.includes(alias)) await phoneStorage.removeItem(DEVICE_KEY_END_PREFIX + alias);
       if (held.includes(alias)) await deleteDeviceKey(alias);
     });
   }

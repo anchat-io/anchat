@@ -57,6 +57,22 @@ describe("the tag", () => {
     const lower = "53179d38-91f7-4714-8242-b02ceb97b3e6";
     expect(stub.logTagOf(lower.toUpperCase())).toBe(stub.logTagOf(lower));
   });
+
+  it("the key lives with the directories: made with one, gone with the last", async () => {
+    const id = VECTORS.cases[0].id;
+    expect(stub.logTagOf(id)).toBe("#nokey");
+    await stub.writeNotificationDirectory("acct-a", "{}");
+    await stub.writeNotificationDirectory("acct-b", "{}");
+    const first = stub.logTagOf(id);
+    expect(first).toMatch(/^#[0-9a-f]{10}$/);
+    await stub.eraseNotificationDirectory("acct-a");
+    expect(stub.logTagOf(id)).toBe(first);
+    await stub.eraseNotificationDirectory("acct-b");
+    expect(stub.logTagOf(id)).toBe("#nokey");
+    await stub.writeNotificationDirectory("acct-a", "{}");
+    // A new key: the old tag says nothing of the new one.
+    expect(stub.logTagOf(id)).not.toBe(first);
+  });
 });
 
 describe("JavaScript's side of the tag", () => {
@@ -91,6 +107,25 @@ describe("JavaScript's side of the tag", () => {
     asked.length = 0;
     erased.length = 0;
     answer = id => nodeTag(VECTORS.key_hex, id);
+  });
+
+  it("asks native once per id, and again after an erase", async () => {
+    const notify = load();
+    const id = VECTORS.cases[0].id;
+    expect(notify.logTagOf(id)).toBe(VECTORS.cases[0].tag);
+    expect(notify.logTagOf(id)).toBe(VECTORS.cases[0].tag);
+    expect(asked).toEqual([id]);
+    await notify.eraseNotificationDirectory("acct-a");
+    notify.logTagOf(id);
+    // MUTATION: the erase wrappers not clearing the map — a tag of a destroyed key is reused.
+    expect(asked).toEqual([id, id]);
+    await notify.eraseAllNotificationDirectories();
+    notify.logTagOf(id);
+    expect(asked).toEqual([id, id, id]);
+    // The launch sweep may take the key with the last directory: the tags held here go.
+    await notify.eraseNotificationDirectoriesExcept("acct-a");
+    notify.logTagOf(id);
+    expect(asked).toEqual([id, id, id, id]);
   });
 
   it("keeps at most 64 ids, the oldest out first", () => {

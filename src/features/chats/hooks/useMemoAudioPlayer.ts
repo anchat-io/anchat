@@ -509,7 +509,7 @@ export function useMemoAudioPlayer(
       // Prune cache if needed before adding new entry
       await pruneCache();
 
-      // Cache the URI with metadata (persists to AsyncStorage)
+      // Cache the URI with metadata (persists to the phone store)
       assertMediaAccountStill(account);
       await persistentCache.set(voiceMemoCacheKey(messageId), {
         uri: localPath,

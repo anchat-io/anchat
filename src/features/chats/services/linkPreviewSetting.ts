@@ -12,7 +12,7 @@
  *
  * One setting for this phone, like the keyboard's (Settings → Keyboard
  * dictation / suggestions): it is about what this phone contacts. Kept in
- * AsyncStorage under one key.
+ * the phone store under one key.
  *
  * UNREAD IS NOT ON. Until the stored value has been read, previews are not
  * allowed: a phone whose owner turned them off must not fetch a page in the
@@ -21,7 +21,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 import { logger } from "@/infrastructure/logger";
 
@@ -62,7 +62,8 @@ export function subscribeLinkPreviewSetting(listener: () => void): () => void {
 export function loadLinkPreviewSetting(): Promise<void> {
   if (state !== "unread") return Promise.resolve();
   if (loading) return loading;
-  loading = AsyncStorage.getItem(LINK_PREVIEWS_SETTING_KEY)
+  loading = phoneStorage
+    .getItem(LINK_PREVIEWS_SETTING_KEY)
     .then(stored => {
       // Written meanwhile by `setLinkPreviewsEnabled`: that is the newer value.
       if (state === "unread") setState(stored === "0" ? "off" : "on");
@@ -85,7 +86,7 @@ export async function setLinkPreviewsEnabled(on: boolean): Promise<void> {
   const before = state;
   if (!on) setState("off");
   try {
-    await AsyncStorage.setItem(LINK_PREVIEWS_SETTING_KEY, on ? "1" : "0");
+    await phoneStorage.setItem(LINK_PREVIEWS_SETTING_KEY, on ? "1" : "0");
   } catch (err) {
     // Off stays off on this run even unwritten: a person who asked for no
     // fetches gets none. On, unwritten, stays what it was.

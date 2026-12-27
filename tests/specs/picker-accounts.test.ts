@@ -199,7 +199,7 @@ describe("the copy is made, read and swept in the places that own it", () => {
 
   it("every writer of the registry's avatar reads the row through ownAvatarOf — one reading, no drift", () => {
     for (const path of [
-      "src/features/auth/hooks/useAuthFlow.ts",
+      "src/features/auth/services/registerSignedInAccount.ts",
       "src/providers/useDeviceAccountAvatarSync.ts",
     ]) {
       expect(source(path)).toContain("ownAvatarOf(");

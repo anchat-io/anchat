@@ -308,7 +308,7 @@ function setup() {
     // build writes it now, and every teardown still has to find it.
     keychain.set(`anchat-mnemonic-v5_${rootId}`, MNEMONIC);
     await SeedStorage.markSeedConfirmed(rootId);
-    await SeedStorage.addDeviceAccount({ rootId, userId, username: rootId } as never);
+    await SeedStorage.registerDeviceAccount({ rootId, userId, username: rootId } as never);
     await AsyncStorage.setItem(`anchat-fingerprint-v5_${rootId}`, "fp");
     await AsyncStorage.setItem(`wallet_${rootId}:data`, "d");
     await AsyncStorage.setItem(`wallet_${rootId}:accounts`, "a");

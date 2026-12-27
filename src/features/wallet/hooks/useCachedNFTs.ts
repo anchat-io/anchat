@@ -28,7 +28,7 @@
  */
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { DeviceEventEmitter } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { useAccount } from "@rootwallet-io/root/react";
 import {
   fetchEvmNftsByOwner,
@@ -87,7 +87,7 @@ function readChain(chain: NftChain, address: string, mode: WalletReadMode): Prom
 /** A chain's cache: the list, null when there is none, and a corrupt one removed and said. */
 async function loadNftCache(chain: NftChain, address: string): Promise<WalletNft[] | null> {
   const key = nftCacheKey(chain, address);
-  const raw = await AsyncStorage.getItem(key);
+  const raw = await phoneStorage.getItem(key);
   if (raw === null) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -96,7 +96,7 @@ async function loadNftCache(chain: NftChain, address: string): Promise<WalletNft
     // fall through: not a list
   }
   logger.warn("wallet.nfts_cache_corrupt", { chain });
-  await AsyncStorage.removeItem(key);
+  await phoneStorage.removeItem(key);
   return null;
 }
 
@@ -272,8 +272,9 @@ function useNftChainRead(
         if (!alive) return;
         dispatch({ type: "settle", chain, address, outcome: { kind: "ok", items: read.nfts } });
         // The chain's truth, written down as its cache (even empty).
-        AsyncStorage.setItem(nftCacheKey(chain, address), JSON.stringify(read.nfts)).catch(
-          (err: unknown) => {
+        phoneStorage
+          .setItem(nftCacheKey(chain, address), JSON.stringify(read.nfts))
+          .catch((err: unknown) => {
             logger.warn("wallet.nfts_cache_unwritten", { chain, error: String(err) });
           },
         );

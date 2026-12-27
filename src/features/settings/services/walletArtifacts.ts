@@ -42,9 +42,15 @@
  *   - the seed step — not by rejecting, but because `SeedStorage.clearSeed`
  *     REPORTS its failures rather than throwing (other callers need it to be
  *     best-effort); the step below turns a non-empty report into a throw
- * Only `SeedStorage.removeDeviceAccount` swallows silently.
+ *   - `SeedStorage.removeDeviceAccount` — the attributes write and the profile
+ *     item's delete
  *
- * So a plain sequence lets one AsyncStorage I/O error skip everything after it —
+ * THE ROOT IS UNLISTED LAST. The device roots item (`deviceRoots.ts`) is the
+ * only list of what the secure store holds for a root. It is removed after
+ * every step above has run AND none failed: a step that failed leaves the root
+ * listed, so the retry and the launch sweeps can still find what survived.
+ *
+ * So a plain sequence lets one phone-store I/O error skip everything after it —
  * and if the SDK wipe runs first, the failure that survives is the BIP-39 seed
  * and the plaintext mnemonic, on a path a coerced user just triggered. That is
  * the one outcome this whole flow exists to prevent.
@@ -63,8 +69,8 @@
  *      of every persisted key on the device; scoping is explicitly not offered.
  *   2. They carry an ORDERING constraint this function does not: the keys live
  *      in SecureStore under names whose ONLY index is `@anchat:group-key-list`
- *      in AsyncStorage (expo-secure-store has no enumeration API), so the clear
- *      MUST run before any AsyncStorage sweep. Fold it in here and the
+ *      in the phone store (expo-secure-store has no enumeration API), so the clear
+ *      MUST run before any phone-store sweep. Fold it in here and the
  *      constraint becomes invisible to the caller — which is precisely the
  *      mistake an earlier change removed.
  *
@@ -74,7 +80,7 @@
  * point. The caller resolves it ONCE, early, and hands it down.
  */
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { disarmPendingVanish } from "@/shared/pendingVanish";
 import { teardownLog } from "@/infrastructure/logger/teardownLog";
 import { retryPending, runDurablePurge, settlePendingPurge } from "./purgeRetry";
@@ -110,7 +116,7 @@ interface CachedAddresses {
 async function clearActiveWalletPointer(rootId: string): Promise<void> {
   const activeRootId = await SeedStorage.getActiveWallet();
   if (activeRootId === rootId) {
-    await AsyncStorage.removeItem(ACTIVE_WALLET_KEY);
+    await phoneStorage.removeItem(ACTIVE_WALLET_KEY);
   }
 }
 
@@ -121,7 +127,7 @@ async function clearActiveWalletPointer(rootId: string): Promise<void> {
  * off exactly when a refused delete needs it.
  */
 async function clearLastAccount(rootId: string): Promise<void> {
-  const raw = await AsyncStorage.getItem(LAST_ACCOUNT_KEY);
+  const raw = await phoneStorage.getItem(LAST_ACCOUNT_KEY);
   if (raw === null) return;
   let named: unknown;
   try {
@@ -131,7 +137,7 @@ async function clearLastAccount(rootId: string): Promise<void> {
     // is readAccountsOnDevice's to refuse, not a step to fail on every retry.
     return;
   }
-  if (named === rootId) await AsyncStorage.removeItem(LAST_ACCOUNT_KEY);
+  if (named === rootId) await phoneStorage.removeItem(LAST_ACCOUNT_KEY);
 }
 
 const LAST_ACCOUNT_KEY = "@anchat:last_account";
@@ -145,7 +151,7 @@ const LAST_ACCOUNT_KEY = "@anchat:last_account";
 async function clearAddressAndBalanceCaches(rootId: string): Promise<void> {
   const addressesKey = WALLET_ADDRESSES_KEY(rootId);
   try {
-    const raw = await AsyncStorage.getItem(addressesKey);
+    const raw = await phoneStorage.getItem(addressesKey);
     if (raw) {
       const addrs = JSON.parse(raw) as CachedAddresses;
       const balanceKeys: string[] = [];
@@ -164,7 +170,7 @@ async function clearAddressAndBalanceCaches(rootId: string): Promise<void> {
         );
       }
       if (addrs.btc) balanceKeys.push(`@anchat:wallet-balance:v1:btc:${addrs.btc}`);
-      if (balanceKeys.length > 0) await AsyncStorage.multiRemove(balanceKeys);
+      if (balanceKeys.length > 0) await phoneStorage.multiRemove(balanceKeys);
     }
   } catch (err) {
     // A corrupt blob strands the balances — they are only reachable through
@@ -177,7 +183,7 @@ async function clearAddressAndBalanceCaches(rootId: string): Promise<void> {
       error: err instanceof Error ? err.message : String(err),
     });
   }
-  await AsyncStorage.removeItem(addressesKey);
+  await phoneStorage.removeItem(addressesKey);
 }
 
 /**
@@ -190,12 +196,12 @@ async function clearAddressAndBalanceCaches(rootId: string): Promise<void> {
 async function forgetAccountDeviceKey(rootId: string, knownAddress?: string): Promise<void> {
   // An undone restore knows the address it signed in with and recorded none.
   let address: string | null = knownAddress ?? null;
-  const raw = address ? null : await AsyncStorage.getItem(WALLET_ADDRESSES_KEY(rootId));
+  const raw = address ? null : await phoneStorage.getItem(WALLET_ADDRESSES_KEY(rootId));
   if (raw) address = (JSON.parse(raw) as CachedAddresses).sol ?? null;
-  if (!address) {
-    const accounts = await SeedStorage.readDeviceAccountsStrict();
-    address = accounts.find(a => a.rootId === rootId)?.solAddress ?? null;
-  }
+  // This account's own entry, not the list: opening every account's names to find one address
+  // costs a secure-element read per account.
+  // MUTATION: the named list read here — an erase of one account opens every account's names.
+  if (!address) address = await SeedStorage.readSolAddressOf(rootId);
   if (!address) {
     teardownLog.warn("teardown.device_key_left_to_sweep", { rootId });
     return;
@@ -216,7 +222,7 @@ async function forgetAccountDeviceKey(rootId: string, knownAddress?: string): Pr
  * rootId, which is what makes multi-account teardown safe.
  *
  * Does NOT clear persisted group keys; see the header for why, and call
- * `keyStore.clearPersisted()` yourself before any AsyncStorage sweep.
+ * `keyStore.clearPersisted()` yourself before any phone-store sweep.
  *
  * @throws after attempting EVERY step, if any of them failed — the message
  *   names the artifacts still on the device. Callers on a destructive path
@@ -298,7 +304,7 @@ export async function purgeWalletArtifacts(rootId: string, knownAddress?: string
     // The trial welcome it has not seen, its "told" mark and the
     // store free-trial welcome's "seen" mark: kept by a sign-out, so removed
     // here by rootId with the account.
-    { artifact: "trial-welcome", run: () => eraseWelcomeKeys(rootId, AsyncStorage) },
+    { artifact: "trial-welcome", run: () => eraseWelcomeKeys(rootId, phoneStorage) },
     // Its "Set up your phone" mark: kept by a sign-out, so removed here by rootId
     // with the account — a re-import of the same seed is asked again.
     { artifact: "perm-setup-mark", run: () => erasePermissionsSetupMark(rootId) },
@@ -307,6 +313,9 @@ export async function purgeWalletArtifacts(rootId: string, knownAddress?: string
     // it), which is exactly why it has to be removed here, by rootId — a
     // re-import of the same seed must not inherit it.
     { artifact: "pending-vanish", run: () => disarmPendingVanish(rootId) },
+    // Last: the rows the steps above removed leave the phone store's log too, so no earlier
+    // image of them stays on the phone.
+    { artifact: "phone-store-log", run: () => phoneStorage.compact() },
   ];
 
   const survived: string[] = [];
@@ -325,6 +334,14 @@ export async function purgeWalletArtifacts(rootId: string, knownAddress?: string
     throw new Error(
       `wallet artifacts still on device for rootId ${rootId}: ${survived.join(", ")}`,
     );
+  }
+
+  // MUTATION: unlisted before the erase finished — what a failed step left can never be found.
+  try {
+    await SeedStorage.forgetDeviceRoot(rootId);
+  } catch (err) {
+    teardownLog.error("teardown.wallet_artifact_step_failed", err, { artifact: "device-root" });
+    throw new Error(`wallet artifacts still on device for rootId ${rootId}: device-root`);
   }
 
   // Say it went — in a development build (teardownLog). Without a line

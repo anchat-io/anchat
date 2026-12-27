@@ -370,6 +370,38 @@ export async function eraseNtfyCallDeclines(
 }
 
 /**
+ * An account leaves this phone: what its rings, taps and pushes left in the phone's sealed
+ * records goes (`PhoneRecords.erase`). With `accountId` null, the launch sweep: only what names an
+ * account not in `keepAccountIds` goes.
+ */
+export async function eraseNtfyPhoneRecords(
+  accountId: string | null,
+  keepAccountIds: string[] | null,
+): Promise<void> {
+  if (!nativeModule) return;
+  await nativeModule.erasePhoneRecords(accountId, keepAccountIds);
+}
+
+/**
+ * Android only: the newest position of the account's own feed this phone told a notification of,
+ * null when none was recorded (the position task catches the feed up from here). A sealed record
+ * of the phone, erased with its account (`eraseNtfyPhoneRecords`). Throws when it cannot be read
+ * now, and where the module is absent.
+ */
+export async function feedToldThrough(accountId: string): Promise<number | null> {
+  if (!nativeModule) throw new Error("feedToldThrough: the AnchatNtfy module is not in this build");
+  return nativeModule.feedToldThrough(accountId);
+}
+
+/** Android only: moves the account's told feed position forward to `seq`, never back. */
+export async function advanceFeedToldThrough(accountId: string, seq: number): Promise<void> {
+  if (!nativeModule) {
+    throw new Error("advanceFeedToldThrough: the AnchatNtfy module is not in this build");
+  }
+  await nativeModule.advanceFeedToldThrough(accountId, seq);
+}
+
+/**
  * Subscribe to live message-notification TAP events (warm path: the app was
  * alive when the user tapped a chat notification). The listener receives a JSON
  * payload `{conversationId, messageId}`; navigate to the chat. Returns a

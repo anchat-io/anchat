@@ -4,17 +4,17 @@ import * as SplashScreen from "expo-splash-screen";
 import * as SystemUI from "expo-system-ui";
 import { getConnectionLayer } from "@/infrastructure/sync/connection";
 import { SDK_CONFIG } from "@/infrastructure/sdk/config";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { logger } from "@/infrastructure/logger";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 const APP_SCHEMA_VERSION = "2.0";
 const SCHEMA_VERSION_KEY = "@anchat_schema_version";
 
 async function checkAndMigrateVersion(): Promise<boolean> {
   try {
-    const currentVersion = await AsyncStorage.getItem(SCHEMA_VERSION_KEY);
+    const currentVersion = await phoneStorage.getItem(SCHEMA_VERSION_KEY);
     if (currentVersion !== APP_SCHEMA_VERSION) {
-      await AsyncStorage.setItem(SCHEMA_VERSION_KEY, APP_SCHEMA_VERSION);
+      await phoneStorage.setItem(SCHEMA_VERSION_KEY, APP_SCHEMA_VERSION);
       return true;
     }
     return false;

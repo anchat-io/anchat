@@ -10,7 +10,7 @@ import { DeviceEventEmitter } from "react-native";
 import type { Wallet } from "@rootwallet-io/root";
 import { logger } from "@/infrastructure/logger";
 import { useAccount, useWallet, useWalletContext } from "@rootwallet-io/root/react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { proxyFetchImage } from "@/shared/proxyClient";
 // Blockchain RPC (Helius Solana + Alchemy EVM) routes through the JWT-gated
 // rpc-solana/rpc-evm serverless proxy (paid keys in namespace secrets, never in the
@@ -69,7 +69,7 @@ import { absentAddresses, BalanceFetchGate } from "../balanceFetchGate";
 import { joinWalletRead, walletReadKey, type WalletReadMode } from "../walletReadFlight";
 import { createBtcLedgerScanner, type BtcLedgerScanner } from "../btcLedgerScan";
 
-// ─── Per-chain balance cache (AsyncStorage) ─────────────────────────
+// ─── Per-chain balance cache (phone store) ─────────────────────────
 // Lets the user see last-known balances + prices instantly on app open,
 // before the network fetch finishes — same pattern as Phantom/MetaMask.
 const BALANCE_CACHE_PREFIX = "@anchat:wallet-balance:v1:";
@@ -124,7 +124,7 @@ export async function readBalanceCache(
   const key = `${BALANCE_CACHE_PREFIX}${chain}:${address}`;
   let raw: string | null;
   try {
-    raw = await AsyncStorage.getItem(key);
+    raw = await phoneStorage.getItem(key);
   } catch (err) {
     logger.warn("wallet.balance_cache_unreadable", {
       chain,
@@ -167,7 +167,7 @@ export async function saveBalanceCache(
   tokens: TokenBalance[],
 ): Promise<void> {
   try {
-    await AsyncStorage.setItem(
+    await phoneStorage.setItem(
       `${BALANCE_CACHE_PREFIX}${chain}:${address}`,
       JSON.stringify(tokens),
     );
@@ -1101,7 +1101,7 @@ export function useMultiChainBalance(addresses: {
     }
   }, [addresses.sol, addresses.evm, addresses.btc]);
 
-  // Rehydrate last-known balances from AsyncStorage when the address set
+  // Rehydrate last-known balances from the phone store when the address set
   // changes. Fire-and-forget — uses functional setState so a fetch that
   // resolves first wins (we never overwrite fresh data with stale cache).
   useEffect(() => {

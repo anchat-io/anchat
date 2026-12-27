@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import expo.modules.anchatnotify.PushTagStore
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -47,13 +48,13 @@ object WakeDispatch {
   // carries no `sound` key.
   const val MESSAGE_QUIET_CHANNEL_ID = "anchat_ntfy_messages_quiet"
 
-  // Its own file, apart from the ntfy subscription's (`anchat_ntfy`): a stop of
-  // the subscription clears that whole file, and the account signed in is not
-  // the subscription's to forget. A build with no subscription writes it too.
-  private const val PREFS = "anchat_wake"
+  // The account signed in and the app's title live in their own record (`wake-state`,
+  // [PhoneRecords]), sealed, apart from the ntfy subscription's (`push-subscription`): a stop of the
+  // subscription clears that record only, and the account signed in is not the subscription's to
+  // forget. A build with no subscription writes it too.
   private const val KEY_ACTIVE_USER = "activeUserId"
   private const val KEY_APP_NAME = "appName"
-  private const val DEFAULT_APP_NAME = "AnChat"
+  const val DEFAULT_APP_NAME = "AnChat"
 
   // Whether the app currently has a resumed Activity (foreground). Written by
   // AnchatNtfyModule on lifecycle transitions. Defaults to false so a process
@@ -86,24 +87,68 @@ object WakeDispatch {
    * notification directory of this account only.
    */
   fun setActiveUser(ctx: Context, userId: String?) {
-    val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-    if (userId.isNullOrBlank()) prefs.remove(KEY_ACTIVE_USER) else prefs.putString(KEY_ACTIVE_USER, userId)
-    prefs.apply()
+    val state = State.parse(PhoneRecords.wakeState(ctx).get())
+    writeState(ctx, userId?.ifBlank { null }, state.appName)
   }
 
-  fun activeUser(ctx: Context): String? =
-    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ACTIVE_USER, null)
-
-  /** The title a notification takes when the directory has no name for it. */
-  fun setAppName(ctx: Context, appName: String) {
-    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-      .putString(KEY_APP_NAME, appName)
-      .apply()
+  /**
+   * The account signed in, or null when there is none. A record that cannot be read this once
+   * also answers null, and says `wake.state_unreadable` (the next call reads again): every caller
+   * then acts as on a phone with no account signed in. A ring and an FCM wake are dropped, and the
+   * stream's catch-up pulls nothing; a deposit or position wake is passed to its task, whose own
+   * read of the session decides; a wake composed here opens no directory and posts the generic
+   * wording.
+   */
+  fun activeUser(ctx: Context): String? {
+    val slot = PhoneRecords.wakeState(ctx)
+    val text = slot.get()
+    if (!slot.loaded()) Log.e(TAG, "wake.state_unreadable: the account signed in cannot be read now")
+    return State.parse(text).activeUserId
   }
 
-  fun appName(ctx: Context): String =
-    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_APP_NAME, DEFAULT_APP_NAME)
-      ?: DEFAULT_APP_NAME
+  fun appName(ctx: Context): String = State.parse(PhoneRecords.wakeState(ctx).get()).appName
+
+  /**
+   * The whole state at once, read from nothing: the subscription's start knows both, and a start
+   * on the main thread must not wait for the record's first read.
+   */
+  internal fun setState(ctx: Context, userId: String, appName: String) =
+    writeState(ctx, userId.ifBlank { null }, appName)
+
+  private fun writeState(ctx: Context, userId: String?, appName: String) {
+    // The same state again writes nothing ([RecordSlot.set]).
+    PhoneRecords.wakeState(ctx).set(stateRecord(userId, appName))
+  }
+
+  /**
+   * The record of the state: `{"v":1,"activeUserId","appName"}`; null (no record) when no account
+   * is signed in and the title is the default.
+   */
+  fun stateRecord(activeUserId: String?, appName: String): String? {
+    if (activeUserId == null && appName == DEFAULT_APP_NAME) return null
+    val o = JSONObject().put("v", 1).put(KEY_APP_NAME, appName)
+    if (activeUserId != null) o.put(KEY_ACTIVE_USER, activeUserId)
+    return o.toString()
+  }
+
+  /** The state as its record holds it; none is no account and the default title. */
+  data class State(val activeUserId: String?, val appName: String) {
+    companion object {
+      fun parse(text: String?): State {
+        val o = try {
+          text?.let { JSONObject(it) }
+        } catch (_: Exception) {
+          null
+        } ?: return State(null, DEFAULT_APP_NAME)
+        return State(
+          o.optString(KEY_ACTIVE_USER).ifBlank { null },
+          o.optString(KEY_APP_NAME).ifBlank { DEFAULT_APP_NAME },
+        )
+      }
+    }
+  }
+
+  private const val TAG = "AnchatWake"
 
   /**
    * Act on one wake. [body] is the wake's JSON; [messageId] the transport's own id
@@ -113,6 +158,8 @@ object WakeDispatch {
   fun handle(ctx: Context, transport: WakeTransport, body: String, messageId: String) {
     // The wake timeline's first mark, read before anything else is done with the wake.
     val receivedAt = SystemClock.elapsedRealtime()
+    // Short-lived records past their time go, behind: nothing on the wake's way.
+    PhoneRecords.sweep(ctx)
     // Wake branch: the server tells a device its one-time prekey pool
     // ran low. Not a message: it is handed to the running app's JS or to a
     // headless task and NEVER becomes a notification, so it is decided before
@@ -200,6 +247,12 @@ object WakeDispatch {
       null
     }
   }
+
+  /**
+   * Behind: the sealed records a wake reads are loaded, and the expired ones go ([PhoneRecords]).
+   * For a transport of another module (the Play build's FCM service), when its process starts.
+   */
+  fun warmRecords(ctx: Context) = PhoneRecords.warm(ctx)
 
   /**
    * The channels a wake's notification is posted on: messages, their quiet twin,

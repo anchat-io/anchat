@@ -3,7 +3,7 @@ import { WalletProvider } from "@rootwallet-io/root/react";
 
 import { PortalProvider } from "@/ui/Portal";
 
-// Prefixed storage — each rootId gets its own namespace in AsyncStorage
+// Prefixed storage — each rootId gets its own namespace in the phone store
 import { walletStorage } from "@/infrastructure/sdk/PrefixedWalletStorage";
 import {
   BTC_RPC_BASE,

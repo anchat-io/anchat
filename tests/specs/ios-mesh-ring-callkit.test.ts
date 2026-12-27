@@ -560,8 +560,12 @@ describe("the AppDelegate judges a ring's staleness on the wake's server second"
     // iPhone's JS uses (`ringMemoryKey`). MUTATION: by the call id alone.
     expect(memory).toContain("private fun keyOf(callId: String, ringId: String) =");
     expect(memory).toContain('if (ringId.isEmpty()) callId else "$callId|$ringId"');
-    expect(memory).toContain("getSharedPreferences(PREFS, Context.MODE_PRIVATE)");
-    expect(memory).toContain("if (by.isNotEmpty() && by != caller) return false");
+    // Across a restart in its sealed record, written behind: a ring never waits on its own seal.
+    expect(memory).toContain(
+      "PhoneRecords.ringMemory(ctx).setBehind(if (rings.length() == 0) null else record(rings))",
+    );
+    expect(memory).not.toContain("getSharedPreferences");
+    expect(memory).toContain("if (by.isNotEmpty() && by != caller) return@synchronized false");
   });
 });
 

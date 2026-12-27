@@ -4,7 +4,7 @@
  */
 
 import { useState, useEffect, useCallback } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 export const STORAGE_SETTINGS_KEY = "@anchat:storage_settings";
 
@@ -30,11 +30,11 @@ export function useStorageSettings() {
   const [settings, setSettings] = useState<StorageSettings>(DEFAULT_SETTINGS);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Load settings from AsyncStorage
+  // Load settings from the phone store
   useEffect(() => {
     const loadSettings = async () => {
       try {
-        const stored = await AsyncStorage.getItem(STORAGE_SETTINGS_KEY);
+        const stored = await phoneStorage.getItem(STORAGE_SETTINGS_KEY);
         if (stored) {
           const parsed = JSON.parse(stored) as StorageSettings;
           setSettings({ ...DEFAULT_SETTINGS, ...parsed });
@@ -49,10 +49,10 @@ export function useStorageSettings() {
     loadSettings();
   }, []);
 
-  // Save settings to AsyncStorage
+  // Save settings to the phone store
   const saveSettings = useCallback(async (newSettings: StorageSettings) => {
     try {
-      await AsyncStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(newSettings));
+      await phoneStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(newSettings));
       setSettings(newSettings);
     } catch (error) {
       console.error("[useStorageSettings] Error saving settings:", error);

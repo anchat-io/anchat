@@ -9,7 +9,7 @@
  * account no longer on the device (`sweepKeysForUnknownAccounts`).
  */
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import * as SecureStore from "expo-secure-store";
 import { GROUP_KEY_LIST_KEY } from "./groupKeyListKey";
 
@@ -38,11 +38,11 @@ class KeyStore {
   async clearPersisted(): Promise<void> {
     let list: string[] = [];
     try {
-      const listJson = await AsyncStorage.getItem(GROUP_KEY_LIST_KEY);
+      const listJson = await phoneStorage.getItem(GROUP_KEY_LIST_KEY);
       list = listJson ? JSON.parse(listJson) : [];
     } catch {
       // The index is unreadable. Nothing else can enumerate SecureStore, so the
-      // AsyncStorage prefix sweep below is all that is left; say nothing.
+      // phone-store prefix sweep below is all that is left; say nothing.
     }
 
     // Each deletion stands alone. One key the Keychain refuses — the realistic
@@ -69,23 +69,23 @@ class KeyStore {
     // next launch without either being labelled.
     try {
       if (survived.length > 0) {
-        await AsyncStorage.setItem(GROUP_KEY_LIST_KEY, JSON.stringify(survived));
+        await phoneStorage.setItem(GROUP_KEY_LIST_KEY, JSON.stringify(survived));
       } else {
-        await AsyncStorage.removeItem(GROUP_KEY_LIST_KEY);
+        await phoneStorage.removeItem(GROUP_KEY_LIST_KEY);
       }
     } catch {
       // Nothing to say here either.
     }
 
-    // Sweep any AsyncStorage leftovers from the pre-SecureStore era and the
+    // Sweep any phone-store leftovers from the pre-SecureStore era and the
     // dead unscoped v3 format.
     try {
-      const allKeys = await AsyncStorage.getAllKeys();
+      const allKeys = await phoneStorage.getAllKeys();
       const staleGroupKeys = allKeys.filter(
         k => k.startsWith(GROUP_KEY_PREFIX) || k.startsWith(LEGACY_GROUP_KEY_PREFIX),
       );
       if (staleGroupKeys.length > 0) {
-        await AsyncStorage.multiRemove(staleGroupKeys);
+        await phoneStorage.multiRemove(staleGroupKeys);
       }
     } catch {
       // Same.
@@ -113,7 +113,7 @@ class KeyStore {
   async sweepKeysForUnknownAccounts(knownRootIds: readonly string[]): Promise<number> {
     let list: string[] = [];
     try {
-      const raw = await AsyncStorage.getItem(GROUP_KEY_LIST_KEY);
+      const raw = await phoneStorage.getItem(GROUP_KEY_LIST_KEY);
       list = raw ? JSON.parse(raw) : [];
     } catch {
       return 0;
@@ -143,9 +143,9 @@ class KeyStore {
 
     try {
       if (remaining.length > 0) {
-        await AsyncStorage.setItem(GROUP_KEY_LIST_KEY, JSON.stringify(remaining));
+        await phoneStorage.setItem(GROUP_KEY_LIST_KEY, JSON.stringify(remaining));
       } else {
-        await AsyncStorage.removeItem(GROUP_KEY_LIST_KEY);
+        await phoneStorage.removeItem(GROUP_KEY_LIST_KEY);
       }
     } catch {
       /* the next launch re-reads whatever is there */

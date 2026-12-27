@@ -3,7 +3,7 @@
  * fault.
  *
  * `WARN call.end.signal_failed` and `WARN call.decline_frame_failed` carried
- * `CallPartyEndedError: … no longer a party to it`: the server had already ended
+ * `CallPartyEndedError: … no longer a party to the call`: the server had already ended
  * the call (a block, or the callee's decline committed first) and the caller
  * learns it from the server's own `call.ended` event (history shows Declined).
  * `logFrameFailure` says it at info as `call.frame_not_sent`; every other

@@ -214,8 +214,25 @@ describe("the registration reads the channel", () => {
     expect(read("src/channels/play/push.ts")).toMatch(
       /async stopReceiver\(\) \{\s*await deleteFcmToken\(\);/,
     );
+    // The APK's stop takes its topics with it, whatever the stop came to.
+    // MUTATION: the topics kept past a sign-out — the secret outlives the account here.
     expect(read("src/channels/direct/push.ts")).toMatch(
-      /async stopReceiver\(\) \{\s*await stopNtfySubscription\(\);/,
+      /async stopReceiver\(\) \{\s*try \{\s*await stopNtfySubscription\(\);\s*\} finally \{\s*await forgetTopics\(null\);/,
+    );
+  });
+
+  it("every channel forgets what it keeps of the registrations, and the launch sweep asks it", () => {
+    expect(read("src/channels/pushTypes.ts")).toMatch(
+      /forgetRegistrations\(keep: ReadonlySet<string> \| null\): Promise<void>;/,
+    );
+    expect(read("src/channels/direct/push.ts")).toContain("forgetRegistrations: forgetTopics,");
+    for (const store of ["src/channels/play/push.ts", "src/channels/appstore/push.ts"]) {
+      expect(read(store)).toContain("async forgetRegistrations() {},");
+    }
+    // By the phone's registry, beside the other records of accounts no longer here.
+    // MUTATION: the call removed — the topic of a wipe cut short stays until a sign-out.
+    expect(read("src/features/settings/services/eraseAccountFiles.ts")).toMatch(
+      /erasePhoneRecordsOfUnknownAccounts\(onDevice\)\);[\s\S]{0,200}await quietly\(\(\) => pushChannel\.forgetRegistrations\(onDevice\)\);/,
     );
   });
 
@@ -228,7 +245,9 @@ describe("the registration reads the channel", () => {
     expect(direct).toMatch(
       /return \{ provider: "ntfy", token: await getOrCreateNtfyTopic\(userId\) \};/,
     );
-    expect(direct).toContain("const topic = `anchat_${hex}`;");
+    expect(read("src/channels/direct/ntfyTopics.ts")).toContain(
+      "return `anchat_${toHex(randomBytes(16))}`;",
+    );
     expect(direct).toContain("holdsOwnConnection: true");
   });
 

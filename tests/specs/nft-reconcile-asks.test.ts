@@ -288,7 +288,7 @@ describe("the wiring, read from the source", () => {
     expect(read("src/features/settings/screens/SettingsScreen.tsx")).not.toMatch(/refreshNftTier/);
     expect(read("src/features/settings/hooks/useSettingsFlow.ts")).not.toMatch(/refreshNftTier/);
     const usecase = read("src/core/use-cases/settings/nftReconcile.ts");
-    expect(usecase).not.toMatch(/AsyncStorage|force/);
+    expect(usecase).not.toMatch(/AsyncStorage|phoneStorage|force/);
     expect(read("src/core/use-cases/settings/index.ts")).not.toMatch(/nft_tier_reconcile_at/);
   });
 

@@ -14,7 +14,7 @@
  * showed.
  *
  * ONE PASS, AND IDEMPOTENT. The pass is stored as done (per-account
- * AsyncStorage, as the update sweep's last build) only after its transaction
+ * phone-store keys, as the update sweep's last build) only after its transaction
  * committed the flags to the outbox, which sends them across a restart. A kill
  * before the mark runs the pass again at the next start: a hide of a hidden
  * door matches nothing on the server. Ghost Trail off, nothing is queued and the
@@ -22,7 +22,7 @@
  * and the next start runs it again — harmless.
  */
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 import { logger } from "@/infrastructure/logger";
 import type { DoorKeeper } from "./doorKeeper";
@@ -45,9 +45,9 @@ export async function reconcilePresenceFlagsOnce(
   const key = presenceFlagsReconciledKey(deps.userId);
   // MUTATION: the mark not read — every start queues the hides again and spends the
   //   account's door-flag budget on no-ops.
-  if ((await AsyncStorage.getItem(key)) !== null) return { kind: "already-done" };
+  if ((await phoneStorage.getItem(key)) !== null) return { kind: "already-done" };
   const flagged = await deps.doors.syncPresenceFlags({ onlyWhileHidden: true });
-  await AsyncStorage.setItem(key, "1");
+  await phoneStorage.setItem(key, "1");
   const hidden = flagged?.hidden ?? 0;
   logger.info("doors.presence_flags_reconciled", { hidden });
   return { kind: "reconciled", hidden };

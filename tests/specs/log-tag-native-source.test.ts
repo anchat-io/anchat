@@ -123,6 +123,71 @@ describe("the key at rest", () => {
   });
 });
 
+describe("the modules make the key with a directory and take it with the last", () => {
+  const handler = (text: string, name: string) => block(text, `AsyncFunction("${name}")`);
+
+  it("Android", () => {
+    const write = handler(kotlinModule, "write");
+    expect(write.indexOf("LogTag.ensureKey(context)")).toBeGreaterThan(
+      write.indexOf("NotificationDirectoryStore.write(context, accountId, json)"),
+    );
+    const erase = handler(kotlinModule, "erase");
+    expect(erase).toMatch(/NotificationDirectoryStore\.holdsOnly\(context, accountId\)/);
+    expect(erase.indexOf("LogTag.erase(context)")).toBeGreaterThan(0);
+    expect(erase.indexOf("NotificationDirectoryStore.erase(context, accountId)")).toBeGreaterThan(
+      erase.indexOf("LogTag.erase(context)"),
+    );
+    expect(handler(kotlinModule, "eraseAll")).toContain("LogTag.erase(context)");
+    // The launch sweep: none left, the key goes.
+    const sweep = handler(kotlinModule, "eraseExcept");
+    expect(sweep).toMatch(
+      /if \(!NotificationDirectoryStore\.any\(context\)\) LogTag\.erase\(context\)/,
+    );
+    expect(sweep.indexOf("LogTag.erase(context)")).toBeGreaterThan(
+      sweep.indexOf("NotificationDirectoryStore.eraseExcept(context, keepAccountId)"),
+    );
+    expect(kotlinModule).not.toContain('AsyncFunction("listAccounts")');
+    expect(kotlinModule).toMatch(
+      /Function\("logTag"\) \{ id: String -> LogTag\.of\(context, id\) \}/,
+    );
+  });
+
+  it("iPhone", () => {
+    const write = handler(swiftModule, "write");
+    expect(write.indexOf("try LogTag.ensureKey()")).toBeGreaterThan(
+      write.indexOf("NotificationDirectoryStore.write(accountId: accountId, json: json)"),
+    );
+    const erase = handler(swiftModule, "erase");
+    expect(erase).toMatch(/NotificationDirectoryStore\.holdsOnly\(accountId: accountId\)/);
+    expect(erase.indexOf("NotificationDirectoryStore.erase(accountId: accountId)")).toBeGreaterThan(
+      erase.indexOf("try LogTag.erase()"),
+    );
+    expect(handler(swiftModule, "eraseAll")).toContain("try LogTag.erase()");
+    const sweep = handler(swiftModule, "eraseExcept");
+    expect(sweep).toMatch(
+      /if try !NotificationDirectoryStore\.any\(\) \{ try LogTag\.erase\(\) \}/,
+    );
+    expect(sweep.indexOf("LogTag.erase()")).toBeGreaterThan(
+      sweep.indexOf("NotificationDirectoryStore.eraseExcept(keepAccountId: keepAccountId)"),
+    );
+    // Every store's erase runs, whatever an earlier one threw; the first failure is thrown after.
+    // MUTATION: two `try` in a row — a directory that fails keeps the share's secrets.
+    for (const name of ["erase", "eraseExcept", "eraseAll"]) {
+      expect([name, handler(swiftModule, name)]).toEqual([
+        name,
+        expect.stringContaining("try AnchatNotifyModule.eachThenThrow(["),
+      ]);
+    }
+    expect(swiftModule).toMatch(
+      /do \{ try step\(\) \} catch \{ if failure == nil \{ failure = error \} \}/,
+    );
+    expect(swiftModule).not.toContain('AsyncFunction("listAccounts")');
+    expect(swiftModule).toMatch(
+      /Function\("logTag"\) \{ \(id: String\) -> String in\s*LogTag\.of\(id\)/,
+    );
+  });
+});
+
 describe("the self-tests", () => {
   it("embed case 0 of the vectors", () => {
     const c = vectors.cases[0];

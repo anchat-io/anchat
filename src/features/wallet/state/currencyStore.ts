@@ -1,7 +1,7 @@
 /**
  * Currency store — single source of truth for the USD/EUR preference.
  *
- * Persisted in AsyncStorage and broadcast to every subscriber, so the wallet
+ * Persisted in the phone store and broadcast to every subscriber, so the wallet
  * screens, each detail route, and the tab action menu all read the SAME value.
  * That last one matters: the menu used to keep its own copy fed by an event, and
  * on a restart with EUR persisted it offered "Euro" while EUR was already
@@ -10,7 +10,7 @@
  */
 
 import { useSyncExternalStore } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { logger } from "@/infrastructure/logger";
 
 export type Currency = "usd" | "eur";
@@ -25,7 +25,8 @@ function emit() {
 }
 
 // Hydrate once at module load.
-AsyncStorage.getItem(STORAGE_KEY)
+phoneStorage
+  .getItem(STORAGE_KEY)
   .then(raw => {
     if (raw === "eur" || raw === "usd") {
       state = raw;
@@ -43,7 +44,7 @@ export const currencyStore = {
   set: (c: Currency) => {
     if (state === c) return;
     state = c;
-    AsyncStorage.setItem(STORAGE_KEY, c).catch(error => {
+    phoneStorage.setItem(STORAGE_KEY, c).catch(error => {
       logger.warn("wallet.currency_persist_failed", { error: String(error) });
     });
     emit();

@@ -1,10 +1,10 @@
 /**
  * Persistent Cache Manager
- * Manages in-memory cache with AsyncStorage persistence
+ * Manages in-memory cache with phone-store persistence
  * Used for caching decrypted attachments (images, videos, audio)
  */
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { Buffer } from "buffer";
 import * as FileSystem from "expo-file-system/legacy";
 import { readSoleCopyKeys } from "./soleCopyGuard";
@@ -28,8 +28,9 @@ const CACHE_VERSION = 1;
 /**
  * An account's index is stored SEALED under its media key: it
  * names every attachment the account cached — its content id, kind, size, time,
- * and the conversation it came from — and AsyncStorage is readable from a copy of
- * the app's container without any key. A stored value with this prefix is the
+ * and the conversation it came from — and the phone store's key is the phone's,
+ * not the account's: sealed under the account's own key, the index reads only
+ * while that key exists, and goes with the account's erase. A stored value with this prefix is the
  * sealed index; one that starts with `{` was written before and is read once,
  * then written back sealed. The index of no account (`_unscoped`, library media
  * only) has no key to be sealed under: it keeps no conversation.
@@ -118,7 +119,7 @@ class PersistentCacheManager {
     for (const listener of this.removalListeners) listener({ key, uri });
   }
 
-  /** AsyncStorage key for the CURRENT account's cache index. */
+  /** Phone-store key for the CURRENT account's cache index. */
   private storageKey(): string {
     return cacheKeyForAccount(this.accountId);
   }
@@ -159,7 +160,7 @@ class PersistentCacheManager {
   }
 
   /**
-   * Initialize cache by loading from AsyncStorage
+   * Initialize cache by loading from the phone store
    */
   async initialize(): Promise<void> {
     if (this.initialized) return;
@@ -220,15 +221,15 @@ class PersistentCacheManager {
     try {
       // One-time cleanup: the pre-isolation merged index lived at the bare
       // LEGACY_GLOBAL_KEY. Now that the index is per-account it would otherwise
-      // sit orphaned in AsyncStorage forever (and mis-attribute another account's
+      // sit orphaned in the phone store forever (and mis-attribute another account's
       // cached media). Drop it on first per-account init — the OS-managed
       // cacheDirectory files re-cache on demand. Guard against the unscoped
       // bucket whose key equals the legacy key prefix is impossible (suffix ":").
       if (initAccount) {
-        AsyncStorage.removeItem(LEGACY_GLOBAL_KEY).catch(() => {});
+        phoneStorage.removeItem(LEGACY_GLOBAL_KEY).catch(() => {});
       }
 
-      const stored = await AsyncStorage.getItem(initKey);
+      const stored = await phoneStorage.getItem(initKey);
       if (stale()) return; // account switched mid-load — abort, don't poison
       if (!stored) {
         console.log("[PersistentCache] No cached data found, starting fresh");
@@ -241,7 +242,7 @@ class PersistentCacheManager {
 
       if (data.version !== CACHE_VERSION) {
         console.log("[PersistentCache] Cache version mismatch, clearing cache");
-        await AsyncStorage.removeItem(initKey);
+        await phoneStorage.removeItem(initKey);
         settle(new Map());
         return;
       }
@@ -319,7 +320,7 @@ class PersistentCacheManager {
   }
 
   /**
-   * Persist cache to AsyncStorage
+   * Persist cache to the phone store
    */
   private async _persist(): Promise<void> {
     let snapshot: { key: string; json: string };
@@ -345,7 +346,7 @@ class PersistentCacheManager {
 
   private async writeSnapshot(snapshot: { key: string; json: string }): Promise<void> {
     try {
-      await AsyncStorage.setItem(snapshot.key, snapshot.json);
+      await phoneStorage.setItem(snapshot.key, snapshot.json);
     } catch (err) {
       console.error("[PersistentCache] Error persisting cache:", err);
     }
@@ -652,7 +653,7 @@ class PersistentCacheManager {
     // be the next account's if the index was bound to it meanwhile.
     this.assertStillKey(opKey);
     this.cache.clear();
-    await AsyncStorage.removeItem(opKey);
+    await phoneStorage.removeItem(opKey);
     console.log("[PersistentCache] Cleared current-account cache");
   }
 
@@ -670,7 +671,7 @@ class PersistentCacheManager {
       return;
     }
     try {
-      await AsyncStorage.removeItem(cacheKeyForAccount(accountId));
+      await phoneStorage.removeItem(cacheKeyForAccount(accountId));
     } catch {
       /* best-effort */
     }

@@ -58,6 +58,8 @@ const OWN = {
 
 beforeAll(() => runRngHealthCheck());
 
+import { forgetDeviceRegistry } from "../helpers/deviceRegistry";
+
 beforeEach(async () => {
   fs.__reset();
   // The copy is sealed under its root's key: both roots have a wrap key.
@@ -67,7 +69,9 @@ beforeEach(async () => {
   mockCached.mockResolvedValue(null);
   mockDownload.mockResolvedValue({ decryptedData: BYTES });
   await AsyncStorage.clear();
-  await SeedStorage.addDeviceAccount({ rootId: "root-1", userId: "user-1", username: "ann" });
+  // The registry lives beside the keys: cleared with the phone store.
+  forgetDeviceRegistry();
+  await SeedStorage.registerDeviceAccount({ rootId: "root-1", userId: "user-1", username: "ann" });
 });
 
 /** The picture the picker would show for this root: the envelope opened under the root's key. */
@@ -210,7 +214,11 @@ describe("mirrorOwnAvatar", () => {
   });
 
   it("keeps two accounts' copies apart", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "root-2", userId: "user-2", username: "bob" });
+    await SeedStorage.registerDeviceAccount({
+      rootId: "root-2",
+      userId: "user-2",
+      username: "bob",
+    });
     await mirrorOwnAvatar(OWN);
     mockDownload.mockResolvedValue({ decryptedData: new Uint8Array([7]) });
     await mirrorOwnAvatar({
@@ -231,7 +239,7 @@ describe("forgetOwnPickerAvatar: a removed avatar leaves the picker", () => {
 
   beforeEach(async () => {
     mockProxyFetch.mockResolvedValue(`data:image/png;base64,${BYTES_B64}`);
-    await SeedStorage.addDeviceAccount({ rootId: "root-1", userId: "user-1", avatarUrl: NFT });
+    await SeedStorage.updateDeviceAccount({ rootId: "root-1", userId: "user-1", avatarUrl: NFT });
     await mirrorOwnAvatar({ rootId: "root-1", userId: "user-1", avatarUrl: NFT });
   });
 
@@ -246,7 +254,7 @@ describe("forgetOwnPickerAvatar: a removed avatar leaves the picker", () => {
   });
 
   it("leaves another account's avatar and copy alone", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "root-2", userId: "user-2", avatarUrl: NFT });
+    await SeedStorage.registerDeviceAccount({ rootId: "root-2", userId: "user-2", avatarUrl: NFT });
     await mirrorOwnAvatar({ rootId: "root-2", userId: "user-2", avatarUrl: NFT });
     await forgetOwnPickerAvatar("root-1");
     expect((await record("root-2"))?.avatarUrl).toBe(NFT);
@@ -254,14 +262,14 @@ describe("forgetOwnPickerAvatar: a removed avatar leaves the picker", () => {
   });
 
   it("a signup step without a picture keeps the record and the copy", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "root-1", userId: "user-1", username: "ann" });
+    await SeedStorage.updateDeviceAccount({ rootId: "root-1", userId: "user-1", username: "ann" });
     expect((await record("root-1"))?.avatarUrl).toBe(NFT);
     expect(await stored("root-1", NFT)).toBe(BYTES_B64);
   });
 
   it("a new avatar replaces the old one in the record and on disk", async () => {
     mockDownload.mockResolvedValue({ decryptedData: new Uint8Array([9, 9]) });
-    await SeedStorage.addDeviceAccount({
+    await SeedStorage.updateDeviceAccount({
       rootId: "root-1",
       userId: "user-1",
       avatarUrl: "bafy-new",
@@ -274,7 +282,7 @@ describe("forgetOwnPickerAvatar: a removed avatar leaves the picker", () => {
 
   it("an avatar set again after a removal is copied again", async () => {
     await forgetOwnPickerAvatar("root-1");
-    await SeedStorage.addDeviceAccount({ rootId: "root-1", userId: "user-1", avatarUrl: NFT });
+    await SeedStorage.updateDeviceAccount({ rootId: "root-1", userId: "user-1", avatarUrl: NFT });
     expect(await mirrorOwnAvatar({ rootId: "root-1", userId: "user-1", avatarUrl: NFT })).toEqual({
       kind: "saved",
     });

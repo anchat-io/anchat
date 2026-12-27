@@ -12,6 +12,11 @@ import type { AvatarChoice } from "@/features/auth/components/AvatarForm";
 import { SeedStorage, keyStore } from "@/data/crypto";
 import { getLocalFirstInfra, type LocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { logger } from "@/infrastructure/logger";
+import { forgetLastAccountIfGone } from "@/features/auth/services/lastAccount";
+import {
+  publishSignedIn,
+  registerSignedInAccount,
+} from "@/features/auth/services/registerSignedInAccount";
 import { farewellPresence } from "@/shared/presenceSender";
 import { autoUnlockTarget } from "@/features/auth/services/autoUnlockTarget";
 import type { User } from "@/domain/user";
@@ -22,9 +27,6 @@ import { setAuthOrigin } from "@/features/auth/appLock/authOrigin";
 import { settleLockClearBeforeImport } from "@/features/auth/appLock/clearAppLockState";
 import { settleOwedPurgeBeforeAdd } from "@/features/settings/services/walletArtifacts";
 import { authRpcInvoke } from "@/auth/authRpc";
-import { subscriptionService } from "@/features/subscription";
-import type { Tier } from "@/features/subscription";
-import { ownAvatarOf } from "@/shared/ownAvatar";
 import { pickerAccountsOf, type PickerAccount } from "../services/pickerAccounts";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
 import { navigateAfterTeardown } from "@/providers/navigateAfterTeardown";
@@ -39,6 +41,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { stopNtfySubscription } from "anchat-ntfy";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 // Root Wallet SDK
 import {
@@ -183,79 +186,6 @@ interface UseAuthFlowReturn {
 // ============================================================================
 // Internal password management (user never sees this)
 // ============================================================================
-
-/**
- * Save last account info for returning user detection (survives logout).
- *
- * Takes the resolved account fields directly instead of re-querying rqlite: the login path already holds the full `User` from
- * `user.find-by-wallet`, and the signup-finalize path holds the pending
- * profile. The raw `/v1/rqlite` SELECT it used before is admin-gated and fails
- * on the scoped app-runtime key.
- */
-async function saveLastAccount(user: {
-  user_id?: string;
-  username?: string;
-  display_name?: string;
-  profile_picture_url?: string;
-  avatar_encryption_key?: string | null;
-}): Promise<void> {
-  try {
-    const userId = user.user_id;
-    // REGISTERED BY ITS IDS, NOT ITS NAME. `user.find-by-wallet` answers no
-    // username since the profile is encrypted, so a sign-in to an existing account
-    // returned here and the account never reached this phone's registry (nor became the
-    // active wallet). The name is not needed to register: the picker's name and avatar fill
-    // from the account's own decrypted profile once it applies (useDeviceAccountAvatarSync).
-    if (!userId) return;
-
-    const rootId = authStore.getState().rootId;
-    // Its ids only, what the launch sweep reads (`readAccountsOnDevice`): the
-    // names are the registry's, in the Keychain.
-    await AsyncStorage.setItem(
-      "@anchat:last_account",
-      JSON.stringify({
-        userId,
-        rootId: rootId || undefined,
-      }),
-    );
-
-    // The avatar's url and key, read as everything that records it reads them.
-    // The url only: the key stays in the encrypted database.
-    const { avatarUrl } = ownAvatarOf(user);
-
-    // Resolve tier so the account picker can show a Premium/VIP badge.
-    let tier: Tier | undefined;
-    try {
-      const resolved = await subscriptionService.resolveTier(userId);
-      tier = resolved.tier;
-    } catch {
-      /* non-critical — falls back to cached/undefined */
-    }
-
-    // Register in device account registry for multi-wallet support — only
-    // under its root id. An entry written with "" while the root id was still
-    // unknown was an orphan: no seed to open, and nothing removed it on its own
-    // (the picker's Forget existed for those, and is gone).
-    if (!rootId) {
-      logger.error("auth.device_account_without_root_id");
-      return;
-    }
-    await SeedStorage.addDeviceAccount({
-      rootId,
-      userId,
-      username: user.username || undefined,
-      displayName: user.display_name || undefined,
-      solAddress: authStore.getState().walletAddress || undefined,
-      avatarUrl,
-      tier,
-    });
-
-    // Set as active wallet so auto-unlock knows which prefix to use
-    await SeedStorage.setActiveWallet(rootId);
-  } catch {
-    // Non-critical
-  }
-}
 
 /**
  * Can this device open `rootId` entirely on its own?
@@ -448,8 +378,8 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
           walletAddress: null,
           chainType: null,
         });
-        await AsyncStorage.removeItem("@anchat:auth_state");
-        await AsyncStorage.removeItem(REGISTRATION_PENDING_KEY);
+        await phoneStorage.removeItem("@anchat:auth_state");
+        await phoneStorage.removeItem(REGISTRATION_PENDING_KEY);
         registrationFlowSeenThisSession = false;
         console.log("[Auth] Onboarding discarded");
       }
@@ -461,17 +391,27 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
   // fall back to last_account for backward compatibility
   useEffect(() => {
     const detectExistingAccounts = async () => {
+      // The picker's first paint waits for this read: said with its time, so a change to the
+      // registry's reads is measured, never guessed.
+      const t0 = Date.now();
       try {
-        const deviceAccounts = await SeedStorage.listDeviceAccounts();
+        // Strict: a registry that cannot be read is not "no accounts" (the catch below draws
+        // none and removes nothing).
+        const deviceAccounts = await SeedStorage.readDeviceAccountsStrict();
         if (deviceAccounts.length > 0) {
           setExistingAccount(await pickerAccountsOf(deviceAccounts));
+          logger.info("auth.picker_accounts_read", {
+            ms: Date.now() - t0,
+            accounts: deviceAccounts.length,
+          });
           return;
         }
+        logger.info("auth.picker_accounts_read", { ms: Date.now() - t0, accounts: 0 });
 
-        // No device accounts — clean slate
-        // Also clear any legacy last_account data
-        await AsyncStorage.removeItem("@anchat:last_account");
+        // No device accounts: the last account record goes too, unless it names a root still
+        // listed with its seed (an account on this phone whose entry is not written yet).
         setExistingAccount(null);
+        await forgetLastAccountIfGone();
       } catch (e) {
         console.warn("[Auth] detectExistingAccounts error:", e);
       } finally {
@@ -519,7 +459,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         const lastRootId = await autoUnlockTarget();
         if (!lastRootId) return;
 
-        const allKeys = await AsyncStorage.getAllKeys();
+        const allKeys = await phoneStorage.getAllKeys();
         const hasWalletData = allKeys.some(k => k.startsWith("wallet:") || k.startsWith("wallet_"));
         if (!hasWalletData) return;
 
@@ -606,6 +546,8 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
       // before it is undone by the caller, one that fails after it is an
       // account's and is not.
       let lookedUp = false;
+      /** The account's registration failed: a typed restore is undone ("sign-in-failed"). */
+      let registrationFailed = false;
       try {
         console.log("[Auth] handleAuthenticate START");
         const pwd = await getInternalPassword();
@@ -734,18 +676,23 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
             });
           }
 
-          authStore.setState({
-            status: "authenticated",
-            userId: existingUser.user_id,
-            rootId: existingRootId,
-            walletAddress: address,
-            chainType: "solana",
-          });
-
-          // Save account info for returning user detection. Thread the full
-          // User we already fetched from `user.find-by-wallet` — no raw rqlite
-          // read.
-          await saveLastAccount(existingUser);
+          // Registered, then published. Thread the full User we already fetched from
+          // `user.find-by-wallet` — no raw rqlite read. A registration that fails ends a typed
+          // restore as "sign-in-failed": the attempt is undone and a retry starts clean.
+          try {
+            await publishSignedIn(
+              {
+                userId: existingUser.user_id,
+                rootId: existingRootId!,
+                walletAddress: address,
+                chainType: "solana",
+              },
+              existingUser,
+            );
+          } catch (err) {
+            registrationFailed = true;
+            throw err;
+          }
 
           // NOTE: the old direct `UPDATE wallets SET signature` write was
           // removed here. It hit the admin-gated `/v1/rqlite` path
@@ -771,7 +718,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
           // and has been removed.
 
           clearRecovery();
-          await AsyncStorage.removeItem(REGISTRATION_PENDING_KEY);
+          await phoneStorage.removeItem(REGISTRATION_PENDING_KEY);
           await waitForSignInHandoff();
           router.replace("/(tabs)");
         } else {
@@ -815,7 +762,9 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
             ? formatUserError(deviceKey)
             : humanizeError(err, "Sign-in failed. Please try again."),
         );
-        if (typedPhrase && !lookedUp) return "sign-in-failed";
+        // MUTATION: a registration that failed left as is — the typed attempt is not undone, and
+        // a retry starts over what it wrote.
+        if (typedPhrase && (!lookedUp || registrationFailed)) return "sign-in-failed";
       } finally {
         setIsSigning(false);
       }
@@ -1120,7 +1069,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         });
 
         // Persist registration progress
-        await AsyncStorage.setItem(
+        await phoneStorage.setItem(
           REGISTRATION_PENDING_KEY,
           JSON.stringify({
             walletAddress: connectedAddress,
@@ -1284,11 +1233,11 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         );
       }
       // Update registration progress
-      const pendingData = await AsyncStorage.getItem(REGISTRATION_PENDING_KEY);
+      const pendingData = await phoneStorage.getItem(REGISTRATION_PENDING_KEY);
       if (pendingData) {
         const parsed = JSON.parse(pendingData);
         parsed.registrationStep = "avatar";
-        await AsyncStorage.setItem(REGISTRATION_PENDING_KEY, JSON.stringify(parsed));
+        await phoneStorage.setItem(REGISTRATION_PENDING_KEY, JSON.stringify(parsed));
       }
       setStep("avatar");
     } catch (err) {
@@ -1311,19 +1260,18 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         // phone offline costs the person nothing; an NFT the person chose in the picker is its image's url, written as it is. The step still does not
         // advance past a failure of what IS local (a full disk, no database).
         await awaitInfraReady();
-        const { chooseOwnAvatarPicture, chooseOwnAvatarUrl } = await import(
-          "@/features/settings/services/ownAvatarActions"
-        );
+        const { chooseOwnAvatarPicture, chooseOwnAvatarUrl } =
+          await import("@/features/settings/services/ownAvatarActions");
         if (choice.kind === "picture") await chooseOwnAvatarPicture(userId, choice.uri);
         else await chooseOwnAvatarUrl(userId, choice.url);
       }
 
       // Update registration progress + advance step only after the work is done.
-      const data = await AsyncStorage.getItem(REGISTRATION_PENDING_KEY);
+      const data = await phoneStorage.getItem(REGISTRATION_PENDING_KEY);
       if (data) {
         const parsed = JSON.parse(data);
         parsed.registrationStep = "bio";
-        await AsyncStorage.setItem(REGISTRATION_PENDING_KEY, JSON.stringify(parsed));
+        await phoneStorage.setItem(REGISTRATION_PENDING_KEY, JSON.stringify(parsed));
       }
       setStep("bio");
     } catch (err) {
@@ -1354,11 +1302,11 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
           );
         }
         // Update registration progress to mnemonic
-        const pendingData = await AsyncStorage.getItem(REGISTRATION_PENDING_KEY);
+        const pendingData = await phoneStorage.getItem(REGISTRATION_PENDING_KEY);
         if (pendingData) {
           const parsed = JSON.parse(pendingData);
           parsed.registrationStep = "mnemonic";
-          await AsyncStorage.setItem(REGISTRATION_PENDING_KEY, JSON.stringify(parsed));
+          await phoneStorage.setItem(REGISTRATION_PENDING_KEY, JSON.stringify(parsed));
         }
         // If wallet was created (has generatedMnemonic) → show mnemonic quiz
         // If wallet was imported → skip mnemonic, finalize directly
@@ -1419,17 +1367,17 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         user_id: userId,
       });
 
-      const authStateToSave = {
-        status: "authenticated" as const,
-        userId,
-        rootId,
-        walletAddress,
-        chainType: chainTypeStr,
-      };
-      authStore.setState(authStateToSave);
-      await AsyncStorage.setItem("@anchat:auth_state", JSON.stringify(authStateToSave));
+      // Registered, then published, by its ids (its names fill from its own profile once it
+      // applies). A root whose entry an earlier sign-in never wrote, or whose profile item is
+      // gone, is an account on this phone again.
+      // MUTATION: not registered — the next launch's sweeps erase the account just recovered.
+      await publishSignedIn(
+        { userId, rootId, walletAddress, chainType: chainTypeStr },
+        { user_id: userId },
+      );
+      await phoneStorage.setItem("@anchat:auth_state", JSON.stringify(authStore.getState()));
 
-      await AsyncStorage.removeItem(REGISTRATION_PENDING_KEY);
+      await phoneStorage.removeItem(REGISTRATION_PENDING_KEY);
 
       setStep("complete");
       clearRecovery();
@@ -1446,10 +1394,10 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
   const handleMnemonicConfirmed = useCallback(async () => {
     // Idempotency guard. The mnemonic confirm path is long-running
     // (~3-5s: encryption init + user.finalize RPC + awaitInfraReady poll +
-    // local UPSERT + AsyncStorage writes) and the UI button doesn't disable
+    // local UPSERT + phone-store writes) and the UI button doesn't disable
     // until setIsVerifying(true) flushes a render. A double-tap during the
     // poll window would otherwise fire the whole flow twice — landing two
-    // user.finalize RPC calls + two AsyncStorage writes, racing on the same
+    // user.finalize RPC calls + two phone-store writes, racing on the same
     // local users row.
     if (mnemonicConfirmInFlightRef.current) {
       console.warn("[Auth] handleMnemonicConfirmed already in flight — skipping duplicate");
@@ -1477,6 +1425,46 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         console.warn("[Auth] The seed does not load after the mnemonic step");
       }
 
+      let pendingProfile: {
+        username?: string;
+        display_name?: string;
+        bio?: string;
+        profile_picture_url?: string;
+        avatar_encryption_key?: string;
+      } = {};
+      try {
+        const raw = await phoneStorage.getItem(REGISTRATION_PENDING_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          pendingProfile = {
+            username: parsed.registeredUsername,
+            display_name: parsed.pendingProfileUpdate?.display_name,
+            bio: parsed.pendingProfileUpdate?.bio,
+            profile_picture_url: parsed.pendingProfileUpdate?.profile_picture_url,
+            avatar_encryption_key: parsed.pendingProfileUpdate?.avatar_encryption_key,
+          };
+        }
+      } catch {
+        /* phone-store read failures are non-fatal — fall back to empty pending */
+      }
+      const finalizeUsername = pendingProfile.username || "";
+
+      // Registered BEFORE the finalize: a registration that fails leaves the account
+      // unactivated on the server, and whichever opens it next (a sign-in, or the resume of
+      // the listed account with useAccountActivation) finishes the finalize that never
+      // landed. The reverse order left an activated account this phone may not list.
+      // MUTATION: after the finalize — a kill between leaves an account the sweeps erase.
+      await registerSignedInAccount(
+        { rootId, walletAddress },
+        {
+          user_id: userId,
+          username: finalizeUsername,
+          display_name: pendingProfile.display_name,
+          profile_picture_url: pendingProfile.profile_picture_url,
+          avatar_encryption_key: pendingProfile.avatar_encryption_key,
+        },
+      );
+
       // Finalize the pending signup: flips users.is_active from 0 → 1 so the
       // username is now permanently bound to this user and the account can be
       // found. Until this call succeeds, the username remains free for
@@ -1500,29 +1488,6 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
       // without a local row is the "no name" bug we are explicitly fixing.
       const infra = await awaitInfraReady();
       const nowIso = new Date().toISOString();
-      let pendingProfile: {
-        username?: string;
-        display_name?: string;
-        bio?: string;
-        profile_picture_url?: string;
-        avatar_encryption_key?: string;
-      } = {};
-      try {
-        const raw = await AsyncStorage.getItem(REGISTRATION_PENDING_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          pendingProfile = {
-            username: parsed.registeredUsername,
-            display_name: parsed.pendingProfileUpdate?.display_name,
-            bio: parsed.pendingProfileUpdate?.bio,
-            profile_picture_url: parsed.pendingProfileUpdate?.profile_picture_url,
-            avatar_encryption_key: parsed.pendingProfileUpdate?.avatar_encryption_key,
-          };
-        }
-      } catch {
-        /* AsyncStorage read failures are non-fatal — fall back to empty pending */
-      }
-      const finalizeUsername = pendingProfile.username || "";
       await infra.db.runInTransaction(async tx => {
         await tx.execute(
           `INSERT INTO users
@@ -1551,27 +1516,15 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
       // matter rather than from a flag someone has to remember to reset.
       await keyStore.clearPersisted();
 
-      const mnemonicAuthState = {
-        status: "authenticated" as const,
-        userId,
-        rootId,
-        walletAddress,
-        chainType: chainTypeStr,
-      };
-      authStore.setState(mnemonicAuthState);
-      await AsyncStorage.setItem("@anchat:auth_state", JSON.stringify(mnemonicAuthState));
+      // Published through the one way a session is (registered above already: this finds the
+      // entry and writes nothing more of it).
+      await publishSignedIn(
+        { userId, rootId, walletAddress, chainType: chainTypeStr },
+        { user_id: userId },
+      );
+      await phoneStorage.setItem("@anchat:auth_state", JSON.stringify(authStore.getState()));
 
-      // Save account info for returning user detection (survives logout).
-      // Thread the just-finalized profile — no raw rqlite read.
-      await saveLastAccount({
-        user_id: userId,
-        username: finalizeUsername,
-        display_name: pendingProfile.display_name,
-        profile_picture_url: pendingProfile.profile_picture_url,
-        avatar_encryption_key: pendingProfile.avatar_encryption_key,
-      });
-
-      await AsyncStorage.removeItem(REGISTRATION_PENDING_KEY);
+      await phoneStorage.removeItem(REGISTRATION_PENDING_KEY);
 
       setStep("complete");
       clearRecovery();
@@ -1629,15 +1582,18 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
       // slot still named the account this device opened before (or none) —
       // "no refresh token in storage", a wallet sign-in on every resume, and
       // on iOS a new App Attest key each time.
-      getConnectionLayer().setSessionAccount(known.rootId);
-
-      authStore.setState({
-        status: "authenticated",
-        userId: known.userId,
-        rootId: known.rootId,
-        walletAddress: address,
-        chainType: "solana",
-      });
+      // Listed already (it is resumed from the registry, whose entry the caller just read):
+      // registered by its ids as every sign-in is, with no Keystore work for the entry seen
+      // (`seenUserId`). The SDK's session slot is set after the registration and before the
+      // session is published.
+      await publishSignedIn(
+        { userId: known.userId, rootId: known.rootId, walletAddress: address, chainType: "solana" },
+        { user_id: known.userId },
+        {
+          seenUserId: known.userId,
+          beforePublish: () => getConnectionLayer().setSessionAccount(known.rootId),
+        },
+      );
 
       // Local only: the stored seed must load for this account to open anything.
       if (!(await seedLoads(known.rootId))) {
@@ -1658,7 +1614,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
       })();
 
       clearRecovery();
-      await AsyncStorage.removeItem(REGISTRATION_PENDING_KEY);
+      await phoneStorage.removeItem(REGISTRATION_PENDING_KEY);
       console.log(`[Auth] ✅ Resumed local account ${known.userId} (no network required)`);
       await waitForSignInHandoff();
       router.replace("/(tabs)");
@@ -1680,11 +1636,11 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         // access AnChat"). "off" accounts aren't gated; PIN accounts hit the PIN
         // screen; biometric accounts hit the gate's Face ID — exactly once.
 
-        // Check if wallet data exists in AsyncStorage directly.
+        // Check if wallet data exists in the phone store directly.
         // This avoids a race condition: on hot reload, `isInitialized` from the
         // SDK hook may still be false while the SDK is initializing, even though
         // the wallet data is present on the device.
-        const allKeys = await AsyncStorage.getAllKeys();
+        const allKeys = await phoneStorage.getAllKeys();
         const hasWalletData = allKeys.some(k => k.startsWith("wallet:") || k.startsWith("wallet_"));
 
         if (!hasWalletData) {
@@ -1985,7 +1941,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
       prev?.fill(0);
       return null;
     });
-    AsyncStorage.removeItem(REGISTRATION_PENDING_KEY).catch(() => {});
+    phoneStorage.removeItem(REGISTRATION_PENDING_KEY).catch(() => {});
   }, []);
 
   /** One step back; false when this step has none (Android's back then goes to the system). */

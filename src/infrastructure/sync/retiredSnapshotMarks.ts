@@ -7,7 +7,7 @@
  * phone's history, so it says nothing about a wipe. These prefixes are named here and nowhere
  * else.
  */
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 export const RETIRED_SNAPSHOT_MARK_PREFIXES: readonly string[] = [
   "@anchat:initial_backfill_done:",
@@ -19,7 +19,7 @@ export const RETIRED_SNAPSHOT_MARK_PREFIXES: readonly string[] = [
 
 /** Removes every key under a retired snapshot-mark prefix, for every user id. */
 export async function sweepRetiredSnapshotMarks(): Promise<void> {
-  const keys = await AsyncStorage.getAllKeys();
+  const keys = await phoneStorage.getAllKeys();
   const retired = keys.filter(k => RETIRED_SNAPSHOT_MARK_PREFIXES.some(p => k.startsWith(p)));
-  if (retired.length > 0) await AsyncStorage.multiRemove(retired);
+  if (retired.length > 0) await phoneStorage.multiRemove(retired);
 }

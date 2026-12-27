@@ -19,8 +19,8 @@
  *
  * A `message.new` catches the feed up (`catchUpFeed`): FCM keeps one pending
  * wake per type for a phone it cannot reach, so the wake may stand for several messages. The
- * account's feed is read from the newest position this phone told (`feedToldThrough`, kept per
- * account by anchat-notify) to the wake's, every message there is handed to the composer at
+ * account's feed is read from the newest position this phone told (`feedToldThrough`, a sealed
+ * record of the phone in anchat-ntfy) to the wake's, every message there is handed to the composer at
  * once (`postNtfyFeedWakes`: each judged and keyed by its position, at most
  * CATCH_UP_POSTED_MAX (5), the rest one summary), and the told position moves to the wake's. A wake at or under the told position was
  * told already (`told_before`): nothing is posted again. One account's catch-ups run one at a time.

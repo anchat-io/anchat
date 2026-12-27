@@ -19,7 +19,7 @@
  *   1. Ensure a real JWT exists — mint one via the session manager if absent.
  *   2. Inject it into the SDK's live `client.auth.currentJwt` BEFORE the call.
  *      Required because getAuthToken() can resolve a JWT that lives only in
- *      AsyncStorage on cold-start; the SDK's httpClient reads the in-memory
+ *      the phone store on cold-start; the SDK's httpClient reads the in-memory
  *      `currentJwt` field for the `Authorization: Bearer` header, and until
  *      `updateAuth` injects it that field can still be empty.
  *   3. On a 401 / AUTH_REQUIRED, refresh once and retry — expired-token
@@ -71,9 +71,9 @@ async function ensureStorageJwt(): Promise<void> {
   if (!jwt) throw new StorageAuthRequiredError();
   // Inject into the SDK's in-memory currentJwt — the exact field uploadFile
   // reads for the Bearer header. getAuthToken() can return a token that only
-  // lives in AsyncStorage on cold-start, so this step is load-bearing there.
+  // lives in the phone store on cold-start, so this step is load-bearing there.
   // Skip the inject on the warm path (SDK already holds this exact JWT) to
-  // avoid a redundant AsyncStorage write + auth:jwt_changed emit per upload.
+  // avoid a redundant phone-store write + auth:jwt_changed emit per upload.
   const conn = getConnectionLayer();
   if (conn.getJwt() !== jwt) {
     await conn.updateAuth(jwt);

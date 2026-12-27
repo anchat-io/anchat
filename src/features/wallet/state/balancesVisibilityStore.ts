@@ -4,7 +4,7 @@
  */
 
 import { useSyncExternalStore } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 const STORAGE_KEY = "@anchat:wallet-balances-hidden";
 
@@ -14,7 +14,8 @@ function emit() {
   listeners.forEach(l => l());
 }
 
-AsyncStorage.getItem(STORAGE_KEY)
+phoneStorage
+  .getItem(STORAGE_KEY)
   .then(raw => {
     if (raw === "1") {
       state = true;
@@ -28,7 +29,7 @@ export const balancesVisibilityStore = {
   set: (hidden: boolean) => {
     if (state === hidden) return;
     state = hidden;
-    AsyncStorage.setItem(STORAGE_KEY, hidden ? "1" : "0").catch(() => {});
+    phoneStorage.setItem(STORAGE_KEY, hidden ? "1" : "0").catch(() => {});
     emit();
   },
   toggle: () => balancesVisibilityStore.set(!state),

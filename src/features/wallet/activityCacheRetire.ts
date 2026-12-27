@@ -8,7 +8,7 @@
  * and asked again at the next call; nothing waits on it — a retired layout is
  * never read.
  */
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { logger } from "@/infrastructure/logger";
 
 const done = new Set<string>();
@@ -18,9 +18,9 @@ export function retireActivityCaches(retiredPrefixes: readonly string[]): void {
   if (done.has(key)) return;
   done.add(key);
   void (async () => {
-    const keys = await AsyncStorage.getAllKeys();
+    const keys = await phoneStorage.getAllKeys();
     const retired = keys.filter(k => retiredPrefixes.some(p => k.startsWith(p)));
-    if (retired.length > 0) await AsyncStorage.multiRemove(retired);
+    if (retired.length > 0) await phoneStorage.multiRemove(retired);
   })().catch((err: unknown) => {
     done.delete(key);
     logger.warn("wallet.activity_cache_retire_failed", {

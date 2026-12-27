@@ -30,6 +30,12 @@ func json(_ path: String) -> [String: Any] {
 
 let root = CommandLine.arguments[1]
 
+// The small records are sealed with the directory's key: here a key of the harness's own, so the
+// lock, the seal and the carry-over of an old file run without a keychain.
+let recordKey = SymmetricKey(size: .bits256)
+let keyOf: PeekShareStore.KeySource = { _ in recordKey }
+let acct = "acct"
+
 // MARK: - A. The peek signature against the shared vector
 
 let vectors = json("\(root)/tests/vectors/mailbox-peek.json")["cases"] as! [[String: Any]]
@@ -163,7 +169,8 @@ func run(_ box: inout Sandbox, recipient: String? = "acct") -> DepositTelling.Ou
         },
         addToldSinceBase: { _, baseAt, adding in
             if let error = snapshot.counterError { throw error }
-            return try PeekShareStore.addToldSinceBase(at: counterFile, baseAt: baseAt, adding: adding)
+            return try PeekShareStore.addToldSinceBase(
+                at: counterFile, key: keyOf, account: acct, retired: nil, baseAt: baseAt, adding: adding)
         },
         now: { now })
     var notes: [String] = []
@@ -369,19 +376,28 @@ do {
 do {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("badge-file-\(UUID().uuidString).json")
     defer { try? FileManager.default.removeItem(at: file) }
-    check((try? PeekShareStore.addToldSinceBase(at: file, baseAt: 10, adding: 2)) == 2, "the first add")
-    check((try? PeekShareStore.addToldSinceBase(at: file, baseAt: 10, adding: 0)) == 2, "adding none reads the count")
-    check((try? PeekShareStore.addToldSinceBase(at: file, baseAt: 10, adding: 3)) == 5, "the same base accumulates")
-    check((try? PeekShareStore.addToldSinceBase(at: file, baseAt: 11, adding: 1)) == 1, "another base starts over")
-    check((try? PeekShareStore.addToldSinceBase(at: file, baseAt: 10, adding: 1)) == 1, "a count of an older base is not carried into another")
-    check((try? PeekShareStore.addToldSinceBase(at: file, baseAt: 10, adding: -1)) == nil, "a negative add is refused")
-    try! Data("not json".utf8).write(to: file)
-    check((try? PeekShareStore.addToldSinceBase(at: file, baseAt: 10, adding: 1)) == nil, "a malformed record is an error, never a fresh count")
+    check((try? PeekShareStore.addToldSinceBase(at: file, key: keyOf, account: acct, retired: nil, baseAt: 10, adding: 2)) == 2, "the first add")
+    check((try? PeekShareStore.addToldSinceBase(at: file, key: keyOf, account: acct, retired: nil, baseAt: 10, adding: 0)) == 2, "adding none reads the count")
+    check((try? PeekShareStore.addToldSinceBase(at: file, key: keyOf, account: acct, retired: nil, baseAt: 10, adding: 3)) == 5, "the same base accumulates")
+    check((try? PeekShareStore.addToldSinceBase(at: file, key: keyOf, account: acct, retired: nil, baseAt: 11, adding: 1)) == 1, "another base starts over")
+    check((try? PeekShareStore.addToldSinceBase(at: file, key: keyOf, account: acct, retired: nil, baseAt: 10, adding: 1)) == 1, "a count of an older base is not carried into another")
+    check((try? PeekShareStore.addToldSinceBase(at: file, key: keyOf, account: acct, retired: nil, baseAt: 10, adding: -1)) == nil, "a negative add is refused")
+    // A record that opens and is not a count is an error, never a fresh count.
+    try! PeekShareStore.seal(PeekShareStore.FeedRecord(seq: 3), key: recordKey, account: acct).write(to: file)
+    let malformed = file.deletingLastPathComponent().appendingPathComponent("badge-malformed-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: malformed) }
+    var fields = PeekShareStore.FeedRecord(seq: 3).fields
+    fields["account"] = acct
+    let wrongShape = try! AES.GCM.seal(
+        try! JSONSerialization.data(withJSONObject: fields), using: recordKey,
+        authenticating: PeekShareStore.additionalData(.badge))
+    try! (Data([2]) + wrongShape.combined!).write(to: malformed)
+    check((try? PeekShareStore.addToldSinceBase(at: malformed, key: keyOf, account: acct, retired: nil, baseAt: 10, adding: 1)) == nil, "a malformed record is an error, never a fresh count")
     try? FileManager.default.removeItem(at: file)
     DispatchQueue.concurrentPerform(iterations: 40) { _ in
-        _ = try? PeekShareStore.addToldSinceBase(at: file, baseAt: 7, adding: 1)
+        _ = try? PeekShareStore.addToldSinceBase(at: file, key: keyOf, account: acct, retired: nil, baseAt: 7, adding: 1)
     }
-    check((try? PeekShareStore.addToldSinceBase(at: file, baseAt: 7, adding: 0)) == 40, "concurrent pushes lose no count")
+    check((try? PeekShareStore.addToldSinceBase(at: file, key: keyOf, account: acct, retired: nil, baseAt: 7, adding: 0)) == 40, "concurrent pushes lose no count")
 }
 
 // A reason never carries an error's own text: a file error's names the account.
@@ -424,23 +440,23 @@ check(refused(goodPublic, "{\"v\":1,\"peekSeed\":\"\(b64(32, 9))\",\"ring\":[]}"
 let dir = FileManager.default.temporaryDirectory.appendingPathComponent("told-\(UUID().uuidString)")
 try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 let toldFile = dir.appendingPathComponent("acct.told.json")
-check((try? PeekShareStore.toldThrough(at: toldFile, mailboxId: mailbox)) == 0, "nothing told yet: 0")
-try! PeekShareStore.advanceToldThrough(at: toldFile, mailboxId: mailbox, seq: 10)
-check((try? PeekShareStore.toldThrough(at: toldFile, mailboxId: mailbox)) == 10, "the first write")
-try! PeekShareStore.advanceToldThrough(at: toldFile, mailboxId: mailbox, seq: 7)
-check((try? PeekShareStore.toldThrough(at: toldFile, mailboxId: mailbox)) == 10, "it never moves back (the app's older cursor cannot undo the extension's)")
-try! PeekShareStore.advanceToldThrough(at: toldFile, mailboxId: mailbox, seq: 12)
-check((try? PeekShareStore.toldThrough(at: toldFile, mailboxId: mailbox)) == 12, "it moves forward")
+check((try? PeekShareStore.toldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: mailbox)) == 0, "nothing told yet: 0")
+try! PeekShareStore.advanceToldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: mailbox, seq: 10)
+check((try? PeekShareStore.toldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: mailbox)) == 10, "the first write")
+try! PeekShareStore.advanceToldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: mailbox, seq: 7)
+check((try? PeekShareStore.toldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: mailbox)) == 10, "it never moves back (the app's older cursor cannot undo the extension's)")
+try! PeekShareStore.advanceToldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: mailbox, seq: 12)
+check((try? PeekShareStore.toldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: mailbox)) == 12, "it moves forward")
 let other = String(repeating: "c", count: 32)
-check((try? PeekShareStore.toldThrough(at: toldFile, mailboxId: other)) == 0, "another mailbox's positions say nothing of this one's")
-try! PeekShareStore.advanceToldThrough(at: toldFile, mailboxId: other, seq: 3)
-check((try? PeekShareStore.toldThrough(at: toldFile, mailboxId: other)) == 3, "a new mailbox replaces the record")
-check((try? PeekShareStore.toldThrough(at: toldFile, mailboxId: mailbox)) == 0, "and the old mailbox's position is gone")
+check((try? PeekShareStore.toldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: other)) == 0, "another mailbox's positions say nothing of this one's")
+try! PeekShareStore.advanceToldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: other, seq: 3)
+check((try? PeekShareStore.toldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: other)) == 3, "a new mailbox replaces the record")
+check((try? PeekShareStore.toldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: mailbox)) == 0, "and the old mailbox's position is gone")
 // Two writers at once never lose the larger position.
 DispatchQueue.concurrentPerform(iterations: 40) { index in
-    try! PeekShareStore.advanceToldThrough(at: toldFile, mailboxId: other, seq: Int64(index + 4))
+    try! PeekShareStore.advanceToldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: other, seq: Int64(index + 4))
 }
-check((try? PeekShareStore.toldThrough(at: toldFile, mailboxId: other)) == 43, "concurrent writers keep the largest position")
+check((try? PeekShareStore.toldThrough(at: toldFile, key: keyOf, account: acct, retired: nil, mailboxId: other)) == 43, "concurrent writers keep the largest position")
 try? FileManager.default.removeItem(at: dir)
 
 // MARK: - F. The page the server answers
@@ -657,20 +673,230 @@ do {
     let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("feed-told-\(UUID().uuidString)")
     try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let file = dir.appendingPathComponent("acct.feed")
-    check((try? PeekShareStore.feedToldThrough(at: file)) == .some(nil), "no record: none")
-    try PeekShareStore.advanceFeedToldThrough(at: file, seq: 40)
-    try PeekShareStore.advanceFeedToldThrough(at: file, seq: 12)
-    check((try? PeekShareStore.feedToldThrough(at: file)) == .some(40), "forward only")
+    check((try? PeekShareStore.feedToldThrough(at: file, key: keyOf, account: acct, retired: nil)) == .some(nil), "no record: none")
+    try PeekShareStore.advanceFeedToldThrough(at: file, key: keyOf, account: acct, retired: nil, seq: 40)
+    try PeekShareStore.advanceFeedToldThrough(at: file, key: keyOf, account: acct, retired: nil, seq: 12)
+    check((try? PeekShareStore.feedToldThrough(at: file, key: keyOf, account: acct, retired: nil)) == .some(40), "forward only")
     DispatchQueue.concurrentPerform(iterations: 30) { index in
-        try! PeekShareStore.advanceFeedToldThrough(at: file, seq: Int64(index + 30))
+        try! PeekShareStore.advanceFeedToldThrough(at: file, key: keyOf, account: acct, retired: nil, seq: Int64(index + 30))
     }
-    check((try? PeekShareStore.feedToldThrough(at: file)) == .some(59), "concurrent writers keep the largest")
-    try Data("x1".utf8).write(to: file)
+    check((try? PeekShareStore.feedToldThrough(at: file, key: keyOf, account: acct, retired: nil)) == .some(59), "concurrent writers keep the largest")
+    // A plain file an earlier build left that holds no position throws, never "none".
+    let broken = dir.appendingPathComponent("acct.feed.old")
+    try Data("x1".utf8).write(to: broken)
+    let fresh = dir.appendingPathComponent("none-yet")
     // MUTATION: a broken record read as "none" — the whole feed told again.
-    check((try? PeekShareStore.feedToldThrough(at: file)) == nil, "a broken record throws")
-    check((try? PeekShareStore.advanceFeedToldThrough(at: file, seq: 0)) == nil, "zero is no position")
+    check((try? PeekShareStore.feedToldThrough(at: fresh, key: keyOf, account: acct, retired: broken)) == nil, "a broken record throws")
+    check((try? PeekShareStore.advanceFeedToldThrough(at: file, key: keyOf, account: acct, retired: nil, seq: 0)) == nil, "zero is no position")
     try? FileManager.default.removeItem(at: dir)
 } catch { check(false, "the told feed position: \(error)") }
+
+// MARK: - G. The small records are sealed, name their account inside, and carry what an earlier build left
+
+do {
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("records-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let account = "3f2b8c1e-7d4a-4c1b-9e2f-0a1b2c3d4e5f"
+    let told = dir.appendingPathComponent("account.told")
+    let badge = dir.appendingPathComponent("account.badge")
+    let feed = dir.appendingPathComponent("account.feed")
+
+    // Sealed: neither the account nor the mailbox is in the bytes.
+    try PeekShareStore.advanceToldThrough(at: told, key: keyOf, account: account, retired: nil, mailboxId: mailbox, seq: 9)
+    _ = try PeekShareStore.addToldSinceBase(at: badge, key: keyOf, account: account, retired: nil, baseAt: 1_763_035_200_000, adding: 2)
+    try PeekShareStore.advanceFeedToldThrough(at: feed, key: keyOf, account: account, retired: nil, seq: 31)
+    for url in [told, badge, feed] {
+        let bytes = try Data(contentsOf: url)
+        check(bytes.first == 2, "\(url.lastPathComponent): the sealed format")
+        let text = String(decoding: bytes, as: UTF8.self)
+        // MUTATION: the record written in the clear — the account and the mailbox are read off the file.
+        check(!text.contains(account) && !text.contains(mailbox) && !text.contains("1763035200000"), "\(url.lastPathComponent) holds nothing in the clear")
+    }
+    check((try? PeekShareStore.toldThrough(at: told, key: keyOf, account: account, retired: nil, mailboxId: mailbox)) == 9, "told round trip")
+    check((try? PeekShareStore.addToldSinceBase(at: badge, key: keyOf, account: account, retired: nil, baseAt: 1_763_035_200_000, adding: 0)) == 2, "badge round trip")
+    check((try? PeekShareStore.feedToldThrough(at: feed, key: keyOf, account: account, retired: nil)) == .some(31), "feed round trip")
+
+    // Another account's record reads as none, and the next write replaces it.
+    // MUTATION: the account not compared — another account's position is read for this one.
+    check((try? PeekShareStore.feedToldThrough(at: feed, key: keyOf, account: "other", retired: nil)) == .some(nil), "another account's record: none")
+    check((try? PeekShareStore.toldThrough(at: told, key: keyOf, account: "other", retired: nil, mailboxId: mailbox)) == 0, "another account's told: 0")
+    try PeekShareStore.advanceFeedToldThrough(at: feed, key: keyOf, account: "other", retired: nil, seq: 2)
+    check((try? PeekShareStore.feedToldThrough(at: feed, key: keyOf, account: "other", retired: nil)) == .some(2), "replaced for the account that wrote")
+    check((try? PeekShareStore.feedToldThrough(at: feed, key: keyOf, account: account, retired: nil)) == .some(nil), "and the first account's is gone")
+
+    // A record that does not open under the key (made anew) reads as none and is replaced.
+    let otherKey = SymmetricKey(size: .bits256)
+    let newKey: PeekShareStore.KeySource = { _ in otherKey }
+    check((try? PeekShareStore.feedToldThrough(at: feed, key: newKey, account: "other", retired: nil)) == .some(nil), "unopened: none")
+    try PeekShareStore.advanceFeedToldThrough(at: feed, key: newKey, account: "other", retired: nil, seq: 5)
+    check((try? PeekShareStore.feedToldThrough(at: feed, key: newKey, account: "other", retired: nil)) == .some(5), "unopened: replaced")
+
+    // A held key that no longer opens it is asked for again once.
+    var asked: [Bool] = []
+    let stale: PeekShareStore.KeySource = { fresh in
+        asked.append(fresh)
+        return fresh ? otherKey : recordKey
+    }
+    check((try? PeekShareStore.feedToldThrough(at: feed, key: stale, account: "other", retired: nil)) == .some(5), "a stale key is read again")
+    check(asked == [false, true], "fresh only after the held key failed")
+
+    // What an earlier build left: read as it is, carried by the first write, then deleted.
+    let oldTold = dir.appendingPathComponent("\(account).told.json")
+    let oldBadge = dir.appendingPathComponent("\(account).badge.json")
+    let oldFeed = dir.appendingPathComponent("\(account).feed")
+    try Data("{\"mailboxId\":\"\(mailbox)\",\"seq\":44}".utf8).write(to: oldTold)
+    try Data("{\"baseAt\":7,\"told\":3}".utf8).write(to: oldBadge)
+    try Data("88".utf8).write(to: oldFeed)
+    let told2 = dir.appendingPathComponent("t2")
+    let badge2 = dir.appendingPathComponent("b2")
+    let feed2 = dir.appendingPathComponent("f2")
+    check((try? PeekShareStore.toldThrough(at: told2, key: keyOf, account: account, retired: oldTold, mailboxId: mailbox)) == 44, "the old told read as it is")
+    check((try? PeekShareStore.feedToldThrough(at: feed2, key: keyOf, account: account, retired: oldFeed)) == .some(88), "the old feed read as it is")
+    check(FileManager.default.fileExists(atPath: oldTold.path), "a read removes nothing")
+    try PeekShareStore.advanceToldThrough(at: told2, key: keyOf, account: account, retired: oldTold, mailboxId: mailbox, seq: 40)
+    // MUTATION: the old file not carried — the told position starts again from nothing.
+    check((try? PeekShareStore.toldThrough(at: told2, key: keyOf, account: account, retired: oldTold, mailboxId: mailbox)) == 44, "carried, never back")
+    check(!FileManager.default.fileExists(atPath: oldTold.path), "the old told file is gone once sealed")
+    check((try? PeekShareStore.addToldSinceBase(at: badge2, key: keyOf, account: account, retired: oldBadge, baseAt: 7, adding: 1)) == 4, "the old badge count carried")
+    check(!FileManager.default.fileExists(atPath: oldBadge.path), "the old badge file is gone once sealed")
+    try PeekShareStore.advanceFeedToldThrough(at: feed2, key: keyOf, account: account, retired: oldFeed, seq: 50)
+    check((try? PeekShareStore.feedToldThrough(at: feed2, key: keyOf, account: account, retired: oldFeed)) == .some(88), "the old feed carried, never back")
+    check(!FileManager.default.fileExists(atPath: oldFeed.path), "the old feed file is gone once sealed")
+    // A sealed record wins over a plain file that is still there.
+    try Data("999".utf8).write(to: oldFeed)
+    check((try? PeekShareStore.feedToldThrough(at: feed2, key: keyOf, account: account, retired: oldFeed)) == .some(88), "the sealed record wins")
+} catch { check(false, "the small records: \(error)") }
+
+// MARK: - H. The share item names its account inside
+
+do {
+    let item = try PeekShareStore.ShareItem.encode(account: "acct-1", publicJson: goodPublic, secretsJson: goodSecrets)
+    let decoded = try PeekShareStore.ShareItem.decode(item)
+    check(decoded.account == "acct-1", "the account is inside the item")
+    let share = try PeekShare.parse(publicJson: decoded.publicJson, secretsJson: decoded.secretsJson)
+    check(share.mailboxId == mailbox && share.ring.count == 2, "the share reads back whole")
+    check((try? PeekShareStore.ShareItem.decode(Data("{\"v\":1}".utf8))) == nil, "another version is refused")
+    check((try? PeekShareStore.ShareItem.encode(account: "a", publicJson: "nope", secretsJson: goodSecrets)) == nil, "a share that is not JSON is refused")
+} catch { check(false, "the share item: \(error)") }
+
+// MARK: - I. The sweeps of an earlier build's layout never take the current one
+
+do {
+    let account = "3f2b8c1e-7d4a-4c1b-9e2f-0a1b2c3d4e5f"
+    let gone = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+    // The folder as it stands on a phone where the extension told a `message.new` and a deposit,
+    // with what an earlier build left for the signed-in account and for one that left.
+    let names = [
+        "account.feed", "account.told", "account.badge",
+        "\(account).json", "\(account).told.json", "\(account).feed",
+        "\(gone).json", "\(gone).badge.json", "\(gone).feed",
+    ]
+    let items = ["account", account, gone]
+
+    // A share write (the app writes the share for the signed-in account).
+    let write = PeekShareStore.retiredSweep(
+        names: names, keychainAccounts: items, keepingCountersOf: account) { _ in true }
+    // MUTATION: the current records not skipped — `account.feed` taken for an earlier build's.
+    check(!write.files.contains { $0.hasPrefix("account.") }, "a share write keeps the current records: \(write.files)")
+    // MUTATION: the current item not left out — the write deletes the share it just wrote.
+    check(!write.items.contains("account"), "a share write keeps the share's own item: \(write.items)")
+    check(Set(write.files) == ["\(account).json", "\(gone).json", "\(gone).badge.json", "\(gone).feed"],
+          "a share write removes the earlier build's files, the signed-in account's counters carried: \(write.files)")
+    check(Set(write.items) == [account, gone], "a share write removes the earlier build's items")
+
+    // The launch sweep, the signed-in account kept.
+    let sweep = PeekShareStore.retiredSweep(
+        names: names, keychainAccounts: items, keepingCountersOf: nil) { $0 != account }
+    check(!sweep.files.contains { $0.hasPrefix("account.") }, "the sweep keeps the current records: \(sweep.files)")
+    check(!sweep.items.contains("account"), "the sweep keeps the share's own item: \(sweep.items)")
+    check(Set(sweep.files) == ["\(gone).json", "\(gone).badge.json", "\(gone).feed"], "the sweep removes the one that left: \(sweep.files)")
+    check(sweep.items == [gone], "the sweep removes the item of the one that left")
+
+    // Nothing kept (nobody signed in): still only the earlier layout; the current one goes unopened elsewhere.
+    let all = PeekShareStore.retiredSweep(
+        names: names, keychainAccounts: items, keepingCountersOf: nil) { _ in true }
+    check(!all.files.contains { $0.hasPrefix("account.") } && !all.items.contains("account"),
+          "the earlier layout's sweep never names the current one")
+}
+
+// MARK: - J. A record is sealed under the key the keychain holds now, and read whole
+
+do {
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("records-key-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let account = "3f2b8c1e-7d4a-4c1b-9e2f-0a1b2c3d4e5f"
+    let feed = dir.appendingPathComponent("account.feed")
+
+    // A long-lived process holds the key of before a sign-out; the keychain holds a new one.
+    let before = SymmetricKey(size: .bits256)
+    let now = SymmetricKey(size: .bits256)
+    let held: PeekShareStore.KeySource = { fresh in fresh ? now : before }
+    try PeekShareStore.advanceFeedToldThrough(at: feed, key: held, account: account, retired: nil, seq: 12)
+    // MUTATION: sealed with the held key — a new process reads the record as none.
+    check((try? PeekShareStore.feedToldThrough(at: feed, key: { _ in now }, account: account, retired: nil)) == .some(12),
+          "a record written after the key changed opens under the new key")
+
+    // A keychain that refuses the directory's key is said as the keychain, with its status.
+    let refusing: PeekShareStore.KeySource = { _ in throw NotificationDirectoryStore.StoreError.keychain(-25308) }
+    var refusal: Error?
+    do { try PeekShareStore.advanceFeedToldThrough(at: feed, key: refusing, account: account, retired: nil, seq: 13) } catch { refusal = error }
+    check(refusal.map(DepositTelling.why) == "the keychain refused (OSStatus -25308)",
+          "a refused key reads as the keychain's refusal: \(refusal.map(DepositTelling.why) ?? "none")")
+
+    // A read while a writer rewrites the file never finds it empty.
+    let told = dir.appendingPathComponent("account.told")
+    try PeekShareStore.advanceToldThrough(at: told, key: keyOf, account: account, retired: nil, mailboxId: mailbox, seq: 1)
+    let lock = NSLock()
+    var misread = 0
+    DispatchQueue.concurrentPerform(iterations: 8) { lane in
+        for step in 0..<400 {
+            if lane == 0 {
+                try? PeekShareStore.advanceToldThrough(
+                    at: told, key: keyOf, account: account, retired: nil, mailboxId: mailbox, seq: Int64(step + 2))
+            } else if (try? PeekShareStore.toldThrough(at: told, key: keyOf, account: account, retired: nil, mailboxId: mailbox)) ?? 0 < 1 {
+                lock.lock(); misread += 1; lock.unlock()
+            }
+        }
+    }
+    // MUTATION: no shared lock on the read — a read between the truncate and the write is "nothing told".
+    check(misread == 0, "a read during a write never reads as nothing told (\(misread) did)")
+} catch { check(false, "the records' key and reads: \(error)") }
+
+// MARK: - K. Making the log tag key never holds up a tagged line
+
+do {
+    let made = SymmetricKey(size: .bits256)
+    var stored: SymmetricKey?
+    let load: () -> LogTag.Loaded = { stored.map { .key($0) } ?? .word(LogTag.noKey) }
+    let making = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let done = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        try? LogTag.ensure(read: { nil }, make: {
+            making.signal()
+            release.wait()
+            stored = made
+            return made
+        })
+        done.signal()
+    }
+    making.wait()
+    var meanwhile: String?
+    let tagged = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        meanwhile = LogTag.of("call-1", load: load)
+        tagged.signal()
+    }
+    // MUTATION: made under the taggers' lock — this line waits for the keychain.
+    check(tagged.wait(timeout: .now() + 2) == .success && meanwhile == LogTag.noKey,
+          "a line tagged while the key is made does not wait, and says there is no key")
+    release.signal()
+    done.wait()
+    _ = tagged.wait(timeout: .now() + 5)
+    check(LogTag.of("call-1", load: load) == LogTag.tag(key: made, id: "call-1"), "once made, the key tags")
+}
 
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

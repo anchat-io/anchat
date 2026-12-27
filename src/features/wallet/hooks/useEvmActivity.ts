@@ -14,7 +14,7 @@ import { activityShowsNewIncoming, WALLET_CHAIN_RECEIVED_EVENT } from "../nftCha
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { relayPausedUntil, useRelayPauseVersion, WalletRelayPausedError } from "../relayPause";
 import { DeviceEventEmitter } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { evmRpc, evmChainName } from "@/features/wallet/rpc/walletRpc";
 import { formatUserError } from "@/shared/errorMessages";
 import type { ActivityItem } from "./useSolanaActivity";
@@ -51,7 +51,7 @@ interface PersistedActivity {
 async function loadActivityCache(key: string): Promise<PersistedActivity | null> {
   retireActivityCaches(RETIRED_CACHE_PREFIXES);
   try {
-    const raw = await AsyncStorage.getItem(ACTIVITY_CACHE_PREFIX + key);
+    const raw = await phoneStorage.getItem(ACTIVITY_CACHE_PREFIX + key);
     return raw ? (JSON.parse(raw) as PersistedActivity) : null;
   } catch (err) {
     logger.warn("wallet.activity_cache_unread", { chain: "evm", error: String(err) });
@@ -65,7 +65,7 @@ async function saveActivityCache(key: string, data: PersistedActivity): Promise<
       ...data,
       items: data.items.slice(0, ACTIVITY_CACHE_MAX_ITEMS),
     };
-    await AsyncStorage.setItem(ACTIVITY_CACHE_PREFIX + key, JSON.stringify(trimmed));
+    await phoneStorage.setItem(ACTIVITY_CACHE_PREFIX + key, JSON.stringify(trimmed));
   } catch (err) {
     // The rows on screen stand; the next refresh writes them again.
     logger.warn("wallet.activity_cache_unwritten", { chain: "evm", error: String(err) });

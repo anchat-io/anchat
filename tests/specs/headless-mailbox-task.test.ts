@@ -74,7 +74,9 @@ describe("the native side (anchat-ntfy)", () => {
     // The front branch ends there: nothing in front starts the task.
     // (`false`: no task was requested, so the wake's timeline closes.)
     expect(handle.slice(front, start)).toMatch(/return false\s*\n\s*}\s*\n\s*val intent/);
-    expect(wake).toMatch(/recipient=\$userId != active=\$activeUserId \(cross-account\)/);
+    expect(wake).toMatch(
+      /userId != activeUserId\) \{\s*Log\.i\(TAG, "wake dropped: not the active account's \(cross-account\)"\)/,
+    );
   });
 
   it("the task service is declared and private, the module has its own event and its post", () => {

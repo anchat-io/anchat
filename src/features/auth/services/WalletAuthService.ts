@@ -26,7 +26,7 @@ import { randomBytes } from "@/data/crypto/core";
 import { toHex } from "@/data/crypto/utils/encoding";
 import * as SecureStore from "expo-secure-store";
 import { secureStoreSetItem } from "@/infrastructure/keychain/secureStoreWrite";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { KeychainLockedError, isKeychainLockError } from "@/shared/keychain/keychainLock";
 import { ensureHistoryKey, HistoryLockedError } from "@/data/crypto/v2/historyVault";
 import { openSealed, sealBytes } from "@/data/crypto/v2/secretStore";
@@ -80,7 +80,7 @@ export async function readInternalPassword(): Promise<string | null> {
     );
     await secureStoreSetItem(INTERNAL_PASSWORD_KEY, parked, KEYCHAIN_AFTER_FIRST_UNLOCK);
     await SecureStore.deleteItemAsync(INTERNAL_PASSWORD_TEMP_KEY);
-    await AsyncStorage.setItem(INTERNAL_PASSWORD_AFU_MARKER, "true");
+    await phoneStorage.setItem(INTERNAL_PASSWORD_AFU_MARKER, "true");
     return openInternalPassword(parked);
   }
   return null;
@@ -162,7 +162,7 @@ export function drawInternalPassword(draw: () => string): string {
 
 /**
  * Does an account this device lists still hold Root Wallet storage? The SDK
- * keeps each wallet under `wallet_<rootId>:` in AsyncStorage
+ * keeps each wallet under `wallet_<rootId>:` in the phone store
  * (`PrefixedWalletStorage`). A wallet no listed account names is reached by
  * nothing in the app (every unlock goes through the registry): it is the
  * remainder of an erase that did not finish, and the password opens nothing the
@@ -170,7 +170,7 @@ export function drawInternalPassword(draw: () => string): string {
  */
 async function listedAccountHoldsWalletData(): Promise<boolean> {
   const listed = new Set((await SeedStorage.readDeviceAccountsStrict()).map(a => a.rootId));
-  const keys = await AsyncStorage.getAllKeys();
+  const keys = await phoneStorage.getAllKeys();
   return keys.some(k => {
     const m = /^wallet_([^:]+):/.exec(k);
     return m !== null && listed.has(m[1]);
@@ -215,7 +215,7 @@ export async function getInternalPassword(): Promise<string> {
     await sealInternalPassword(pwd),
     KEYCHAIN_AFTER_FIRST_UNLOCK,
   );
-  await AsyncStorage.setItem(INTERNAL_PASSWORD_AFU_MARKER, "true");
+  await phoneStorage.setItem(INTERNAL_PASSWORD_AFU_MARKER, "true");
   return pwd;
 }
 

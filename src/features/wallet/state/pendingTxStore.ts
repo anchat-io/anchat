@@ -1,5 +1,5 @@
 /**
- * Pending transaction store — module-level state, persists to AsyncStorage.
+ * Pending transaction store — module-level state, persists to the phone store.
  *
  * Pattern matches `balancesVisibilityStore.ts` (`useSyncExternalStore` + listener Set).
  *
@@ -13,7 +13,7 @@
  */
 
 import { useMemo, useSyncExternalStore } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import type { ActivityItem } from "../hooks/useSolanaActivity";
 import type { TxProof } from "./txFinality";
 
@@ -94,9 +94,9 @@ function persist() {
   const snapshot = JSON.stringify(state.slice(0, MAX_RECORDS));
   const run = () => {
     pendingWrite = null;
-    AsyncStorage.setItem(pendingTxStorageKey(rootId), snapshot).catch(err =>
-      console.warn("[pendingTxStore] persist failed:", err),
-    );
+    phoneStorage
+      .setItem(pendingTxStorageKey(rootId), snapshot)
+      .catch(err => console.warn("[pendingTxStore] persist failed:", err));
   };
   pendingWrite = { timer: setTimeout(run, 50), run };
 }
@@ -173,10 +173,10 @@ export const pendingTxStore = {
     }
     try {
       const key = pendingTxStorageKey(rootId);
-      const raw = await AsyncStorage.getItem(key);
+      const raw = await phoneStorage.getItem(key);
       const list = raw ? (JSON.parse(raw) as PendingTxRecord[]) : [];
       if (list.some(r => r.id === record.id) || forgotten.has(rootId)) return;
-      await AsyncStorage.setItem(key, JSON.stringify([record, ...list].slice(0, MAX_RECORDS)));
+      await phoneStorage.setItem(key, JSON.stringify([record, ...list].slice(0, MAX_RECORDS)));
     } catch (err) {
       console.warn("[pendingTxStore] recording a send for another account failed:", err);
     }
@@ -195,7 +195,7 @@ export const pendingTxStore = {
       state = [];
       emit();
     }
-    await AsyncStorage.removeItem(pendingTxStorageKey(rootId));
+    await phoneStorage.removeItem(pendingTxStorageKey(rootId));
   },
 
   /** Update an existing record's status and optional fields. */
@@ -233,7 +233,7 @@ export const pendingTxStore = {
     accountRootId = rootId;
     state = [];
     emit();
-    AsyncStorage.removeItem(LEGACY_SHARED_KEY).catch(() => {});
+    phoneStorage.removeItem(LEGACY_SHARED_KEY).catch(() => {});
     loading = false;
     if (!rootId) return;
     // Signing in again after a Forget starts a new list.
@@ -241,7 +241,7 @@ export const pendingTxStore = {
     loading = true;
     let stored: PendingTxRecord[] = [];
     try {
-      const raw = await AsyncStorage.getItem(pendingTxStorageKey(rootId));
+      const raw = await phoneStorage.getItem(pendingTxStorageKey(rootId));
       stored = raw ? (JSON.parse(raw) as PendingTxRecord[]) : [];
     } catch (err) {
       console.warn("[pendingTxStore] load failed:", err);

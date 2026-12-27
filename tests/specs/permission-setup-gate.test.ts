@@ -348,7 +348,9 @@ describe("The account's mark on this install", () => {
       join(__dirname, "..", "..", "src/features/permissions/setupMark.ts"),
       "utf8",
     );
-    expect(source).toContain("@react-native-async-storage/async-storage");
+    // The phone store's key is a Keychain item, but the mark is a row in its file, which an
+    // uninstall erases with the sandbox.
+    expect(source).toContain('from "@/infrastructure/phoneStore/phoneStorage"');
     expect(source).not.toContain("expo-secure-store");
   });
 

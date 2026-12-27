@@ -1,6 +1,7 @@
 package expo.modules.anchatntfy
 
 import android.content.Context
+import org.json.JSONObject
 
 /**
  * What this phone remembers of a 1:1 ring across a process restart, for the
@@ -17,34 +18,61 @@ import android.content.Context
  * group call keeps its id across re-invitations, and an end of one invitation must never silence
  * the next. The same key as the iPhone's JS (`ringMemoryKey`, callKitRing.ts).
  *
- * SharedPreferences, credential-encrypted storage: a ring is opened only after the first unlock.
- * Entries carry their minute and are pruned on every write. Nothing here is logged.
+ * One sealed record (`ring-memory`, [PhoneRecords]): read from memory after the process's first
+ * read, written behind every change (`setBehind`: a ring is never held up by its own record), and
+ * gone 90 seconds after its last write. Entries carry their time and are pruned on every read and
+ * write; an empty memory deletes the record. A ring is opened only after the first unlock. Nothing
+ * here is logged.
  */
 internal object RingMemory {
-  private const val PREFS = "anchat_ring_memory"
   private const val RINGING = "ringing:"
   private const val ENDED = "ended:"
   /** The ring window and its slack (CallNotifications' CANCELLED_TTL_MS). */
   const val KEEP_MS = 90_000L
 
-  private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+  /** The record's fields: `{"v":1,"rings":{<key>:{"by":<caller>,"at":<ms>}}}`. */
+  const val KEY_BY = "by"
+  const val KEY_AT = "at"
+  private const val KEY_RINGS = "rings"
 
-  private fun put(ctx: Context, key: String, caller: String) {
-    val p = prefs(ctx)
-    val now = System.currentTimeMillis()
-    val e = p.edit()
-    for ((k, v) in p.all) {
-      val at = (v as? String)?.substringAfterLast('|')?.toLongOrNull() ?: 0L
-      if (now - at > KEEP_MS) e.remove(k)
+  private val lock = Any()
+
+  /** The record's text for [rings] (a ring's key → its caller and time). */
+  fun record(rings: JSONObject): String = JSONObject().put("v", 1).put(KEY_RINGS, rings).toString()
+
+  /** The entries inside the window, the rest dropped. */
+  private fun load(ctx: Context, now: Long): JSONObject {
+    val text = PhoneRecords.ringMemory(ctx).get() ?: return JSONObject()
+    val all = try {
+      JSONObject(text).optJSONObject(KEY_RINGS)
+    } catch (_: Exception) {
+      null
+    } ?: return JSONObject()
+    val kept = JSONObject()
+    for (k in all.keys()) {
+      val e = all.optJSONObject(k) ?: continue
+      val at = e.optLong(KEY_AT, 0L)
+      if (now - at > KEEP_MS || at - now > KEEP_MS) continue
+      kept.put(k, e)
     }
-    e.putString(key, "$caller|$now").apply()
+    return kept
   }
 
-  private fun read(ctx: Context, key: String): String? {
-    val v = prefs(ctx).getString(key, null) ?: return null
-    val at = v.substringAfterLast('|').toLongOrNull() ?: return null
-    if (System.currentTimeMillis() - at > KEEP_MS) return null
-    return v.substringBeforeLast('|')
+  /** The memory becomes [rings]; none left, the record goes. Behind: the caller never waits on it. */
+  private fun store(ctx: Context, rings: JSONObject) {
+    // MUTATION: written with `set` — a ring posted on the main thread waits for its own seal.
+    PhoneRecords.ringMemory(ctx).setBehind(if (rings.length() == 0) null else record(rings))
+  }
+
+  private fun put(ctx: Context, key: String, caller: String) = synchronized(lock) {
+    val now = System.currentTimeMillis()
+    val rings = load(ctx, now)
+    rings.put(key, JSONObject().put(KEY_BY, caller).put(KEY_AT, now))
+    store(ctx, rings)
+  }
+
+  private fun read(ctx: Context, key: String): String? = synchronized(lock) {
+    load(ctx, System.currentTimeMillis()).optJSONObject(key)?.optString(KEY_BY)
   }
 
   /** A ring's key: the call id of a 1:1 ring, the call id and invitation of a group ring. */
@@ -58,13 +86,15 @@ internal object RingMemory {
     read(ctx, RINGING + keyOf(callId, ringId))
 
   /** Every ring of `callId` stops being remembered as ringing (the stop paths name the call only). */
-  fun forgetRinging(ctx: Context, callId: String) {
-    val p = prefs(ctx)
-    val e = p.edit()
-    for (k in p.all.keys) {
-      if (k == RINGING + callId || k.startsWith("$RINGING$callId|")) e.remove(k)
-    }
-    e.apply()
+  fun forgetRinging(ctx: Context, callId: String) = synchronized(lock) {
+    val rings = load(ctx, System.currentTimeMillis())
+    val gone = rings.keys().asSequence()
+      .filter { it == RINGING + callId || it.startsWith("$RINGING$callId|") }
+      .toList()
+    // Nothing of this call remembered: no write (a stop path on a phone that never rang).
+    if (gone.isEmpty()) return@synchronized
+    for (k in gone) rings.remove(k)
+    store(ctx, rings)
   }
 
   /** A ring end that found no ring: `caller` null for the account's own word. */
@@ -75,11 +105,14 @@ internal object RingMemory {
    * True when that ring of `callId` from `caller` was ended before it came (by that caller, or by
    * the account's own word), inside the window; the record is spent.
    */
-  fun takeEndedBeforeRing(ctx: Context, callId: String, ringId: String, caller: String): Boolean {
-    val key = ENDED + keyOf(callId, ringId)
-    val by = read(ctx, key) ?: return false
-    if (by.isNotEmpty() && by != caller) return false
-    prefs(ctx).edit().remove(key).apply()
-    return true
-  }
+  fun takeEndedBeforeRing(ctx: Context, callId: String, ringId: String, caller: String): Boolean =
+    synchronized(lock) {
+      val key = ENDED + keyOf(callId, ringId)
+      val rings = load(ctx, System.currentTimeMillis())
+      val by = rings.optJSONObject(key)?.optString(KEY_BY) ?: return@synchronized false
+      if (by.isNotEmpty() && by != caller) return@synchronized false
+      rings.remove(key)
+      store(ctx, rings)
+      true
+    }
 }

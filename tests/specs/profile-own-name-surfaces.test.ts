@@ -24,15 +24,16 @@ function body(text: string, signature: string): string {
 }
 
 describe("the device-account registry is written by ids; the picker's name from the own profile", () => {
-  const auth = read("features/auth/hooks/useAuthFlow.ts");
-  const save = body(auth, "async function saveLastAccount(");
+  const auth = read("features/auth/services/registerSignedInAccount.ts");
+  const save = body(auth, "export async function registerSignedInAccount(");
 
   it("a sign-in with no username in the answer still registers the account and makes it active", () => {
     // MUTATION: `if (!userId || !user.username) return;` back — a returning sign-in never
     // reaches the registry and the active wallet is never set.
     expect(save).not.toMatch(/!user\.username/);
-    expect(save).toMatch(/if \(!userId\) return;/);
-    expect(save).toMatch(/SeedStorage\.addDeviceAccount\(/);
+    // A missing user id refuses the sign-in by name (never a quiet return).
+    expect(save).toMatch(/if \(!userId\) throw new Error\(/);
+    expect(save).toMatch(/SeedStorage\.registerDeviceAccount\(/);
     expect(save).toMatch(/SeedStorage\.setActiveWallet\(rootId\)/);
   });
 
@@ -40,7 +41,7 @@ describe("the device-account registry is written by ids; the picker's name from 
     const sync = read("providers/useDeviceAccountAvatarSync.ts");
     // MUTATION: the registry write removed — the picker keeps no name for a returning account.
     expect(sync).toMatch(
-      /if \(user\.profile_version !== null\) \{\s*await SeedStorage\.addDeviceAccount\(\{[\s\S]*?username: user\.username \|\| undefined,\s*displayName: user\.display_name \|\| undefined,/,
+      /if \(user\.profile_version !== null\) \{\s*await SeedStorage\.updateDeviceAccount\(\{[\s\S]*?username: user\.username \|\| undefined,\s*displayName: user\.display_name \|\| undefined,/,
     );
     // ... on every change of the account's own row.
     expect(sync).toMatch(/infra\.emitter\.on\("users_changed"/);

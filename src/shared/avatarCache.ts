@@ -1,7 +1,7 @@
 /**
  * Avatar Cache Utility
  * Persistent caching for user profile pictures (avatars)
- * Saves downloaded avatars to disk and tracks them in AsyncStorage
+ * Saves downloaded avatars to disk and tracks them in the phone store
  */
 
 import * as FileSystem from "expo-file-system/legacy";
@@ -130,7 +130,7 @@ export async function cacheAvatarFromDataUri(url: string, dataUri: string): Prom
     console.warn("[avatarCache] Failed to compute hash:", err);
   }
 
-  // Cache the URI with metadata (persists to AsyncStorage)
+  // Cache the URI with metadata (persists to the phone store)
   assertMediaAccountStill(account);
   await persistentCache.set(cacheKey, {
     uri: localPath,

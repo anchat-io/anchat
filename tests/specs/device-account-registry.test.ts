@@ -6,6 +6,11 @@
  * as "empty", an unreadable or corrupt registry deleted every account's data
  * and dropped every other account from the registry. Only the display reader
  * (the account picker) may show an unreadable registry as no accounts.
+ *
+ * The registry's membership is the device roots item in the secure store
+ * (`deviceRoots.ts`); the phone store keeps each account's attributes (tier,
+ * waiting) under `anchat-device-attributes-v1`; the list older builds kept in
+ * the phone store (`anchat-device-accounts-v5`) is migrated on the first read.
  */
 const mockStore: Record<string, string> = {};
 let mockBroken = false;
@@ -18,9 +23,25 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
       return k in mockStore ? mockStore[k] : null;
     },
     setItem: async (k: string, v: string) => {
+      if (mockBroken) throw new Error("storage unavailable");
       mockWrites.push(k);
       mockStore[k] = v;
     },
+    removeItem: async (k: string) => {
+      mockWrites.push(k);
+      delete mockStore[k];
+    },
+    multiRemove: async (ks: string[]) => {
+      for (const k of ks) {
+        mockWrites.push(k);
+        delete mockStore[k];
+      }
+    },
+    multiGet: async (ks: string[]) => {
+      if (mockBroken) throw new Error("storage unavailable");
+      return ks.map(k => [k, k in mockStore ? mockStore[k] : null]);
+    },
+    getAllKeys: async () => Object.keys(mockStore),
   },
 }));
 jest.mock("react-native", () => ({ Platform: { OS: "ios" } }));
@@ -35,8 +56,12 @@ jest.mock("@/shared/purgeLedger", () => ({ cancelPendingPurge: async () => undef
 import * as SecureStore from "expo-secure-store";
 import * as deviceKey from "anchat-device-key";
 import { DeviceAccountNamesLockedError, SeedStorage } from "@/data/crypto/mnemonic/SeedStorage";
+import { forgetDeviceRootsCopy } from "@/data/crypto/mnemonic/deviceRoots";
+import { forgetDeviceRegistry, storedDeviceRoots } from "../helpers/deviceRegistry";
 
+/** The list older builds kept in the phone store: read once, migrated, removed. */
 const KEY = "anchat-device-accounts-v5";
+const ATTRS = "anchat-device-attributes-v1";
 
 const PROFILE = (rootId: string) => `anchat-device-account-profile-${rootId}`;
 
@@ -45,6 +70,7 @@ beforeEach(async () => {
   for (const k of Object.keys(mockStore)) delete mockStore[k];
   mockBroken = false;
   mockWrites.length = 0;
+  forgetDeviceRegistry();
 });
 
 it("the strict reader throws on an unreadable or corrupt registry, and reads none as empty", async () => {
@@ -53,6 +79,14 @@ it("the strict reader throws on an unreadable or corrupt registry, and reads non
   await expect(SeedStorage.readDeviceAccountsStrict()).rejects.toThrow();
   mockStore[KEY] = JSON.stringify({ rootId: "r1" });
   await expect(SeedStorage.readDeviceAccountsStrict()).rejects.toThrow();
+  delete mockStore[KEY];
+  mockStore[ATTRS] = "[not an object]";
+  await expect(SeedStorage.readDeviceAccountsStrict()).rejects.toThrow();
+  delete mockStore[ATTRS];
+  await SecureStore.setItemAsync("anchat-device-roots-v1", '{"r1":true}');
+  forgetDeviceRootsCopy(); // read from the secure store, not this process's copy
+  await expect(SeedStorage.readDeviceAccountsStrict()).rejects.toThrow();
+  forgetDeviceRegistry();
   mockBroken = true;
   await expect(SeedStorage.readDeviceAccountsStrict()).rejects.toThrow();
   // The picker still shows no accounts rather than failing.
@@ -62,16 +96,21 @@ it("the strict reader throws on an unreadable or corrupt registry, and reads non
 it("adding an account to a registry it cannot read never overwrites the others", async () => {
   mockStore[KEY] = JSON.stringify([{ rootId: "r1", userId: "alice" }]);
   mockBroken = true;
-  await SeedStorage.addDeviceAccount({ rootId: "r2", userId: "bob" });
-  await SeedStorage.removeDeviceAccount("r1");
+  // The sign-in's registration throws: no session is published over a registry it cannot read.
+  await expect(
+    SeedStorage.registerDeviceAccount({ rootId: "r2", userId: "bob" }),
+  ).rejects.toThrow();
+  // Removing throws: the erase that asked is told the account is still here.
+  await expect(SeedStorage.removeDeviceAccount("r1")).rejects.toThrow();
   mockBroken = false;
   expect(mockWrites).toEqual([]);
   expect(JSON.parse(mockStore[KEY])).toEqual([{ rootId: "r1", userId: "alice" }]);
+  expect(storedDeviceRoots()).toBeNull();
 });
 
 describe("what names an account is never in AsyncStorage", () => {
   it("an added account's names go to its Keychain item; the list keeps its root id and tier", async () => {
-    await SeedStorage.addDeviceAccount({
+    await SeedStorage.registerDeviceAccount({
       rootId: "r1",
       userId: "u-alice",
       username: "alice",
@@ -80,9 +119,12 @@ describe("what names an account is never in AsyncStorage", () => {
       avatarUrl: "bafy-avatar",
       tier: "VIP" as never,
     });
-    // MUTATION: the entry written whole to AsyncStorage — the names are readable from a copy.
-    expect(JSON.parse(mockStore[KEY])).toEqual([{ rootId: "r1", tier: "VIP" }]);
-    expect(mockStore[KEY]).not.toMatch(/alice|So1ana|bafy/);
+    // MUTATION: the entry written whole to the phone store — the names are readable from a copy.
+    expect(JSON.parse(mockStore[ATTRS])).toEqual({ r1: { tier: "VIP" } });
+    expect(mockStore[ATTRS]).not.toMatch(/alice|So1ana|bafy|u-alice/);
+    expect(mockStore[KEY]).toBeUndefined();
+    // Membership is the secure store's list of roots, beside the keys.
+    expect(storedDeviceRoots()).toEqual(["r1"]);
     // The item keeps the user id (a locked boot needs it) and the names SEALED under the root's
     // history key: readable only while the device is unlocked.
     const item = JSON.parse((await SecureStore.getItemAsync(PROFILE("r1")))!);
@@ -98,7 +140,7 @@ describe("what names an account is never in AsyncStorage", () => {
   });
 
   it("while the device is locked the names are locked, never absent, and the user id is read", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u-alice", username: "alice" });
+    await SeedStorage.registerDeviceAccount({ rootId: "r1", userId: "u-alice", username: "alice" });
     const keys = deviceKey as unknown as { __setLocked: (l: boolean) => void };
     keys.__setLocked(true);
     try {
@@ -111,7 +153,7 @@ describe("what names an account is never in AsyncStorage", () => {
   });
 
   it("the ids alone are read without opening the names: no history key, no secure-element read", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u-alice", username: "alice" });
+    await SeedStorage.registerDeviceAccount({ rootId: "r1", userId: "u-alice", username: "alice" });
     const keys = deviceKey as unknown as { __setLocked: (l: boolean) => void };
     // Locked: any open of the names would answer `namesLocked`; the ids read never asks.
     keys.__setLocked(true);
@@ -133,8 +175,8 @@ describe("what names an account is never in AsyncStorage", () => {
   });
 
   it("a later update keeps what it does not name", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u1", username: "alice" });
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u1", tier: "PREMIUM" as never });
+    await SeedStorage.registerDeviceAccount({ rootId: "r1", userId: "u1", username: "alice" });
+    await SeedStorage.updateDeviceAccount({ rootId: "r1", userId: "u1", tier: "PREMIUM" as never });
     expect(await SeedStorage.readDeviceAccountsStrict()).toEqual([
       { rootId: "r1", userId: "u1", username: "alice", tier: "PREMIUM" },
     ]);
@@ -167,14 +209,17 @@ describe("what names an account is never in AsyncStorage", () => {
         waiting: { kind: "join" },
       },
     ]);
-    expect(JSON.parse(mockStore[KEY])).toEqual([
-      { rootId: "r1", tier: "VIP", waiting: { kind: "join" } },
-    ]);
+    // The old list is gone; its root is listed beside the keys and its attributes kept apart.
+    expect(mockStore[KEY]).toBeUndefined();
+    expect(storedDeviceRoots()).toEqual(["r1"]);
+    expect(JSON.parse(mockStore[ATTRS])).toEqual({
+      r1: { tier: "VIP", waiting: { kind: "join" } },
+    });
     expect(await SecureStore.getItemAsync(PROFILE("r1"))).not.toContain("secret-avatar-key");
   });
 
   it("a profile item that cannot be read is the registry unreadable, never an account with no name", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u1", username: "alice" });
+    await SeedStorage.registerDeviceAccount({ rootId: "r1", userId: "u1", username: "alice" });
     const stub = SecureStore as unknown as { __failReads: (m: string | null) => void };
     stub.__failReads("locked");
     try {
@@ -184,11 +229,16 @@ describe("what names an account is never in AsyncStorage", () => {
     }
   });
 
-  it("removing an account deletes its Keychain item", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u1", username: "alice" });
+  it("removing an account deletes its attributes and its Keychain item; the root goes last", async () => {
+    await SeedStorage.registerDeviceAccount({ rootId: "r1", userId: "u1", username: "alice" });
     await SeedStorage.removeDeviceAccount("r1");
-    expect(JSON.parse(mockStore[KEY])).toEqual([]);
+    expect(JSON.parse(mockStore[ATTRS])).toEqual({});
     expect(await SecureStore.getItemAsync(PROFILE("r1"))).toBeNull();
+    // Still listed until the erase that removed it has finished (`forgetDeviceRoot`).
+    expect(storedDeviceRoots()).toEqual(["r1"]);
+    expect(await SeedStorage.readDeviceAccountsStrict()).toEqual([]);
+    await SeedStorage.forgetDeviceRoot("r1");
+    expect(storedDeviceRoots()).toEqual([]);
   });
 });
 
@@ -197,24 +247,24 @@ describe("an avatar the account removed is cleared; one not known yet is kept", 
     (deviceKey as unknown as { __setLocked: (l: boolean) => void }).__setLocked(l);
 
   it("a signup step without a picture keeps the one the entry holds", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u1", avatarUrl: "bafy-a" });
+    await SeedStorage.registerDeviceAccount({ rootId: "r1", userId: "u1", avatarUrl: "bafy-a" });
     // MUTATION: the merge writes undefined over the held avatar — signup loses the picture.
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u1", username: "alice" });
+    await SeedStorage.updateDeviceAccount({ rootId: "r1", userId: "u1", username: "alice" });
     expect(await SeedStorage.readDeviceAccountsStrict()).toEqual([
       { rootId: "r1", userId: "u1", username: "alice", avatarUrl: "bafy-a" },
     ]);
   });
 
   it("a new avatar replaces the old one", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u1", avatarUrl: "bafy-a" });
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u1", avatarUrl: "bafy-b" });
+    await SeedStorage.registerDeviceAccount({ rootId: "r1", userId: "u1", avatarUrl: "bafy-a" });
+    await SeedStorage.updateDeviceAccount({ rootId: "r1", userId: "u1", avatarUrl: "bafy-b" });
     expect(await SeedStorage.readDeviceAccountsStrict()).toEqual([
       { rootId: "r1", userId: "u1", avatarUrl: "bafy-b" },
     ]);
   });
 
   it("clearing the avatar drops its url and keeps everything else", async () => {
-    await SeedStorage.addDeviceAccount({
+    await SeedStorage.registerDeviceAccount({
       rootId: "r1",
       userId: "u1",
       username: "alice",
@@ -222,7 +272,11 @@ describe("an avatar the account removed is cleared; one not known yet is kept", 
       avatarUrl: "https://cdn.example/nft.png",
       tier: "VIP" as never,
     });
-    await SeedStorage.addDeviceAccount({ rootId: "r2", userId: "u2", avatarUrl: "bafy-other" });
+    await SeedStorage.registerDeviceAccount({
+      rootId: "r2",
+      userId: "u2",
+      avatarUrl: "bafy-other",
+    });
     await SeedStorage.clearDeviceAccountAvatar("r1");
     expect(await SeedStorage.readDeviceAccountsStrict()).toEqual([
       { rootId: "r1", userId: "u1", username: "alice", displayName: "Alice", tier: "VIP" },
@@ -233,7 +287,7 @@ describe("an avatar the account removed is cleared; one not known yet is kept", 
   });
 
   it("clearing an entry with no avatar, or no entry at all, writes nothing", async () => {
-    await SeedStorage.addDeviceAccount({ rootId: "r1", userId: "u1", username: "alice" });
+    await SeedStorage.registerDeviceAccount({ rootId: "r1", userId: "u1", username: "alice" });
     const before = await SecureStore.getItemAsync(PROFILE("r1"));
     const writesBefore = mockWrites.length;
     await SeedStorage.clearDeviceAccountAvatar("r1");
@@ -244,7 +298,7 @@ describe("an avatar the account removed is cleared; one not known yet is kept", 
   });
 
   it("while the device is locked the clear is refused by name and the item keeps its names", async () => {
-    await SeedStorage.addDeviceAccount({
+    await SeedStorage.registerDeviceAccount({
       rootId: "r1",
       userId: "u1",
       username: "alice",

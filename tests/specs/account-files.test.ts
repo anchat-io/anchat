@@ -438,29 +438,39 @@ describe("the notification directory goes with the account's files", () => {
     expect(mockDeleted).toContain(mediaRootFor("alice"));
   });
 
+  const restored = async () => undefined;
+
   it("the launch sweep erases every directory but the signed-in account's", async () => {
-    await sweepNotificationDirectories(() => "alice");
+    await sweepNotificationDirectories(restored, () => "alice");
     expect([...notify.__directories.keys()]).toEqual(["alice"]);
   });
 
-  it("the launch sweep spares an account that went live between the listing and its erase", async () => {
+  it("the launch sweep reads who is signed in only once the restore has answered", async () => {
+    let answer!: () => void;
+    const restore = new Promise<void>(r => (answer = r));
     let signedIn: string | null = null;
-    await sweepNotificationDirectories(() => {
-      signedIn = "bob";
-      return signedIn;
-    });
-    expect([...notify.__directories.keys()]).toContain("bob");
+    const sweep = sweepNotificationDirectories(
+      () => restore,
+      () => signedIn,
+    );
+    await new Promise(r => setImmediate(r));
+    // MUTATION: no wait — before the restore nobody is signed in, and alice's directory goes.
+    expect(notify.__directories.size).toBe(2);
+    signedIn = "alice";
+    answer();
+    await sweep;
+    expect([...notify.__directories.keys()]).toEqual(["alice"]);
   });
 
   it("the launch sweep erases everything when nobody is signed in", async () => {
-    await sweepNotificationDirectories(() => null);
+    await sweepNotificationDirectories(restored, () => null);
     expect(notify.__directories.size).toBe(0);
   });
 
   it("a refused erase in the sweep neither throws nor stops the next", async () => {
     notify.__failNext("keystore refused");
-    await expect(sweepNotificationDirectories(() => null)).resolves.toBeUndefined();
-    // The listing was the call that failed: nothing erased, said, tried again next launch.
+    await expect(sweepNotificationDirectories(restored, () => null)).resolves.toBeUndefined();
+    // The erase was the call that failed: nothing erased, said, tried again next launch.
     expect(notify.__directories.size).toBe(2);
   });
 });

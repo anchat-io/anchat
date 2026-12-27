@@ -46,14 +46,14 @@ object MessageNotifications {
   // notification of an account switched away from opens nothing of another account's.
   const val EXTRA_ACCOUNT_ID = "anchat_msg_account_id"
 
-  private const val PREFS = "anchat_ntfy"
-  private const val KEY_PENDING_CONV = "pending_msg_conversation_id"
-  private const val KEY_PENDING_MSG = "pending_msg_message_id"
-  private const val KEY_PENDING_ROOM = "pending_msg_room_conversation_id"
-  private const val KEY_PENDING_TYPE = "pending_msg_type"
-  private const val KEY_PENDING_ACCOUNT = "pending_msg_account_id"
-  private const val KEY_PENDING_TS = "pending_msg_ts"
-  private const val PENDING_TTL_MS = 300_000L
+  // The pending tap's record (`message-tap`, [PhoneRecords]): sealed, and gone with its window.
+  private const val KEY_PENDING_CONV = "conversationId"
+  private const val KEY_PENDING_MSG = "messageId"
+  private const val KEY_PENDING_ROOM = "roomConversationId"
+  private const val KEY_PENDING_TYPE = "type"
+  private const val KEY_PENDING_ACCOUNT = "accountId"
+  private const val KEY_PENDING_AT = "at"
+  const val PENDING_TTL_MS = 300_000L
 
   /**
    * One sound per conversation per minute (the follow-ups of a burst show
@@ -289,7 +289,11 @@ object MessageNotifications {
     val ts: Long,
   )
 
-  /** Persist the tapped conversation so JS can consume it after a cold-start boot. */
+  /**
+   * Persist the tapped conversation so JS can consume it after a cold-start boot. Sealed at rest
+   * (`message-tap`, [PhoneRecords]); the tap's activity calls this on the main thread, so the
+   * record is in memory at once and its file follows behind.
+   */
   fun persistPendingTap(
     ctx: Context,
     conversationId: String,
@@ -298,38 +302,49 @@ object MessageNotifications {
     type: String,
     accountId: String,
   ) {
-    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-      .putString(KEY_PENDING_CONV, conversationId)
-      .putString(KEY_PENDING_MSG, messageId)
-      .putString(KEY_PENDING_ROOM, roomConversationId)
-      .putString(KEY_PENDING_TYPE, type)
-      .putString(KEY_PENDING_ACCOUNT, accountId)
-      .putLong(KEY_PENDING_TS, System.currentTimeMillis())
-      .apply()
+    val tap = PendingMessageTap(conversationId, messageId, roomConversationId, type, accountId, System.currentTimeMillis())
+    PhoneRecords.messageTap(ctx).set(pendingRecord(tap))
   }
 
   /** Read-and-clear the pending tap. Returns null when absent or expired. */
   fun consumePendingTap(ctx: Context): PendingMessageTap? {
-    val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    val conv = prefs.getString(KEY_PENDING_CONV, null)
-    val msg = prefs.getString(KEY_PENDING_MSG, null)
-    val room = prefs.getString(KEY_PENDING_ROOM, null)
-    val type = prefs.getString(KEY_PENDING_TYPE, null)
-    val account = prefs.getString(KEY_PENDING_ACCOUNT, null)
-    val ts = prefs.getLong(KEY_PENDING_TS, 0L)
-    prefs.edit()
-      .remove(KEY_PENDING_CONV)
-      .remove(KEY_PENDING_MSG)
-      .remove(KEY_PENDING_ROOM)
-      .remove(KEY_PENDING_TYPE)
-      .remove(KEY_PENDING_ACCOUNT)
-      .remove(KEY_PENDING_TS)
-      .apply()
+    val slot = PhoneRecords.messageTap(ctx)
+    val text = slot.get()
+    // Read and clear whatever was read: an expired or unreadable one is spent too.
+    slot.set(null)
+    val o = try {
+      text?.let { JSONObject(it) }
+    } catch (_: Exception) {
+      null
+    } ?: return null
+    val conv = o.optString(KEY_PENDING_CONV)
+    val type = o.optString(KEY_PENDING_TYPE)
+    val ts = o.optLong(KEY_PENDING_AT, 0L)
     // A chat tap has a conversationId; a system tap (subscription) has only a
     // routing type. Either makes the pending actionable.
-    if (conv.isNullOrBlank() && type.isNullOrBlank()) return null
+    if (conv.isBlank() && type.isBlank()) return null
     if (System.currentTimeMillis() - ts > PENDING_TTL_MS) return null
-    return PendingMessageTap(conv ?: "", msg ?: "", room ?: "", type ?: "", account ?: "", ts)
+    return PendingMessageTap(
+      conv, o.optString(KEY_PENDING_MSG), o.optString(KEY_PENDING_ROOM), type, o.optString(KEY_PENDING_ACCOUNT), ts,
+    )
+  }
+
+  /** The record of a pending tap: `{"v":1,"conversationId",…,"accountId","at"}`. */
+  fun pendingRecord(tap: PendingMessageTap): String =
+    JSONObject().put("v", 1)
+      .put(KEY_PENDING_CONV, tap.conversationId)
+      .put(KEY_PENDING_MSG, tap.messageId)
+      .put(KEY_PENDING_ROOM, tap.roomConversationId)
+      .put(KEY_PENDING_TYPE, tap.type)
+      .put(KEY_PENDING_ACCOUNT, tap.accountId)
+      .put(KEY_PENDING_AT, tap.ts)
+      .toString()
+
+  /** The account a pending tap's notification was posted for, or null when it names none. */
+  fun pendingAccountOf(record: String): String? = try {
+    JSONObject(record).optString(KEY_PENDING_ACCOUNT).ifEmpty { null }
+  } catch (_: Exception) {
+    null
   }
 
   /** Best-effort live event to JS; returns false when no listener is alive. */

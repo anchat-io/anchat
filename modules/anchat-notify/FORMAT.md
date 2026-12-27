@@ -59,8 +59,8 @@ composers only read. No composer decrypts a message.
   extension sets `content.badge = count + told`, where
   `told` is what it told since `at`: messages, mentions, requests and invitations (not a pin, an
   accepted request or a quiet deposit; for a server wake a told `message.new`, `message_request`
-  or `group_invitation`), counted in `<accountId>.badge.json` beside `told_through`
-  (`{"baseAt":N,"told":M}`, written only by the extension, under an exclusive `flock`). A `baseAt`
+  or `group_invitation`), counted in `account.badge` beside `account.told`
+  (`{"account","baseAt","told"}`, sealed, written only by the extension, under an exclusive `flock`). A `baseAt`
   that differs from the directory's `at` is a NEW base and the count starts over. The app rewrites
   the directory on EVERY badge set (`setBadge` in `useNotificationSetup`), even to the same count:
   the new `at` is what resets the extension's count. A quiet push never touches the badge; a file
@@ -86,17 +86,19 @@ composers only read. No composer decrypts a message.
 
 ## The file
 
-One file per account: `<accountId>.bin` in a `notify-directory/` directory. `accountId` is the
-internal **userId** (the account the wake's tag `t` maps to), matching `[A-Za-z0-9_-]{1,64}`.
+One directory on a phone: the signed-in account's. The file is `account.bin` in a
+`notify-directory/` directory, whichever account it belongs to; no file or key is named for an
+account. The sealed text is the account's internal **userId**, a line feed, then the JSON
+above. A reader asks for an account and gets nothing when the directory on the phone is
+another account's.
 
 ```
-byte 0        format version = 0x01
+byte 0        format version = 0x02
 bytes 1..12   AES-GCM nonce (12 bytes)
 bytes 13..    ciphertext || 16-byte tag
 ```
 
-- AES-256-GCM. **Additional authenticated data = the UTF-8 bytes of `accountId`**: a file moved
-  under another account's name does not open.
+- AES-256-GCM. **Additional authenticated data = the UTF-8 bytes of `anchat-notify-directory-v2`.**
 - iOS: bytes 1.. are exactly CryptoKit's `AES.GCM.SealedBox.combined`
   (`SealedBox(combined: file.dropFirst())`).
 - Android: written with a Keystore-generated IV; layout identical.
@@ -117,14 +119,14 @@ returns the JSON or `nil` (none written) or throws `StoreError.unreadable(reason
   - `com.apple.security.application-groups` = [`group.<bundle id>`]
   - `keychain-access-groups` = [`$(AppIdentifierPrefix)<bundle id>.notify`]
   (the app lists its own `$(AppIdentifierPrefix)<bundle id>` group first, then this one.)
-- File: `<App Group container>/notify-directory/<accountId>.bin`, protection
+- File: `<App Group container>/notify-directory/account.bin`, protection
   `completeUntilFirstUserAuthentication`, excluded from backup.
 - The container is **shared with the Share Extension** (expo-share-intent, same group): the
   share's files are the regular, non-hidden FILES at the container's root, and the app deletes them
   once taken (`sweepShareInbox`). Nothing else may be written at the root, and the directory above
   stays a subdirectory.
-- Key: one 256-bit AES key **per account** in the keychain, class `kSecClassGenericPassword`,
-  `kSecAttrService` = `io.anchat.notify.directory.v1`, `kSecAttrAccount` = `accountId`,
+- Key: one 256-bit AES key for the directory in the keychain, class `kSecClassGenericPassword`,
+  `kSecAttrService` = `io.anchat.notify.directory.v1`, `kSecAttrAccount` = `account`,
   `kSecAttrAccessGroup` = the keychain group above, `kSecAttrSynchronizable` = false,
   `kSecAttrAccessible` = `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. A locked,
   push-woken extension reads it after the first unlock since boot; before that the read fails
@@ -137,14 +139,15 @@ What the iPhone extension needs to say what a `deposit` push carries: it reads t
 mailbox with a key of its own (`mailbox.peek`, no session) and opens the OUTER layer of each
 deposit in the Rust core. The app writes it (`PeekShareWriter.ts` → `writePeekShare`,
 `advanceToldThrough`), the extension reads it (`PeekShareStore.swift`, no ExpoModulesCore import,
-compiled into both). Per account (the account the wake's tag maps to, `[A-Za-z0-9_-]{1,64}`):
+compiled into both). For the signed-in account:
 
-**Secrets**, one keychain item in the shared group: `kSecClassGenericPassword`,
-`kSecAttrService` = `io.anchat.notify.peek.v1`, `kSecAttrAccount` = `accountId`,
-`kSecAttrAccessGroup` = the keychain group above, not synchronizable,
-`kSecAttrAccessible` = `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (by design:
-a push-woken, locked extension reads them after the first unlock since boot). The value is
-UTF-8 JSON:
+**One keychain item** in the shared group, `kSecAttrService` = `io.anchat.notify.peek.v1`,
+`kSecAttrAccount` = `account`, after first unlock, this device only. Its value is
+`{"v":2,"account":"<userId>","public":{"v":1,"mailboxId":"…","peekUrl":"…"},"secrets":{…}}`:
+the mailbox id and the peek URL are kept with the secrets, never in a file.
+(`kSecAttrAccessGroup` = the keychain group above, not synchronizable,
+`kSecAttrAccessible` = `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` by design: a
+push-woken, locked extension reads it after the first unlock since boot.) `secrets` is:
 
 ```json
 { "v": 1,
@@ -157,26 +160,14 @@ its retention (a sender with an older roster seals to it). The ML-KEM secret is 
 the form the device stores it in; it is mapped onto the core's `DeliveryRingKey` in
 `peekShare.ts` (app) and `CoreDepositPeek.swift` (extension) only.
 
-**Non-secrets**, `<App Group container>/notify-peek/<accountId>.json`, protection
-`completeUntilFirstUserAuthentication`, excluded from backup:
-
-```json
-{ "v": 1, "mailboxId": "<32 lowercase hex>", "peekUrl": "https://<gateway>/v1/invoke/<namespace>/mailbox-peek" }
-```
-
-**`told_through`**, `<App Group container>/notify-peek/<accountId>.told.json`:
-`{"mailboxId":"…","seq":N}`. ONE fact, written by the app after every change of its mailbox cursor
-(`mailbox_state_changed`, emitted after the transaction commits) and by the extension after it told:
-under an exclusive `flock`, it only moves forward, and a record of another mailbox is replaced (a
-position of one mailbox says nothing of another's). The extension peeks after it.
-
-**The told feed position**, `<App Group container>/notify-peek/<accountId>.feed`: the newest
-position of the account's own feed (`user/<accountId>/feed`) the extension told a `message.new` of,
-as decimal ASCII digits, nothing else (a number, not a name). Written only by the extension after a
-catch-up that read and posted everything (`advanceFeedToldThrough`: forward only, under an
-exclusive `flock`); read by it to know where to catch up from (`feedToldThrough`; no file: none
-recorded, the wake's own item alone; a file that holds no position throws). APNs keeps one
-notification for a device it cannot reach, so the catch-up tells what the kept one stands for.
+**Three small records** beside it in `notify-peek/`, each sealed with the directory's key
+(`0x02 | nonce(12) | ciphertext | tag(16)`, additional data `anchat-notify-peek-v2:<kind>`),
+each naming its account inside the seal and updated under an exclusive `flock`:
+`account.told` (`{"account","mailboxId","seq"}`: `told_through`, written by the app and by the
+extension, forward only, a record of another mailbox replaced), `account.badge`
+(`{"account","baseAt","told"}`, written by the extension) and `account.feed`
+(`{"account","seq"}`, written by the extension, forward only). A record that does not open
+under the key, or is another account's, reads as none and is replaced by the next write.
 
 Written in the afterCommit of whatever changes them (the mailbox registered, the cursor moved, a
 renewal that rotates the delivery key adopted), never on a timer. Erased with the account's
@@ -187,20 +178,16 @@ error: the extension then keeps the placeholder and says why.
 ## Android
 
 `NotificationDirectoryStore.kt` (`modules/anchat-notify`), file in `Context.noBackupFilesDir`,
-key in the `AndroidKeyStore` under alias `anchat_notify_directory_v1_<accountId>` (AES-256,
+key in the `AndroidKeyStore` under alias `anchat_notify_directory_v1_.account` (AES-256,
 GCM, no user authentication so it opens while the phone is locked). The composer calls
 `WakeDirectory.load(ctx, account)`, the account the wake's tag maps to.
 
 ### The told feed position
 
-Beside the account's directory, `noBackupFilesDir/notify-directory/<accountId>.feed`: the newest
-position of the account's own feed (`user/<accountId>/feed`) this phone told a notification of,
-as decimal ASCII digits, nothing else (a number, not a name: not sealed). Written by the position
-task (`wakePositionTask.ts`, `advanceFeedToldThrough`: forward only, temp file and rename) after it
-caught a `message.new` wake's feed up; read by it to know where to catch up from
-(`feedToldThrough`; no file: none recorded, the wake's own item alone; a file that holds no
-position throws). Erased with the directory (`erase`, `eraseAll`), and listed by `listAccounts`
-for the launch sweep. The iPhone's extension keeps its own (`<accountId>.feed`, "The peek share").
+The newest position of the account's own feed this phone told a notification of is a sealed
+record of the phone (`feed-told`, `noBackupFilesDir/feed-told.bin`, "Sealed records" below),
+`{"v":1,"account":"<userId>","seq":N}`: forward only, a record of another account replaced,
+erased with its account.
 
 ### Sealed records (`sealRecord` / `openRecord`)
 
@@ -212,18 +199,44 @@ in as additional authenticated data. The store seals and opens bytes; the file i
 `openRecord` says whether a record that does not open never will (`permanent`: unknown format,
 key gone, bad tag) or the Keystore failed this once.
 
-Today there is one: `call-declines`, the notification's pending call declines
-(`CallDeclineLedger`, anchat-ntfy), at most 16 entries, none older than 24 h. It lives at
-`noBackupFilesDir/call-declines.bin`, outside `notify-directory/`, so the launch sweep of
-directories (`listAccounts`) does not take it for an account. A record that never opens is
-deleted at once; one the Keystore failed on is kept for the next read, until its file is older
-than 24 h or an account is erased, when it goes whole with its key. Its entries are erased with
-their account at sign-out, Forget, Vanish, device removal, and at launch for an account no
-longer on the phone (`sweepFilesOfUnknownAccounts`). An account's erase also takes the entries
-that name no account (a ring declined before the first unlock); the launch sweep leaves those.
-When an erase leaves none, the file and then the key go; a ledger emptied by a sent or expired
-decline loses its file only. `eraseAll` destroys its key with every directory's (by prefix);
-the file left behind opens no more and is deleted at the next read.
+Each record is one file in `noBackupFilesDir`, named for the record, never for an account, a
+call or a time:
+
+| Record | File | What it holds | Kept |
+|---|---|---|---|
+| `call-declines` | `call-declines.bin` | the notification's pending call declines (`CallDeclineLedger`), at most 16 | 24 h |
+| `ring-memory` | `ring-memory.bin` | the caller of each ring this phone showed, and each ring's end that came before its ring (`RingMemory`) | 90 s after its last write |
+| `call-action` | `call-action.bin` | an Accept or Open pressed on the incoming-call notification, with its ring, until the app takes it | 120 s |
+| `message-tap` | `message-tap.bin` | a tapped message notification's conversation and account, until the app takes it | 300 s |
+| `wake-state` | `wake-state.bin` | the account the wake dispatch works for, and the title a notification takes when the directory has no name | until the account leaves |
+| `push-subscription` | `push-subscription.bin` | the direct build's push server and topic | until the subscription stops |
+| `feed-told` | `feed-told.bin` | the account's told feed position | until the account leaves |
+| `log-tag` | `log-tag.bin` | this phone's key for the short tags that stand for call ids in logs (32 random bytes) | while an account is signed in |
+
+All of them live outside `notify-directory/`, so the launch sweep of directories
+(`listAccounts`) does not take one for an account.
+
+The records other than `call-declines` and `log-tag` are read once per process and then served from
+memory; a write changes memory at once and the file follows (on a
+background thread when the writer is the main thread or a ring). A record past its time is
+deleted, not only ignored: when it is read, on a timer, and at every start of the process, wake
+and app launch, by its file's age, without opening it. Before the phone's first unlock nothing
+is read or written. A seal that fails writes nothing.
+
+A record that never opens (unknown format, key gone, bad tag) is deleted at once. One the
+Keystore failed on this once: `ring-memory`, `call-action` and `message-tap` are dropped;
+`wake-state` and `push-subscription` are kept and read again at the next use (losing them would
+stop pushes); `call-declines` is kept until its file is older than 24 h or an account is erased.
+
+Erase. An account's sign-out, Forget, Vanish and device removal erase its entries
+(`eraseCallDeclines`, `erasePhoneRecords`): the declines, the Accept and the tap that name it or
+name no account, the whole ring memory, the active account when it is that account, and the
+subscription with it. The launch sweep (`sweepFilesOfUnknownAccounts`) erases what belongs to an
+account no longer on the phone and leaves what names no account. When an erase leaves a record
+empty, its file and then its key go. `eraseAll` destroys every record's key with the
+directories' (by prefix); a file left behind opens no more and is deleted at the next read.
+
+On iPhone, the log-tag key is one keychain item `io.anchat.log-tag.v1` / `key`, shared group, this device only.
 
 ## The push tag table
 
@@ -252,3 +265,12 @@ erase), on every sign-out (`logoutAndForget`), when a device is removed (the sto
 quiesce), and at launch for an account no longer on the device
 (`sweepFilesOfUnknownAccounts`). Each deletes the file and the key. After an erase the
 extension finds no file: generic notification.
+
+## What earlier builds left
+
+A build before this layout named these files and keys by the account's id
+(`<userId>.bin`, `<userId>.feed`, `<userId>.json`, `<userId>.told.json`,
+`<userId>.badge.json`; key alias and keychain account = the id) and kept the mailbox id, the
+positions and the badge counter in the clear. A reader that finds nothing in the new place
+reads the old one, unchanged. The app's next write of the directory and of the share, and the
+first write of each small record, put the new form in place and delete the old.

@@ -1,7 +1,8 @@
 /**
- * In-memory anchat-notify. The real module seals a file per
- * account (Android Keystore / App Group + shared keychain) and cannot load under
- * Node. A spec needs what the module is asked for: which account's directory was
+ * In-memory anchat-notify. The real module seals ONE directory for the phone, the signed-in
+ * account's (Android Keystore / App Group + shared keychain), and cannot load under
+ * Node. A write replaces whatever directory was there; a spec may still seed several (what an
+ * earlier build's layout left). A spec needs what the module is asked for: which account's directory was
  * written with what, which were erased, and a way to make a call fail.
  */
 const { createCipheriv, createDecipheriv, createHmac, randomBytes } = require("node:crypto");
@@ -13,6 +14,7 @@ const pushTags = { json: null }; // the last tag table written, replaced whole
 const calls = [];
 // What the native ring handler traced (`takeRingOutcomes` hands them over once).
 const ringOutcomes = [];
+const retiredKeyValueStore = { present: false };
 let failNext = null; // null = behave; string = reject the next call with this message
 
 // The phone's log tag key, with the native life: made when a directory is written, gone with the
@@ -43,19 +45,39 @@ module.exports = {
   writeNotificationDirectory: (accountId, json) =>
     enter({ call: "write", accountId }) ??
     Promise.resolve().then(() => {
+      // One directory on a phone: the write replaces it, and what an earlier layout left goes.
+      directories.clear();
       directories.set(accountId, json);
+      if (logTag.key === null) logTag.key = randomBytes(32);
     }),
   // The erase of the account takes what the extension is shared with it, as the native one does.
   eraseNotificationDirectory: accountId =>
     enter({ call: "erase", accountId }) ??
     Promise.resolve().then(() => {
+      if ([...directories.keys()].every(id => id === accountId)) logTag.key = null;
       directories.delete(accountId);
       peekShares.delete(accountId);
       toldThrough.delete(accountId);
     }),
+  // The launch sweep: every directory but `keep`'s (null: all); none left takes the log tag key.
+  eraseNotificationDirectoriesExcept: keep =>
+    enter({ call: "eraseExcept", keep }) ??
+    Promise.resolve().then(() => {
+      for (const id of [...directories.keys()]) {
+        if (id !== keep) {
+          directories.delete(id);
+          peekShares.delete(id);
+          toldThrough.delete(id);
+        }
+      }
+      if (directories.size === 0) logTag.key = null;
+    }),
+  hasNotificationDirectory: accountId =>
+    enter({ call: "holds", accountId }) ?? Promise.resolve().then(() => directories.has(accountId)),
   eraseAllNotificationDirectories: () =>
     enter({ call: "eraseAll" }) ??
     Promise.resolve().then(() => {
+      logTag.key = null;
       directories.clear();
       peekShares.clear();
       toldThrough.clear();
@@ -120,12 +142,20 @@ module.exports = {
       }
     }),
   takeRingOutcomes: () => Promise.resolve(ringOutcomes.splice(0)),
+  // Android: the key-value database the phone store replaced, deleted once. A spec that means a
+  // phone with one sets `__retiredKeyValueStore.present`.
+  eraseRetiredKeyValueStore: () =>
+    enter({ call: "eraseRetiredKeyValueStore" }) ??
+    Promise.resolve().then(() => {
+      const existed = retiredKeyValueStore.present;
+      retiredKeyValueStore.present = false;
+      return existed;
+    }),
+  __retiredKeyValueStore: retiredKeyValueStore,
   __ringOutcomes: ringOutcomes,
   __pushTags: pushTags,
   __peekShares: peekShares,
   __toldThrough: toldThrough,
-  listNotificationDirectoryAccounts: () =>
-    enter({ call: "list" }) ?? Promise.resolve([...directories.keys()]),
   // The tag this phone writes an id as in its logs: Node's HMAC under the key above. Not routed
   // through `enter`: a log line is synchronous on the phone too, and a spec that fails a write
   // must not fail a log line.
@@ -148,6 +178,7 @@ module.exports = {
     logTag.key = null;
     logTag.asked.length = 0;
     ringOutcomes.length = 0;
+    retiredKeyValueStore.present = false;
     calls.length = 0;
     failNext = null;
   },

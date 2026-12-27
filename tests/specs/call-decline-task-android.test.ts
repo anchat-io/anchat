@@ -112,7 +112,7 @@ describe("the ledger", () => {
     const seal = dir.slice(dir.indexOf("fun sealRecord("), dir.indexOf("fun openRecord("));
     // The same AES-GCM under a non-exportable Keystore key of the store's prefix (eraseAll
     // deletes every alias of it), the name bound in as AAD.
-    expect(seal).toMatch(/keyFor\(name, create = true\)/);
+    expect(seal).toMatch(/keyFor\(aliasFor\(name\), create = true\)/);
     expect(seal).toMatch(/cipher\.updateAAD\(name\.toByteArray\(Charsets\.UTF_8\)\)/);
     expect(dir).toMatch(/if \(alias\.startsWith\(KEY_ALIAS_PREFIX\)\) store\.deleteEntry\(alias\)/);
   });

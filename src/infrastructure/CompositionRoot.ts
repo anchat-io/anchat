@@ -322,6 +322,7 @@ import {
 import { DeviceSessionBindingRepository } from "@/data/repositories/DeviceSessionBindingRepository";
 import { HeldCallRingRepository } from "@/data/repositories/HeldCallRingRepository";
 import { eraseCallDeclinesOf } from "@/calling/native/callDeclineLedger";
+import { erasePhoneRecordsOf } from "@/infrastructure/notify/phoneRecords";
 import { headlessCallJudgeFor } from "@/calling/delivery/headlessRingWiring";
 import { lateMissedNotices } from "@/calling/lateMissedNotices";
 import {
@@ -8392,10 +8393,20 @@ export async function createLocalFirstInfra(
                   }),
                 )
               : Promise.resolve();
+          // And what its rings, taps and pushes left in the phone's sealed records (Android).
+          const records = () =>
+            opts.currentUserId
+              ? erasePhoneRecordsOf(opts.currentUserId).catch((err: unknown) =>
+                  logger.warn("teardown.phone_records_not_erased", {
+                    error: err instanceof Error ? err.name : "unknown",
+                  }),
+                )
+              : Promise.resolve();
           try {
             if (opts.currentUserId) await eraseNotificationDirectory(opts.currentUserId);
           } finally {
             await declines();
+            await records();
           }
         },
       },

@@ -22,8 +22,8 @@ import Security
 public enum PushTagStore {
     static let formatVersion: UInt8 = 1
     static let tableVersion = 1
-    /// Not `.bin`: the directory's own files end so, and `NotificationDirectoryStore.listAccounts`
-    /// reads every `.bin` there as an account (a launch sweep would erase this table as one).
+    /// Not `.bin`: the directory's files end so, and the directory's store reads every other
+    /// `.bin` there as a directory an earlier build left (a launch sweep would erase this table).
     static let fileName = "push-tags.table"
     static let keychainService = "io.anchat.notify.pushtags.v1"
     static let keychainAccount = "tags"

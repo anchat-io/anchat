@@ -157,15 +157,22 @@ describe("a device account written while the history key is held back", () => {
   beforeEach(() => stub.__resetHistory());
   afterEach(() => stub.__resetHistory());
 
-  it("is a wait said at info, not `[SeedStorage] Failed to add device account`", async () => {
+  it("registers the ids, and says the names' wait at info, not `[SeedStorage] Failed to add device account`", async () => {
     const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
     const info = jest.spyOn(logger, "info").mockImplementation(() => {});
     stub.__setLocked(true);
-    await SeedStorage.addDeviceAccount({ rootId: "root-w", userId: "user-w", username: "wen" });
+    await SeedStorage.registerDeviceAccount({
+      rootId: "root-w",
+      userId: "user-w",
+      username: "wen",
+    });
     // MUTATION: the lock left to the catch-all — a red ERROR on every locked write.
     expect(consoleError).not.toHaveBeenCalled();
-    expect(info).toHaveBeenCalledWith("device_account.add_waits_unlock", {
-      reason: "device_locked",
+    expect(info).toHaveBeenCalledWith("device_account.names_wait", { reason: "device_locked" });
+    // The entry exists, by its ids: the names wait for the unlock.
+    expect(await SeedStorage.readDeviceAccountIdsStrict()).toContainEqual({
+      rootId: "root-w",
+      userId: "user-w",
     });
   });
 });

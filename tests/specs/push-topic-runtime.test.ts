@@ -21,7 +21,10 @@ jest.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
   setItemAsync: async () => undefined,
 }));
-jest.mock("anchat-notify", () => ({ writePushTags: async () => undefined }));
+jest.mock("anchat-notify", () => ({
+  writePushTags: async () => undefined,
+  logTagOf: () => "#nokey",
+}));
 const mockAlert = { registration: null as null | { provider: string; token: string } };
 jest.mock("@/channels/push", () => ({
   pushChannel: {

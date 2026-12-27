@@ -1,6 +1,10 @@
 // Auth domain models
 // "pending_encryption" = user submitted username but hasn't completed mnemonic setup yet
-export type AuthStatus = "authenticated" | "unauthenticated" | "loading" | "pending_encryption";
+// "store_unopenable" = the phone store cannot be opened and never will be as it stands (its key is
+// lost, wrong or malformed, or the build cannot open encrypted files): not known as signed in or
+// out, so nothing that signs out, erases or unregisters runs on it
+export type AuthStatus =
+  "authenticated" | "unauthenticated" | "loading" | "pending_encryption" | "store_unopenable";
 
 export interface AuthState {
   status: AuthStatus;

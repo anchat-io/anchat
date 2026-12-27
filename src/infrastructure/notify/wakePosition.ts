@@ -175,7 +175,7 @@ export function mergedWake(wake: Record<string, unknown>, item: WakeItem): Recor
  * (pushwake.go: never a conversation), so FCM keeps ONE pending `message.new` for a
  * phone it cannot reach and hands it the newest: a sleeping Play phone that missed messages in
  * three public groups wakes for one. The wake's `p` says where the newest is on the account's own
- * feed; the phone keeps the newest position it told (`feedToldThrough`, anchat-notify, per account)
+ * feed; the phone keeps the newest position it told (`feedToldThrough`, anchat-ntfy, sealed)
  * and reads the feed between the two: every `message.notice` there is a message it was not told
  * of. Each is handed to the native composer as the wake it would have been (`p` its own
  * position), oldest first, and the composer judges each as a server wake (names, mute, setting)

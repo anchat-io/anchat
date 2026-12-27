@@ -12,6 +12,11 @@ module.exports = {
   rootDir: __dirname,
   roots: [__dirname],
   moduleNameMapper: {
+    // The phone store resolves to the same in-memory stub as the storage it replaced, so a spec
+    // that seeds or mocks either name reaches the one module the app code reads. Listed BEFORE
+    // the `@/` alias: the first match wins. Its engine is tested for real
+    // (phone-store.test.ts imports phoneStoreEngine, which this does not map).
+    "^@/infrastructure/phoneStore/phoneStorage$": resolve(__dirname, "stubs/async-storage.js"),
     "^@/(.*)$": resolve(APP, "src/$1"),
     // The build's push transport, which Metro resolves per channel
     // (scripts/metro-channels.cjs). The suite runs as the APK, the build its

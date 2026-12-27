@@ -3,7 +3,7 @@
  * their writes take turns, and the screen redraws on the host's.
  */
 import { useEffect, useState } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { logger } from "@/infrastructure/logger";
 import { authStore } from "@/state/stores/authStore";
 import { PendingPayments, type PendingPayment } from "./pendingPayments";
@@ -14,7 +14,7 @@ const listeners = new Set<() => void>();
 export function pendingPaymentsFor(rootId: string): PendingPayments {
   let store = stores.get(rootId);
   if (!store) {
-    store = new PendingPayments(AsyncStorage, rootId, () => listeners.forEach(l => l()));
+    store = new PendingPayments(phoneStorage, rootId, () => listeners.forEach(l => l()));
     stores.set(rootId, store);
   }
   return store;

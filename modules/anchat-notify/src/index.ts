@@ -12,14 +12,13 @@
 interface NativeAnchatNotify {
   write(accountId: string, json: string): Promise<void>;
   erase(accountId: string): Promise<void>;
+  eraseExcept(keepAccountId: string | null): Promise<void>;
+  holds(accountId: string): Promise<boolean>;
   eraseAll(): Promise<void>;
-  listAccounts(): Promise<string[]>;
   takeRingOutcomes(): Promise<RingOutcome[]>;
   writePeekShare(accountId: string, publicJson: string, secretsJson: string): Promise<void>;
   advanceToldThrough(accountId: string, mailboxId: string, seq: number): Promise<void>;
   writePushTags(json: string): Promise<void>;
-  feedToldThrough(accountId: string): Promise<number | null>;
-  advanceFeedToldThrough(accountId: string, seq: number): Promise<void>;
   getStoredNotificationShown(): string | null;
   setNotificationShown(value: string): void;
   ringAeadSeal(keyB64: string, nonceB64: string, aadB64: string, plainB64: string): Promise<string>;
@@ -30,6 +29,7 @@ interface NativeAnchatNotify {
     sealedB64: string,
   ): Promise<string | null>;
   logTag(id: string): string;
+  eraseRetiredKeyValueStore(): Promise<boolean>;
 }
 
 /** One ring push's outcome as the native ring handler traced it: no id, no name, no tag. */
@@ -51,24 +51,74 @@ function native(): NativeAnchatNotify {
   return nativeModule;
 }
 
-/** Seals `json` as the account's directory, replacing the previous one. */
+/**
+ * The directory's writes and erases reach the native side in the order they were asked for,
+ * whatever thread it runs them on: a directory written after the launch sweep read who is signed
+ * in is written after the sweep's erase, never before it. A call that fails does not hold the next.
+ */
+let directoryChain: Promise<unknown> = Promise.resolve();
+function inOrder<T>(run: () => Promise<T>): Promise<T> {
+  // MUTATION: no chain — the sweep's erase can land after a newer write and take it.
+  const turn = directoryChain.then(run, run);
+  directoryChain = turn.catch(() => undefined);
+  return turn;
+}
+
+/**
+ * Seals `json` as the account's directory: the one directory this phone holds, whoever held it
+ * before. No file or key is named for the account.
+ */
 export function writeNotificationDirectory(accountId: string, json: string): Promise<void> {
-  return native().write(accountId, json);
+  return inOrder(() => native().write(accountId, json));
 }
 
-/** Deletes the account's directory and the key that sealed it. Idempotent. */
+/**
+ * Deletes the account's directory and the key that sealed it, when the directory here is that
+ * account's. Idempotent. The last directory's erase takes the phone's log tag key too
+ * (`logTagOf`); the tags held here go first.
+ */
 export function eraseNotificationDirectory(accountId: string): Promise<void> {
-  return native().erase(accountId);
+  return inOrder(() => {
+    logTags.clear();
+    return native().erase(accountId);
+  });
 }
 
-/** Deletes every account's directory. */
+/**
+ * The launch sweep: every directory on this phone but `accountId`'s goes; with null, all of them.
+ * None left: the native side destroys a log tag key an erase left behind, so the tags held here go.
+ */
+export function eraseNotificationDirectoriesExcept(accountId: string | null): Promise<void> {
+  return inOrder(() => {
+    logTags.clear();
+    return native().eraseExcept(accountId);
+  });
+}
+
+/** Deletes every account's directory, and the log tag key with them. */
 export function eraseAllNotificationDirectories(): Promise<void> {
-  return native().eraseAll();
+  return inOrder(() => {
+    logTags.clear();
+    return native().eraseAll();
+  });
+}
+
+/** Whether this phone holds the account's directory (an erase that left it is still owed). */
+export function hasNotificationDirectory(accountId: string): Promise<boolean> {
+  return native().holds(accountId);
 }
 
 /** What the last ring pushes on this phone came to, oldest first; the native trace is emptied. */
 export function takeRingOutcomes(): Promise<RingOutcome[]> {
   return native().takeRingOutcomes();
+}
+
+/**
+ * Android only: deletes the key-value database the phone store replaced, file and journal, once its
+ * rows were carried. True when it was there. The iPhone module has no such call.
+ */
+export function eraseRetiredKeyValueStore(): Promise<boolean> {
+  return native().eraseRetiredKeyValueStore();
 }
 
 /** A real tag: "#" and 10 lower-case hex. The native side's words (`#nokey`, ...) never match. */
@@ -99,11 +149,6 @@ export function logTagOf(id: string): string {
   return tag;
 }
 
-/** The accounts that hold a directory on this device. */
-export function listNotificationDirectoryAccounts(): Promise<string[]> {
-  return native().listAccounts();
-}
-
 /**
  * iOS only: shares what the Notification Service Extension needs to say what a
  * `deposit` push carries: the secrets (delivery key ring, peek seed) into the
@@ -129,20 +174,6 @@ export function advanceToldThrough(
   seq: number,
 ): Promise<void> {
   return native().advanceToldThrough(accountId, mailboxId, seq);
-}
-
-/**
- * Android only: the newest position of the account's own feed this phone told a notification of,
- * null when none was recorded (the position task catches the feed up from
- * here). Erased with the account's directory (`eraseNotificationDirectory`).
- */
-export function feedToldThrough(accountId: string): Promise<number | null> {
-  return native().feedToldThrough(accountId);
-}
-
-/** Android only: moves the account's told feed position forward to `seq`, never back. */
-export function advanceFeedToldThrough(accountId: string, seq: number): Promise<void> {
-  return native().advanceFeedToldThrough(accountId, seq);
 }
 
 /**

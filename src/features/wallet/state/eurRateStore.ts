@@ -26,7 +26,7 @@
  */
 
 import { useEffect, useSyncExternalStore } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 import { fetchEurRate } from "@/features/wallet/rpc/walletRpc";
 import { RpcError } from "@/infrastructure/sync/types";
 import { logger } from "@/infrastructure/logger";
@@ -77,7 +77,8 @@ const listeners = new Set<() => void>();
  * user's chosen currency, so a restart does not paint dollars to a user who chose
  * euros while the network answers.
  */
-AsyncStorage.getItem(STORAGE_KEY)
+phoneStorage
+  .getItem(STORAGE_KEY)
   .then(raw => {
     if (!raw || rate !== null) return; // a live fetch already won the race
     const stored = JSON.parse(raw) as { rate?: unknown; at?: unknown };
@@ -118,7 +119,7 @@ async function ask(): Promise<void> {
   emit();
   // Persist AFTER emitting: the screen must not wait on a disk write, and a
   // failed write costs the next launch its instant paint, nothing more.
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ rate, at })).catch(error => {
+  phoneStorage.setItem(STORAGE_KEY, JSON.stringify({ rate, at })).catch(error => {
     logger.warn("wallet.eur_rate_persist_failed", { error: String(error) });
   });
 }

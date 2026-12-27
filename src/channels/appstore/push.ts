@@ -26,5 +26,7 @@ export const pushChannel = {
   // or stop, and the token is the same until the app is reinstalled.
   async syncReceiver() {},
   async stopReceiver() {},
+  // Nothing of the transport is kept by the app.
+  async forgetRegistrations() {},
   onRegistrationReplaced: () => () => {},
 } satisfies PushChannel;

@@ -118,8 +118,8 @@ class ConnectionLayer extends EventEmitter {
 
     // MULTI-ACCOUNT: point the SDK storage's per-account session keys
     // (jwt/refreshToken) at the device's active account BEFORE reading the JWT.
-    // The active-wallet pointer is a plain AsyncStorage value (readable at boot,
-    // no keychain), so this is ordering-safe; the adapter migrates a legacy
+    // The active-wallet pointer is a phone-store value (readable at boot, with
+    // no account open), so this is ordering-safe; the adapter migrates a legacy
     // global token into the per-account slot on first read. A null rootId
     // (fresh device / pre-onboarding) falls back to the legacy global slot.
     try {
@@ -210,7 +210,7 @@ class ConnectionLayer extends EventEmitter {
    * 401. To avoid that leak, we read the JWT explicitly:
    *   1. From the SDK auth's internal `currentJwt` field (kept in sync
    *      with `setJwt`).
-   *   2. Else from AsyncStorage at the SDK's `"jwt"` key, written by
+   *   2. Else from the phone store at the SDK's `"jwt"` key, written by
    *      Auth.setJwt at sign-in time.
    * Returns null only when there is genuinely no JWT — never the API key.
    */
@@ -252,7 +252,7 @@ class ConnectionLayer extends EventEmitter {
   }
 
   /**
-   * Async variant — falls back to AsyncStorage when the in-memory
+   * Async variant — falls back to the phone store when the in-memory
    * `currentJwt` isn't populated yet (cold-start path between
    * ConnectionLayer.initialize and the first auth.setJwt call).
    */
@@ -319,9 +319,9 @@ class ConnectionLayer extends EventEmitter {
   }
 
   /**
-   * Blank the per-account session tokens (jwt + refreshToken) for ONE rootId
-   * without touching other accounts or the namespace API key. Used on switch so
-   * the outgoing account's tokens cannot linger and be reused.
+   * Remove the per-account session slot (jwt, deviceId, refreshToken) of ONE
+   * rootId without touching other accounts or the namespace API key, so the
+   * account's tokens cannot linger and be reused.
    */
   async clearSessionKeysForRootId(rootId: string): Promise<void> {
     await this.storage.clearSessionKeysForRootId(rootId);

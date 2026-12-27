@@ -29,6 +29,9 @@ class AnchatFcmService : FirebaseMessagingService() {
   override fun onCreate() {
     super.onCreate()
     WakeDispatch.ensureChannels(this)
+    // Behind: the records a wake reads (the account signed in first) are loaded while FCM hands
+    // the message over, not on its way.
+    WakeDispatch.warmRecords(this)
   }
 
   override fun onMessageReceived(message: RemoteMessage) {
