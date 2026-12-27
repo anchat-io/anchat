@@ -25,6 +25,7 @@ import { clearNtfyMessageNotifications } from "anchat-ntfy";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { dismissErasedAccountNotifications } from "@/services/erasedChatNotifications";
+import { dismissLocalNotices } from "@/services/localNotification";
 import { eraseAccountFiles } from "./eraseAccountFiles";
 import { eraseOwedOwnCopies } from "@/data/attachments/owedOwnCopies";
 import { forgetAllSendCapsules } from "@/shared/sendCapsules";
@@ -291,6 +292,10 @@ async function dismissErasedAccountNotificationsHere(): Promise<void> {
   } catch (error) {
     teardownLog.error("teardown.notifications_not_dismissed", error);
   }
+  // And every notice the app posted itself, on both platforms: on Android a "Missed call" with
+  // the caller's name sits on the calls channel, which the clear above does not reach.
+  // MUTATION: not called — the notice naming the caller outlives the wipe.
+  await dismissLocalNotices();
 }
 
 function reportAppLockNotCleared(err: unknown): void {

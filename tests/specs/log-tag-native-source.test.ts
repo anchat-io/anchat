@@ -1,0 +1,143 @@
+/**
+ * The log tag's Kotlin and Swift, held at the source (they cannot run under Node; a native build
+ * compiles them, and a debug build runs their self-test on each phone).
+ *
+ *   - both make the tag as the vectors do: HMAC-SHA-256, 5 bytes, the id's A-Z lowered by hand,
+ *     and say a fixed word when there is none; asking for a tag never makes a key, and no branch
+ *     answers with the id;
+ *   - the key at rest: Android seals it with the directory store's record seal into the no-backup
+ *     directory and erases the Keystore key before the file; the iPhone keeps one keychain item,
+ *     this device only, after the first unlock, in the directories' shared group, not synchronised;
+ *   - both modules make the key with a directory, and take it with the last directory (before
+ *     it), with erase-all and with an empty launch sweep;
+ *   - both self-tests embed case 0 of tests/vectors/log-tag.json.
+ *
+ * MUTATIONS (each fails the named case):
+ *   - `of` made to create the key              → "asking for a tag never makes a key"
+ *   - the erase order swapped (file first)      → "Android: the key is sealed, never backed up, erased key first"
+ *   - `ensureKey` dropped from `write`          → "the modules make the key with a directory and take it with the last"
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const ROOT = join(__dirname, "..", "..");
+const read = (...p: string[]) => readFileSync(join(ROOT, ...p), "utf8");
+const ANDROID = [
+  "modules",
+  "anchat-notify",
+  "android",
+  "src",
+  "main",
+  "java",
+  "expo",
+  "modules",
+  "anchatnotify",
+];
+const IOS = ["modules", "anchat-notify", "ios"];
+
+const kotlin = read(...ANDROID, "LogTag.kt");
+const swift = read(...IOS, "LogTag.swift");
+const kotlinModule = read(...ANDROID, "AnchatNotifyModule.kt");
+const swiftModule = read(...IOS, "AnchatNotifyModule.swift");
+const vectors = JSON.parse(read("tests", "vectors", "log-tag.json")) as {
+  key_hex: string;
+  cases: Array<{ id: string; tag: string }>;
+};
+
+/** The text of the block that opens at the first `{` after `start` in `text`, braces matched. */
+function block(text: string, start: string): string {
+  const at = text.indexOf(start);
+  expect(at).toBeGreaterThanOrEqual(0);
+  const open = text.indexOf("{", at);
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}" && --depth === 0) return text.slice(at, i + 1);
+  }
+  throw new Error(`no end to ${start}`);
+}
+
+describe("the tag", () => {
+  it("is HMAC-SHA-256's first 5 bytes of the id with A-Z lowered by hand", () => {
+    expect(kotlin).toMatch(/HMAC = "HmacSHA256"/);
+    expect(kotlin).toMatch(/TAG_BYTES = 5\b/);
+    expect(kotlin).toMatch(/if \(b in 0x41\.\.0x5A\) bytes\[i\] = \(b \+ 0x20\)\.toByte\(\)/);
+    expect(swift).toMatch(/HMAC<SHA256>\.authenticationCode/);
+    expect(swift).toMatch(/tagBytes = 5\b/);
+    expect(swift).toMatch(/\(0x41\.\.\.0x5A\)\.contains\(\$0\) \? \$0 \+ 0x20 : \$0/);
+    for (const word of ['"#locked"', '"#nokey"', '"#keyfail"']) {
+      expect(kotlin).toContain(word);
+      expect(swift).toContain(word);
+    }
+  });
+
+  it("asking for a tag never makes a key, and never answers with the id", () => {
+    const kOf = block(kotlin, "fun of(ctx: Context, id: String): String");
+    const kLoad = block(kotlin, "private fun load(ctx: Context): Loaded");
+    for (const body of [kOf, kLoad]) {
+      expect(body).not.toMatch(/sealRecord|ensureKey|SecureRandom|outputStream|writeBytes/);
+      expect(body).not.toMatch(/return id\b/);
+    }
+    const sOf = block(swift, "public static func of(_ id: String) -> String");
+    const sLoad = block(swift, "private static func load() -> Loaded");
+    for (const body of [sOf, sLoad]) {
+      expect(body).not.toMatch(/SecItemAdd|ensureKey|SymmetricKey\(size:/);
+      expect(body).not.toMatch(/return id\b/);
+    }
+  });
+});
+
+describe("the key at rest", () => {
+  it("Android: the key is sealed, never backed up, erased key first", () => {
+    expect(kotlin).toMatch(/SEAL_NAME = "log-tag"/);
+    expect(kotlin).toMatch(/FILE_NAME = "log-tag\.bin"/);
+    expect(kotlin).toMatch(/File\(ctx\.noBackupFilesDir, FILE_NAME\)/);
+    const ensure = kotlin.slice(
+      kotlin.indexOf("fun ensureKey(ctx: Context)"),
+      kotlin.indexOf("fun erase(ctx: Context)"),
+    );
+    expect(ensure).toContain("NotificationDirectoryStore.sealRecord(SEAL_NAME, fresh)");
+    const erase = kotlin.slice(
+      kotlin.indexOf("fun erase(ctx: Context)"),
+      kotlin.indexOf("fun selfTest()"),
+    );
+    const keyAt = erase.indexOf("NotificationDirectoryStore.eraseRecordKey(SEAL_NAME)");
+    const fileAt = erase.indexOf("target.delete()");
+    expect(keyAt).toBeGreaterThan(0);
+    expect(fileAt).toBeGreaterThan(keyAt);
+    // Memory first, under both locks (TagKeySlotTest runs them on the JVM).
+    const slotErase = block(kotlin, "fun erase(destroy: () -> Unit)");
+    expect(slotErase).toMatch(/key\?\.fill\(0\)/);
+    expect(slotErase).toMatch(/cache\.clear\(\)/);
+    expect(slotErase.indexOf("destroy()")).toBeGreaterThan(slotErase.indexOf("cache.clear()"));
+  });
+
+  it("iPhone: one keychain item, this device only, after the first unlock, the shared group", () => {
+    expect(swift).toMatch(/keychainService = "io\.anchat\.log-tag\.v1"/);
+    expect(swift).toMatch(/keychainAccount = "key"/);
+    expect(swift).toContain("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly");
+    expect(swift).toContain("NotificationDirectoryStore.keychainGroupInfoKey");
+    expect(swift).toContain("kSecAttrSynchronizable as String: false");
+    expect(swift).toMatch(/errSecInteractionNotAllowed:\s*\n\s*return \.word\(locked\)/);
+    expect(swift).not.toMatch(/import ExpoModulesCore/);
+  });
+});
+
+describe("the self-tests", () => {
+  it("embed case 0 of the vectors", () => {
+    const c = vectors.cases[0];
+    expect(kotlin).toContain(`SELFTEST_KEY_HEX = "${vectors.key_hex}"`);
+    expect(kotlin).toContain(`SELFTEST_ID = "${c.id}"`);
+    expect(kotlin).toContain(`SELFTEST_TAG = "${c.tag}"`);
+    expect(swift).toContain(`selfTestKeyHex = "${vectors.key_hex}"`);
+    expect(swift).toContain(`selfTestId = "${c.id}"`);
+    expect(swift).toContain(`selfTestTag = "${c.tag}"`);
+  });
+
+  it("run at module start in a debug build only", () => {
+    const onCreate = block(kotlinModule, "OnCreate {");
+    expect(onCreate).toMatch(/FLAG_DEBUGGABLE[\s\S]*LogTag\.selfTest\(\)/);
+    const swiftOnCreate = block(swiftModule, "OnCreate {");
+    expect(swiftOnCreate).toMatch(/#if DEBUG[\s\S]*LogTag\.selfTest\(\)[\s\S]*#endif/);
+  });
+});

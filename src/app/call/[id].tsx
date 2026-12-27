@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState, useRef, lazy, Suspense } from "react"
 import { View, StyleSheet, Text, TouchableOpacity } from "react-native";
 import { Spinner } from "@/ui/motion";
 import { useAuthUser } from "@/shared/hooks";
+import { callTag } from "@/infrastructure/logger/callTag";
 import Constants from "expo-constants";
 // Import call store directly - zustand doesn't require native modules
 import { useCallStore, type CallStore } from "@/calling/state/callStore";
@@ -158,7 +159,7 @@ export default function CallRoute() {
     const handleRejoin = async () => {
       rejoinAttemptedRef.current = true;
       try {
-        console.log("[CallRoute] Rejoining group call:", params.callId);
+        console.log("[CallRoute] Rejoining group call:", callTag(space.space_id));
 
         // The seated manager is the overlay's. Seated but not ready yet means its
         // initialize is in flight: this joins it, it does not start a second.

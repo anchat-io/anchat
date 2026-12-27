@@ -88,7 +88,7 @@ class CallMediaForegroundService : Service() {
       // if the camera/mic runtime permission isn't granted. Don't crash the
       // call — the OS audio session may still work; log so a "no audio/black
       // video in background" report is diagnosable.
-      Log.w(TAG, "startForeground failed: ${e.message}")
+      Log.w(TAG, "startForeground failed: ${e.javaClass.simpleName}")
       stopSelf()
     }
     // Do NOT restart if the system kills us — the call is gone by then; JS

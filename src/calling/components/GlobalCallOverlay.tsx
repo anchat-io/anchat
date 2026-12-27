@@ -120,6 +120,7 @@ import { IconSymbol, UserAvatar } from "@/ui";
 import { useAuthUser } from "@/shared/hooks";
 import { useProfile } from "@/presentation/hooks/useProfile";
 import { logger } from "@/infrastructure/logger";
+import { callTag } from "@/infrastructure/logger/callTag";
 import { useCallStore, type CallStore } from "../state/callStore";
 import { useCallKeepAwake } from "../hooks/useCallKeepAwake";
 import { useDeviceServing } from "@/providers/useDeviceServing";
@@ -547,7 +548,7 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
           }
 
           wire().on(callKeep, "callAnswered", async ({ callId }) => {
-            console.log("[GlobalCallOverlay] Native surface: call answered:", callId);
+            console.log("[GlobalCallOverlay] Native surface: call answered:", callTag(callId));
             try {
               // Snapshot identity BEFORE the accept transition (mirror of
               // handleAcceptCall) — needed for the navigation params.
@@ -623,7 +624,7 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
           wire().on(callKeep, "callEnded", async ({ callId, reason, ringEnd }: NativeCallEnded) => {
             console.log(
               "[GlobalCallOverlay] Native surface: call ended:",
-              callId,
+              callTag(callId),
               reason,
               ringEnd ? (ringEnd.own ? "ring_end_own" : "ring_end_caller") : "native",
             );
@@ -632,7 +633,10 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
             // An escalated call is still the 1:1's on the native surface.
             const current = manager.getCurrentCall();
             if (!current || nativeCallIdOf(current) !== callId) {
-              console.log("[GlobalCallOverlay] Native end for another call ignored:", callId);
+              console.log(
+                "[GlobalCallOverlay] Native end for another call ignored:",
+                callTag(callId),
+              );
               return;
             }
             try {
@@ -672,7 +676,7 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
 
         // Listen for call started and sync to zustand
         wire().on(manager, "call:started", async (call: Call) => {
-          console.log("[GlobalCallOverlay] Call started:", call.callId);
+          console.log("[GlobalCallOverlay] Call started:", callTag(call.callId));
           setCurrentCall(call);
           setCallState(call.state);
 
@@ -840,7 +844,7 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
             } else {
               console.log(
                 "[GlobalCallOverlay] call:ended for a superseded call — not touching live UI state",
-                { ended: call.callId },
+                { ended: callTag(call.callId) },
               );
             }
 
@@ -891,8 +895,8 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
               const live = useCallStore.getState();
               if (live.currentCall && live.currentCall.callId !== endedCallId) {
                 console.log("[GlobalCallOverlay] Skipping stale reset — a newer call is active", {
-                  newer: live.currentCall.callId,
-                  ended: endedCallId,
+                  newer: callTag(live.currentCall.callId),
+                  ended: callTag(endedCallId),
                 });
                 return;
               }

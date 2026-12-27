@@ -29,6 +29,7 @@ interface NativeAnchatNotify {
     aadB64: string,
     sealedB64: string,
   ): Promise<string | null>;
+  logTag(id: string): string;
 }
 
 /** One ring push's outcome as the native ring handler traced it: no id, no name, no tag. */
@@ -68,6 +69,34 @@ export function eraseAllNotificationDirectories(): Promise<void> {
 /** What the last ring pushes on this phone came to, oldest first; the native trace is emptied. */
 export function takeRingOutcomes(): Promise<RingOutcome[]> {
   return native().takeRingOutcomes();
+}
+
+/** A real tag: "#" and 10 lower-case hex. The native side's words (`#nokey`, ...) never match. */
+const LOG_TAG = /^#[0-9a-f]{10}$/;
+const LOG_TAG_CACHE_LIMIT = 64;
+
+/** The last ids asked, and their tags: a repeated log line never crosses to native. */
+const logTags = new Map<string, string>();
+
+/**
+ * The tag this phone gives `id` in its logs: "#" and 10 hex (the first 5 bytes of HMAC-SHA-256
+ * of the id under a key that exists only on this phone while an account is signed in), or a fixed
+ * word when there is none (`#locked`, `#nokey`, `#keyfail`). The native side computes it, so
+ * JavaScript and native give one call the same tag on one phone. Only real tags are kept here,
+ * at most 64, the oldest out first; a native failure is thrown.
+ */
+export function logTagOf(id: string): string {
+  const held = logTags.get(id);
+  if (held !== undefined) return held;
+  const tag = native().logTag(id);
+  if (LOG_TAG.test(tag)) {
+    logTags.set(id, tag);
+    if (logTags.size > LOG_TAG_CACHE_LIMIT) {
+      const eldest = logTags.keys().next().value;
+      if (eldest !== undefined) logTags.delete(eldest);
+    }
+  }
+  return tag;
 }
 
 /** The accounts that hold a directory on this device. */

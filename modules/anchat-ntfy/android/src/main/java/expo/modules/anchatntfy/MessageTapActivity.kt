@@ -55,7 +55,7 @@ class MessageTapActivity : Activity() {
       // (see AppLaunch — the duplicate-root / "multiple NavigationContainers" bug).
       AppLaunch.mainActivityIntent(this)?.let { startActivity(it) }
     } catch (e: Exception) {
-      Log.w("AnchatNtfyMsg", "MessageTapActivity failed: ${e.message}")
+      Log.w("AnchatNtfyMsg", "MessageTapActivity failed: ${e.javaClass.simpleName}")
     } finally {
       finish()
     }

@@ -25,7 +25,7 @@ object DepositWakeBus {
       l(payload)
       true
     } catch (e: Exception) {
-      Log.w(TAG, "dispatch failed: ${e.message}")
+      Log.w(TAG, "dispatch failed: ${e.javaClass.simpleName}")
       false
     }
   }

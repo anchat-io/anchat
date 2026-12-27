@@ -51,7 +51,7 @@ class CallActionActivity : Activity() {
       // With the launch's nonce: the call screen shows over the keyguard (KeyguardCallGrant).
       AppLaunch.callSurfaceIntent(this, nonce)?.let { startActivity(it) }
     } catch (e: Exception) {
-      Log.w("AnchatNtfyCall", "CallActionActivity failed: ${e.message}")
+      Log.w("AnchatNtfyCall", "CallActionActivity failed: ${e.javaClass.simpleName}")
     } finally {
       finish()
     }

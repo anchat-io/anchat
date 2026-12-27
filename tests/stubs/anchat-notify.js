@@ -4,7 +4,7 @@
  * Node. A spec needs what the module is asked for: which account's directory was
  * written with what, which were erased, and a way to make a call fail.
  */
-const { createCipheriv, createDecipheriv } = require("node:crypto");
+const { createCipheriv, createDecipheriv, createHmac, randomBytes } = require("node:crypto");
 
 const directories = new Map(); // accountId -> json
 const peekShares = new Map(); // accountId -> { publicJson, secretsJson }
@@ -14,6 +14,19 @@ const calls = [];
 // What the native ring handler traced (`takeRingOutcomes` hands them over once).
 const ringOutcomes = [];
 let failNext = null; // null = behave; string = reject the next call with this message
+
+// The phone's log tag key, with the native life: made when a directory is written, gone with the
+// last directory's erase and with erase-all. `#nokey` while there is none.
+const logTag = { key: null, asked: [] };
+
+function logTagOf(id) {
+  logTag.asked.push(id);
+  if (logTag.key === null) return "#nokey";
+  const bytes = Buffer.from(id, "utf8").map(b => (b >= 0x41 && b <= 0x5a ? b + 0x20 : b));
+  return (
+    "#" + createHmac("sha256", logTag.key).update(bytes).digest().subarray(0, 5).toString("hex")
+  );
+}
 
 function enter(call) {
   calls.push(call);
@@ -113,6 +126,15 @@ module.exports = {
   __toldThrough: toldThrough,
   listNotificationDirectoryAccounts: () =>
     enter({ call: "list" }) ?? Promise.resolve([...directories.keys()]),
+  // The tag this phone writes an id as in its logs: Node's HMAC under the key above. Not routed
+  // through `enter`: a log line is synchronous on the phone too, and a spec that fails a write
+  // must not fail a log line.
+  logTagOf,
+  // Every id asked, in order; and the key, set to a vector's in a spec (a Buffer, or null).
+  __logTagAsked: logTag.asked,
+  __setLogTagKey: key => {
+    logTag.key = key;
+  },
   __directories: directories,
   __calls: calls,
   __failNext: message => {
@@ -123,6 +145,8 @@ module.exports = {
     peekShares.clear();
     toldThrough.clear();
     pushTags.json = null;
+    logTag.key = null;
+    logTag.asked.length = 0;
     ringOutcomes.length = 0;
     calls.length = 0;
     failNext = null;

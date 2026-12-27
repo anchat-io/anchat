@@ -11,6 +11,7 @@ import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import expo.modules.anchatnotify.LogTag
 import expo.modules.anchatnotify.PushTagStore
 import expo.modules.anchatnotify.RingSeal
 import expo.modules.anchatnotify.RingTrace
@@ -193,7 +194,7 @@ object CallNotifications {
           // stop the in-app ring). JS names the end "call.ended" whichever way
           // the server said it (cancel, missed).
           CallEventBus.dispatch("call.ended", rawBody)
-          Log.i(TAG, "$type handled callId=$callId")
+          Log.i(TAG, "$type handled call=${LogTag.of(ctx, callId)}")
         }
         EVENT_ANSWERED -> {
           // Another device of this account answered. Stop ringing
@@ -208,7 +209,7 @@ object CallNotifications {
           KeyguardCallGrant.clear(callId, "answered_elsewhere")
           clearPendingIfMatches(ctx, callId)
           CallEventBus.dispatch("call.answered", rawBody)
-          Log.i(TAG, "call.answered handled callId=$callId")
+          Log.i(TAG, "call.answered handled call=${LogTag.of(ctx, callId)}")
         }
         // A group call ring rides the same path: JS tells it apart by callKind.
         EVENT_INVITE, EVENT_GROUP_INVITE ->
@@ -216,7 +217,7 @@ object CallNotifications {
       }
     } catch (e: Exception) {
       // Never kill the stream loop over one bad event — log loudly.
-      Log.w(TAG, "handleCallEvent failed: ${e.message}")
+      Log.w(TAG, "handleCallEvent failed: ${e.javaClass.simpleName}")
     }
   }
 
@@ -287,7 +288,7 @@ object CallNotifications {
     val account = try {
       PushTagStore.accountFor(ctx, tag)
     } catch (e: PushTagStore.TagTableUnreadableException) {
-      Log.e(logTag, "ring.unopened: push.tag_store_unreadable: ${e.message}")
+      Log.e(logTag, "ring.unopened: push.tag_store_unreadable: ${e.javaClass.simpleName}")
       trace("ring.unopened", "tag_store_unreadable")
       return
     }
@@ -314,7 +315,7 @@ object CallNotifications {
     val opened = try {
       RingSeal.open(r, mailboxId, directory.ringKeys)
     } catch (e: RingSeal.Failure) {
-      Log.w(logTag, "ring.unopened: type=$type: ${e.message}")
+      Log.w(logTag, "ring.unopened: type=$type: ${e.javaClass.simpleName}")
       trace("ring.unopened", "not_opened")
       return
     }
@@ -439,7 +440,7 @@ object CallNotifications {
     callId: String,
   ) {
     if (suppressedAsCancelled(envelope, callId)) {
-      Log.i(TAG, "invite suppressed (cancelled) callId=$callId")
+      Log.i(TAG, "invite suppressed (cancelled) call=${LogTag.of(ctx, callId)}")
       return
     }
     // Staleness guard — server wall-clock dispatch time. A replayed/late
@@ -449,7 +450,7 @@ object CallNotifications {
     val ts = envelope.optLong("timestamp", 0L)
     val judged = envelope.optString("ringState") == RING_STATE_OPENED
     if (!judged && ts > 0 && System.currentTimeMillis() - ts > STALE_INVITE_MS) {
-      Log.i(TAG, "invite suppressed (stale ${System.currentTimeMillis() - ts}ms) callId=$callId")
+      Log.i(TAG, "invite suppressed (stale ${System.currentTimeMillis() - ts}ms) call=${LogTag.of(ctx, callId)}")
       return
     }
     // An opened ring's caller, for its end to be judged by ([endsItsRing]).
@@ -467,7 +468,7 @@ object CallNotifications {
     // actually received it; during the boot window before the subscriber
     // attaches, dispatch is false and the notification falls through.
     if (isAppForeground() && CallEventBus.dispatch("call.invite", rawBody)) {
-      Log.i(TAG, "invite dispatched to foreground JS callId=$callId")
+      Log.i(TAG, "invite dispatched to foreground JS call=${LogTag.of(ctx, callId)}")
       return
     }
 
@@ -534,7 +535,7 @@ object CallNotifications {
     // keeps it (CallRingtonePlayer — one ring, one owner).
     CallRingtonePlayer.start(ctx, callId)
     // No caller name in the log: a name is personal data and logcat is readable.
-    Log.i(TAG, "incoming-call notification posted callId=$callId video=$hasVideo")
+    Log.i(TAG, "incoming-call notification posted call=${LogTag.of(ctx, callId)} video=$hasVideo")
   }
 
   /**
@@ -562,7 +563,6 @@ object CallNotifications {
    * that is logged as the fact it is.
    */
   private fun callerNameOf(ctx: Context, envelope: JSONObject): String {
-    val callId = envelope.optString("callId")
     // "Show in notifications: Nothing": the ring names nobody, the app does.
     // MUTATION: the setting not read — a ring on a locked phone shows the caller's name.
     if (!expo.modules.anchatnotify.NotificationShown.namesShown(ctx)) return HIDDEN_CALLER
@@ -579,7 +579,7 @@ object CallNotifications {
     if (named == null) {
       Log.w(
         TAG,
-        "caller of $callId: ${if (directory == null) "no directory" else "no directory entry"}: showing a generic name",
+        "caller unnamed: ${if (directory == null) "no directory" else "no directory entry"}: showing a generic name",
       )
     }
     return named ?: GENERIC_CALLER
@@ -642,7 +642,7 @@ object CallNotifications {
       if (!group || ts <= (cancelledRingTs[callId] ?: 0L)) return true
       cancelledCallIds.remove(callId)
       cancelledRingTs.remove(callId)
-      Log.i(TAG, "group invite supersedes its call's earlier cancel callId=$callId")
+      Log.i(TAG, "group invite supersedes its call's earlier cancel")
     }
     if (group && ts > 0L) groupRingTs[callId] = ts
     return false
@@ -679,7 +679,7 @@ object CallNotifications {
       }
       val callId = envelope.optString("callId")
       if (suppressedAsCancelled(envelope, callId)) {
-        Log.i(TAG, "presentIncoming suppressed (cancelled) callId=$callId")
+        Log.i(TAG, "presentIncoming suppressed (cancelled) call=${LogTag.of(ctx, callId)}")
         return
       }
       // The ring this phone opened posted its own notification first, with the whole opened
@@ -688,7 +688,7 @@ object CallNotifications {
       // those intents with JS's shorter payload, whose Accept JS then refused, and the call was
       // never answered (Pixel, app swiped). The ring's own is kept.
       if (isPosted(ctx, callId)) {
-        Log.i(TAG, "presentIncoming kept the ring's own notification callId=$callId")
+        Log.i(TAG, "presentIncoming kept the ring's own notification call=${LogTag.of(ctx, callId)}")
         return
       }
       // Ensure the calls channel exists — it's normally created when the ntfy
@@ -697,7 +697,7 @@ object CallNotifications {
       createCallsChannel(ctx)
       postIncomingCallNotification(ctx, envelope, payloadJson, callId)
     } catch (e: Exception) {
-      Log.w(TAG, "presentIncoming failed: ${e.message}")
+      Log.w(TAG, "presentIncoming failed: ${e.javaClass.simpleName}")
     }
   }
 

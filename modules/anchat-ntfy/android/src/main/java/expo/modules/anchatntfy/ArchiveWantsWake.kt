@@ -54,7 +54,7 @@ object ArchiveWantsWake {
       return
     }
     if (!activeUserId.isNullOrBlank() && userId != activeUserId) {
-      Log.i(TAG, "wake dropped: recipient=$userId != active=$activeUserId (cross-account)")
+      Log.i(TAG, "wake dropped: not the active account's (cross-account)")
       return
     }
     if (AppVisibility.visible) {
@@ -68,7 +68,7 @@ object ArchiveWantsWake {
     } catch (e: Exception) {
       // Android refused to start it (background-start limits). The wants are then read at the
       // next connect — said, not swallowed.
-      Log.e(TAG, "wake: headless task could not be started: ${e.message}")
+      Log.e(TAG, "wake: headless task could not be started: ${e.javaClass.simpleName}")
     }
   }
 }

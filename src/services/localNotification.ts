@@ -17,6 +17,7 @@
 
 import * as Notifications from "expo-notifications";
 import { logger } from "@/infrastructure/logger";
+import { teardownLog } from "@/infrastructure/logger/teardownLog";
 import { namesShownSetting } from "@/infrastructure/notify/notificationShown";
 
 /** The title under Nothing: the app's name, as the native composers' (`hiddenTitle`, `HIDDEN_CALLER`). */
@@ -55,4 +56,33 @@ export async function postLocalNotification(notice: LocalNotice): Promise<string
     },
     trigger: notice.trigger,
   });
+}
+
+/** The kinds JavaScript posts (`data.type`): a missed call, a lapse warning. */
+const LOCAL_NOTICE_TYPES: ReadonlySet<string> = new Set(["call.missed", "device_lapse_warning"]);
+
+/**
+ * Takes down every notice JavaScript posted that is showing, at an account's erase: a "Missed
+ * call" names the caller, and a lapse warning says an account was here. On Android they sit on
+ * channels the message notifications' clear does not reach. A notification of another kind (the
+ * push service's own) is left alone. Answers how many went; never throws, and a refusal is said
+ * in development builds only (the erase is silent in a shipped one).
+ */
+export async function dismissLocalNotices(): Promise<number> {
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    let dismissed = 0;
+    for (const n of presented) {
+      const type = (n.request.content.data as { type?: unknown } | undefined)?.type;
+      if (typeof type !== "string" || !LOCAL_NOTICE_TYPES.has(type)) continue;
+      await Notifications.dismissNotificationAsync(n.request.identifier);
+      dismissed++;
+    }
+    return dismissed;
+  } catch (err) {
+    teardownLog.warn("teardown.local_notices_not_dismissed", {
+      error: err instanceof Error ? err.name : "unknown",
+    });
+    return 0;
+  }
 }

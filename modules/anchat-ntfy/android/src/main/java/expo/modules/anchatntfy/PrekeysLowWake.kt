@@ -78,7 +78,7 @@ object PrekeysLowWake {
       return
     }
     if (!activeUserId.isNullOrBlank() && userId != activeUserId) {
-      Log.i(TAG, "wake dropped: recipient=$userId != active=$activeUserId (cross-account)")
+      Log.i(TAG, "wake dropped: not the active account's (cross-account)")
       return
     }
 
@@ -101,7 +101,7 @@ object PrekeysLowWake {
     } catch (e: Exception) {
       // Android refused to start it (background-start limits). The pool is then
       // counted at the next launch, as before this existed — said, not swallowed.
-      Log.e(TAG, "wake: headless task could not be started: ${e.message}")
+      Log.e(TAG, "wake: headless task could not be started: ${e.javaClass.simpleName}")
     }
   }
 }

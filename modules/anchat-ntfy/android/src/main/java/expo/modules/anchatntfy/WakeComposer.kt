@@ -183,7 +183,7 @@ object WakeComposer {
       return
     }
     if (!activeUserId.isNullOrBlank() && recipient != activeUserId) {
-      Log.i(TAG, "wake dropped: type=$type recipient=$recipient != active=$activeUserId (cross-account)")
+      Log.i(TAG, "wake dropped: type=$type not the active account's (cross-account)")
       return
     }
     when (type) {
@@ -270,7 +270,7 @@ object WakeComposer {
       return null
     }
     if (isViewing(composed)) {
-      Log.i(TAG, "wake suppressed: viewing ${composed.conversationId} in foreground")
+      Log.i(TAG, "wake suppressed: its chat is open in front")
       return null
     }
     // "Show in notifications": with "Nothing" the title is the app's name and the text the
@@ -305,7 +305,7 @@ object WakeComposer {
   ): FeedPosted {
     require(max >= 1) { "postFeedWakes: max $max" }
     if (!activeUserId.isNullOrBlank() && recipient != activeUserId) {
-      Log.i(TAG, "feed wakes dropped: recipient=$recipient != active=$activeUserId (cross-account)")
+      Log.i(TAG, "feed wakes dropped: not the active account's (cross-account)")
       return FeedPosted(0, 0, wakes.size)
     }
     val directory = WakeDirectory.loadForActive(ctx, recipient, activeUserId)

@@ -60,7 +60,7 @@ class AnchatFcmService : FirebaseMessagingService() {
     } catch (e: Exception) {
       // A malformed wake or a notification-post failure: said, and the next
       // message is handled on its own.
-      Log.w(TAG, "fcm wake failed: ${e.message}")
+      Log.w(TAG, "fcm wake failed: ${e.javaClass.simpleName}")
     }
   }
 

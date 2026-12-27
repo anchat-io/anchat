@@ -10,6 +10,7 @@ import { TurnUnavailableError } from "@/infrastructure/turn";
 import { RpcError } from "@/infrastructure/sync/types";
 import type { UnblockInFlight } from "@/data/repositories/OutboxRepository";
 import { logger } from "@/infrastructure/logger";
+import { callTag } from "@/infrastructure/logger/callTag";
 import { WebRTCManager, ensureMediaPermissions, type IceRestartReason } from "../WebRTCManager";
 import { serializeSdpForWire } from "../utils/sdpUtils";
 import { newRingTiming, stopwatch } from "../callTiming";
@@ -425,7 +426,7 @@ export class P2PCallHandler {
    */
   releaseToMesh(callId: string): void {
     if (this.manager.getCurrentCall()?.callId !== callId) {
-      throw new Error(`[P2PCallHandler] ${callId} is not the call to release`);
+      throw new Error("[P2PCallHandler] not the call to release");
     }
     this.manager.getWebRTCManager()?.removeAllListeners();
     this.offerRequest = null;
@@ -615,14 +616,14 @@ export class P2PCallHandler {
         // Process any ICE candidates that arrived before we were ready
         await this.manager.processQueuedIceCandidates(peerId);
         if (await this.sendAnswer(currentCall, peerId)) {
-          console.log("[P2PCallHandler] Call accepted:", callId);
+          console.log("[P2PCallHandler] Call accepted:", callTag(callId));
         }
       } else {
         (currentCall as Call & { _answerPending?: boolean })._answerPending = true;
         // Bound the wait so a never-arriving offer ends the call instead of
         // hanging in CONNECTING (reuses the ring timeout window).
         this.manager.startRingTimeout();
-        console.log("[P2PCallHandler] Accept deferred — awaiting remote offer:", callId);
+        console.log("[P2PCallHandler] Accept deferred — awaiting remote offer:", callTag(callId));
       }
     } catch (error) {
       // Ended while accepting (hung up, ring timeout, answered elsewhere): the
@@ -723,7 +724,7 @@ export class P2PCallHandler {
       await webrtcManager.setRemoteDescription(peerId, JSON.parse(offerJson));
       await this.manager.processQueuedIceCandidates(peerId);
       if (await this.sendAnswer(currentCall, peerId)) {
-        console.log("[P2PCallHandler] Deferred answer sent:", currentCall.callId);
+        console.log("[P2PCallHandler] Deferred answer sent:", callTag(currentCall.callId));
       }
     } catch (error) {
       // Same as acceptCall: a failure of a call that already ended ends nothing.

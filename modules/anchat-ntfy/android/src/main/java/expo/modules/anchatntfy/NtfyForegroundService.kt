@@ -183,7 +183,8 @@ class NtfyForegroundService : Service() {
       return START_NOT_STICKY
     }
 
-    Log.i(TAG, "onStartCommand: subscribing topic=$topic base=$baseUrl")
+    // Never the topic or the server's URL: the topic is this phone's push secret.
+    Log.i(TAG, "onStartCommand: subscribing")
     persistConfig(this, baseUrl, topic, appName, userId)
     acquireWakeLock()
     startStreaming()
@@ -239,7 +240,7 @@ class NtfyForegroundService : Service() {
         } catch (e: Exception) {
           // Network / host error — back off then retry. Never swallow into a
           // permanent dead state: the loop keeps the subscription alive.
-          Log.w(TAG, "stream error; reconnecting in ${backoffMs}ms: ${e.message}")
+        Log.w(TAG, "stream error; reconnecting in ${backoffMs}ms: ${e.javaClass.simpleName}")
           // Wakes published while the stream was down are not replayed (no
           // since=: a replay would ring calls that ended), so the reopened
           // stream pulls the mailbox once instead.
@@ -255,7 +256,8 @@ class NtfyForegroundService : Service() {
   private suspend fun streamOnce() {
     val url = "${baseUrl.trimEnd('/')}/$topic/json"
     val request = Request.Builder().url(url).get().build()
-    Log.i(TAG, "connecting: $url")
+    // Never the URL: it ends in the topic, this phone's push secret.
+    Log.i(TAG, "connecting")
     val call = client.newCall(request)
     currentCall = call
     call.execute().use { response ->
@@ -316,7 +318,7 @@ class NtfyForegroundService : Service() {
     } catch (e: Exception) {
       // Malformed line OR a notification-post failure — log it (never swallow
       // silently) and keep the stream alive.
-      Log.w(TAG, "handleLine failed: ${e.message}")
+      Log.w(TAG, "handleLine failed: ${e.javaClass.simpleName}")
     }
   }
 

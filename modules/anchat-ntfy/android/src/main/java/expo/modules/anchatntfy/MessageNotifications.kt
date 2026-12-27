@@ -102,7 +102,7 @@ object MessageNotifications {
     val id = if (msgId.isNotBlank()) msgId.hashCode() else rollingId
     val shown = nm.activeNotifications.any { it.id == id }
     if (onlyIfShown && !shown) {
-      Log.i(TAG, "message notification update skipped: no longer shown type=$notifType convId=$conversationId")
+      Log.i(TAG, "message notification update skipped: no longer shown type=$notifType")
       return
     }
     // Channel, not setSilent. setSilent(true) tells Android the
@@ -140,7 +140,7 @@ object MessageNotifications {
     if (!silent && conversationId.isNotBlank()) {
       lastSoundMs[conversationId] = SystemClock.elapsedRealtime()
     }
-    Log.i(TAG, "message notification posted type=$notifType convId=$conversationId deepLink=${conversationId.isNotBlank()} replaced=$shown silent=$silent")
+    Log.i(TAG, "message notification posted type=$notifType deepLink=${conversationId.isNotBlank()} replaced=$shown silent=$silent")
   }
 
   /**
@@ -206,7 +206,7 @@ object MessageNotifications {
         dismissed++
       }
     }
-    Log.i(TAG, "$reason: dismissed $dismissed notification(s) of convId=$conversationId")
+    Log.i(TAG, "$reason: dismissed $dismissed notification(s) of one chat")
   }
 
   /**

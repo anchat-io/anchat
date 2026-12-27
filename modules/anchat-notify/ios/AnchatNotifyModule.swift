@@ -6,6 +6,8 @@ import os
 /// through `NotificationDirectoryStore`, so there is no `read` here: the names
 /// never travel back into JS.
 public final class AnchatNotifyModule: Module {
+    static let log = os.Logger(subsystem: "io.anchat.notify", category: "log-tag")
+
     public func definition() -> ModuleDefinition {
         Name("AnchatNotify")
 
@@ -90,6 +92,12 @@ public final class AnchatNotifyModule: Module {
                 log.info("ring.selftest_ok")
             case .failed(let step):
                 log.fault("ring.selftest_failed step=\(step, privacy: .public)")
+            }
+            // And the log tag: this phone's HMAC gives the vectors' case 0.
+            if LogTag.selfTest() {
+                AnchatNotifyModule.log.info("log_tag.selftest_ok")
+            } else {
+                AnchatNotifyModule.log.fault("log_tag.selftest_failed")
             }
             #endif
         }

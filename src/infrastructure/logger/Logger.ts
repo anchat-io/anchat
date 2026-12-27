@@ -25,6 +25,8 @@
 import { AccountEndedError } from "@/infrastructure/account/accountEnded";
 import { isInterruption } from "@/infrastructure/sync/suspension";
 
+import { callTag, isCallIdFieldName } from "./callTag";
+
 type LogLevel = "debug" | "info" | "warn" | "error";
 
 interface LogEntry {
@@ -315,6 +317,8 @@ export class Logger {
  * Rules:
  *   - Field name match is case-insensitive
  *   - Values for matched names → "[REDACTED]"
+ *   - Values of a field named for a call (`isCallIdFieldName`) → this phone's tag of the id
+ *     (`callTag`): a call id never reaches a sink, in release too
  *   - Nested objects scrubbed recursively
  *   - Arrays of primitives left untouched
  *   - Arrays of objects scrubbed element-wise
@@ -327,6 +331,10 @@ export function scrubFields(input: Record<string, unknown>): Record<string, unkn
   for (const [key, value] of Object.entries(input)) {
     if (isSensitiveFieldName(key)) {
       out[key] = REDACTED;
+      continue;
+    }
+    if (isCallIdFieldName(key)) {
+      out[key] = taggedValue(value);
       continue;
     }
     if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -344,6 +352,18 @@ export function scrubFields(input: Record<string, unknown>): Record<string, unkn
     out[key] = value;
   }
   return out;
+}
+
+/**
+ * A call-named field's value as it is logged: a non-empty string becomes its tag; an absent id
+ * (`null`, `undefined`, `""`) stays absent; an array is tagged element by element; anything else
+ * is redacted, for a value that is not an id string cannot be tagged and must not pass.
+ */
+function taggedValue(value: unknown): unknown {
+  if (value === null || value === undefined || value === "") return value;
+  if (typeof value === "string") return callTag(value);
+  if (Array.isArray(value)) return value.map(taggedValue);
+  return REDACTED;
 }
 
 /**

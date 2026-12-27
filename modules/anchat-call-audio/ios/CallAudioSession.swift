@@ -120,6 +120,7 @@ final class CallAudioSession {
     if first { observe() }
     installLock.unlock()
     guard first else { return }
+    removeTraceFileOfEarlierBuilds()
     queue.async {
       // Manual audio: WebRTC starts its audio unit only when `isAudioEnabled` is
       // true, i.e. after CallKit has activated the session and we configured it.
@@ -152,15 +153,20 @@ final class CallAudioSession {
     add(AVAudioSession.mediaServicesWereResetNotification) { $0.handleMediaServicesReset }
   }
 
-  /// The session's decisions, also kept in a file of the app's own container
-  /// (`Library/Caches/call-audio-trace.log`, at most `traceLimit` bytes, the older
-  /// half dropped past it): a call answered on a locked phone runs with no Metro to
-  /// log to, and the info-level os_log lines do not reach a tethered syslog. Copied
-  /// off a device with `devicectl device copy from`. Names, routes and states only.
+  /// The session's decisions, also kept in a file of the app's own container by a
+  /// development build (`Library/Caches/call-audio-trace.log`, at most `traceLimit`
+  /// bytes, the older half dropped past it): a call answered on a locked phone runs
+  /// with no Metro to log to, and the info-level os_log lines do not reach a
+  /// tethered syslog. Copied off a device with `devicectl device copy from`. Names,
+  /// routes and states only. A release build writes no file: its lines carry the
+  /// time of every call, which no sign-out or erase would take away.
   private let traceQueue = DispatchQueue(label: "io.anchat.call-audio.trace")
   private static let traceLimit = 512 * 1024
+  private static let traceFileName = "call-audio-trace.log"
 
   private func trace(_ kind: String, _ fields: [String: Any]) {
+    // MUTATION: the gate removed — a release build keeps the times of its calls in a file.
+    #if DEBUG
     let stamp = ISO8601DateFormatter.string(
       from: Date(), timeZone: .current, formatOptions: [.withInternetDateTime, .withFractionalSeconds])
     let body = fields.keys.sorted().map { "\($0)=\(fields[$0]!)" }.joined(separator: " ")
@@ -169,7 +175,7 @@ final class CallAudioSession {
       guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
         let data = line.data(using: .utf8)
       else { return }
-      let url = dir.appendingPathComponent("call-audio-trace.log")
+      let url = dir.appendingPathComponent(Self.traceFileName)
       do {
         if !FileManager.default.fileExists(atPath: url.path) {
           try data.write(to: url)
@@ -189,6 +195,24 @@ final class CallAudioSession {
         self.log.error("call-audio trace write failed: \(String(describing: error), privacy: .public)")
       }
     }
+    #endif
+  }
+
+  /// A release build removes the trace file an earlier build wrote, once per launch.
+  private func removeTraceFileOfEarlierBuilds() {
+    #if !DEBUG
+    traceQueue.async {
+      guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+      else { return }
+      let url = dir.appendingPathComponent(Self.traceFileName)
+      guard FileManager.default.fileExists(atPath: url.path) else { return }
+      do {
+        try FileManager.default.removeItem(at: url)
+      } catch {
+        self.log.error("call-audio.trace_kept: \(String(describing: type(of: error)), privacy: .public)")
+      }
+    }
+    #endif
   }
 
   /// Written on arrival, before the hop to `queue`: a notification that arrives

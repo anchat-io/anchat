@@ -86,6 +86,8 @@ class AnchatNotifyModule : Module() {
           is RingSealSelfTest.Outcome.Passed -> Log.i(RING_TAG, "ring.selftest_ok")
           is RingSealSelfTest.Outcome.Failed -> Log.e(RING_TAG, "ring.selftest_failed step=${outcome.step}")
         }
+        // And the log tag: this phone's HMAC gives the vectors' case 0.
+        if (LogTag.selfTest()) Log.i(LOG_TAG_TAG, "log_tag.selftest_ok") else Log.e(LOG_TAG_TAG, "log_tag.selftest_failed")
       }
     }
   }
@@ -98,5 +100,9 @@ class AnchatNotifyModule : Module() {
 
   private companion object {
     const val RING_TAG = "AnchatRing"
+    const val LOG_TAG_TAG = "AnchatLogTag"
+
+    /** One lock for the directory handlers of every instance (a reload makes a new module). */
+    val DIRECTORY_LOCK = Any()
   }
 }

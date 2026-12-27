@@ -17,4 +17,6 @@ android {
 dependencies {
   // Nothing beyond the Android framework: the store uses the Keystore and
   // javax.crypto, which ship with the platform.
+  // The log tag key's locking (src/test), on the JVM.
+  testImplementation 'junit:junit:4.13.2'
 }

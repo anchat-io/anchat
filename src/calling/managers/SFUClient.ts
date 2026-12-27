@@ -24,6 +24,7 @@ import { getCallKeepService } from "../native/CallKeepService";
 import type { TurnService } from "@/infrastructure/turn";
 import { ENV } from "@/config/env";
 import { logger } from "@/infrastructure/logger";
+import { callTag } from "@/infrastructure/logger/callTag";
 import { getAuthToken } from "@/auth/getAuthToken";
 import { getJwtAccountId } from "@/auth/jwt";
 import {
@@ -317,7 +318,7 @@ export class SFUClient extends EventEmitter {
 
     try {
       await this.connect();
-      console.log(`[SFUClient] Joining room: ${roomId}`);
+      console.log(`[SFUClient] Joining room: ${callTag(roomId)}`);
     } catch (error) {
       // Left while joining: whatever was captured is released; nothing failed.
       // The leave itself is what fails a step under way — the SFU socket it
@@ -446,7 +447,7 @@ export class SFUClient extends EventEmitter {
       this.currentQuality = Platform.OS === "android" ? "low" : "medium"; // Reset quality
 
       this.emit("disconnected", { roomId, reason: "user_left" });
-      console.log(`[SFUClient] Left room: ${roomId}`);
+      console.log(`[SFUClient] Left room: ${callTag(roomId)}`);
     } catch (error) {
       console.error("[SFUClient] Error leaving room:", error);
     }

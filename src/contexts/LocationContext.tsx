@@ -20,7 +20,13 @@ import React, {
   ReactNode,
 } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { GEOJS_NO_LOCATION, parseGeoJs } from "@/shared/geoJs";
+import {
+  GEOJS_NO_LOCATION,
+  keptLocation,
+  parseGeoJs,
+  shownLocation,
+  type ShownLocation,
+} from "@/shared/geoJs";
 import { ProxyResponseInvalidError, proxyFetchJson } from "@/shared/proxyClient";
 import { authStore } from "@/state/stores/authStore";
 import { getConnectionLayer } from "@/infrastructure/sync/connection";
@@ -31,16 +37,8 @@ import { useDeviceServing } from "@/providers/useDeviceServing";
 const LOCATION_CACHE_KEY = "@anchat:cache:location";
 const LOCATION_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
-interface LocationData {
-  city?: string;
-  region?: string;
-  country?: string;
-  country_name?: string;
-  latitude?: number;
-  longitude?: number;
-  ip?: string;
-  org?: string;
-}
+/** The city and the country only: what the header shows is all that is held and cached. */
+type LocationData = ShownLocation;
 
 interface CachedLocation {
   data: LocationData;
@@ -72,7 +70,7 @@ async function loadCachedLocation(): Promise<LocationData | null> {
     // A location names its country: an entry without one is the empty
     // answer an earlier build held as a place, never a location.
     if (typeof cached.data?.country !== "string" || cached.data.country === "") return null;
-    return cached.data;
+    return keptLocation(cached.data);
   } catch {
     return null;
   }
@@ -80,7 +78,7 @@ async function loadCachedLocation(): Promise<LocationData | null> {
 
 async function saveCachedLocation(data: LocationData): Promise<void> {
   try {
-    const cached: CachedLocation = { data, timestamp: Date.now() };
+    const cached: CachedLocation = { data: keptLocation(data), timestamp: Date.now() };
     await AsyncStorage.setItem(LOCATION_CACHE_KEY, JSON.stringify(cached));
   } catch {
     // Non-critical
@@ -134,17 +132,9 @@ export function LocationProvider({ children }: LocationProviderProps) {
       // The answer is a third party's claim: validated before anything reads it.
       const geo = await proxyFetchJson("https://get.geojs.io/v1/ip/geo.json", parseGeoJs);
       // Map to the LocationData shape (ipapi semantics: country = ISO code,
-      // country_name = full name) so consumers/cache stay untouched.
-      const data: LocationData = {
-        city: geo.city,
-        region: geo.region,
-        country: geo.country_code,
-        country_name: geo.country,
-        latitude: geo.latitude,
-        longitude: geo.longitude,
-        ip: geo.ip,
-        org: geo.organization_name,
-      };
+      // country_name = full name). Only what the header shows is held and cached:
+      // the exit node's address, operator and coordinates are read by nothing.
+      const data: LocationData = shownLocation(geo);
       const fetchTime = performance.now() - startTime;
 
       setLocation(data);

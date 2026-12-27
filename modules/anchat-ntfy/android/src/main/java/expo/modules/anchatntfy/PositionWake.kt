@@ -71,7 +71,7 @@ object PositionWake {
    */
   fun handle(ctx: Context, userId: String, wake: JSONObject, body: String, ntfyId: String, activeUserId: String?): Boolean {
     if (!activeUserId.isNullOrBlank() && userId != activeUserId) {
-      Log.i(TAG, "wake dropped: recipient=$userId != active=$activeUserId (cross-account)")
+      Log.i(TAG, "wake dropped: not the active account's (cross-account)")
       return false
     }
     val intent = Intent(ctx, AnchatWakePositionTaskService::class.java)

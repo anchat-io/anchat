@@ -8,8 +8,12 @@ import {
   GEOJS_NO_LOCATION,
   GeoJsInvalidError,
   GeoJsNoLocationError,
+  keptLocation,
   parseGeoJs,
+  shownLocation,
 } from "@/shared/geoJs";
+import * as fs from "node:fs";
+import * as path from "node:path";
 
 const GOOD = {
   ip: "203.0.113.7",
@@ -113,5 +117,43 @@ describe("parseGeoJs", () => {
   it("takes a field of exactly the bound", () => {
     const city = "x".repeat(GEOJS_FIELD_MAX_CHARS);
     expect(parseGeoJs({ country_code: "GR", city }).city).toBe(city);
+  });
+});
+
+describe("only what the header shows is held and stored", () => {
+  it("an answer keeps the city, region and country, never the address, operator or coordinates", () => {
+    const shown = shownLocation(parseGeoJs(GOOD));
+    // MUTATION: the address put back in the mapping — named here.
+    expect(shown).toEqual({
+      city: "Athens",
+      region: "Attica",
+      country: "GR",
+      country_name: "Greece",
+    });
+  });
+
+  it("an entry an earlier build cached loses its address and coordinates as it is read", () => {
+    const old = {
+      city: "Athens",
+      country: "GR",
+      country_name: "Greece",
+      latitude: 37.98,
+      longitude: 23.72,
+      ip: "203.0.113.7",
+      org: "Example Hosting",
+    };
+    expect(keptLocation(old)).toEqual({ city: "Athens", country: "GR", country_name: "Greece" });
+  });
+
+  it("the header's provider maps, loads and stores through these two only", () => {
+    const source = fs.readFileSync(
+      path.join(__dirname, "..", "..", "src", "contexts", "LocationContext.tsx"),
+      "utf8",
+    );
+    expect(source).toMatch(/const data: LocationData = shownLocation\(geo\);/);
+    expect(source).toMatch(/return keptLocation\(cached\.data\);/);
+    // MUTATION: the cache written with the whole value — named here.
+    expect(source).toMatch(/data: keptLocation\(data\), timestamp: Date\.now\(\)/);
+    expect(source).not.toMatch(/latitude|longitude|organization_name|geo\.ip\b/);
   });
 });

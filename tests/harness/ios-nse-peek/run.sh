@@ -20,5 +20,6 @@ swiftc -o "$OUT/ios-nse-peek" \
   "$ROOT/modules/anchat-notify/ios/NotificationDirectory.swift" \
   "$ROOT/modules/anchat-notify/ios/NotificationDirectoryStore.swift" \
   "$ROOT/modules/anchat-notify/ios/PeekShareStore.swift" \
+  "$ROOT/modules/anchat-notify/ios/LogTag.swift" \
   "$ROOT/tests/harness/ios-nse-peek/main.swift"
 "$OUT/ios-nse-peek" "$ROOT"

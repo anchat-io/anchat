@@ -179,7 +179,7 @@ export class MeshCallHandler {
     const webrtc = this.host.getWebRTCManager();
     const peer = origin.direction === "OUTGOING" ? origin.calleeId : origin.callerId;
     if (!signaling || !webrtc || !peer) {
-      throw new Error(`[MeshCallHandler] the 1:1 call ${origin.callId} has nothing to hand over`);
+      throw new Error("[MeshCallHandler] the 1:1 call has nothing to hand over");
     }
     direct.releaseToMesh(origin.callId);
     this.host.clearCallTimers();

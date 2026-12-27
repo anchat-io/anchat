@@ -98,7 +98,7 @@ internal object CallDeclineLedger {
     val plain = try {
       String(NotificationDirectoryStore.openRecord(SEAL_NAME, f.readBytes()), Charsets.UTF_8)
     } catch (e: NotificationDirectoryStore.DirectoryUnreadableException) {
-      Log.e(TAG, "decline.ledger_unreadable: ${e.message}")
+      Log.e(TAG, "decline.ledger_unreadable: ${e.javaClass.simpleName}")
       // Only a record that never opens again goes (its key gone, its bytes altered, a format this
       // build does not read). A Keystore that failed this once keeps it, for the next read.
       // MUTATION: deleted on any failure — a busy Keystore loses every pending decline.

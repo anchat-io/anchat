@@ -11,6 +11,7 @@
 
 import { EventEmitter } from "@/shared/EventEmitter";
 import { logger } from "@/infrastructure/logger";
+import { callTag } from "@/infrastructure/logger/callTag";
 import { CallMediaAfterEndError } from "../media/releaseLocalStream";
 import { teardownLog } from "@/infrastructure/logger/teardownLog";
 import type { UnblockInFlight } from "@/data/repositories/OutboxRepository";
@@ -1029,7 +1030,7 @@ export class CallManager extends EventEmitter {
     const activeUserId = authStore.getState().userId;
     if (activeUserId && (payload.callerId === activeUserId || this.getUserId() !== activeUserId)) {
       console.warn(
-        `[CallManager] Incoming invite dropped — not for active identity (caller=${payload.callerId} manager=${this.getUserId()} active=${activeUserId} callId=${payload.callId})`,
+        `[CallManager] Incoming invite dropped — not for active identity (caller=${payload.callerId} manager=${this.getUserId()} active=${activeUserId} callId=${callTag(payload.callId)})`,
       );
       getCallKeepService().reportCallEnded(payload.callId, CallEndReason.CANCELLED);
       return { busy: false, dropped: true };
@@ -1082,8 +1083,8 @@ export class CallManager extends EventEmitter {
       // device that refused every call after some earlier one was never
       // cleared looked, in its own log, like a device no call ever reached.
       logger.info("call.incoming_refused_busy", {
-        incoming: payload.callId,
-        held: this.currentCall?.callId ?? null,
+        incomingCallId: payload.callId,
+        heldCallId: this.currentCall?.callId ?? null,
         heldState: this.currentCall?.state ?? null,
       });
       // The native surface for this invite may already be ringing (a VoIP
@@ -2621,7 +2622,7 @@ export class CallManager extends EventEmitter {
     // did with its own end (it decides the tone; this one is a no-op then). By key: an older
     // call's end never ends a newer call's.
     getSystemCall().end(nativeCallIdOf(call));
-    console.log("[CallManager] Call ended:", call.callId, "reason:", reason);
+    console.log("[CallManager] Call ended:", callTag(call.callId), "reason:", reason);
     // The end work is tracked until it settles, so an account teardown right
     // after a hang-up still waits for it. The call-history write
     // GlobalCallOverlay makes on call:ended joins it through trackEndWork: it

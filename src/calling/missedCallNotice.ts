@@ -6,34 +6,72 @@
  * the call log; no `conversationId`, so opening the chat never takes it down). It goes through
  * `postLocalNotification`, so "Show in notifications: Nothing" shows "AnChat" / "Missed call" and
  * never the caller.
+ *
+ * The notice names no call: the operating system keeps its identifier and data while it shows
+ * (on disk on the iPhone, in a bug report's notification dump on Android), so both carry this
+ * phone's log tag of the call (`callTag`) instead of its id. With no tag (no key, the phone
+ * locked) the identifier is random and the data carries nothing of the call; such a notice is
+ * taken down by the Calls tab, which takes them all, not by a sibling's "seen".
  */
 
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { logger } from "@/infrastructure/logger";
+import { CALL_TAG_PATTERN, callTag } from "@/infrastructure/logger/callTag";
 import { postLocalNotification } from "@/services/localNotification";
+import { generateUUID } from "@/shared/uuid";
 
 /** The Android channel incoming calls ring on (`PushNotificationService`'s "calls"). */
 const CALLS_CHANNEL = "calls";
 
+/** The tag of `callId` when there is a real one, else null. */
+function realTag(callId: string): string | null {
+  const tag = callTag(callId);
+  return CALL_TAG_PATTERN.test(tag) ? tag : null;
+}
+
+/** The notice's identifier and data: the call's tag, or nothing of the call at all. */
+function noticeNaming(callId: string): { identifier: string; data: Record<string, unknown> } {
+  const tag = callTag(callId);
+  if (CALL_TAG_PATTERN.test(tag)) {
+    // MUTATION: the call id in the identifier — the OS keeps it while the notice shows.
+    return {
+      identifier: `missed-call:${tag.slice(1)}`,
+      data: { type: "call.missed", callTag: tag },
+    };
+  }
+  // A fixed word (`#nokey`, `#locked`, ...): the same shape, random, said by name. Not key
+  // material: ten hex characters of a v4 UUID (the platform's CSPRNG; the first ten carry no
+  // version or variant bits).
+  logger.info("call.missed_notice_untagged", { why: tag });
+  return {
+    identifier: `missed-call:${generateUUID().replace(/-/g, "").slice(0, 10)}`,
+    data: { type: "call.missed" },
+  };
+}
+
+/** Posts the notice; answers its identifier, or null when it could not be posted. */
 export async function noticeMissedCall(input: {
   callId: string;
   callerName?: string | null;
-}): Promise<void> {
+}): Promise<string | null> {
   try {
+    const { identifier, data } = noticeNaming(input.callId);
     await postLocalNotification({
-      identifier: `missed-call:${input.callId}`,
+      identifier,
       title: "Missed call",
       body: input.callerName ? input.callerName : "",
       genericBody: "Missed call",
-      data: { type: "call.missed", callId: input.callId },
+      data,
       trigger: Platform.OS === "android" ? { channelId: CALLS_CHANNEL } : null,
     });
     logger.info("call.missed_noticed", {});
+    return identifier;
   } catch (err) {
     logger.warn("call.missed_notice_failed", {
       error: err instanceof Error ? err.name : "unknown",
     });
+    return null;
   }
 }
 
@@ -48,7 +86,8 @@ export async function noticeMissedCallUnlessSeen(
   input: { callId: string; callerName?: string | null },
   stillUnseen: () => Promise<boolean>,
 ): Promise<void> {
-  await noticeMissedCall(input);
+  const posted = await noticeMissedCall(input);
+  if (posted === null) return;
   let unseen: boolean;
   try {
     unseen = await stillUnseen();
@@ -60,7 +99,15 @@ export async function noticeMissedCallUnlessSeen(
     return;
   }
   if (unseen) return;
-  await dismissMissedCallNotices(new Set([input.callId]));
+  // By the identifier just posted: a notice with no tag is matched by nothing else.
+  try {
+    await Notifications.dismissNotificationAsync(posted);
+    logger.info("call.missed_notices_dismissed", { count: 1 });
+  } catch (err) {
+    logger.warn("call.missed_notices_dismiss_failed", {
+      error: err instanceof Error ? err.name : "unknown",
+    });
+  }
 }
 
 /** How long a late ring's notice waits for the mailbox read before it is posted anyway. */
@@ -129,18 +176,30 @@ export async function noticeLateMissedCall(
  *
  * `callIds`: only the notices of those calls — the ones another device of the account saw
  * (`MISSED_CALLS_SEEN_ELSEWHERE`); a call missed here after that device looked keeps its notice.
+ * A notice is matched by its call's tag, or by the call id an earlier build put in its data: such
+ * a notice stays in the tray across an update and cannot be rewritten in place (posting it again
+ * would ring again).
  * Absent: every missed-call notice (this device's own Calls tab shows them all).
  * Answers how many went; a refusal of the OS is logged, never thrown at the screen.
  */
 export async function dismissMissedCallNotices(callIds?: ReadonlySet<string>): Promise<number> {
   try {
     const presented = await Notifications.getPresentedNotificationsAsync();
+    let tags: Set<string> | null = null;
     let dismissed = 0;
     for (const n of presented) {
-      const data = n.request.content.data as { type?: string; callId?: unknown } | undefined;
+      const data = n.request.content.data as
+        { type?: string; callTag?: unknown; callId?: unknown } | undefined;
       if (data?.type !== "call.missed") continue;
-      // MUTATION: the filter dropped — a sibling's ids take down a call it never saw.
-      if (callIds && !(typeof data.callId === "string" && callIds.has(data.callId))) continue;
+      if (callIds) {
+        // Tagged once, and only when a missed-call notice is showing.
+        tags ??= new Set([...callIds].map(realTag).filter((t): t is string => t !== null));
+        const byTag = typeof data.callTag === "string" && tags.has(data.callTag);
+        // MUTATION: the earlier build's match dropped — its notice outlives the call being seen.
+        const byOldId = typeof data.callId === "string" && callIds.has(data.callId);
+        // MUTATION: the filter dropped — a sibling's ids take down a call it never saw.
+        if (!byTag && !byOldId) continue;
+      }
       await Notifications.dismissNotificationAsync(n.request.identifier);
       dismissed++;
     }

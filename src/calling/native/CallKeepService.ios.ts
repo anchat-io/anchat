@@ -14,6 +14,7 @@ import VoipPushNotification from "react-native-voip-push-notification";
 import { CallType, type CallEndReason, type CallInvitePayload } from "../types/CallTypes";
 import type { CallKeepConfig, ICallKeepService, NativeCallEnded } from "./CallKeepService.types";
 import { logger } from "@/infrastructure/logger";
+import { callTag } from "@/infrastructure/logger/callTag";
 import { authStore } from "@/state/stores/authStore";
 import { beginBackgroundTime, endBackgroundTime } from "anchat-background-task";
 import { STALE_INVITE_MS, isStaleInviteAt } from "../managers/constants";
@@ -275,7 +276,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
         if (thisLaunch.has(call.callUUID.toLowerCase())) {
           console.log(
             "[CallKeepService] Stale-call sweep: leaving a call of this launch alone:",
-            call.callUUID,
+            callTag(call.callUUID),
           );
           continue;
         }
@@ -293,7 +294,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
         ) {
           console.log(
             "[CallKeepService] Stale-call sweep: leaving just-answered cold-start call alone:",
-            call.callUUID,
+            callTag(call.callUUID),
           );
           continue;
         }
@@ -301,7 +302,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
         if (isUnansweredIncoming) {
           console.log(
             "[CallKeepService] Stale-call sweep: leaving unanswered incoming call alone:",
-            call.callUUID,
+            callTag(call.callUUID),
           );
           continue;
         }
@@ -313,7 +314,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
         if (!call.outgoing) {
           console.log(
             "[CallKeepService] Stale-call sweep: an answered incoming call JS does not know yet, judged at the ring's end:",
-            call.callUUID,
+            callTag(call.callUUID),
           );
           // CallKit says it is connected: the user answered it. That is the Answer, whether or
           // not its event reached JS; whichever path seats the call drives it.
@@ -324,7 +325,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
           continue;
         }
         console.warn(
-          `[CallKeepService] Stale-call sweep: ending ghost native call ${call.callUUID} ` +
+          `[CallKeepService] Stale-call sweep: ending ghost native call ${callTag(call.callUUID)} ` +
             `(outgoing=${call.outgoing} connected=${call.hasConnected}) — survived a previous JS lifetime`,
         );
         RNCallKeep.reportEndCallWithUUID(call.callUUID, CK_END_REASON_FAILED);
@@ -349,7 +350,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
         );
         if (!still || this.getCallByUUID(callUUID)) return;
         console.warn(
-          `[CallKeepService] Stale-call sweep: ending incoming call ${callUUID} no path seated within its ring's lifetime`,
+          `[CallKeepService] Stale-call sweep: ending incoming call ${callTag(callUUID)} no path seated within its ring's lifetime`,
         );
         RNCallKeep.reportEndCallWithUUID(callUUID, CK_END_REASON_FAILED);
       });
@@ -528,7 +529,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
 
     // Call ended from CallKit UI
     RNCallKeep.addEventListener("endCall", ({ callUUID }) => {
-      console.log("[CallKeepService] Call ended:", callUUID);
+      console.log("[CallKeepService] Call ended:", callTag(callUUID));
       this.handleEndAction(callUUID, "live");
     });
 
@@ -653,7 +654,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
    * opened payload), so JS reports nothing again.
    */
   private async seatRing(notification: any, reportedNatively: boolean): Promise<void> {
-    console.log("[CallKeepService] VoIP notification received:", notification);
+    console.log("[CallKeepService] VoIP notification received:", notification?.type ?? "unknown");
 
     try {
       // Cancel push — the ring leg's counterpart (call-push-handler publishes
@@ -685,7 +686,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
       const pushRecipientId = ringAccountId(ringAccount) ?? undefined;
       if (pushRecipientId && activeUserId && pushRecipientId !== activeUserId) {
         console.warn(
-          `[CallKeepService] Cross-account VoIP push ignored (recipient=${pushRecipientId} active=${activeUserId} type=${rawData?.type} callId=${rawData?.callId})`,
+          `[CallKeepService] Cross-account VoIP push ignored (recipient=${pushRecipientId} active=${activeUserId} type=${rawData?.type} callId=${typeof rawData?.callId === "string" ? callTag(rawData.callId) : "none"})`,
         );
         if (typeof rawData?.callId === "string") {
           // Clear the incoming-call UI AppDelegate was forced to present for a
@@ -1000,7 +1001,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
       ring: DIRECT_RING,
     });
 
-    console.log("[CallKeepService] Started outgoing call:", callId);
+    console.log("[CallKeepService] Started outgoing call:", callTag(callId));
     return callUUID;
   }
 
@@ -1064,7 +1065,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
    */
   private completeStashedAnswer(callUUID: string, callId: string): void {
     if (this.pendingAnswerCallUUID !== callUUID.toLowerCase()) return;
-    console.log("[CallKeepService] Completing stashed cold-start answer:", callUUID);
+    console.log("[CallKeepService] Completing stashed cold-start answer:", callTag(callUUID));
     this.pendingAnswerCallUUID = null;
     const entry = this.activeCalls.get(callUUID);
     if (entry) entry.answered = true;
@@ -1119,7 +1120,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
         RNCallKeep.reportConnectedOutgoingCallWithUUID(call.callUUID);
       }
       RNCallKeep.setCurrentCallActive(call.callUUID);
-      console.log("[CallKeepService] Reported call connected:", callId);
+      console.log("[CallKeepService] Reported call connected:", callTag(callId));
     }
   }
 
@@ -1146,7 +1147,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
     this.forgetRing(callUUID);
     RNCallKeep.reportEndCallWithUUID(callUUID, this.mapEndReason(reason));
     if (call) this.activeCalls.delete(call.callUUID);
-    console.log("[CallKeepService] Reported call ended:", callId);
+    console.log("[CallKeepService] Reported call ended:", callTag(callId));
   }
 
   /**
@@ -1176,7 +1177,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
     this.forgetRing(callUUID);
     RNCallKeep.endCall(callUUID);
     if (call) this.activeCalls.delete(call.callUUID);
-    console.log("[CallKeepService] Ended call:", callId);
+    console.log("[CallKeepService] Ended call:", callTag(callId));
   }
 
   /**
@@ -1667,7 +1668,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
    * was silently dropped (`if (call)` guard) and the callee sat RINGING.
    */
   private handleAnswerAction(callUUID: string): void {
-    console.log("[CallKeepService] Call answered:", callUUID);
+    console.log("[CallKeepService] Call answered:", callTag(callUUID));
     const call = this.getCallByUUID(callUUID);
     if (call) {
       call.answered = true;
@@ -1676,7 +1677,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
     }
     console.log(
       "[CallKeepService] Answer arrived before the call was seated — stashing:",
-      callUUID,
+      callTag(callUUID),
     );
     this.pendingAnswerCallUUID = callUUID.toLowerCase();
   }

@@ -16,6 +16,7 @@
 import { generateUUID } from "@/shared/uuid";
 import { TurnUnavailableError } from "@/infrastructure/turn";
 import { logger } from "@/infrastructure/logger";
+import { callTag } from "@/infrastructure/logger/callTag";
 import {
   heartbeatSpace,
   joinSpace,
@@ -224,7 +225,7 @@ export class GroupCallHandler {
         // used it (no seat, no topic, no room). It is not `started`: this
         // device did not make it, so a setup that fails ends nothing — it may
         // be in use on the other device, and space-reap ends an empty one.
-        logger.info("space.start_joined_own_live", { spaceId: live, asked: call.callId });
+        logger.info("space.start_joined_own_live", { spaceId: live, askedCallId: call.callId });
         // The call told to the system follows the id, or no end would find it.
         getSystemCall().rekey(call.callId, live);
         call.callId = live;
@@ -469,7 +470,7 @@ export class GroupCallHandler {
       // call — and, being the one heartbeat there is, stop a newer Space's.
       if (!this.manager.isLive(currentCall)) return;
       this.startHeartbeat(currentCall);
-      console.log(`[GroupCallHandler] Joined Space: ${spaceId}`);
+      console.log(`[GroupCallHandler] Joined Space: ${callTag(spaceId)}`);
     } catch (error) {
       // A failure of a call that already ended ends nothing (see P2P accept).
       if (!this.manager.isLive(currentCall)) return;
@@ -685,7 +686,7 @@ export class GroupCallHandler {
       if (!currentCall) return;
 
       console.log(
-        `[GroupCallHandler] SFU connected to room ${roomId}, participants: ${participants.length}`,
+        `[GroupCallHandler] SFU connected to room ${callTag(roomId)}, participants: ${participants.length}`,
       );
       // The FIRST connection only: an SFU reconnect resumes the same call, and
       // must not restart the recorded duration.

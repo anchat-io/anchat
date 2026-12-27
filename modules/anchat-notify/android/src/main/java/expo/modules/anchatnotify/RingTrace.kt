@@ -1,6 +1,7 @@
 package expo.modules.anchatnotify
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -14,9 +15,12 @@ import java.io.File
  * `ring.clock_skew`, `ring.unopened`, `ring.unopened_locked`, `push.tag_unknown`,
  * `not_active_account`); the reason is a fixed word. No id, no name, no tag ever goes in.
  *
- * Kept in device-protected storage: a ring before the first unlock since boot is traced too, and
- * nothing in it needs keeping from anyone. A failed write is dropped: the trace never holds up a
- * ring.
+ * Written only by a development build: the times of rings are this phone's call history, and a
+ * release build's log lines go to memory only, so a file would keep them for no reader. [take]
+ * still reads and deletes the file an earlier build left, in any build.
+ *
+ * Kept in device-protected storage: a ring before the first unlock since boot is traced too. A
+ * failed write is dropped: the trace never holds up a ring.
  */
 object RingTrace {
   const val KEEP = 20
@@ -26,8 +30,10 @@ object RingTrace {
   private fun file(ctx: Context): File =
     File(ctx.createDeviceProtectedStorageContext().noBackupFilesDir, FILE)
 
-  /** Appends one outcome. Never throws. */
+  /** Appends one outcome, in a development build only. Never throws. */
   fun append(ctx: Context, outcome: String, reason: String? = null) {
+    // MUTATION: the gate removed — a release build keeps the times of its rings in a file.
+    if ((ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
     synchronized(lock) {
       try {
         val f = file(ctx)

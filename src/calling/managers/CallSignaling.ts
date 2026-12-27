@@ -165,7 +165,7 @@ export class CallPartyEndedError extends Error {
     readonly callId: string,
     readonly type: string,
   ) {
-    super(`${type} for call ${callId} not sent: this account is no longer a party to it`);
+    super(`${type} not sent: this account is no longer a party to the call`);
     this.name = "CallPartyEndedError";
   }
 }
@@ -786,9 +786,7 @@ export class CallSignaling extends EventEmitter implements CallFrameSink {
   handOverToMesh(originCallId: string, meshCallId: string, peerJoinSeq: number): MeshSignaling {
     const ctx = this.calls.get(originCallId);
     if (!ctx?.peerUserId || !ctx.boundDeviceId) {
-      throw new Error(
-        `[CallSignaling] the 1:1 call ${originCallId} has no bound peer to hand over`,
-      );
+      throw new Error("[CallSignaling] the 1:1 call has no bound peer to hand over");
     }
     this.calls.delete(originCallId);
     const mesh = this.openMesh(meshCallId, ctx.store);

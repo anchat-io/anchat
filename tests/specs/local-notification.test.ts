@@ -206,7 +206,9 @@ describe("missed-call notices leave the tray once the calls are seen", () => {
     // Seen meanwhile (a sibling's calls.seen landed between the record and the post).
     // MUTATION: no second look — the notice of a call already seen stays in the tray.
     await noticeMissedCallUnlessSeen({ callId: "c2" }, async () => false);
-    expect(dismissed).toEqual(["missed-call:c2"]);
+    // By the identifier it was posted under, which names no call.
+    expect(dismissed).toEqual([presented[1].request.identifier]);
+    expect(dismissed[0]).not.toContain("c2");
   });
 
   it("every writer of a missed call posts through the second look", () => {

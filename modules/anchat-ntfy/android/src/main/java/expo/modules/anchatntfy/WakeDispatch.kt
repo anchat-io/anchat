@@ -196,7 +196,7 @@ object WakeDispatch {
         if (it == null) Log.w(transport.logTag, "push.tag_unknown: type=$type: the wake's tag names no account on this phone")
       }
     } catch (e: PushTagStore.TagTableUnreadableException) {
-      Log.e(transport.logTag, "push.tag_store_unreadable: type=$type: ${e.message}")
+      Log.e(transport.logTag, "push.tag_store_unreadable: type=$type: ${e.javaClass.simpleName}")
       null
     }
   }

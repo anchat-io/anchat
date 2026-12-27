@@ -152,7 +152,7 @@ object CallRingtonePlayer {
       am.addOnModeChangedListener({ ringHandler.post(it) }, listener)
       modeListener = listener
     } catch (e: Exception) {
-      Log.w(TAG, "ring mode listener failed: ${e.message}")
+      Log.w(TAG, "ring mode listener failed: ${e.javaClass.simpleName}")
     }
   }
 
@@ -227,7 +227,7 @@ object CallRingtonePlayer {
         focusRequest = req
       }
     } catch (e: Exception) {
-      Log.w(TAG, "ring audio focus request failed: ${e.message}")
+      Log.w(TAG, "ring audio focus request failed: ${e.javaClass.simpleName}")
     }
   }
 
@@ -250,7 +250,7 @@ object CallRingtonePlayer {
       }
       player = mp
     } catch (e: Exception) {
-      Log.w(TAG, "ringtone start failed: ${e.message}")
+      Log.w(TAG, "ringtone start failed: ${e.javaClass.simpleName}")
       try { player?.release() } catch (_: Exception) {}
       player = null
     }
@@ -272,7 +272,7 @@ object CallRingtonePlayer {
       }
       vibrator = vib
     } catch (e: Exception) {
-      Log.w(TAG, "vibration start failed: ${e.message}")
+      Log.w(TAG, "vibration start failed: ${e.javaClass.simpleName}")
     }
   }
 

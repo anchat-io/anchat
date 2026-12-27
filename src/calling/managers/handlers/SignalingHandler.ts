@@ -8,6 +8,7 @@ import { recordCallDeclined } from "@/core/use-cases/calls";
 import { noteDirectDeclineSent } from "../declineDelivery";
 import { serializeSdpForWire } from "../utils/sdpUtils";
 import { logger } from "@/infrastructure/logger";
+import { callTag } from "@/infrastructure/logger/callTag";
 import {
   Call,
   CallState,
@@ -107,7 +108,7 @@ export class SignalingHandler {
     // Call ended — PRIMARY ghost-ring site: the caller's hangup sends `end`
     // (not `cancel`), so a hangup-before-invite reorder lands here.
     signaling.on("end", (payload: CallEndPayload) => {
-      console.log(`[SignalingHandler] Received call.end event: callId=${payload.callId}`);
+      console.log(`[SignalingHandler] Received call.end event: callId=${callTag(payload.callId)}`);
       this.manager.markCallIdCancelled(payload.callId);
       const currentCall = this.manager.getCurrentCall();
       if (currentCall?.callId === payload.callId) {

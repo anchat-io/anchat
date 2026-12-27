@@ -171,7 +171,7 @@ object WakeTimeline {
     try {
       block()
     } catch (e: Exception) {
-      Log.w(TAG, "wake.timeline_failed: $step (${e.javaClass.simpleName}: ${e.message})")
+      Log.w(TAG, "wake.timeline_failed: $step (${e.javaClass.simpleName})")
     }
   }
 }

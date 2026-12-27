@@ -115,7 +115,7 @@ internal class WakeDirectory private constructor(
       val json = try {
         NotificationDirectoryStore.read(ctx, accountId)
       } catch (e: NotificationDirectoryStore.DirectoryUnreadableException) {
-        Log.w(TAG, "directory unreadable: ${e.message}")
+        Log.w(TAG, "directory unreadable: ${e.javaClass.simpleName}")
         return null
       }
       if (json == null) {
@@ -129,7 +129,7 @@ internal class WakeDirectory private constructor(
       val root = try {
         JSONObject(json)
       } catch (e: org.json.JSONException) {
-        Log.w(TAG, "directory is not JSON: ${e.message}")
+        Log.w(TAG, "directory is not JSON: ${e.javaClass.simpleName}")
         return null
       }
       if (root.optInt("v", -1) != SUPPORTED_VERSION) {

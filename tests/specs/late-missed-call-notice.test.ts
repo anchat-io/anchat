@@ -24,6 +24,8 @@ const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
 
 describe("a late ring's notice waits for the mailbox read", () => {
   const posted: string[] = [];
+  /** A posted notice's identifier: this phone's tag of the call, or random, never the call id. */
+  const NOTICE = /^missed-call:[0-9a-f]{10}$/;
   const dismissed: string[] = [];
 
   beforeEach(() => {
@@ -100,7 +102,7 @@ describe("a late ring's notice waits for the mailbox read", () => {
       mailbox.end(outcome);
       await done;
       // MUTATION: a failed read or a passed bound posts nothing — a missed call never told.
-      expect(posted).toEqual(["missed-call:c2"]);
+      expect(posted).toEqual([expect.stringMatching(NOTICE)]);
       expect(dismissed).toEqual([]);
     },
   );
@@ -117,7 +119,7 @@ describe("a late ring's notice waits for the mailbox read", () => {
         appActive: () => true,
       },
     );
-    expect(posted).toEqual(["missed-call:c3"]);
+    expect(posted).toEqual([expect.stringMatching(NOTICE)]);
   });
 
   it("behind the front (or headless) the wait is short: the OS may not leave the long one", async () => {
@@ -132,7 +134,7 @@ describe("a late ring's notice waits for the mailbox read", () => {
     expect(LATE_MISSED_NOTICE_BACKGROUND_BOUND_MS).toBeLessThanOrEqual(3_000);
     mailbox.end("bound");
     await done;
-    expect(posted).toEqual(["missed-call:c4"]);
+    expect(posted).toEqual([expect.stringMatching(NOTICE)]);
   });
 
   describe("as jobs of the stack (lateMissedNotices)", () => {
@@ -164,7 +166,7 @@ describe("a late ring's notice waits for the mailbox read", () => {
       lifetime.close();
       // MUTATION: started as a job — `infra.job_not_started`, and the call is never told.
       await notices.notice({ callId: "c5" });
-      expect(posted).toEqual(["missed-call:c5"]);
+      expect(posted).toEqual([expect.stringMatching(NOTICE)]);
     });
 
     it("answers its job, and `settled` waits for every notice still waiting", async () => {
@@ -182,7 +184,7 @@ describe("a late ring's notice waits for the mailbox read", () => {
       await all;
       // MUTATION: not tracked — the headless run's stack goes before the notice posts.
       expect(settled).toBe(true);
-      expect(posted).toEqual(["missed-call:c6"]);
+      expect(posted).toEqual([expect.stringMatching(NOTICE)]);
     });
 
     it("the stack's quiesce waits for the job; its end ends the wait and the call is posted", async () => {
@@ -196,7 +198,7 @@ describe("a late ring's notice waits for the mailbox read", () => {
       lifetime.close();
       await lifetime.idle(1_000);
       await job;
-      expect(posted).toEqual(["missed-call:c7"]);
+      expect(posted).toEqual([expect.stringMatching(NOTICE)]);
     });
 
     it("a held notice (a ring end's word) is a job `settled` waits for, as the late ones", async () => {

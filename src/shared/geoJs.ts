@@ -114,3 +114,40 @@ export function parseGeoJs(raw: unknown): GeoJsAnswer {
   }
   return answer;
 }
+
+/**
+ * What the header shows of a location, and all of it that is ever kept: the city and the country.
+ * The exit node's address, operator and coordinates are read by nothing and never stored.
+ */
+export interface ShownLocation {
+  city?: string;
+  region?: string;
+  /** The ISO code ("GR"). */
+  country?: string;
+  /** The full name ("Greece"). */
+  country_name?: string;
+}
+
+/** The shown part of a GeoJS answer. */
+export function shownLocation(geo: GeoJsAnswer): ShownLocation {
+  return keptLocation({
+    city: geo.city,
+    region: geo.region,
+    country: geo.country_code,
+    country_name: geo.country,
+  });
+}
+
+/**
+ * The shown fields of a location as stored, and nothing else: an entry an earlier build cached
+ * carried the address and coordinates too, which are dropped as it is read.
+ */
+export function keptLocation(stored: object): ShownLocation {
+  const fields = stored as Readonly<Record<string, unknown>>;
+  const kept: ShownLocation = {};
+  for (const field of ["city", "region", "country", "country_name"] as const) {
+    const value = fields[field];
+    if (typeof value === "string") kept[field] = value;
+  }
+  return kept;
+}

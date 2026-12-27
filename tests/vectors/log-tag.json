@@ -1,0 +1,26 @@
+{
+  "_comment": "The tag a call id (or a Space, ring or ring deposit id) is logged as on one phone. Computed with Node's own HMAC (node:crypto), independent of the Kotlin, Swift and stub code. tag = '#' + lower-case hex of the first 5 bytes of HMAC-SHA-256(key, UTF-8(id) with the bytes A-Z lowered); the key below is the bytes 00 01 .. 1f in hex. Read by tests/specs/log-tag.test.ts; case 0 is the debug self-test in LogTag.kt and LogTag.swift (log-tag-native-source.test.ts holds them equal). Never regenerate to make a test pass: a change here makes JavaScript and native name one call two ways on one phone.",
+  "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "cases": [
+    {
+      "name": "a call id",
+      "id": "53179d38-91f7-4714-8242-b02ceb97b3e6",
+      "tag": "#22dbaf777c"
+    },
+    {
+      "name": "the same call id in capitals, as CallKit writes a UUID",
+      "id": "53179D38-91F7-4714-8242-B02CEB97B3E6",
+      "tag": "#22dbaf777c"
+    },
+    {
+      "name": "a group ring's invitation",
+      "id": "2026-11-08T14:03:21.517Z",
+      "tag": "#f31991b493"
+    },
+    {
+      "name": "a ring deposit id",
+      "id": "0123456789abcdef0123456789abcdef",
+      "tag": "#66fc66f257"
+    }
+  ]
+}

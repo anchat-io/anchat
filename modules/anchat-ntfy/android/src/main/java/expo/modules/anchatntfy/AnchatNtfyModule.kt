@@ -668,7 +668,7 @@ class AnchatNtfyModule : Module() {
           // Track PiP mode changes so JS can render a remote-only PiP layout.
           if (enabled) registerPipListener(activity) else unregisterPipListener()
         } catch (e: Exception) {
-          Log.w(TAG, "setPipEnabled($enabled) failed: ${e.message}")
+          Log.w(TAG, "setPipEnabled($enabled) failed: ${e.javaClass.simpleName}")
         }
       }
       Unit
@@ -744,7 +744,7 @@ class AnchatNtfyModule : Module() {
             AppLaunch.mainActivityIntent(activity)?.let { activity.startActivity(it) }
           }
         } catch (e: Exception) {
-          Log.w(TAG, "exitPip failed: ${e.message}")
+          Log.w(TAG, "exitPip failed: ${e.javaClass.simpleName}")
         }
       }
       Unit
