@@ -67,6 +67,7 @@ import { sessionAvatarUri, userAvatarCacheKey } from "@/ui/UserAvatar/avatarFetc
 import { authStore } from "@/state/stores/authStore";
 import { SeedStorage } from "@/data/crypto/mnemonic/SeedStorage";
 import { ENV } from "@/config/env";
+import { devTools } from "@/variants/devTools";
 import { isDeletedByDeleteConversation } from "@/core/use-cases/conversations";
 
 export default function SettingsScreen() {
@@ -488,18 +489,8 @@ export default function SettingsScreen() {
             onPress={() => router.push("/settings/permissions" as any)}
             compact
           />
-          {/* The development build only: drains a contact's prekey pool
-              to test the low-pool wake; never in a store build. */}
-          {ENV.IS_DEVELOPMENT_VARIANT && (
-            <SettingsCard
-              icon="key.fill"
-              label="Drain a contact's prekeys (testing)"
-              infoDescription="Development build only. Fetches a contact's one-time prekeys without opening a session, to push their server pool below its low-water mark."
-              showChevron
-              onPress={() => router.push("/settings/drain-prekeys" as any)}
-              compact
-            />
-          )}
+          {/* The developer screens' rows: in the development app's bundle alone. */}
+          {devTools.SettingsRows && <devTools.SettingsRows />}
 
           <GroupHeading label="About" />
           <SettingsCard

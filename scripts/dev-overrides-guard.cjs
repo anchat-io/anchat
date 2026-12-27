@@ -17,6 +17,8 @@ const PRODUCTION_FORBIDDEN = [
   "EXPO_PUBLIC_DEV_SPK_GRACE_MS",
   // Group sender keys rotate after this many messages instead of 1000 (`src/config/senderKeyRotation.ts`).
   "EXPO_PUBLIC_DEV_SENDER_KEY_MAX_MESSAGES",
+  // A shorter lifetime of this device's credentials (`src/config/env.ts`, `credentialPolicy.ts`).
+  "EXPO_PUBLIC_DEV_CREDENTIAL_LIFETIME_MS",
 ];
 
 /**
@@ -32,7 +34,7 @@ function assertNoDevOverridesInProduction(variantName, env) {
   if (present.length > 0) {
     throw new Error(
       `A production build cannot set ${present.join(", ")}: those are development overrides of the ` +
-        `signed-prekey rotation. Remove them from the production env file and the build's environment.`,
+        `signed-prekey rotation, the group sender keys or the credentials' lifetime. Remove them from the production env file and the build's environment.`,
     );
   }
 }

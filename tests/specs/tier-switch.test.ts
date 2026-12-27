@@ -22,7 +22,7 @@ import {
   registerAccountApplyHandlers,
 } from "@/infrastructure/sync/applyHandlers/account";
 import { OutboxRepository } from "@/data/repositories/OutboxRepository";
-import { switchTier, TIER_SWITCH_OP } from "@/core/use-cases/subscription/switchTier";
+import { switchTier, TIER_SWITCH_OP } from "@/variants/development/switchTier";
 import { orderKeyOf } from "@/infrastructure/sync/outboxOrder";
 import { getSubscriptionState } from "@/features/subscription/tier";
 import { ENV, parseAppVariant } from "@/config/env";
@@ -641,24 +641,28 @@ describe("subscription.switched reaches the account's devices through the one wr
 // The Settings row
 // -----------------------------------------------------------------------------
 
-describe("the Settings row is the development build's alone", () => {
-  it("is drawn only when the build is the development variant", () => {
+describe("the Settings row is the development app's alone", () => {
+  it("is drawn through the variant's tools: the development app's switch, the production app's none", () => {
     const section = read("src/features/settings/components/PremiumSection/PremiumSection.tsx");
-    // MUTATION: the gate dropped, or on `__DEV__` — a production build bundled
-    // in development mode, or any store build, would show it.
-    expect(section).toMatch(/\{ENV\.IS_DEVELOPMENT_VARIANT && [^}]*?\(\s*<TierSwitchForTesting/);
-    expect(section.match(/<TierSwitchForTesting/g)).toHaveLength(1);
+    // MUTATION: the switch imported or named outside the development directory — it is in every
+    // store build's bundle, whatever gate is around it.
+    expect(section).toMatch(/\{devTools\.TierSwitch && [^}]*?\(\s*<devTools\.TierSwitch /);
+    expect(section).not.toMatch(/TierSwitchForTesting|IS_DEVELOPMENT_VARIANT/);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    expect(require("@/variants/production/devTools").devTools.TierSwitch).toBeNull();
+    // The development app's tools (a .tsx the suite does not load), by source.
+    expect(read("src/variants/development/devTools.tsx")).toMatch(
+      /\n {2}TierSwitch: TierSwitchForTesting,\n/,
+    );
     const users = filesUnder("src", /\.(ts|tsx)$/).filter(
       p => !p.endsWith("TierSwitchForTesting.tsx") && /TierSwitchForTesting/.test(read(p)),
     );
-    expect(users).toEqual(["src/features/settings/components/PremiumSection/PremiumSection.tsx"]);
+    expect(users).toEqual(["src/variants/development/devTools.tsx"]);
     // And the use case is called from that row alone.
     const callers = filesUnder("src", /\.(ts|tsx)$/).filter(
       p => !p.endsWith("switchTier.ts") && /\bswitchTier\(/.test(read(p)),
     );
-    expect(callers).toEqual([
-      "src/features/settings/components/PremiumSection/TierSwitchForTesting.tsx",
-    ]);
+    expect(callers).toEqual(["src/variants/development/TierSwitchForTesting.tsx"]);
   });
 
   it("reads the variant the build carries, and has no default", () => {
@@ -693,11 +697,14 @@ describe("the Settings row is the development build's alone", () => {
       process.env.EXPO_PUBLIC_GATEWAY_BASE_URL = "https://ns-example-ns.testnet.orama.test";
       process.env.EXPO_PUBLIC_NTFY_BASE_URL = "https://push.testnet.orama.test";
       process.env.EXPO_PUBLIC_NAMESPACE = "example-ns";
+      // The bundle's variant, as metro.config.js inlines it: held equal to the native one.
+      process.env.EXPO_PUBLIC_APP_VARIANT = "production";
       try {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const env = require("@/config/env") as typeof import("@/config/env");
         expect(env.ENV.IS_DEVELOPMENT_VARIANT).toBe(false);
       } finally {
+        process.env.EXPO_PUBLIC_APP_VARIANT = "development";
         [
           process.env.EXPO_PUBLIC_GATEWAY_BASE_URL,
           process.env.EXPO_PUBLIC_NTFY_BASE_URL,

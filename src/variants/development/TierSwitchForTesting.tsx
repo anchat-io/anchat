@@ -4,8 +4,8 @@
  * Lets the owner set his own account's TEST TIER (Free until cleared, Premium or
  * VIP for some days) to test the tier gates on the development namespace: it is the
  * tier, whatever the account's entitlement lines (an App Store sandbox line
- * included) and NFT say, until "Real tier" clears it. Rendered only when
- * `ENV.IS_DEVELOPMENT_VARIANT` (PremiumSection); the function it calls,
+ * included) and NFT say, until "Real tier" clears it. In the development app's bundle alone
+ * (`@variant/dev-tools`, drawn by PremiumSection); the function it calls,
  * serverless/subscription-tier-switch, exists on that namespace alone
  * (serverless/development-only.json) and is never deployed to any other namespace.
  *
@@ -28,7 +28,7 @@ import {
   TIER_SWITCH_MAX_DAYS,
   TIER_SWITCH_OP,
   type SwitchableTier,
-} from "@/core/use-cases/subscription/switchTier";
+} from "./switchTier";
 import { getTierDisplayName, formatExpiryDate, type Tier } from "@/features/subscription";
 
 const TIERS: Tier[] = ["FREE", "PREMIUM", "VIP"];

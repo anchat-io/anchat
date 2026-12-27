@@ -489,12 +489,18 @@ jobs:
     # On the push to main only (see "Pull requests" above).
     if: github.event_name != 'pull_request'
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    # One job per channel, side by side: the three exports are independent
-    # (each judged alone by scripts/channel-check.mjs).
+    # One job per release combination, side by side: the exports are independent
+    # (each judged alone by scripts/channel-check.mjs). The store builds are the production
+    # app; the APK is built as both, so it is judged as both: the production APK holds no
+    # developer tool, the development APK all of them (scripts/variant-scan.cjs).
     strategy:
       fail-fast: false
       matrix:
-        channel: [appstore, play, direct]
+        include:
+          - { channel: appstore, variant: production }
+          - { channel: play, variant: production }
+          - { channel: direct, variant: production }
+          - { channel: direct, variant: development }
     # One release bundle exported with Metro and scanned: about 3 minutes from
     # a cold Metro cache on a developer machine; past 20, find why.
     timeout-minutes: 20
@@ -523,8 +529,8 @@ jobs:
         # scripts/push-channel-scan.cjs). The specs test the rules; this runs
         # them on what Metro actually produces, so a resolver change that leaks
         # another channel's code fails here. JS only: no native build, no
-        # credentials, no network beyond the install. The script sets
-        # APP_VARIANT=development and the example config overlay in
+        # credentials, no network beyond the install. The step sets the variant
+        # per channel (below) and the example config overlay in
         # tests/fixtures/config (fake ids and keys; the repository holds no
         # deployment's); its own default heap is 8 GiB, more than a
         # 6 GiB runner holds, so the step states one: an export peaks at
@@ -535,6 +541,6 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=3072
           CHANNEL_CHECK_MAX_WORKERS: "2"
-          APP_VARIANT: development
+          APP_VARIANT: ${{ matrix.variant }}
           ANCHAT_CONFIG_DIR: tests/fixtures/config
         run: node scripts/channel-check.mjs ${{ matrix.channel }}

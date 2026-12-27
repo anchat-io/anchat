@@ -102,15 +102,15 @@ describe("what each channel's bundle holds of push", () => {
 
   it("channel-check judges payments and push together, and hands an .apk to the APK check", () => {
     const check = read("scripts/channel-check.mjs");
-    expect(check).toContain(
-      "return [...judgePayments(channel, files, opts), ...judgePush(channel, files)];",
+    // With the variant's developer tools beside them (scripts/variant-scan.cjs).
+    expect(check).toMatch(
+      /return \[\s*\.\.\.judgePayments\(channel, files, opts\),\s*\.\.\.judgePush\(channel, files\),\s*\.\.\.judgeVariant\(bundleVariant\(\), files\),\s*\];/,
     );
     expect(check).toContain('join(ROOT, "scripts", "push-channel-apk-check.mjs"), file, channel');
     // MUTATION: the bundle's rules over an artifact's native files — expo-camera's classes,
     // linked in the APK by design, fail a correct APK.
-    expect(check).toMatch(
-      /\.\.\.judgePush\(\s*channel,\s*files\.filter\(f => isBundle\(f\.name\)\),?\s*\)/,
-    );
+    expect(check).toContain("const bundles = files.filter(f => isBundle(f.name));");
+    expect(check).toContain("...judgePush(channel, bundles),");
     // MUTATION: the push check's failure not carried - `channel:check:artifact` passes an APK holding Firebase.
     expect(check).toContain("return ok && push.status === 0;");
     const pkg = JSON.parse(read("package.json")) as { scripts: Record<string, string> };

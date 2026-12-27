@@ -39,8 +39,7 @@ import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
 import { usePrivacyExceptions } from "@/presentation/hooks/usePrivacyExceptions";
 import { SpotlightOnboardingSheet } from "@/features/touchReveal/onboarding/SpotlightOnboardingSheet";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { ENV } from "@/config/env";
-import { TierSwitchForTesting } from "./TierSwitchForTesting";
+import { devTools } from "@/variants/devTools";
 
 interface PremiumSectionProps {
   userId?: string;
@@ -1039,10 +1038,10 @@ export function PremiumSection({
         </MotionPressable>
       </CardWrapper>
 
-      {/* The development build only: set this account's tier to test the gates
-          (the development namespace; the function exists on no other namespace). */}
-      {ENV.IS_DEVELOPMENT_VARIANT && userId && !tierLoading && (
-        <TierSwitchForTesting userId={userId} tier={tier} subscription={subscription} />
+      {/* The tier switch: in the development app's bundle alone (the function it calls exists
+          on the development namespace alone). */}
+      {devTools.TierSwitch && userId && !tierLoading && (
+        <devTools.TierSwitch userId={userId} tier={tier} subscription={subscription} />
       )}
 
       {/* Network storage quota moved to the Storage settings page (NetworkStorageCard). */}

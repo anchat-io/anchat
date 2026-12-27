@@ -105,6 +105,24 @@ const CHANNEL_DIRECTORIES = {
     "Payment code is reached only through @/channels/payments: a channel's directory is in its own build alone, and expo-iap is the store driver's (src/channels/store/expoIapDriver.ts).",
 };
 
+// The developer tools: reached only through `@/variants/devTools`, which Metro resolves per
+// variant (scripts/metro-variants.cjs). The production app's bundle leaves the development
+// directory out, so an import of it from anywhere else would fail that bundle (Metro refuses it;
+// this says why, earlier).
+const VARIANT_DIRECTORIES = {
+  group: [
+    "@/variants/development",
+    "@/variants/development/*",
+    "@/variants/production",
+    "@/variants/production/*",
+    "**/variants/development/*",
+    "**/variants/production/*",
+    "@variant/*",
+  ],
+  message:
+    "Developer tools are reached only through @/variants/devTools: the development directory is in the development app's bundle alone (scripts/metro-variants.cjs).",
+};
+
 export default [
   {
     ignores: ["node_modules/**", "android/**", "ios/**", "build/**", "dist/**"],

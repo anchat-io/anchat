@@ -27,5 +27,7 @@ declare namespace NodeJS {
   interface ProcessEnv {
     EXPO_PUBLIC_GATEWAY_BASE_URL?: string;
     EXPO_PUBLIC_NTFY_BASE_URL?: string;
+    /** The build's variant, set by metro.config.js from APP_VARIANT (never by hand). */
+    EXPO_PUBLIC_APP_VARIANT?: string;
   }
 }

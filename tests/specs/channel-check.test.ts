@@ -179,8 +179,12 @@ describe("where the check runs", () => {
     expect(release).toMatch(/"scripts\/channel-check\.mjs",\s*"--artifact",\s*out,\s*channel,/);
   });
 
-  it("in verify, for all three", () => {
-    expect(pkg.scripts["channel:check"]).toMatch(/channel-check\.mjs appstore play direct$/);
+  it("in verify, for every release combination: the three as the production app, the APK as the development app too", () => {
+    // Both directions of the developer tools' check on real bundles (scripts/variant-scan.cjs).
+    expect(pkg.scripts["channel:check"]).toBe(
+      "ANCHAT_CONFIG_DIR=tests/fixtures/config APP_VARIANT=production node scripts/channel-check.mjs appstore play direct && " +
+        "ANCHAT_CONFIG_DIR=tests/fixtures/config APP_VARIANT=development node scripts/channel-check.mjs direct",
+    );
     expect(pkg.scripts.verify).toMatch(/pnpm channel:check/);
   });
 });

@@ -20,6 +20,7 @@ describe("assertNoDevOverridesInProduction", () => {
     // MUTATION: a new override left out of the list reaches a production build unrefused.
     expect([...guard.PRODUCTION_FORBIDDEN].sort()).toEqual(
       [
+        "EXPO_PUBLIC_DEV_CREDENTIAL_LIFETIME_MS",
         "EXPO_PUBLIC_DEV_SENDER_KEY_MAX_MESSAGES",
         "EXPO_PUBLIC_DEV_SPK_GRACE_MS",
         "EXPO_PUBLIC_DEV_SPK_ROTATION_PERIOD_MS",

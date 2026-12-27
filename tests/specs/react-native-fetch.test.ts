@@ -64,6 +64,7 @@ describe("React Native's fetch is the global fetch", () => {
   it("metro.config.js sets it in the bundling process", () => {
     const out = node(LOAD_METRO_CONFIG, {
       ANCHAT_CHANNEL: "direct",
+      APP_VARIANT: "development",
       EXPO_PUBLIC_USE_RN_FETCH: undefined,
     });
     expect(JSON.parse(out)).toBe("1");
@@ -71,16 +72,22 @@ describe("React Native's fetch is the global fetch", () => {
 
   it("refuses any other value instead of building on expo/fetch", () => {
     expect(() =>
-      node(LOAD_METRO_CONFIG, { ANCHAT_CHANNEL: "direct", EXPO_PUBLIC_USE_RN_FETCH: "0" }),
+      node(LOAD_METRO_CONFIG, {
+        ANCHAT_CHANNEL: "direct",
+        APP_VARIANT: "development",
+        EXPO_PUBLIC_USE_RN_FETCH: "0",
+      }),
     ).toThrow(/EXPO_PUBLIC_USE_RN_FETCH must be "1" or unset/);
   }, 60_000);
 
   it("keys Metro's cache on it, so a transform cached under another value is never served", () => {
     const out = node(METRO_CACHE_VERSION, {
       ANCHAT_CHANNEL: "direct",
+      APP_VARIANT: "development",
       EXPO_PUBLIC_USE_RN_FETCH: undefined,
     });
-    expect(JSON.parse(out)).toMatch(/channel:direct:rnfetch:1$/);
+    // The variant after it (metro.config.js keys the cache on it too).
+    expect(JSON.parse(out)).toMatch(/channel:direct:rnfetch:1:variant:development$/);
   }, 60_000);
 
   const expoDir = realpathSync(join(ROOT, "node_modules", "expo"));

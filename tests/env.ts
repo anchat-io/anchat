@@ -10,6 +10,9 @@ process.env.EXPO_PUBLIC_GATEWAY_BASE_URL = "https://ns-anchat-unit.devnet.orama.
 // A well-formed Orama 0.3 runtime key (shape and checksum only; no gateway knows it).
 process.env.EXPO_PUBLIC_NAMESPACE = "anchat-unit";
 process.env.EXPO_PUBLIC_NTFY_BASE_URL = "https://push.devnet.orama.test";
+// The build's variant, as metro.config.js inlines it from APP_VARIANT: the suite runs as the
+// development app (stubs/expo-constants.js `extra.appVariant`), and env.ts holds the two equal.
+process.env.EXPO_PUBLIC_APP_VARIANT = "development";
 // The deployment's config overlay (scripts/deployment-config.cjs): the example
 // one in fixtures/config, whose names and keys are fake. Every reader the suite
 // loads, and every script it spawns with this environment, reads it. `pnpm

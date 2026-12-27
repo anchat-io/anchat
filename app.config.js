@@ -571,8 +571,8 @@ const config = {
   ],
   extra: {
     // Which app this build is, for the JS that runs in it (src/config/env.ts
-    // APP_VARIANT): what only the development build shows — the tier switch
-    // for testing — is gated on it, never on a guess.
+    // APP_VARIANT): what only the development build holds — its developer
+    // tools — is gated on it, never on a guess.
     appVariant: APP_VARIANT,
     // Where this build is distributed (src/config/env.ts CHANNEL).
     anchatChannel: ANCHAT_CHANNEL,

@@ -328,7 +328,41 @@ export function assertVariantNetwork(variant: AppVariant, network: OramaNetwork)
   if (problem) fail("EXPO_PUBLIC_GATEWAY_BASE_URL", `is wrong for this build: ${problem}`);
 }
 
-const APP_VARIANT = parseAppVariant(Constants.expoConfig?.extra?.appVariant);
+/**
+ * The bundle's variant against the native shell's. `bundle` is the build constant the bundler
+ * inlined (`EXPO_PUBLIC_APP_VARIANT`, set by metro.config.js from APP_VARIANT): it decided which
+ * developer tools the bundle holds. `native` is the shell's `extra.appVariant` (app.config.js). A
+ * shell made for the other variant around this bundle fails at launch, by name. Pure.
+ */
+export function assertNativeVariant(bundle: AppVariant, native: unknown): void {
+  const shell = parseAppVariant(native);
+  if (shell !== bundle) {
+    throw new Error(
+      `[env] this bundle was built for the ${bundle} app and runs in a ${shell} app ` +
+        `(app.config.js extra.appVariant): rebuild the native project for APP_VARIANT=${bundle}.`,
+    );
+  }
+}
+
+/**
+ * The bundle's variant, the build constant metro.config.js inlines from APP_VARIANT. Missing, the
+ * bundle was not made by this project's Metro config (or a test did not set it): said as that,
+ * not as a bad value. Pure.
+ */
+export function parseBundleAppVariant(value: unknown): AppVariant {
+  if (value === undefined) {
+    throw new Error(
+      "[env] EXPO_PUBLIC_APP_VARIANT is missing: metro.config.js sets it from APP_VARIANT for " +
+        "every bundle, so this bundle was made without it (a test sets it in tests/env.ts).",
+    );
+  }
+  return parseAppVariant(value);
+}
+
+// MUTATION: the variant read from the native config alone — a bundle built for the other
+// variant runs with its developer tools under the wrong app.
+const APP_VARIANT = parseBundleAppVariant(process.env.EXPO_PUBLIC_APP_VARIANT);
+assertNativeVariant(APP_VARIANT, Constants.expoConfig?.extra?.appVariant);
 const CHANNEL = parseChannel(Constants.expoConfig?.extra?.anchatChannel);
 const STORE_PAGE = parseStorePage(Constants.expoConfig?.extra?.storePage);
 const LINK_HOST = parseLinkHost(Constants.expoConfig?.extra?.linkHost);

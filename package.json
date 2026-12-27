@@ -58,7 +58,7 @@
     "glog-receipt-key": "node scripts/with-deployment.mjs glog-receipt-key.mjs",
     "go:vet": "node --no-warnings scripts/go-vet-serverless.mjs",
     "go:test": "node --no-warnings scripts/go-test-serverless.mjs",
-    "channel:check": "ANCHAT_CONFIG_DIR=tests/fixtures/config APP_VARIANT=development node scripts/channel-check.mjs appstore play direct",
+    "channel:check": "ANCHAT_CONFIG_DIR=tests/fixtures/config APP_VARIANT=production node scripts/channel-check.mjs appstore play direct && ANCHAT_CONFIG_DIR=tests/fixtures/config APP_VARIANT=development node scripts/channel-check.mjs direct",
     "channel:check:artifact": "node scripts/channel-check.mjs --artifact",
     "notices": "node scripts/third-party-notices.mjs",
     "notices:check": "node scripts/third-party-notices.mjs --check",

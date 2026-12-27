@@ -1,9 +1,11 @@
 /**
  * Proves on the produced bundle (and on a built app) that a channel holds only
  * its own payment code and only its own push
- * transport (APNs / FCM / ntfy). The rules are
- * `scripts/channel-scan.cjs` and `scripts/push-channel-scan.cjs`; this file only
- * produces and reads the bytes.
+ * transport (APNs / FCM / ntfy), and that the variant (APP_VARIANT) holds only its
+ * own developer tools: none in the production app. The rules are
+ * `scripts/channel-scan.cjs`, `scripts/push-channel-scan.cjs` and
+ * `scripts/variant-scan.cjs`; this file only produces and reads the bytes. Every
+ * mode needs APP_VARIANT, like every build.
  *
  *   node scripts/channel-check.mjs <channel> [<channel> ...]
  *       Exports each channel's JS bundle for its platform, in release mode
@@ -30,10 +32,26 @@ import { join } from "node:path";
 const require = createRequire(import.meta.url);
 const { judge: judgePayments, rulesFor, RULES } = require("./channel-scan.cjs");
 const { judgeBundle: judgePush } = require("./push-channel-scan.cjs");
+const { judgeVariant, variantRulesFor } = require("./variant-scan.cjs");
 
-/** Payments and push: one list of findings per build. */
+/** The variant the bundle was built for: the build's own APP_VARIANT, no default. */
+function bundleVariant() {
+  const variant = process.env.APP_VARIANT;
+  try {
+    variantRulesFor(variant);
+  } catch {
+    fail(`APP_VARIANT must be development or production (got ${JSON.stringify(variant)})`);
+  }
+  return variant;
+}
+
+/** Payments, push and the variant's developer tools: one list of findings per build. */
 function judge(channel, files, opts) {
-  return [...judgePayments(channel, files, opts), ...judgePush(channel, files)];
+  return [
+    ...judgePayments(channel, files, opts),
+    ...judgePush(channel, files),
+    ...judgeVariant(bundleVariant(), files),
+  ];
 }
 
 const ROOT = process.cwd();
@@ -58,7 +76,7 @@ function readFiles(dir, filter) {
 
 function report(channel, what, findings) {
   if (findings.length === 0) {
-    console.log(`[channel-check] ${channel}: ${what} is clean`);
+    console.log(`[channel-check] ${channel} (${process.env.APP_VARIANT}): ${what} is clean`);
     return true;
   }
   for (const f of findings) {
@@ -75,7 +93,7 @@ function report(channel, what, findings) {
 const isBundle = path => /\.(js|hbc|bundle|jsbundle)$/.test(path);
 
 function exportChannel(channel) {
-  if (!process.env.APP_VARIANT) fail("APP_VARIANT is not set (development or production)");
+  bundleVariant();
   const { platform } = rulesFor(channel);
   const out = mkdtempSync(join(tmpdir(), `channel-check-${channel}-`));
   const run = spawnSync(
@@ -131,12 +149,12 @@ function checkArtifact(file, channel) {
     // APK, plugins/withChannel.js; the anchat-ntfy WakeTransport enum's
     // "AnchatFcm"), and the APK's native push is push-channel-apk-check's below.
     // Read over every file, a correct APK failed.
+    const bundles = files.filter(f => isBundle(f.name));
     const ok = report(channel, file, [
       ...judgePayments(channel, files, { native: true }),
-      ...judgePush(
-        channel,
-        files.filter(f => isBundle(f.name)),
-      ),
+      ...judgePush(channel, bundles),
+      // The developer tools are the JS bundle's (native code names none of them).
+      ...judgeVariant(bundleVariant(), bundles),
     ]);
     if (!file.endsWith(".apk")) return ok;
     // The APK's push rules need its manifest and the classes it defines, not a

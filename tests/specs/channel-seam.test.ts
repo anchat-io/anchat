@@ -135,7 +135,7 @@ describe("Metro resolves the payment code per channel", () => {
     // The config overlay's pins (`@deployment/<name>`) are resolved first, every
     // other name by the channel's resolver (tests/specs/deployment-config.test.ts).
     expect(config).toMatch(
-      /resolveRequest: deploymentResolveRequest\(\s*channelResolveRequest\(__dirname, ANCHAT_CHANNEL/,
+      /resolveRequest: deploymentResolveRequest\(\s*variantResolveRequest\(\s*__dirname,\s*APP_VARIANT,\s*channelResolveRequest\(__dirname, ANCHAT_CHANNEL/,
     );
     // MUTATION: no channel in the cache key - a cached transform crosses channels.
     expect(config).toMatch(/config\.cacheVersion = .*channel:\$\{ANCHAT_CHANNEL\}/);

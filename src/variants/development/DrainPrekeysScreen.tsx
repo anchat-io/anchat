@@ -7,8 +7,8 @@
  * a server pool below its low-water mark. The door's claim budget stops a run
  * after a set number of claims an hour; the screen keeps the count claimed so far
  * for the chosen device and pool (in memory, for as long as it is open), so the
- * next run claims only what is left. The route (`settings/drain-prekeys`) and the
- * Settings row exist for the development variant alone.
+ * next run claims only what is left. The route (`dev-tools/drain-prekeys`) and the
+ * Settings row exist in the development app's bundle alone (`scripts/metro-variants.cjs`).
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -28,8 +28,8 @@ import {
   fetchesToCrossLowWater,
   type DrainOutcome,
   type DrainPool,
-} from "@/core/use-cases/devTools/drainPrekeys";
-import { listDrainTargets } from "@/core/use-cases/devTools/drainTargets";
+} from "./drainPrekeys";
+import { listDrainTargets } from "./drainTargets";
 
 const POOLS: DrainPool[] = ["msg", "call"];
 const HEADER_CLEARANCE = 72;

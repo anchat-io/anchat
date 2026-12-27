@@ -20,6 +20,9 @@ module.exports = {
     "^@channel/push$": resolve(APP, "src/channels/direct/push.ts"),
     // The QR scanner, the same way (src/channels/qr.ts).
     "^@channel/qr$": resolve(APP, "src/channels/direct/qr.tsx"),
+    // The build's developer tools, which Metro resolves per variant (scripts/metro-variants.cjs).
+    // The suite runs as the development app (stubs/expo-constants.js), so the real ones.
+    "^@variant/dev-tools$": resolve(APP, "src/variants/development/devTools.tsx"),
     // The pinned keys, which Metro resolves from the deployment's config overlay
     // (scripts/deployment-config.cjs). The suite reads the example overlay in
     // fixtures/config, whose keys are derived from fixed public seeds and pin

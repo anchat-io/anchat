@@ -96,7 +96,7 @@ const FROZEN_ALLOWLIST: Readonly<Record<string, readonly Kind[]>> = {
   "features/settings/components/PremiumSection/RedeemGiftCode.tsx": ["TouchableOpacity"],
   "features/settings/screens/BlockedGroupsScreen.tsx": ["TouchableOpacity"],
   "features/settings/screens/BlockedUsersScreen.tsx": ["TouchableOpacity"],
-  "features/settings/screens/DrainPrekeysScreen.tsx": ["TouchableOpacity"],
+  "variants/development/DrainPrekeysScreen.tsx": ["TouchableOpacity"],
   "features/settings/screens/MyDevicesScreen.tsx": ["TouchableOpacity"],
   "features/settings/screens/PermissionsScreen.tsx": ["TouchableOpacity"],
   "features/settings/screens/StorageScreen.tsx": ["TouchableOpacity", "duration"],

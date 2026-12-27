@@ -13,7 +13,7 @@ import {
   drainPrekeys,
   fetchesToCrossLowWater,
   type DrainPool,
-} from "@/core/use-cases/devTools/drainPrekeys";
+} from "@/variants/development/drainPrekeys";
 import { RpcError } from "@/infrastructure/sync/types";
 import {
   DoorClaimMalformedError,
@@ -75,7 +75,7 @@ describe("the count crosses the low-water mark, from prekeyPools.json", () => {
   });
 
   it("holds no pool literal of its own", () => {
-    const src = read("src/core/use-cases/devTools/drainPrekeys.ts");
+    const src = read("src/variants/development/drainPrekeys.ts");
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
     expect(src).toMatch(/from "@\/data\/crypto\/v2\/prekeyPools\.json"/);
     expect(code).not.toMatch(/\b(81|21|100|30|20|10)\b/);
@@ -98,7 +98,7 @@ describe("the pools the tool offers are the pools a door claims from", () => {
     expect(claim).toMatch(/PrekeyLowWakeOps\(userID, deviceID, pool\)/);
     expect(claim).toMatch(/SendPrekeyLowWake\(userID, deviceID\)/);
     expect(claim).toMatch(/oweLowWake\(userID, deviceID, pool\)/);
-    const screen = read("src/features/settings/screens/DrainPrekeysScreen.tsx");
+    const screen = read("src/variants/development/DrainPrekeysScreen.tsx");
     expect(screen).toMatch(/const POOLS: DrainPool\[\] = \["msg", "call"\];/);
   });
 });
@@ -312,9 +312,9 @@ describe("the door claim keeps nothing (makeDoorPrekeyClaimOnly)", () => {
 
 describe("what is claimed is not kept", () => {
   const FILES = [
-    "src/core/use-cases/devTools/drainPrekeys.ts",
-    "src/core/use-cases/devTools/drainTargets.ts",
-    "src/features/settings/screens/DrainPrekeysScreen.tsx",
+    "src/variants/development/drainPrekeys.ts",
+    "src/variants/development/drainTargets.ts",
+    "src/variants/development/DrainPrekeysScreen.tsx",
   ];
 
   it("the run's only dependencies are the claim port, progress and the signal", async () => {
@@ -348,31 +348,39 @@ describe("what is claimed is not kept", () => {
   });
 });
 
-describe("the row and the route are the development build's alone", () => {
-  it("the Settings row is drawn only under the development gate, once", () => {
-    const src = read("src/features/settings/screens/SettingsScreen.tsx");
-    // MUTATION: the gate dropped, or on __DEV__.
-    expect(src).toMatch(
-      /\{ENV\.IS_DEVELOPMENT_VARIANT && \(\s*<SettingsCard[^>]*?label="Drain a contact's prekeys \(testing\)"/s,
-    );
-    expect(src.match(/drain-prekeys/g)).toHaveLength(1);
+describe("the row and the route are the development app's alone", () => {
+  it("the development app's tools draw the row; the production app's hold none", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const prod = require("@/variants/production/devTools").devTools;
+    // MUTATION: a row in the production app's tools — the screen is one tap away in a store build.
+    expect(prod.SettingsRows).toBeNull();
+    // The development app's tools (a .tsx the suite does not load): their rows, by source.
+    const rows = read("src/variants/development/devTools.tsx");
+    expect(rows).toMatch(/^export const devTools: DevTools = \{[\s\S]*?\n {2}SettingsRows,\n/m);
+    expect(rows).toContain(`label: "Drain a contact's prekeys (testing)"`);
+    expect(rows).toContain(`route: "/dev-tools/drain-prekeys"`);
   });
 
-  it("the route answers a store build with a redirect, before the screen", () => {
-    const src = read("src/app/settings/drain-prekeys.tsx");
-    expect(src).toMatch(/if \(!ENV\.IS_DEVELOPMENT_VARIANT\) return <Redirect/);
-    expect(src.indexOf("IS_DEVELOPMENT_VARIANT")).toBeLessThan(src.indexOf("<DrainPrekeysScreen"));
+  it("the route is in the developer routes, which the production app's bundle leaves out", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const variants = require("../../scripts/metro-variants.cjs");
+    const route = join(ROOT, "src/app/dev-tools/drain-prekeys.tsx");
+    const blocked = (variant: string) =>
+      variants.variantBlockList(ROOT, variant).some((r: RegExp) => r.test(route));
+    // MUTATION: the route outside the blocked directory — it exists in a store build.
+    expect(blocked("production")).toBe(true);
+    expect(blocked("development")).toBe(false);
+    expect(read("src/app/dev-tools/drain-prekeys.tsx")).toMatch(/<DrainPrekeysScreen \/>/);
   });
 
   it("nothing else routes to the screen or imports it", () => {
     const users = filesUnder("src", /\.(ts|tsx)$/).filter(
       p =>
-        !p.endsWith("DrainPrekeysScreen.tsx") &&
-        /DrainPrekeysScreen|settings\/drain-prekeys/.test(read(p)),
+        !p.endsWith("DrainPrekeysScreen.tsx") && /DrainPrekeysScreen|drain-prekeys/.test(read(p)),
     );
     expect(users.sort()).toEqual([
-      "src/app/settings/drain-prekeys.tsx",
-      "src/features/settings/screens/SettingsScreen.tsx",
+      "src/app/dev-tools/drain-prekeys.tsx",
+      "src/variants/development/devTools.tsx",
     ]);
   });
 
@@ -395,14 +403,17 @@ describe("the row and the route are the development build's alone", () => {
       process.env.EXPO_PUBLIC_GATEWAY_BASE_URL = "https://ns-example-ns.testnet.orama.test";
       process.env.EXPO_PUBLIC_NTFY_BASE_URL = "https://push.testnet.orama.test";
       process.env.EXPO_PUBLIC_NAMESPACE = "example-ns";
-      let mod: typeof import("@/core/use-cases/devTools/drainPrekeys");
+      // The bundle's variant, as metro.config.js inlines it: held equal to the native one.
+      process.env.EXPO_PUBLIC_APP_VARIANT = "production";
+      let mod: typeof import("@/variants/development/drainPrekeys");
       try {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        mod = require("@/core/use-cases/devTools/drainPrekeys");
+        mod = require("@/variants/development/drainPrekeys");
       } finally {
         process.env.EXPO_PUBLIC_GATEWAY_BASE_URL = saved.gateway;
         process.env.EXPO_PUBLIC_NTFY_BASE_URL = saved.ntfy;
         process.env.EXPO_PUBLIC_NAMESPACE = saved.namespace;
+        process.env.EXPO_PUBLIC_APP_VARIANT = "development";
       }
       // MUTATION: the gate dropped, or moved after the first claim.
       const s = scriptedClaim(() => CLAIMED);
