@@ -8,6 +8,12 @@
  * tells JavaScript where the audio really goes. It never calls `setActive`.
  * Every call here only enqueues native work, in the order it was made.
  *
+ * Every call names the call by its CallKit UUID, the one the CallKeep service
+ * started or presented it under (a group ring's is not its call id). The native
+ * side keeps each call's audio from CallKit's start or answer to CallKit's end:
+ * JavaScript never ends a call here. Said before CallKit started the call, an
+ * attribute is kept and applies when it does.
+ *
  * A build without the module throws at the first call: nothing answers "fine"
  * for "could not ask".
  */
@@ -51,11 +57,10 @@ export interface CallAudioSubscription {
 }
 
 interface NativeAnchatCallAudio {
-  prepare(isVideo: boolean): void;
-  release(): void;
-  setRoute(route: WantedCallRoute): void;
-  startRingback(): void;
-  stopRingback(): void;
+  prepare(callUUID: string, isVideo: boolean): void;
+  setRoute(callUUID: string, route: WantedCallRoute): void;
+  startRingback(callUUID: string): void;
+  stopRingback(callUUID: string): void;
   addListener(
     event: "routeChanged",
     listener: (e: CallRouteChangedEvent) => void,
@@ -83,33 +88,28 @@ function native(): NativeAnchatCallAudio {
 }
 
 /**
- * A call is starting: record its type (video defaults to the speaker, voice to the
- * earpiece) and configure the session without activating it. Safe to repeat.
+ * The call's type (video defaults to the speaker, voice to the earpiece); the
+ * session is configured for it without being activated. Safe to repeat.
  */
-export function prepareCallAudio(isVideo: boolean): void {
-  native().prepare(isVideo);
-}
-
-/** The call is over: forget it and stop watching the route. Idempotent. */
-export function releaseCallAudio(): void {
-  native().release();
+export function prepareCallAudio(callUUID: string, isVideo: boolean): void {
+  native().prepare(callUUID, isVideo);
 }
 
 /** The route the user (or the call's default) wants; applied now if the session is active. */
-export function setCallAudioRoute(route: WantedCallRoute): void {
-  native().setRoute(route);
+export function setCallAudioRoute(callUUID: string, route: WantedCallRoute): void {
+  native().setRoute(callUUID, route);
 }
 
 /**
  * Loop the outgoing ringback on the call session. Asked before CallKit activated the
  * session, it is remembered and starts on activation.
  */
-export function startCallRingback(): void {
-  native().startRingback();
+export function startCallRingback(callUUID: string): void {
+  native().startRingback(callUUID);
 }
 
-export function stopCallRingback(): void {
-  native().stopRingback();
+export function stopCallRingback(callUUID: string): void {
+  native().stopRingback(callUUID);
 }
 
 export function onCallRouteChanged(

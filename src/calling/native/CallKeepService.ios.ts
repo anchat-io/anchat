@@ -967,12 +967,21 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
    * Previously we passed the call's own UUID as handle by mistake, which
    * surfaced "Social profile <uuid>" in iOS Recents.
    */
-  startCall(callId: string, calleeName: string, hasVideo: boolean = false): string {
+  startCall(callId: string, calleeName: string, hasVideo: boolean = false): string | null {
     // Dedup: a single outgoing call must map to one CallKit UUID even if the
     // audio controller's ensureSession is reached more than once.
     const existing = this.getCallByCallId(callId);
     if (existing) {
       return existing.callUUID;
+    }
+    // A group call's id (32 hex) is no CallKit UUID, and CallKit given one throws
+    // natively. Every group call has a CallKit call of its own before it gets here:
+    // its ring's (presentIncomingCall, the VoIP push), or the 1:1 call it grew from
+    // (whose id the call's native id is). One reaching here has neither, and no
+    // CallKit call is made up for it.
+    if (!CALLKIT_UUID.test(callId)) {
+      logger.warn("call.callkit_start_refused", { callId, why: "not_a_callkit_uuid" });
+      return null;
     }
 
     // callId is the canonical CallKit UUID (see handleVoIPNotification / AppDelegate).

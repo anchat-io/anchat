@@ -55,6 +55,13 @@ export interface CallAudioDriver {
    */
   ensureSession(ctx: CallAudioContext, route: AudioRoute): void;
 
+  /**
+   * A call that is not the live one ended (a newer call took its place): end its
+   * native call, touching neither the shared audio nor the live call's tones.
+   * iOS: CallKit's end of that call. Absent on Android.
+   */
+  endBehind?(ctx: CallAudioContext, reason: CallEndReason): void;
+
   /** Mark the call connected (iOS: CallKit setCurrentCallActive). No-op on Android. */
   reportConnected(ctx: CallAudioContext): void;
 

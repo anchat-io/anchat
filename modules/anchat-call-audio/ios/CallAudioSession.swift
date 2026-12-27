@@ -3,12 +3,6 @@ import Foundation
 import os
 import WebRTC
 
-/// What the user wants to hear the call from.
-enum WantedRoute: String {
-  case speaker
-  case earpiece
-}
-
 /// Where the audio actually goes now (the first output of the current route).
 enum OutputKind: String {
   case speaker
@@ -36,13 +30,23 @@ enum OutputKind: String {
 
 /// The notifications patches/react-native-callkeep.patch posts from CallKit's
 /// own callbacks. The names are shared with the patch (a spec holds them equal):
-/// the activation never goes through JavaScript, which may not be running yet
-/// when CallKit activates the session of a call answered from the lock screen
-/// after a cold start from a VoIP push.
+/// none goes through JavaScript, which may not be running yet when CallKit
+/// activates the session of a call answered from the lock screen after a cold
+/// start from a VoIP push. The call notifications carry the call's CallKit UUID
+/// (`CallKitNote.callUUIDKey`); the activation and deactivation name no call.
 extension Notification.Name {
   static let configureForCall = Notification.Name("io.anchat.callaudio.configureForCall")
+  static let callKitCallEnded = Notification.Name("io.anchat.callaudio.callEnded")
+  static let callKitCallHeld = Notification.Name("io.anchat.callaudio.callHeld")
+  static let callKitProviderReset = Notification.Name("io.anchat.callaudio.providerReset")
   static let callKitDidActivate = Notification.Name("io.anchat.callaudio.didActivate")
   static let callKitDidDeactivate = Notification.Name("io.anchat.callaudio.didDeactivate")
+}
+
+/// The `userInfo` keys of the call notifications, shared with the patch.
+enum CallKitNote {
+  static let callUUIDKey = "callUUID"
+  static let onHoldKey = "onHold"
 }
 
 /**
@@ -60,6 +64,12 @@ extension Notification.Name {
  *  - Nothing here calls `setActive`: CallKit activates and deactivates the session.
  *  - The route observer acts only for a live call on an active session, so it is
  *    disarmed when the call ends and nothing re-applies a route after it.
+ *  - A call's audio state lives in `ledger`, by CallKit UUID, from CallKit's start
+ *    or answer to CallKit's end. CallKit, through the callkeep patch, is the only
+ *    source of a call's life; JavaScript adds attributes and never ends a call
+ *    here. A deactivation forgets nothing: CallKit may deliver one late, after the
+ *    next call was answered. A start or answer that arrives after CallKit's end
+ *    of the same call registers nothing.
  *
  * Proximity (the screen going dark at the ear): nothing is added on purpose.
  * CallKit with the voiceChat mode may already handle it; the device test decides.
@@ -77,22 +87,24 @@ final class CallAudioSession {
   private var installed = false
   private let installLock = NSLock()
 
-  /// A call is in progress (prepared, configured or activated, and not released).
-  private var callLive = false
-  private var prepared = false
-  private var isVideo = false
-  private var sessionActive = false
-  private var desired: WantedRoute = .earpiece
+  /// The calls, by CallKit UUID, and whether CallKit's session is active.
+  private var ledger = CallLedger()
   private var lastEmitted: OutputKind?
   private var ringback: AVAudioPlayer?
-  private var ringbackWanted = false
   /// Whether iOS reports `.defaultToSpeaker` back in `categoryOptions`; assumed
   /// until a write proves it does not (then it is not compared, so a category
   /// change cannot loop on an option the session never shows).
   private var reportsDefaultToSpeaker = true
-  /// The rate a Bluetooth headset runs the call at, held for the rest of the call
-  /// (see `holdHeadsetRate`); nil before one is seen and after the call.
-  private var heldSampleRate: Double?
+
+  /// A call is in progress: CallKit started or answered it and has not ended it.
+  private var callLive: Bool { !ledger.isEmpty }
+  private var sessionActive: Bool { ledger.sessionActive }
+  /// The current call's type and route (`CallLedger.current`); a voice call's
+  /// when there is none.
+  private var isVideo: Bool { ledger.current?.isVideo ?? false }
+  private var desired: WantedRoute { ledger.current?.desired ?? .earpiece }
+  /// The rate a Bluetooth headset runs the current call at (see `holdHeadsetRate`).
+  private var heldSampleRate: Double? { ledger.current?.heldSampleRate }
 
   // MARK: - Installation
 
@@ -131,6 +143,9 @@ final class CallAudioSession {
         })
     }
     add(.configureForCall) { $0.handleConfigureForCall }
+    add(.callKitCallEnded) { $0.handleCallEnded }
+    add(.callKitCallHeld) { $0.handleCallHeld }
+    add(.callKitProviderReset) { $0.handleProviderReset }
     add(.callKitDidActivate) { $0.handleDidActivate }
     add(.callKitDidDeactivate) { $0.handleDidDeactivate }
     add(AVAudioSession.routeChangeNotification) { $0.handleRouteChange }
@@ -200,18 +215,16 @@ final class CallAudioSession {
 
   // MARK: - The calls JavaScript makes
 
-  /// A call is starting: remember its type and default route, and configure the
-  /// session WITHOUT activating it. Safe to repeat for the same call; if CallKit
-  /// already activated the session (an answered call), the change lands at once.
-  func prepare(isVideo: Bool) {
+  /// The call's type. Said before CallKit started or answered the call, it is
+  /// kept and becomes the call's record then; for the current call, the session
+  /// is configured at once (without activating it), and if CallKit already
+  /// activated it (an answered call) the change lands at once. Safe to repeat.
+  func prepare(callUUID: String, isVideo: Bool) {
     queue.async {
-      if !self.prepared || self.isVideo != isVideo {
-        self.isVideo = isVideo
-        self.desired = self.defaultRoute
-        self.lastEmitted = nil
-      }
-      self.prepared = true
-      self.callLive = true
+      guard let id = self.callID(callUUID, operation: "prepare") else { return }
+      let typeChanged = self.ledger.record(id).map { $0.isVideo != isVideo } ?? false
+      guard self.ledger.setType(id, isVideo: isVideo), self.ledger.isCurrent(id) else { return }
+      if typeChanged { self.lastEmitted = nil }
       RTCAudioSessionConfiguration.setWebRTC(self.configuration())
       self.locked {
         self.applyConfiguration()
@@ -220,32 +233,16 @@ final class CallAudioSession {
     }
   }
 
-  /// The call is over: forget it. `sessionActive` stays as CallKit left it; its
-  /// deactivation notification clears it. Idempotent, and needed because a call
-  /// can end without CallKit ever activating the session (a declined call).
-  func release() {
-    queue.async {
-      self.stopRingbackNow()
-      self.ringbackWanted = false
-      self.callLive = false
-      self.prepared = false
-      self.isVideo = false
-      self.desired = .earpiece
-      self.lastEmitted = nil
-      RTCAudioSessionConfiguration.setWebRTC(self.configuration())
-      if !self.sessionActive { self.locked { self.returnToSystemDefault() } }
-    }
-  }
-
   /// The user's choice (or the call's default). Before activation it is only
   /// remembered; activation applies it.
-  func setRoute(_ route: String) {
+  func setRoute(callUUID: String, route: String) {
     queue.async {
+      guard let id = self.callID(callUUID, operation: "setRoute") else { return }
       guard let wanted = WantedRoute(rawValue: route) else {
         self.fail("setRoute", message: "unknown route \(route)")
         return
       }
-      self.desired = wanted
+      guard self.ledger.setRoute(id, wanted), self.ledger.isCurrent(id) else { return }
       RTCAudioSessionConfiguration.setWebRTC(self.configuration())
       guard self.sessionActive else { return }
       // A video call's earpiece is another mode (and back), which clears the
@@ -258,67 +255,144 @@ final class CallAudioSession {
     }
   }
 
+  /// A UUID JavaScript gave: the one CallKit knows the call by.
+  private func callID(_ callUUID: String, operation: String) -> UUID? {
+    guard let id = UUID(uuidString: callUUID) else {
+      fail(operation, message: "not a CallKit UUID")
+      return nil
+    }
+    return id
+  }
+
   // MARK: - CallKit's moments (posted by the callkeep patch)
 
-  /// CallKit is about to bring a call's audio up (start, answer, activation):
-  /// configure the session without activating it. The call type is the last
-  /// `prepare` if JavaScript ran, voice otherwise; `prepare` converges it later.
+  /// The call a CallKit notification names.
+  private func callID(_ note: Notification) -> UUID? {
+    guard let raw = note.userInfo?[CallKitNote.callUUIDKey] as? String, let id = UUID(uuidString: raw)
+    else {
+      fail(note.name.rawValue, message: "the notification names no call")
+      return nil
+    }
+    return id
+  }
+
+  /// CallKit is about to bring a call's audio up (start or answer): register the
+  /// call and configure the session without activating it. The call type is what
+  /// JavaScript said if it ran, voice otherwise; `prepare` converges it later. On
+  /// a session CallKit still holds active, no activation is coming for this call:
+  /// its route and WebRTC's audio start here. A call CallKit ended before its
+  /// start or answer arrived is not registered, and nothing is written: said once,
+  /// by name.
   private func handleConfigureForCall(_ note: Notification) {
-    callLive = true
-    if !prepared { desired = defaultRoute }
+    guard let id = callID(note) else { return }
+    let endedFirst = ledger.hasEnded(id)
+    let plan = ledger.configureForCall(id)
+    if endedFirst {
+      trace("refused", ["what": "configure-after-end"])
+      log.notice("call.audio_configure_after_end: the call had ended, nothing registered or configured")
+      return
+    }
     RTCAudioSessionConfiguration.setWebRTC(configuration())
-    locked { applyConfiguration() }
+    locked {
+      if plan.writeConfiguration { applyConfiguration() }
+      if plan.writeRoute { applyRoute() }
+    }
+    // Outside the lock: enabling the audio unit makes WebRTC take the same lock.
+    if let enabled = plan.audioEnabled { rtc.isAudioEnabled = enabled }
+    // The ringback starts only on CallKit's activation, never here: a session
+    // marked active may be stale. Only a ringback the call does not want stops.
+    if ledger.current?.ringbackWanted != true { stopRingbackNow() }
     logState(event: "configured", reason: "-")
   }
 
-  /// CallKit activated the session: configure it, give it to WebRTC, let WebRTC
-  /// start its audio unit, and put the wanted route on it.
+  /// CallKit activated the session: give it to WebRTC, let WebRTC start its audio
+  /// unit for a registered call, and put the wanted route on it.
   private func handleDidActivate(_ note: Notification) {
-    callLive = true
-    sessionActive = true
-    if !prepared { desired = defaultRoute }
+    let plan = ledger.didActivate()
     // Nothing is written to the session CallKit just activated: its category was
     // configured at start or answer, and CallKit sets its options on activation.
     // Rewriting it here left the session with an empty "allowed port types" list
     // and CallKit's speaker button dark (see the callkeep patch). WebRTC is
     // told the session as it now stands, so starting its audio unit writes nothing.
+    // The one exception is named and traced: `enforceConfigurationAtActivation`.
     RTCAudioSessionConfiguration.setWebRTC(configuration())
     locked {
+      enforceConfigurationAtActivation()
       rtc.audioSessionDidActivate(AVAudioSession.sharedInstance())
-      if desired == .speaker { applyRoute() }
+      if plan.writeRoute { applyRoute() }
       holdHeadsetRate()
     }
     // Outside the lock: enabling the audio unit makes WebRTC take the same lock.
-    rtc.isAudioEnabled = true
+    if plan.restartAudio { rtc.isAudioEnabled = false }
+    if let enabled = plan.audioEnabled { rtc.isAudioEnabled = enabled }
     startRingbackIfWanted()
     logState(event: "activated", reason: "-")
     emitRoute(reason: "activated")
   }
 
-  /// CallKit deactivated the session (the call ended, or it was interrupted and
-  /// will be activated again).
+  /// Caller holds the lock. CallKit activated the session for a registered call,
+  /// yet the category on it is not ours (with every call kept until CallKit ends
+  /// it, this is not expected to happen). Without our category the session
+  /// records nothing, so the configuration is written, even though this is a write
+  /// after activation, and it is said by name in the trace and the log.
+  private func enforceConfigurationAtActivation() {
+    guard callLive, !categoryStands() else { return }
+    trace("enforced", ["what": "configuration-at-activation", "category": rtc.category, "mode": rtc.mode])
+    log.error(
+      "activated for a call without our category (\(self.rtc.category, privacy: .public)): configuration written"
+    )
+    RTCAudioSessionConfiguration.setWebRTC(configuration())
+    applyConfiguration()
+  }
+
+  /// CallKit deactivated the session: the call ended, or it was held or
+  /// interrupted and will be activated again. The calls stay as they are; only a
+  /// session with no call left goes back to the system default.
   private func handleDidDeactivate(_ note: Notification) {
-    sessionActive = false
-    // A call JS prepared is ended by JS's `release()`, so a hold keeps the call
-    // and the user's route. A call JS never prepared (declined or missed with no
-    // JS running) has no `release()` coming: CallKit deactivating is the fact that
-    // it is over, so it is forgotten here and the next one starts clean.
-    if !prepared {
-      callLive = false
-      isVideo = false
-      desired = .earpiece
-      ringbackWanted = false
-    }
+    let plan = ledger.didDeactivate()
     stopRingbackNow()
-    rtc.isAudioEnabled = false
+    if let enabled = plan.audioEnabled { rtc.isAudioEnabled = enabled }
     rtc.audioSessionDidDeactivate(AVAudioSession.sharedInstance())
     lastEmitted = nil
-    heldSampleRate = nil
-    if !callLive { locked { returnToSystemDefault() } }
+    if plan.returnToSystemDefault { locked { returnToSystemDefault() } }
     logState(event: "deactivated", reason: "-")
   }
 
-  /// Caller holds the lock; only once the call is over (released and deactivated).
+  /// CallKit ended the call (any end: the user, JavaScript, the AppDelegate with
+  /// no JavaScript, End & Accept). Its record goes; with no call left, the audio
+  /// stops, and the session goes back to the system default now if it is
+  /// inactive, at the deactivation that follows otherwise.
+  private func handleCallEnded(_ note: Notification) {
+    guard let id = callID(note) else { return }
+    carryRemoval(ledger.callEnded(id), event: "ended")
+  }
+
+  /// CallKit dropped every call.
+  private func handleProviderReset(_ note: Notification) {
+    carryRemoval(ledger.providerReset(), event: "provider-reset")
+  }
+
+  private func carryRemoval(_ plan: SessionPlan, event: String) {
+    if let enabled = plan.audioEnabled { rtc.isAudioEnabled = enabled }
+    if !callLive { lastEmitted = nil }
+    RTCAudioSessionConfiguration.setWebRTC(configuration())
+    if plan.returnToSystemDefault { locked { returnToSystemDefault() } }
+    syncRingback()
+    logState(event: event, reason: "-")
+  }
+
+  /// CallKit held or resumed the call. Its record, route included, is kept; the
+  /// session follows CallKit's own deactivation and activation.
+  private func handleCallHeld(_ note: Notification) {
+    guard let id = callID(note) else { return }
+    let held = (note.userInfo?[CallKitNote.onHoldKey] as? NSNumber)?.boolValue ?? false
+    _ = ledger.callHeld(id, held)
+    RTCAudioSessionConfiguration.setWebRTC(configuration())
+    syncRingback()
+    logState(event: held ? "held" : "resumed", reason: "-")
+  }
+
+  /// Caller holds the lock; only once the last call is over (ended and deactivated).
   /// The session goes back to the system's default category and mode, as a process
   /// that never made a call has it, so the next call's configuration CHANGES the
   /// category and the mode again. A second call that found PlayAndRecord/VoiceChat
@@ -353,26 +427,37 @@ final class CallAudioSession {
 
   // MARK: - Ringback
 
-  /// Outgoing ringback, looped on the session CallKit activated. Asked while the
-  /// session is not active yet, it is remembered and starts on activation:
-  /// AVAudioPlayer would activate an inactive session by itself, which is not ours
-  /// to do.
-  func startRingback() {
+  /// Outgoing ringback, looped on the session CallKit activated for the call.
+  /// Asked before that, it is remembered and starts on activation: AVAudioPlayer
+  /// would activate an inactive session by itself, which is not ours to do.
+  func startRingback(callUUID: String) {
     queue.async {
-      self.ringbackWanted = true
-      if self.sessionActive { self.startRingbackIfWanted() }
+      guard let id = self.callID(callUUID, operation: "startRingback") else { return }
+      self.ledger.setRingback(id, wanted: true)
+      self.syncRingback()
     }
   }
 
-  func stopRingback() {
+  func stopRingback(callUUID: String) {
     queue.async {
-      self.ringbackWanted = false
-      self.stopRingbackNow()
+      guard let id = self.callID(callUUID, operation: "stopRingback") else { return }
+      self.ledger.setRingback(id, wanted: false)
+      self.syncRingback()
+    }
+  }
+
+  /// The ringback plays while the current call wants it on a session CallKit
+  /// activated for it, and not otherwise.
+  private func syncRingback() {
+    if ledger.current?.ringbackWanted == true {
+      startRingbackIfWanted()
+    } else {
+      stopRingbackNow()
     }
   }
 
   private func startRingbackIfWanted() {
-    guard ringbackWanted, sessionActive, ringback == nil else { return }
+    guard ledger.current?.ringbackWanted == true, ledger.activatedForCurrent, ringback == nil else { return }
     guard let url = Self.ringbackURL() else {
       fail("startRingback", message: "ringback.wav is not in the module bundle")
       return
@@ -408,7 +493,7 @@ final class CallAudioSession {
   // MARK: - The one configuration
 
   /// A video call starts on the speaker, a voice call on the earpiece.
-  private var defaultRoute: WantedRoute { isVideo ? .speaker : .earpiece }
+  private var defaultRoute: WantedRoute { WantedRoute.callDefault(isVideo: isVideo) }
 
   private var usesVideoMode: Bool { isVideo && desired == .speaker }
 
@@ -417,13 +502,16 @@ final class CallAudioSession {
   /// Starts from WebRTC's own defaults (sample rate, IO buffer, channels), so
   /// nothing here invents a value; only category, mode and options are ours.
   /// Before CallKit activates the session the options are ours; once it is active
-  /// they are the ones CallKit set, with only `.defaultToSpeaker` decided here, so
-  /// neither this module nor WebRTC rewrites what CallKit chose.
+  /// with our category they are the ones CallKit set, with only `.defaultToSpeaker`
+  /// decided here, so neither this module nor WebRTC rewrites what CallKit chose.
+  /// An active session without our category has no options of ours to keep: ours
+  /// are used.
   private func configuration() -> RTCAudioSessionConfiguration {
     let config = RTCAudioSessionConfiguration()
     config.category = AVAudioSession.Category.playAndRecord.rawValue
     config.mode = wantedMode.rawValue
-    var options: AVAudioSession.CategoryOptions = sessionActive ? rtc.categoryOptions : [.allowBluetoothHFP]
+    let keepsCallKitOptions = sessionActive && rtc.category == AVAudioSession.Category.playAndRecord.rawValue
+    var options: AVAudioSession.CategoryOptions = keepsCallKitOptions ? rtc.categoryOptions : [.allowBluetoothHFP]
     if usesVideoMode { options.insert(.defaultToSpeaker) } else { options.remove(.defaultToSpeaker) }
     config.categoryOptions = options
     if let rate = heldSampleRate { config.sampleRate = rate }
@@ -609,7 +697,8 @@ final class CallAudioSession {
   /// A headset was removed: back to the call type's default (video speaker, voice
   /// earpiece), which the system does not choose for a video call by itself.
   private func returnToDefault() {
-    desired = defaultRoute
+    let route = defaultRoute
+    ledger.updateCurrent { $0.desired = route }
     RTCAudioSessionConfiguration.setWebRTC(configuration())
     locked {
       if !configurationMatches() { applyConfiguration() }
@@ -624,13 +713,13 @@ final class CallAudioSession {
   /// is told the new configuration so its next re-application agrees with it.
   private func adopt(_ route: WantedRoute) {
     logState(event: "adopt-\(route.rawValue)", reason: "-")
-    desired = route
+    ledger.updateCurrent { $0.desired = route }
     RTCAudioSessionConfiguration.setWebRTC(configuration())
   }
 
   /// Caller holds the lock. While the call is on a Bluetooth headset, the preferred
   /// rate becomes the headset's (24 kHz on AirPods, 16 kHz on older ones) and stays
-  /// so for the rest of the call. Leaving the headset for the phone at 48 kHz
+  /// so for the rest of the call (it is the call's record's, so a hold keeps it). Leaving the headset for the phone at 48 kHz
   /// changed the hardware format; WebRTC stopped and restarted its audio unit, iOS
   /// took the restart for the session starting to play, and AirPods' automatic
   /// switching routed the call back to them 0.5 s after the user's choice (iPhone 13: audiomxd "Route via PreferredRoute … for reason
@@ -639,10 +728,10 @@ final class CallAudioSession {
   /// now keeps the choice. The speaker has no format at it ("chosenRate = 48000"),
   /// so leaving AirPods for the speaker still restarts WebRTC's unit.
   private func holdHeadsetRate() {
-    guard currentOutput() == .bluetooth else { return }
+    guard callLive, currentOutput() == .bluetooth else { return }
     let rate = rtc.sampleRate
     guard rate > 0, heldSampleRate != rate else { return }
-    heldSampleRate = rate
+    ledger.updateCurrent { $0.heldSampleRate = rate }
     RTCAudioSessionConfiguration.setWebRTC(configuration())
     trace("rate", ["held": rate])
     do {
@@ -701,7 +790,8 @@ final class CallAudioSession {
       "reason": reason,
       "output": currentOutput().rawValue,
       "desired": desired.rawValue,
-      "callLive": callLive,
+      "calls": ledger.count,
+      "held": ledger.heldCount,
       "sessionActive": sessionActive,
       "mode": rtc.mode,
     ]

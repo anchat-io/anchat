@@ -104,7 +104,15 @@ export interface ICallKeepService extends EventEmitter {
    * no-op.
    */
   settleCallLaunch(callId: string, seated: boolean): Promise<void>;
-  startCall(callId: string, calleeName: string, hasVideo?: boolean): string;
+  /**
+   * Registers the call with the platform's call service and returns the id the
+   * service knows it by. iOS: the CallKit UUID, the one of the call already known
+   * for `callId` (an incoming call's, a group ring's own) or a new one for an
+   * outgoing call; the iOS audio module names calls by it. Null when the call has
+   * no CallKit call and `callId` is no CallKit UUID (a group call's id): refused,
+   * and said in the log. Android: `callId`.
+   */
+  startCall(callId: string, calleeName: string, hasVideo?: boolean): string | null;
   /**
    * `ringId`: a group ring's invitation. iOS shows each ring of a
    * group call under a CallKit UUID of its own (callKitRing.ts); Android keys

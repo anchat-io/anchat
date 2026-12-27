@@ -14,12 +14,13 @@ import ExpoModulesCore
  * hands it to WebRTC when CallKit activates it, owns the route, reports route
  * changes, and plays the ringback. It never calls `setActive`: CallKit does.
  *
- * CallKit's moments (configure, activate, deactivate) do NOT come through here:
- * the callkeep patch posts them as notifications the session observes natively,
- * so a call answered from the lock screen after a cold start works before any
- * JavaScript runs. The session itself is installed at launch by
- * `AnchatCallAudioAppDelegateSubscriber`. This module only carries what JS knows
- * (the call type, the user's route, the ringback) and reports the route back.
+ * CallKit's moments (configure, end, hold, reset, activate, deactivate) do NOT
+ * come through here: the callkeep patch posts them as notifications the session
+ * observes natively, so a call answered from the lock screen after a cold start
+ * works before any JavaScript runs, and CallKit alone decides when a call is over.
+ * The session itself is installed at launch by `AnchatCallAudioAppDelegateSubscriber`.
+ * This module only carries what JS knows about a call, by the call's CallKit UUID
+ * (the call type, the user's route, the ringback), and reports the route back.
  */
 public final class AnchatCallAudioModule: Module {
   private let session = CallAudioSession.shared
@@ -42,24 +43,20 @@ public final class AnchatCallAudioModule: Module {
     // Plain Functions that only enqueue: the calls reach the session's serial
     // queue in the order JavaScript made them, and the JS thread never waits on
     // the audio-session lock WebRTC may be holding.
-    Function("prepare") { (isVideo: Bool) in
-      self.session.prepare(isVideo: isVideo)
+    Function("prepare") { (callUUID: String, isVideo: Bool) in
+      self.session.prepare(callUUID: callUUID, isVideo: isVideo)
     }
 
-    Function("release") { () in
-      self.session.release()
+    Function("setRoute") { (callUUID: String, route: String) in
+      self.session.setRoute(callUUID: callUUID, route: route)
     }
 
-    Function("setRoute") { (route: String) in
-      self.session.setRoute(route)
+    Function("startRingback") { (callUUID: String) in
+      self.session.startRingback(callUUID: callUUID)
     }
 
-    Function("startRingback") { () in
-      self.session.startRingback()
-    }
-
-    Function("stopRingback") { () in
-      self.session.stopRingback()
+    Function("stopRingback") { (callUUID: String) in
+      self.session.stopRingback(callUUID: callUUID)
     }
   }
 }

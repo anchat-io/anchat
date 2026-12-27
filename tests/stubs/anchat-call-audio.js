@@ -3,7 +3,7 @@
  * that owns the call audio session; a spec needs the record of what JavaScript
  * asked of it (in order) and a way to play the native side's events back.
  *
- *   __calls          every call, in order: { name, args }
+ *   __calls          every call, in order: { name, args } (args start with the call's UUID)
  *   __emitRoute(o)   the native route observer reporting `output`
  *   __emitDecision(e) the native route observer reporting one decision
  *   __emitError(e)   the native side reporting a failed session call
@@ -16,11 +16,10 @@ const record = (name, ...args) => calls.push({ name, args });
 
 module.exports = {
   __esModule: true,
-  prepareCallAudio: isVideo => record("prepare", isVideo),
-  releaseCallAudio: () => record("release"),
-  setCallAudioRoute: route => record("setRoute", route),
-  startCallRingback: () => record("startRingback"),
-  stopCallRingback: () => record("stopRingback"),
+  prepareCallAudio: (callUUID, isVideo) => record("prepare", callUUID, isVideo),
+  setCallAudioRoute: (callUUID, route) => record("setRoute", callUUID, route),
+  startCallRingback: callUUID => record("startRingback", callUUID),
+  stopCallRingback: callUUID => record("stopRingback", callUUID),
   onCallRouteChanged: listener => {
     listeners.routeChanged.add(listener);
     return { remove: () => listeners.routeChanged.delete(listener) };

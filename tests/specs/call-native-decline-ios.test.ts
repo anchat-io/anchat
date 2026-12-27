@@ -31,6 +31,7 @@ const mockCallKeep = {
   reportConnectedOutgoingCallWithUUID: jest.fn(),
   reportEndCallWithUUID: jest.fn(),
   endCall: jest.fn(),
+  updateDisplay: jest.fn(),
 };
 // Resolved at call time: the import of the service below runs before this file's
 // consts do.
@@ -77,6 +78,8 @@ jest.mock("@/calling/managers/CallManager", () => ({
 
 import { getCallKeepService } from "@/calling/native/CallKeepService.ios";
 import { meshRingUuid } from "@/calling/native/callKitRing";
+import { lockedRingCallUuid, ringFromWire, ringHash } from "@/data/crypto/v2/ringSeal";
+import { logger } from "@/infrastructure/logger";
 
 const ID = "7c1d4e5a-1111-4222-8333-444455556666";
 const call = { callId: ID, callerName: "Bob", isVideo: false };
@@ -170,9 +173,10 @@ describe("the user ends a call on CallKit", () => {
     const keep = getCallKeepService();
     const ended = jest.fn();
     keep.on("callEnded", ended);
-    keep.startCall("c-out", "Bob");
+    const out = "0f0f0f0f-1111-4222-8333-444455556666";
+    keep.startCall(out, "Bob");
 
-    fire("callkeep:endCall", { callUUID: "c-out" });
+    fire("callkeep:endCall", { callUUID: out });
     await settle();
 
     expect(mockDecline).not.toHaveBeenCalled();
@@ -354,5 +358,50 @@ describe("a group ring declined before its report reached JS", () => {
     expect(mockManager.processIncomingInvite).not.toHaveBeenCalledWith(
       expect.objectContaining({ callId }),
     );
+  });
+});
+
+// The iOS audio module names every call by the CallKit UUID startCall returns: an
+// incoming call's must be the one CallKit was given, never a call id.
+describe("the CallKit UUID startCall returns for the audio module", () => {
+  beforeEach(() => mockCallKeep.startCall.mockClear());
+
+  it("is a group ring's own UUID, and starts no second CallKit call", () => {
+    const keep = getCallKeepService();
+    const groupId = "ef".repeat(16);
+    const ringUuid = keep.presentIncomingCall({
+      callId: groupId,
+      callerName: "Bob",
+      isVideo: false,
+      ringId: "seat-1",
+    });
+    expect(ringUuid).toBe(meshRingUuid(groupId, "seat-1"));
+    expect(keep.startCall(groupId, "Bob")).toBe(ringUuid);
+    expect(mockCallKeep.startCall).not.toHaveBeenCalled();
+  });
+
+  it("is a ring's locked UUID once the ring reported before the first unlock is opened", async () => {
+    const keep = getCallKeepService();
+    const r = Buffer.alloc(797, 9).toString("base64");
+    const locked = lockedRingCallUuid(ringFromWire(r));
+    fire("voip:notification", { callId: locked, ringState: "unopened_locked", r });
+    await settle();
+    await settle();
+    const real = "3e3e3e3e-1111-4222-8333-444455556666";
+    expect(keep.adoptLockedRing(ringHash(ringFromWire(r)), real, "bob", "Bob")).toBe(true);
+    expect(keep.startCall(real, "Bob")).toBe(locked);
+    expect(mockCallKeep.startCall).not.toHaveBeenCalled();
+  });
+
+  it("refuses a group call's id with no CallKit call, by name, and gives CallKit nothing", () => {
+    const warn = jest.spyOn(logger, "warn");
+    const groupId = "12".repeat(16);
+    expect(getCallKeepService().startCall(groupId, "Bob")).toBeNull();
+    expect(mockCallKeep.startCall).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("call.callkit_start_refused", {
+      callId: groupId,
+      why: "not_a_callkit_uuid",
+    });
+    warn.mockRestore();
   });
 });

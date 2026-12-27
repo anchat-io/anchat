@@ -3,10 +3,12 @@
  * native module owns it.
  *
  * Every iOS call (outgoing + incoming, foreground + background) goes through
- * CallKit. CallKit activates the audio session and fires didActivateAudioSession;
- * CallKeepService forwards it to the module, which configures the session once,
- * hands it to WebRTC (the handoff that was once missing) and puts the wanted
- * route on it.
+ * CallKit. The callkeep patch tells the module CallKit's moments natively, with no
+ * JavaScript: at the start or answer of a call the module configures the session
+ * for it, at CallKit's activation it hands the session to WebRTC (the handoff that
+ * was once missing) and puts the wanted route on it, and at CallKit's end it
+ * forgets the call. This file only names the call's type, wanted route and
+ * ringback, by the call's CallKit UUID.
  *
  * Why one owner. The speaker toggle did not hold, because four parties wrote the
  * shared AVAudioSession during a call, each with its own configuration (RNCallKeep,
@@ -40,7 +42,6 @@ import {
   onCallRouteChanged,
   onCallRouteDecision,
   prepareCallAudio,
-  releaseCallAudio,
   setCallAudioRoute,
   startCallRingback,
   stopCallRingback,
@@ -73,16 +74,22 @@ function observedFrom(output: CallAudioOutput): ObservedRoute {
 
 export class IosCallAudioDriver implements CallAudioDriver {
   /**
-   * A call's session is up (ensureSession ran, releaseSession did not). Route
-   * reports outside it are ignored: they belong to no call.
+   * The call whose session is up (ensureSession ran, releaseSession did not), with
+   * the CallKit UUID the CallKeep service knows it by: every call to the module
+   * names it. Route reports outside it are ignored: they belong to no call.
    */
-  private armed = false;
+  private call: { callId: string; callUUID: string } | null = null;
+  /**
+   * The ringback was asked for: the controller starts the tone before the session,
+   * so the wish waits here until ensureSession knows the call's UUID.
+   */
+  private ringbackWanted = false;
   private readonly nativeSubscriptions: CallAudioSubscription[];
 
   constructor(private readonly onObservedRoute: (route: ObservedRoute) => void) {
     this.nativeSubscriptions = [
       onCallRouteChanged(({ output }) => {
-        if (this.armed) this.onObservedRoute(observedFrom(output));
+        if (this.call) this.onObservedRoute(observedFrom(output));
       }),
       onCallRouteDecision(e => {
         logger.info("call.audio_route", { ...e });
@@ -94,12 +101,6 @@ export class IosCallAudioDriver implements CallAudioDriver {
   }
 
   ensureSession(ctx: CallAudioContext, route: AudioRoute): void {
-    this.armed = true;
-    // Type and wanted route first, so the module has both before CallKit activates
-    // the session (an answered call may be activated already: the module applies
-    // them at once).
-    prepareCallAudio(ctx.isVideo);
-    setCallAudioRoute(route);
     // Every call is a CallKit call: CallKit is the only one that activates the audio
     // session, and the native module enables WebRTC's audio unit only on that
     // activation. A 1:1 incoming call is already one (presentIncomingCall or the VoIP
@@ -119,7 +120,24 @@ export class IosCallAudioDriver implements CallAudioDriver {
     // Never "fix" a banner by un-reporting or delaying the CallKit call: that
     // forfeits AVAudioSession ownership and cellular-call
     // preemption.
-    ck.startCall(ctx.callId, ctx.displayName, ctx.isVideo);
+    //
+    // The UUID is the service's, never the call id: an incoming call keeps the one
+    // CallKit was given (a group ring's own), an outgoing call gets one here.
+    const callUUID = ck.startCall(ctx.callId, ctx.displayName, ctx.isVideo);
+    // No CallKit call (the service refused a group call's id, and said so): no
+    // session comes up, and the module is told nothing.
+    if (callUUID === null) return;
+    this.call = { callId: ctx.callId, callUUID };
+    // Type and wanted route next. CallKit performs the start asynchronously, so
+    // they normally reach the module before CallKit configures the session for the
+    // call (the module keeps them for it until then); an answered call may be
+    // activated already, and the module applies them at once. The route sent here
+    // (the user's in-app choice, or the call type's default) replaces the one the
+    // module holds, a route chosen in CallKit's own UI before JavaScript ran
+    // included.
+    prepareCallAudio(callUUID, ctx.isVideo);
+    setCallAudioRoute(callUUID, route);
+    if (this.ringbackWanted) startCallRingback(callUUID);
     ck.reportOutgoingConnecting(ctx.callId);
   }
 
@@ -128,17 +146,26 @@ export class IosCallAudioDriver implements CallAudioDriver {
   }
 
   releaseSession(ctx: CallAudioContext, _terminalTone: TerminalTone, reason?: CallEndReason): void {
-    stopCallRingback();
-    // Disarm everything BEFORE CallKit ends the call. The module stops
-    // watching the route and forgets the call, and the reports we ignore from here
-    // belong to no call. Nothing re-applies a route after the call: an earlier
+    // Disarm everything BEFORE CallKit ends the call: the reports we ignore from
+    // here belong to no call. Nothing re-applies a route after the call: an earlier
     // JS backstop did, in a loop, in the window where the user records a voice memo.
-    this.armed = false;
-    releaseCallAudio();
+    // The module forgets the call when CallKit ends it (the end reported below, or
+    // CallKit's own), never on a word from here.
+    this.ringbackWanted = false;
+    if (this.call) stopCallRingback(this.call.callUUID);
+    this.call = null;
     // CallKit plays the appropriate end/busy treatment from the mapped reason and
     // releases its session (firing didDeactivateAudioSession). terminalTone is
     // Android-only.
     getCallKeepService().reportCallEnded(ctx.callId, reason ?? CallEndReason.ENDED_BY_USER);
+  }
+
+  endBehind(ctx: CallAudioContext, reason: CallEndReason): void {
+    // The live call's ringback wish and session stay as they are; only a session
+    // still armed for the ended call is disarmed. CallKit's end of the call tells
+    // the module, which forgets it.
+    if (this.call?.callId === ctx.callId) this.call = null;
+    getCallKeepService().reportCallEnded(ctx.callId, reason);
   }
 
   startTone(ctx: CallAudioContext, tone: ContinuousTone): void {
@@ -154,18 +181,21 @@ export class IosCallAudioDriver implements CallAudioDriver {
       return;
     }
     // ringback: the module plays it on the CallKit session, now if that is active
-    // and on activation otherwise (it remembers the wish; nothing to track here).
-    startCallRingback();
+    // and on activation otherwise. Asked before the session, it is sent by
+    // ensureSession once the call's UUID is known.
+    this.ringbackWanted = true;
+    if (this.call?.callId === ctx.callId) startCallRingback(this.call.callUUID);
   }
 
   stopTone(): void {
-    stopCallRingback();
+    this.ringbackWanted = false;
+    if (this.call) stopCallRingback(this.call.callUUID);
   }
 
   setRoute(route: AudioRoute): void {
     // The module remembers it, applies it when the session is active, and
     // re-applies it after anything that wipes it; there is nothing to repeat here.
-    setCallAudioRoute(route);
+    if (this.call) setCallAudioRoute(this.call.callUUID, route);
   }
 
   resetIdleSession(): void {
@@ -177,8 +207,8 @@ export class IosCallAudioDriver implements CallAudioDriver {
 
   dispose(): void {
     this.nativeSubscriptions.forEach(s => s.remove());
-    this.armed = false;
-    stopCallRingback();
-    releaseCallAudio();
+    this.ringbackWanted = false;
+    if (this.call) stopCallRingback(this.call.callUUID);
+    this.call = null;
   }
 }

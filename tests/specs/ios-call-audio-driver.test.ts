@@ -6,7 +6,9 @@
  * the wanted route and the ringback, and follows the route the module observes.
  *
  * The native module is a recording fake (tests/stubs/anchat-call-audio.js); what is
- * held here is the contract the JavaScript side keeps with it.
+ * held here is the contract the JavaScript side keeps with it. Every call to it
+ * names the call by the CallKit UUID the CallKeep service returns (the fake
+ * service below answers `uuid:<callId>`, so a call id passed instead shows).
  */
 import * as crypto from "crypto";
 import * as fs from "fs";
@@ -19,7 +21,7 @@ jest.mock("react-native-incall-manager", () => ({}));
 jest.mock("@/calling/native/CallKeepService", () => {
   const { EventEmitter } = require("events");
   const ck = Object.assign(new EventEmitter(), {
-    startCall: jest.fn(),
+    startCall: jest.fn((callId: string) => `uuid:${callId}`),
     reportOutgoingConnecting: jest.fn(),
     reportCallConnected: jest.fn(),
     reportCallEnded: jest.fn(),
@@ -49,7 +51,8 @@ const ck = getCallKeepService() as unknown as EventEmitter & Record<string, jest
 
 const names = () => native.__calls.map((c: { name: string }) => c.name);
 const routeCalls = () =>
-  native.__calls.filter((c: { name: string }) => c.name === "setRoute").map((c: any) => c.args[0]);
+  native.__calls.filter((c: { name: string }) => c.name === "setRoute").map((c: any) => c.args[1]);
+const U1 = "uuid:c1";
 
 const ctx = (over: Partial<CallAudioContext> = {}): CallAudioContext => ({
   callId: "c1",
@@ -88,21 +91,76 @@ beforeEach(() => {
   Object.values(ck)
     .filter(v => typeof v === "function" && "mockClear" in (v as any))
     .forEach(v => (v as jest.Mock).mockClear());
+  ck.startCall.mockImplementation((callId: string) => `uuid:${callId}`);
   (logger.error as jest.Mock).mockClear();
   useCallStore.getState().setSpeakerOn(false);
 });
 
 describe("ordering", () => {
-  it("tells the module the type and route BEFORE CallKit starts; the ringback is asked for at once (the module keeps the wish until activation)", () => {
+  it("names the call by the UUID CallKeep gives, so the call is started first; type, route and ringback follow before it is reported connecting", () => {
     const atStart: string[] = [];
-    ck.startCall.mockImplementation(() => atStart.push(...names()));
+    ck.startCall.mockImplementation((callId: string) => {
+      atStart.push(...names());
+      return `uuid:${callId}`;
+    });
     const driver = new IosCallAudioDriver(jest.fn());
 
+    // The controller starts the tone before the session: the wish waits for the UUID.
+    driver.startTone(ctx({ isVideo: true }), "ringback");
+    expect(names()).toEqual([]);
     driver.ensureSession(ctx({ isVideo: true }), "speaker");
-    driver.startTone(ctx(), "ringback");
 
-    expect(atStart).toEqual(["prepare", "setRoute"]);
-    expect(names()).toEqual(["prepare", "setRoute", "startRingback"]);
+    expect(atStart).toEqual([]);
+    expect(native.__calls).toEqual([
+      { name: "prepare", args: [U1, true] },
+      { name: "setRoute", args: [U1, "speaker"] },
+      { name: "startRingback", args: [U1] },
+    ]);
+    expect(ck.reportOutgoingConnecting).toHaveBeenCalledWith("c1");
+  });
+
+  it("an outgoing call through the controller: ringback and session reach the module under the call's UUID", () => {
+    const { source, controller } = makeController(null);
+    controller.attach();
+    source.emit("call:state_changed", { call: fakeCall(), previousState: CallState.IDLE });
+    expect(native.__calls).toEqual([
+      { name: "prepare", args: [U1, false] },
+      { name: "setRoute", args: [U1, "earpiece"] },
+      { name: "startRingback", args: [U1] },
+    ]);
+  });
+
+  // A group ring is presented under a CallKit UUID of its own, not its call id:
+  // the module must be told the ring's UUID, which only the service knows.
+  it("a group ring's call is named by the ring's UUID, never by its call id", () => {
+    ck.startCall.mockImplementation(() => "ring-uuid-of-g1");
+    const driver = new IosCallAudioDriver(jest.fn());
+    driver.ensureSession(
+      ctx({ callId: "g1", isGroupCall: true, direction: CallDirection.INCOMING, ringId: "r1" }),
+      "earpiece",
+    );
+    driver.setRoute("speaker");
+    driver.stopTone();
+    for (const call of native.__calls) expect(call.args[0]).toBe("ring-uuid-of-g1");
+    expect(names()).toEqual(["prepare", "setRoute", "setRoute", "stopRingback"]);
+  });
+
+  it("sends nothing to the module when the service refuses the call (no CallKit call)", () => {
+    ck.startCall.mockImplementation(() => null);
+    const driver = new IosCallAudioDriver(jest.fn());
+    driver.startTone(ctx(), "ringback");
+    driver.ensureSession(ctx(), "earpiece");
+    driver.setRoute("speaker");
+    expect(names()).toEqual([]);
+  });
+
+  it("sends nothing to the module for a call whose session never came up", () => {
+    const driver = new IosCallAudioDriver(jest.fn());
+    driver.setRoute("speaker");
+    driver.stopTone();
+    driver.releaseSession(ctx(), "none", CallEndReason.DECLINED);
+    expect(names()).toEqual([]);
+    expect(ck.reportCallEnded).toHaveBeenCalledWith("c1", CallEndReason.DECLINED);
   });
 
   // A Space joined from another member's invitation is INCOMING
@@ -135,7 +193,7 @@ describe("default route and the user's toggle", () => {
       previousState: CallState.IDLE,
     });
     expect(routeCalls()).toEqual(["speaker"]);
-    expect(native.__calls).toContainEqual({ name: "prepare", args: [true] });
+    expect(native.__calls).toContainEqual({ name: "prepare", args: [U1, true] });
 
     native.__reset();
     const voice = makeController(null);
@@ -145,7 +203,7 @@ describe("default route and the user's toggle", () => {
       previousState: CallState.IDLE,
     });
     expect(routeCalls()).toEqual(["earpiece"]);
-    expect(native.__calls).toContainEqual({ name: "prepare", args: [false] });
+    expect(native.__calls).toContainEqual({ name: "prepare", args: [U1, false] });
   });
 
   it("a user toggle survives a re-activation: nothing is re-sent over it", () => {
@@ -220,7 +278,43 @@ describe("the observed route", () => {
 });
 
 describe("the end of a call", () => {
-  it("disarms everything: no route is applied or followed after it", () => {
+  // A previous call's end while a newer call is live: the shared audio and the
+  // new call's tones are left alone, but the old call's CallKit call is ended,
+  // or it stayed on CallKit and in the native module.
+  it("an older call's end, with a newer call live, ends its CallKit call and nothing else", () => {
+    const older = fakeCall({ callId: "c-old", state: CallState.CONNECTED });
+    const newer = fakeCall({ callId: "c-new", direction: CallDirection.INCOMING });
+    const { source, controller } = makeController(newer);
+    controller.attach();
+    useCallStore.getState().setCurrentCall(newer);
+    try {
+      source.emit("call:ended", { call: older, reason: CallEndReason.ENDED_BY_REMOTE });
+      expect(ck.reportCallEnded).toHaveBeenCalledWith("c-old", CallEndReason.ENDED_BY_REMOTE);
+      expect(names()).toEqual([]);
+    } finally {
+      useCallStore.getState().setCurrentCall(null);
+    }
+  });
+
+  it("an older call's end never ends the CallKit call the live group call grew from", () => {
+    const origin = fakeCall({ callId: "c-origin", state: CallState.CONNECTED });
+    const group = fakeCall({
+      callId: "g-live",
+      mesh: { originCallId: "c-origin", ringConversationId: null, ringId: null },
+    });
+    const { source, controller } = makeController(group);
+    controller.attach();
+    useCallStore.getState().setCurrentCall(group);
+    try {
+      source.emit("call:ended", { call: origin, reason: CallEndReason.ENDED_BY_USER });
+      expect(ck.reportCallEnded).not.toHaveBeenCalled();
+      expect(names()).toEqual([]);
+    } finally {
+      useCallStore.getState().setCurrentCall(null);
+    }
+  });
+
+  it("disarms everything and ends nothing in the module: CallKit's end does", () => {
     const call = fakeCall({ callType: CallType.VIDEO, state: CallState.CONNECTED });
     const { source, controller } = makeController(call);
     controller.attach();
@@ -229,15 +323,16 @@ describe("the end of a call", () => {
     native.__calls.length = 0;
 
     source.emit("call:ended", { call, reason: CallEndReason.ENDED_BY_USER });
-    expect(names()).toEqual(["stopRingback", "release"]);
+    expect(native.__calls).toEqual([{ name: "stopRingback", args: [U1] }]);
     expect(ck.reportCallEnded).toHaveBeenCalledWith("c1", CallEndReason.ENDED_BY_USER);
+    expect(typeof native.releaseCallAudio).toBe("undefined");
 
     // The system moves the route after the call; the module reports it.
     native.__emitRoute("speaker", "categoryChange");
     native.__emitRoute("receiver", "categoryChange");
 
     expect(routeCalls()).toEqual([]);
-    expect(names()).toEqual(["stopRingback", "release"]);
+    expect(names()).toEqual(["stopRingback"]);
     expect(useCallStore.getState().isSpeakerOn).toBe(true); // untouched by post-call reports
   });
 
@@ -275,73 +370,12 @@ describe("source-level guarantees", () => {
     );
   });
 
-  // Seen on an iPhone 13 (unredacted log): the made-up "interruption ended"
-  // RNCallKeep posted on CallKit's activation made WebRTC ask the system to
-  // deactivate the session (activation count 0 under manual audio), the system's
-  // picked route stayed on the receiver, and CallKit's speaker button went dark.
-  it("the callkeep patch posts no made-up interruption on CallKit's activation", () => {
-    const patch = read("patches/react-native-callkeep.patch");
-    expect(patch).toMatch(
-      /^- {4}\[\[NSNotificationCenter defaultCenter\] postNotificationName:AVAudioSessionInterruptionNotification object:nil userInfo:userInfo\];$/m,
-    );
-    expect(patch).not.toMatch(/^\+.*AVAudioSessionInterruptionNotification/m);
-    const built = read("node_modules/react-native-callkeep/ios/RNCallKeep/RNCallKeep.m");
-    const didActivate = built.slice(
-      built.indexOf("didActivateAudioSession:(AVAudioSession *)audioSession"),
-      built.indexOf("didDeactivateAudioSession:(AVAudioSession *)audioSession"),
-    );
-    expect(didActivate).not.toContain("AVAudioSessionInterruptionNotification");
-  });
-
-  // Rewriting the category of the session CallKit had just
-  // activated left it with an empty "allowed port types" list, and CallKit's
-  // speaker button went dark. Apple's Speakerbox writes nothing after activation.
-  it("nothing configures the session CallKit has just activated", () => {
-    const built = read("node_modules/react-native-callkeep/ios/RNCallKeep/RNCallKeep.m");
-    const didActivate = built.slice(
-      built.indexOf("didActivateAudioSession:(AVAudioSession *)audioSession"),
-      built.indexOf("didDeactivateAudioSession:(AVAudioSession *)audioSession"),
-    );
-    expect(didActivate).not.toContain("[self configureAudioSession]");
-    expect(didActivate).toContain("postNotificationName:AnchatCallAudioDidActivate");
-    const swift = code("modules/anchat-call-audio/ios/CallAudioSession.swift");
-    const activate = swift.slice(
-      swift.indexOf("private func handleDidActivate"),
-      swift.indexOf("private func handleDidDeactivate"),
-    );
-    expect(activate).not.toMatch(/applyConfiguration\(\)/);
-    expect(activate).toContain("rtc.audioSessionDidActivate(");
-  });
-
   it("CallKeepService no longer forwards CallKit's activation to the module (it never reaches a cold-started JS)", () => {
     const src = code("src/calling/native/CallKeepService.ios.ts");
     expect(src).not.toMatch(/RTCAudioSession|anchat-call-audio|callAudioDid/);
     expect(src).not.toMatch(/toggleAudioRouteSpeaker|setAudioRoute/);
     expect(src).not.toMatch(/addEventListener\("didActivateAudioSession"/);
     expect(src).not.toMatch(/addEventListener\("didDeactivateAudioSession"/);
-  });
-
-  it("the callkeep patch posts the module's notifications at every site, named as the module observes them", () => {
-    const patch = read("patches/react-native-callkeep.patch");
-    const swift = code("modules/anchat-call-audio/ios/CallAudioSession.swift");
-    const names = {
-      configureForCall: "io.anchat.callaudio.configureForCall",
-      didActivate: "io.anchat.callaudio.didActivate",
-      didDeactivate: "io.anchat.callaudio.didDeactivate",
-    };
-    for (const n of Object.values(names)) {
-      expect(patch).toContain(`@"${n}"`);
-      expect(swift).toContain(`Notification.Name("${n}")`);
-    }
-    // configureAudioSession (start and answer; activation no longer calls it) posts "configure".
-    expect(patch).toMatch(/^ - \(void\)configureAudioSession$/m);
-    expect(patch).toMatch(/^\+.*postNotificationName:AnchatCallAudioConfigureForCall/m);
-    expect(patch).toMatch(
-      /^\+ +\[\[NSNotificationCenter defaultCenter\] postNotificationName:AnchatCallAudioDidActivate/m,
-    );
-    expect(patch).toMatch(
-      /^\+ +\[\[NSNotificationCenter defaultCenter\] postNotificationName:AnchatCallAudioDidDeactivate/m,
-    );
   });
 
   it("the session exists before PushKit can deliver, and a JS reload neither reinstalls nor mutes it", () => {
@@ -357,28 +391,10 @@ describe("source-level guarantees", () => {
     );
   });
 
-  it("the observers are registered synchronously in install(); a deactivation forgets a call JS never ended", () => {
-    const swift = code("modules/anchat-call-audio/ios/CallAudioSession.swift");
-    const install = swift.slice(
-      swift.indexOf("func install()"),
-      swift.indexOf("queue.async", swift.indexOf("func install()")),
-    );
-    expect(install).toContain("observe()");
-    const deact = swift.slice(
-      swift.indexOf("func handleDidDeactivate"),
-      swift.indexOf("func handleMediaServicesReset"),
-    );
-    // Forgotten only when JS never prepared the call (a hold keeps the route).
-    expect(deact).toMatch(
-      /if !prepared \{\s*callLive = false[\s\S]*?desired = \.earpiece[\s\S]*?\}/,
-    );
-    expect(deact).not.toMatch(/prepared = false/);
-  });
-
   it("the audio unit is enabled outside the configuration lock, and a media-services reset is handled", () => {
     const swift = code("modules/anchat-call-audio/ios/CallAudioSession.swift");
     expect(swift).toMatch(
-      /rtc\.audioSessionDidActivate\([\s\S]*?holdHeadsetRate\(\)\s*\}\s*(\/\/[^\n]*\n\s*)*rtc\.isAudioEnabled = true/,
+      /rtc\.audioSessionDidActivate\([\s\S]*?holdHeadsetRate\(\)\s*\}\s*(\/\/[^\n]*\n\s*)*if plan\.restartAudio \{ rtc\.isAudioEnabled = false \}\s*if let enabled = plan\.audioEnabled \{ rtc\.isAudioEnabled = enabled \}/,
     );
     expect(swift).toContain("mediaServicesWereResetNotification");
   });
@@ -467,13 +483,20 @@ describe("whose override it is, is read from the notification, never counted", (
   // iOS routed the "started playing" session back to the AirPods.
   it("holds the headset's sample rate for the rest of the call", () => {
     const hold = bodyOf("private func holdHeadsetRate()");
-    expect(hold).toMatch(/guard currentOutput\(\) == \.bluetooth else \{ return \}/);
+    expect(hold).toMatch(/guard callLive, currentOutput\(\) == \.bluetooth else \{ return \}/);
     expect(hold).toMatch(
-      /heldSampleRate = rate[\s\S]*setWebRTC\(configuration\(\)\)[\s\S]*setPreferredSampleRate\(rate\)/,
+      /ledger\.updateCurrent \{ \$0\.heldSampleRate = rate \}[\s\S]*setWebRTC\(configuration\(\)\)[\s\S]*setPreferredSampleRate\(rate\)/,
     );
     expect(swift).toMatch(/if let rate = heldSampleRate \{ config\.sampleRate = rate \}/);
     expect(swift).toMatch(/locked \{ holdHeadsetRate\(\) \}\s*emitDecision/);
-    expect(bodyOf("private func handleDidDeactivate")).toContain("heldSampleRate = nil");
+    // The rate is the call's: a hold (a deactivation) keeps it, the call's end drops it.
+    expect(bodyOf("private func handleDidDeactivate")).not.toContain("heldSampleRate");
+    expect(
+      fs.readFileSync(
+        path.join(__dirname, "..", "..", "modules/anchat-call-audio/ios/CallLedger.swift"),
+        "utf8",
+      ),
+    ).toMatch(/struct CallRecord[\s\S]*var heldSampleRate: Double\?/);
   });
 
   // Second call of a process: equal values rewritten left the empty
@@ -482,12 +505,15 @@ describe("whose override it is, is read from the notification, never counted", (
     expect(bodyOf("private func returnToSystemDefault()")).toMatch(
       /try rtc\.setCategory\(\.soloAmbient, with: \[\]\)\s*try rtc\.setMode\(\.default\)/,
     );
+    // At the deactivation once no call is left, or at the last call's end once
+    // the session is inactive (the ledger's plan decides which).
     expect(bodyOf("private func handleDidDeactivate")).toMatch(
-      /if !callLive \{ locked \{ returnToSystemDefault\(\) \} \}/,
+      /if plan\.returnToSystemDefault \{ locked \{ returnToSystemDefault\(\) \} \}/,
     );
-    expect(bodyOf("func release()")).toMatch(
-      /if !self\.sessionActive \{ self\.locked \{ self\.returnToSystemDefault\(\) \} \}/,
+    expect(bodyOf("private func carryRemoval(")).toMatch(
+      /if plan\.returnToSystemDefault \{ locked \{ returnToSystemDefault\(\) \} \}/,
     );
+    expect(swift).not.toMatch(/func release\(/);
   });
 
   it("adopts a route the system chose without writing to the session", () => {

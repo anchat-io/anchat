@@ -174,9 +174,15 @@ export class CallAudioController {
     // stops the instant the screen/UI comes up" bug (the old call's end landed as
     // the FSI foregrounded the app). If a different call is the live one, this
     // ended call must not touch the shared audio; the new call's own transitions
-    // own it.
-    const liveCallId = useCallStore.getState().currentCall?.callId;
-    if (liveCallId && liveCallId !== call.callId) {
+    // own it. Its native call is still ended: left on CallKit, it stayed there,
+    // and so did its audio state in the native module. Unless the live call is
+    // carried by the same native call (a 1:1 call that grew into the live group
+    // call keeps its CallKit call), which must not end.
+    const live = useCallStore.getState().currentCall;
+    if (live && live.callId !== call.callId) {
+      if (nativeCallIdOf(live) !== nativeCallIdOf(call)) {
+        this.driver.endBehind?.(this.contextFrom(call), reason);
+      }
       return;
     }
 

@@ -43,6 +43,10 @@ expo-env.d.ts
 /modules/anchat-crypto-core/android/src/main/jniLibs/
 /tests/native/
 
+# The call audio module's ledger tests (`swift test` in the module): SwiftPM output.
+/modules/anchat-call-audio/.build/
+/modules/anchat-call-audio/.swiftpm/
+
 # Per-module gradle build outputs (in-tree Expo modules)
 modules/*/android/build/
 modules/*/android/.gradle/
