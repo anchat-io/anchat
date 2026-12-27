@@ -175,9 +175,19 @@ describe("the picker cannot reach the network", () => {
     expect(avatar).not.toMatch(/encryptionKey|isUserAvatar/);
   });
 
-  it("both ways the screen builds its rows go through pickerAccountsOf", () => {
+  it("every way the screen builds its rows goes through pickerAccountsOf", () => {
     const flow = source("src/features/auth/hooks/useAuthFlow.ts");
+    // The first read and the list after a stale entry is erased.
     expect(flow.match(/setExistingAccount\(await pickerAccountsOf\(/g)).toHaveLength(2);
+    // The list after a Forget: the rows already shown (built here), or built again here.
+    expect(flow).toMatch(
+      /const rows = await rowsAfterForget\(existingAccount, [^;]*;\s*if \(rows\.length > 0\) \{\s*setExistingAccount\(rows\);/,
+    );
+    expect(flow.match(/setExistingAccount\(rows\)/g)).toHaveLength(1);
+    expect(source("src/features/auth/services/pickerAccounts.ts")).toContain(
+      "return pickerAccountsOf(await readNamed());",
+    );
+    expect(flow).not.toMatch(/setExistingAccount\((?!await pickerAccountsOf\(|null\)|rows\))/);
     expect(flow).not.toMatch(/avatarEncryptionKey: a\.avatarEncryptionKey/);
   });
 });

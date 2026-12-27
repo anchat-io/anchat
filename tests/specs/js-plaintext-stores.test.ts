@@ -67,6 +67,11 @@ describe("the retired key-value storage", () => {
     ).toBe(false);
   });
 
+  it("is imported by the carry-over alone", () => {
+    const importers = appSources().filter(rel => RETIRED_IMPORT.test(read(rel)));
+    expect(importers).toEqual([RETIRED]);
+  });
+
   it("is only listed, read and cleared by it", () => {
     expect(retiredCalls("AsyncStorage.setItem(k, v); AsyncStorage.clear();")).toEqual([
       "clear",

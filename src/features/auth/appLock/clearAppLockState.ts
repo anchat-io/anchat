@@ -87,12 +87,14 @@ function watchForAccountGone(): void {
 async function accountPresent(rootId: string): Promise<boolean> {
   if (authStore.getState().rootId === rootId) return true;
   try {
-    const registry = await SeedStorage.readDeviceAccountsIfWritten();
-    if (registry === null) {
+    // This root alone, by its ids: no account's names are opened.
+    // MUTATION: the named list read here — every erase opens every account's names, twice.
+    const registered = await SeedStorage.isDeviceAccountIfWritten(rootId);
+    if (registered === null) {
       teardownLog.warn("appLock.account_presence_unknown", { why: "registry_absent" });
       return true;
     }
-    return registry.some(a => a.rootId === rootId);
+    return registered;
   } catch (err) {
     teardownLog.error("appLock.account_presence_unknown", err);
     return true;

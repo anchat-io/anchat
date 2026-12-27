@@ -50,9 +50,9 @@ function setup() {
   jest.doMock("@/infrastructure/logger", () => ({ logger: sink }));
   jest.doMock("@/data/crypto/mnemonic/SeedStorage", () => ({
     SeedStorage: {
-      readDeviceAccountsIfWritten: async () => {
+      isDeviceAccountIfWritten: async (rootId: string) => {
         if (world.registryFails) throw new Error("registry unreadable");
-        return world.registry === null ? null : world.registry.map(rootId => ({ rootId }));
+        return world.registry === null ? null : world.registry.includes(rootId);
       },
     },
   }));

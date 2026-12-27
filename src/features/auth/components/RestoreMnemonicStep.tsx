@@ -10,6 +10,7 @@ import { acquireScreenCaptureBlock, releaseScreenCaptureBlock } from "@/features
 import { judgeRestoreEntry } from "@/data/crypto/v2/recoveryWords";
 import { isGuessablePhrase } from "@/data/crypto/mnemonic/guessablePhrase";
 import { refuseGuessablePhrase } from "../services/restorePhraseDialogs";
+import { FORGET_THIS_ACCOUNT, wordsForAccountLine } from "../restorePhraseCopy";
 import {
   type FriendlyError,
   recoveryPhraseWordCount,
@@ -33,6 +34,7 @@ import { useLinkArrival } from "@/features/deviceLink/linkArrival";
 import { useNetworkStatus } from "@/infrastructure/sync/connection/useNetworkStatus";
 import * as Clipboard from "expo-clipboard";
 import { pastedPhrase } from "../services/pastedPhrase";
+import { pressForget } from "./forgetPress";
 
 const CAPTURE_OWNER = "restore-mnemonic-step";
 
@@ -40,12 +42,20 @@ interface RestoreMnemonicStepProps {
   onRestore: (mnemonic: string) => Promise<void>;
   onBack: () => void;
   error?: string | null;
+  /**
+   * Opened by a tap on an account whose wallet this phone no longer holds: a text button under
+   * Restore forgets it (`onForget` asks first), and when its key is gone too (`keyGone`) the line
+   * above the field says so. Absent, the step is the typed restore as it always was. The button
+   * shows the spinner until `onForget` settles, and every control of the step waits for it.
+   */
+  forAccount?: { name: string; keyGone: boolean; onForget: () => Promise<void> };
 }
 
 export default function RestoreMnemonicStep({
   onRestore,
   onBack,
   error,
+  forAccount,
 }: RestoreMnemonicStepProps) {
   const { theme } = useTheme();
   const [mnemonic, setMnemonic] = useState("");
@@ -53,6 +63,11 @@ export default function RestoreMnemonicStep({
   // Set in the same frame as the press: a second tap before the disabled
   // button renders is not a second restore of the same words.
   const importing = useRef(false);
+  // The Forget, the same way: the spinner in its button from the press until it settles.
+  const [isForgetting, setIsForgetting] = useState(false);
+  const forgetting = useRef(false);
+  // Either running: every control of the step waits.
+  const busy = isImporting || isForgetting;
   const net = useNetworkStatus();
   const arrival = useLinkArrival();
   // What Restore said of the entry it was pressed on; cleared by any edit.
@@ -118,6 +133,25 @@ export default function RestoreMnemonicStep({
           color: theme.colors.textSecondary,
           textAlign: "center",
           marginBottom: theme.spacing.lg,
+        },
+        accountLine: {
+          fontSize: theme.typography.fontSize.sm,
+          color: theme.colors.text,
+          textAlign: "center",
+          marginBottom: theme.spacing.md,
+        },
+        // Drawn as Restore is, in the error colour: a second full button, not a link.
+        forgetButton: {
+          backgroundColor: theme.colors.error,
+          paddingVertical: theme.spacing.md,
+          borderRadius: theme.borderRadius.md,
+          alignItems: "center",
+          marginBottom: theme.spacing.md,
+        },
+        forgetButtonText: {
+          fontSize: theme.typography.fontSize.lg,
+          fontWeight: theme.typography.fontWeight.bold,
+          color: "#000",
         },
         belowInput: {
           flexDirection: "row",
@@ -189,7 +223,7 @@ export default function RestoreMnemonicStep({
   );
 
   const handleRestore = useCallback(async () => {
-    if (importing.current) return;
+    if (importing.current || forgetting.current) return;
     const judged = judgeRestoreEntry(mnemonic);
     if (judged.kind === "recovery-words") {
       // The 6 recovery words (or phrase + words run together) are never a
@@ -239,8 +273,12 @@ export default function RestoreMnemonicStep({
           {withNoDictation("Type the words in order, with a space between each word.")}
         </Text>
 
+        {forAccount?.keyGone && (
+          <Text style={styles.accountLine}>{wordsForAccountLine(forAccount.name)}</Text>
+        )}
+
         <PrivateTextInput
-          style={[styles.input, isImporting && { opacity: 0.5 }]}
+          style={[styles.input, busy && { opacity: 0.5 }]}
           placeholder="Enter your recovery phrase..."
           placeholderTextColor={theme.colors.textSecondary}
           value={mnemonic}
@@ -257,17 +295,17 @@ export default function RestoreMnemonicStep({
           // Block edits while the import + auth flow is running. Without
           // this the user can keep typing/erasing during the async chain
           // (mnemonic → SDK import → server auth) which can corrupt state.
-          editable={!isImporting}
+          editable={!busy}
         />
 
         <View style={styles.belowInput}>
           <View style={styles.fieldActions}>
             <TouchableOpacity
               onPress={() => void onPaste()}
-              disabled={isImporting}
+              disabled={busy}
               activeOpacity={0.7}
               accessibilityRole="button"
-              style={[styles.pasteButton, isImporting && { opacity: 0.4 }]}
+              style={[styles.pasteButton, busy && { opacity: 0.4 }]}
             >
               <IconSymbol name="doc.on.clipboard" size={14} color={theme.colors.text} />
               <Text style={styles.pasteText}>Paste</Text>
@@ -275,10 +313,10 @@ export default function RestoreMnemonicStep({
             {hasEntry && (
               <TouchableOpacity
                 onPress={() => onChangeMnemonic("")}
-                disabled={isImporting}
+                disabled={busy}
                 activeOpacity={0.7}
                 accessibilityRole="button"
-                style={[styles.pasteButton, isImporting && { opacity: 0.4 }]}
+                style={[styles.pasteButton, busy && { opacity: 0.4 }]}
               >
                 <IconSymbol name="xmark" size={14} color={theme.colors.text} />
                 <Text style={styles.pasteText}>Clear</Text>
@@ -292,9 +330,9 @@ export default function RestoreMnemonicStep({
         {error && <Text style={styles.errorText}>{error}</Text>}
 
         <TouchableOpacity
-          style={[styles.restoreButton, (!hasEntry || isImporting) && styles.restoreButtonDisabled]}
+          style={[styles.restoreButton, (!hasEntry || busy) && styles.restoreButtonDisabled]}
           onPress={handleRestore}
-          disabled={!hasEntry || isImporting}
+          disabled={!hasEntry || busy}
           activeOpacity={0.8}
         >
           {isImporting ? (
@@ -304,13 +342,32 @@ export default function RestoreMnemonicStep({
           )}
         </TouchableOpacity>
 
+        {forAccount && (
+          <TouchableOpacity
+            onPress={() => {
+              Keyboard.dismiss();
+              void pressForget(forgetting, setIsForgetting, forAccount.onForget);
+            }}
+            disabled={busy}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            style={[styles.forgetButton, busy && styles.restoreButtonDisabled]}
+          >
+            {isForgetting ? (
+              <Spinner size={20} tone="onPrimary" />
+            ) : (
+              <Text style={styles.forgetButtonText}>{FORGET_THIS_ACCOUNT}</Text>
+            )}
+          </TouchableOpacity>
+        )}
+
         <TouchableOpacity
           onPress={() => {
             Keyboard.dismiss();
             setTimeout(onBack, 250);
           }}
           activeOpacity={0.7}
-          disabled={isImporting}
+          disabled={busy}
           style={{
             flexDirection: "row",
             alignItems: "center",
@@ -324,7 +381,7 @@ export default function RestoreMnemonicStep({
             borderColor: "rgba(255,255,255,0.25)",
             borderRadius: theme.borderRadius.md,
             minWidth: 120,
-            opacity: isImporting ? 0.4 : 1,
+            opacity: busy ? 0.4 : 1,
           }}
         >
           <IconSymbol name="chevron.left" size={16} color={theme.colors.text} />

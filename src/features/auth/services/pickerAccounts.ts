@@ -90,3 +90,26 @@ export async function pickerAccountsOf(
     }),
   );
 }
+
+/**
+ * The picker's rows after a Forget of `forgotten`, from the rows it showed: the Forget answers the
+ * accounts left by their ids alone, and their names and pictures are on screen already. Rows are
+ * built again from the list (`readNamed`, which opens every account's names) only when an
+ * account left is not among the rows shown. When the accounts left could not be read
+ * (`remaining` null), the rows shown less the forgotten one.
+ */
+export async function rowsAfterForget(
+  shown: readonly PickerAccount[] | null,
+  forgotten: string,
+  remaining: readonly DeviceAccount[] | null,
+  readNamed: () => Promise<DeviceAccount[]> = async () =>
+    (await import("@/data/crypto/mnemonic/SeedStorage")).SeedStorage.listDeviceAccounts(),
+): Promise<PickerAccount[]> {
+  const rows = (shown ?? []).filter(r => r.rootId !== forgotten);
+  if (remaining === null) return rows;
+  const left = new Set(remaining.map(a => a.rootId));
+  if (remaining.every(a => rows.some(r => r.rootId === a.rootId))) {
+    return rows.filter(r => r.rootId !== undefined && left.has(r.rootId));
+  }
+  return pickerAccountsOf(await readNamed());
+}

@@ -589,6 +589,22 @@ describe("5. imports and erases cut short, and the old seed markers", () => {
 });
 
 describe("6. read once per process, beside the phone store, and timed", () => {
+  it("asks the secure store for the list once, and says how long each ids read took", async () => {
+    await register("root-a");
+    forgetDeviceRootsCopy();
+    const reads = jest.spyOn(SecureStore, "getItemAsync");
+    const info = jest.spyOn(logger, "info");
+    await SeedStorage.readDeviceAccountIdsStrict();
+    await SeedStorage.readDeviceAccountIdsStrict();
+    // MUTATION: no copy kept — every sweep at launch asks the secure store again.
+    expect(reads.mock.calls.filter(c => c[0] === DEVICE_ROOTS_ITEM)).toHaveLength(1);
+    const timed = info.mock.calls.filter(c => c[0] === "device_account.ids_read");
+    expect(timed).toEqual([
+      ["device_account.ids_read", { ms: expect.any(Number), accounts: 1, cached: false }],
+      ["device_account.ids_read", { ms: expect.any(Number), accounts: 1, cached: true }],
+    ]);
+  });
+
   it("reads the list in parallel with the phone store, not after it", async () => {
     await register("root-a");
     forgetDeviceRootsCopy();
@@ -640,5 +656,26 @@ describe("7. every reader goes through SeedStorage", () => {
       .filter(s => /mnemonic\/deviceRoots"|\.\/deviceRoots"/.test(s.text))
       .map(s => s.path);
     expect(users).toEqual(["src/data/crypto/mnemonic/SeedStorage.ts"]);
+  });
+
+  it("nothing outside SeedStorage reads or writes the registry's keys", () => {
+    // The sign-out keep-lists and the carry-over's list of essential keys only NAME them.
+    const allowed = new Set([
+      "src/data/crypto/mnemonic/SeedStorage.ts",
+      "src/data/crypto/mnemonic/deviceRoots.ts",
+      "src/features/settings/services/logoutKeptStorage.ts",
+      "src/features/settings/services/vanishUserService.ts",
+      "src/infrastructure/phoneStore/retiredRead.ts",
+    ]);
+    const naming = sources
+      .filter(s =>
+        /anchat-device-accounts-v5|anchat-device-attributes-v1|anchat-device-roots-v1|anchat-device-account-profile-|anchat-seed-afu-v1_/.test(
+          s.text,
+        ),
+      )
+      .map(s => s.path)
+      .filter(p => !allowed.has(p));
+    // MUTATION: the account tap's raw removal of the old list back — membership bypassed.
+    expect(naming).toEqual([]);
   });
 });

@@ -12,6 +12,7 @@ import type { AvatarChoice } from "@/features/auth/components/AvatarForm";
 import { SeedStorage, keyStore } from "@/data/crypto";
 import { getLocalFirstInfra, type LocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { logger } from "@/infrastructure/logger";
+import { decideStaleTap, keyGone } from "@/features/auth/services/staleAccountTap";
 import { forgetLastAccountIfGone } from "@/features/auth/services/lastAccount";
 import {
   publishSignedIn,
@@ -27,7 +28,7 @@ import { setAuthOrigin } from "@/features/auth/appLock/authOrigin";
 import { settleLockClearBeforeImport } from "@/features/auth/appLock/clearAppLockState";
 import { settleOwedPurgeBeforeAdd } from "@/features/settings/services/walletArtifacts";
 import { authRpcInvoke } from "@/auth/authRpc";
-import { pickerAccountsOf, type PickerAccount } from "../services/pickerAccounts";
+import { pickerAccountsOf, rowsAfterForget, type PickerAccount } from "../services/pickerAccounts";
 import { useGuardedRouter } from "@/shared/hooks/useGuardedRouter";
 import { navigateAfterTeardown } from "@/providers/navigateAfterTeardown";
 import {
@@ -40,7 +41,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { stopNtfySubscription } from "anchat-ntfy";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import phoneStorage from "@/infrastructure/phoneStore/phoneStorage";
 
 // Root Wallet SDK
@@ -76,7 +76,7 @@ import {
 } from "@/features/deviceLink/linkArrival";
 import { eraseAccountRefusedAsRemoved } from "../services/refusedSignIn";
 import { outcomeOfSignupNotice, type SignupNoticeChoice } from "../services/signupNotice";
-import { tellNoAccountFound } from "../services/restorePhraseDialogs";
+import { confirmForgetAccount, tellNoAccountFound } from "../services/restorePhraseDialogs";
 import { noteBeforeTypedRestore, unwindTypedRestore } from "../services/typedRestoreUnwind";
 import { DeviceLinkError } from "@/data/crypto/v2/deviceLink";
 import { holdLinkedDeviceKeys, type LinkedDeviceKeys } from "@/data/crypto/v2/linkedDeviceKeys";
@@ -148,6 +148,13 @@ interface UseAuthFlowReturn {
 
   existingAccount: PickerAccount[] | null;
   /**
+   * The account a tap opened the words prompt for: the prompt offers to forget it, and says its
+   * key is gone when it is (`keyGone`). Null on every other way into the prompt.
+   */
+  wordsFor: { rootId: string; name: string; keyGone: boolean } | null;
+  /** Forget `wordsFor` from this phone, once the person confirms it. */
+  handleForgetAccount: () => Promise<void>;
+  /**
    * Log In was tapped before the phone's accounts were read (a slow secure element
    * takes seconds): the button shows it is loading, and the list opens once they are.
    */
@@ -216,6 +223,22 @@ async function resolveSelfSufficientAccount(
   ]);
   if (!seedPresent || !seedConfirmed) return null;
   return { rootId, userId: known.userId };
+}
+
+/**
+ * The name the account list shows for `rootId`: its row's display name or username, read from the
+ * list itself when the rows do not hold it.
+ */
+async function listedNameOf(
+  rootId: string,
+  rows: readonly PickerAccount[] | null,
+): Promise<string> {
+  const row = rows?.find(a => a.rootId === rootId);
+  if (row) return row.displayName || row.username;
+  const account = (await SeedStorage.listDeviceAccounts()).find(a => a.rootId === rootId);
+  // As the list names a row (`pickerAccountsOf`).
+  if (!account) return "Account";
+  return account.displayName || account.username || "Account";
 }
 
 /**
@@ -296,6 +319,13 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
 
   const [walletSignature, setWalletSignature] = useState<string | null>(null);
   const [existingAccount, setExistingAccount] = useState<PickerAccount[] | null>(null);
+  const [wordsFor, setWordsFor] = useState<{
+    rootId: string;
+    name: string;
+    keyGone: boolean;
+  } | null>(null);
+  // A Forget under way: a second press does not start another.
+  const forgetting = useRef(false);
   const [accountsRead, setAccountsRead] = useState(false);
   const [signInWaiting, setSignInWaiting] = useState(false);
 
@@ -1643,29 +1673,61 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         const allKeys = await phoneStorage.getAllKeys();
         const hasWalletData = allKeys.some(k => k.startsWith("wallet:") || k.startsWith("wallet_"));
 
-        if (!hasWalletData) {
-          // Truly no wallet on device — clear stale last_account info AND purge
-          // the device account registry, otherwise zombie entries keep appearing
-          // in the picker forever (observed after partial vanish flows).
-          await AsyncStorage.removeItem("@anchat:last_account");
-          try {
-            // Each through the same purge every Forget uses: an entry
-            // whose wallet data is gone may still have its seed and v2 keys.
-            const { purgeWalletArtifactsDurable } = await import(
-              "@/features/settings/services/walletArtifacts"
-            );
-            const zombies = await SeedStorage.listDeviceAccounts();
-            for (const z of zombies) {
-              if (z.rootId) await purgeWalletArtifactsDurable(z.rootId, Date.now());
-            }
-            await AsyncStorage.removeItem("anchat-device-accounts-v5");
-          } catch (err) {
-            logger.error("auth.stale_accounts_purge_failed", err);
+        // No wallet data for the tapped account (none at all in the phone store, or none for its
+        // root): its seed decides (`decideStaleTap`), and nothing is erased by a tap.
+        const staleTap = async (target: string): Promise<void> => {
+          // The iPhone reinstall rule first, while its mark is still there (a launch that could
+          // not read the list left it): the accounts it erases are never offered to a tap.
+          // MUTATION: the mark not asked — a tap answers for an account the rule erases.
+          const { appReinstallRuleDeps, eraseReinstallLeftovers } =
+            await import("@/providers/reinstallLeftovers");
+          const rule = await eraseReinstallLeftovers(appReinstallRuleDeps());
+          if (rule === "unread") {
+            logger.warn("auth.account_tap_unread", { reason: "reinstall_rule" });
+            setError(humanizeError(undefined));
+            return;
           }
-          setExistingAccount(null);
-          setError("No account found on this device. Use Import to restore it.");
-          setIsVerifying(false);
-          setStep("welcome");
+          if (rule === "erased") {
+            const remaining = await SeedStorage.listDeviceAccounts();
+            if (remaining.length > 0) {
+              setExistingAccount(await pickerAccountsOf(remaining));
+            } else {
+              setExistingAccount(null);
+              setStep("welcome");
+            }
+            return;
+          }
+          const decision = await decideStaleTap(target, {
+            seedPresent: r => SeedStorage.seedPresentStrict(r),
+            openSeed: r => SeedStorage.loadSeed(r),
+            rootIdOf: seed => toHex(computeIdentityHash(seed)).substring(0, 16),
+          });
+          if (decision.kind === "unknown") {
+            // Could not tell: nothing offered, and the tap can be tried again.
+            logger.warn("auth.account_tap_unread", { reason: "seed_unread" });
+            setError(humanizeError(undefined));
+            return;
+          }
+          logger.info("auth.account_tap_words", { reason: decision.reason });
+          // Its 12 words open it over what the phone still holds. A person without them can forget
+          // it from this phone; the prompt says its key is gone only when it is.
+          // MUTATION: the Forget left out for a kept seed — an account no one can open, stuck here.
+          setWordsFor({
+            rootId: target,
+            name: await listedNameOf(target, existingAccount),
+            keyGone: keyGone(decision.reason),
+          });
+          setStep("restore-mnemonic");
+        };
+
+        if (!hasWalletData) {
+          const listed = await SeedStorage.listDeviceAccounts();
+          const target = rootId ?? listed[0]?.rootId;
+          if (!target) {
+            setError("No account found on this device.");
+            return;
+          }
+          await staleTap(target);
           return;
         }
 
@@ -1685,30 +1747,8 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         }
 
         // Check if wallet data exists for this specific rootId
-        const hasDataForRoot = await PrefixedWalletStorage.hasWalletData(targetRootId);
-        if (!hasDataForRoot) {
-          // Stuck account — wallet_<rootId>:* keys were cleared but the registry
-          // entry still points to it. Self-heal: forget it so the user isn't
-          // trapped with an unusable card.
-          try {
-            // The same purge every Forget uses, not a registry entry
-            // and a seed: the v2 wrap key and anchors are left otherwise.
-            const { purgeWalletArtifactsDurable } = await import(
-              "@/features/settings/services/walletArtifacts"
-            );
-            await purgeWalletArtifactsDurable(targetRootId, Date.now());
-            const remaining = await SeedStorage.listDeviceAccounts();
-            if (remaining.length > 0) {
-              setExistingAccount(await pickerAccountsOf(remaining));
-            } else {
-              setExistingAccount(null);
-              setStep("welcome");
-            }
-          } catch (err) {
-            logger.error("auth.stale_account_purge_failed", err);
-          }
-          setError("That account's data is missing — the stale entry was removed. Try Import.");
-          setIsVerifying(false);
+        if (!(await PrefixedWalletStorage.hasWalletData(targetRootId))) {
+          await staleTap(targetRootId);
           return;
         }
 
@@ -1852,7 +1892,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
         setIsVerifying(false);
       }
     },
-    [unlock, handleAuthenticate, resumeKnownAccount],
+    [unlock, handleAuthenticate, resumeKnownAccount, existingAccount],
   );
 
   // "Create account" opens the notice and does nothing else: no seed,
@@ -1881,6 +1921,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
 
   const handleChooseTypedPhrase = useCallback(() => {
     setError(null);
+    setWordsFor(null);
     setStep("restore-mnemonic");
   }, []);
 
@@ -1933,6 +1974,7 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
     setStep("welcome");
     setConnectedAddress(null);
     setError(null);
+    setWordsFor(null);
     setWalletType(null);
     setTempUserId(null);
     setWalletSignature(null);
@@ -1964,6 +2006,15 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
       setStep("welcome");
       return true;
     }
+    // The words prompt a tap opened for one account: back to the account list it came from.
+    if (step === "restore-mnemonic" && wordsFor) {
+      // A Forget running: the system back waits for it, as the step's own Back does.
+      if (forgetting.current) return true;
+      setError(null);
+      setWordsFor(null);
+      setStep("account-picker");
+      return true;
+    }
     // The two ways in are reached only from "I already have an
     // account", so back goes there, where the other way is offered.
     if (step === "restore-mnemonic" || step === "link-scan") {
@@ -1982,7 +2033,57 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
       return true;
     }
     return false;
-  }, [step]);
+  }, [step, wordsFor]);
+
+  // Forget the account the words prompt names: asked once more, then erased from this phone alone
+  // (`forgetUnsignedAccount`), with no network call. Back to the list, or to the welcome when
+  // none is left. A Forget that could not run says "try again" and leaves the prompt as it was.
+  const handleForgetAccount = useCallback(async () => {
+    const target = wordsFor;
+    if (!target || forgetting.current) return;
+    forgetting.current = true;
+    try {
+      logger.info("auth.account_forget_asked");
+      if (!(await confirmForgetAccount(target.name))) {
+        logger.info("auth.account_forget_cancelled");
+        return;
+      }
+      setError(null);
+      setIsVerifying(true);
+      const t0 = Date.now();
+      const { forgetUnsignedAccount } =
+        await import("@/features/settings/services/forgetUnsignedAccount");
+      const outcome = await forgetUnsignedAccount(target.rootId);
+      if (outcome.kind === "failed") {
+        logger.warn("auth.account_forget_failed", { step: outcome.step });
+        setError(humanizeError(undefined));
+        return;
+      }
+      logger.info("auth.account_forgotten", {
+        remaining: outcome.remaining?.length ?? null,
+        ms: Date.now() - t0,
+      });
+      setWordsFor(null);
+      const rows = await rowsAfterForget(existingAccount, target.rootId, outcome.remaining);
+      if (rows.length > 0) {
+        setExistingAccount(rows);
+        setStep("account-picker");
+      } else {
+        setExistingAccount(null);
+        setStep("welcome");
+      }
+    } catch (err) {
+      // The error's name alone: its message may name the account.
+      logger.warn("auth.account_forget_failed", {
+        step: "unexpected",
+        error: err instanceof Error ? err.name : "unknown",
+      });
+      setError(humanizeError(undefined));
+    } finally {
+      forgetting.current = false;
+      setIsVerifying(false);
+    }
+  }, [wordsFor, existingAccount]);
 
   const handleLogout = useCallback(async () => {
     try {
@@ -2013,6 +2114,8 @@ export const useAuthFlow = (): UseAuthFlowReturn => {
     generatedMnemonic,
     generatedSeed,
     existingAccount,
+    wordsFor,
+    handleForgetAccount,
     signInWaiting,
 
     handleCreateWallet,

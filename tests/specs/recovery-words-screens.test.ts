@@ -132,7 +132,7 @@ describe("the recovery-phrase field is judged on Restore, never mid-typing", () 
   });
 
   it("Restore is enabled for any entry, and an edit clears the note", () => {
-    expect(src).toMatch(/disabled=\{!hasEntry \|\| isImporting\}/);
+    expect(src).toMatch(/disabled=\{!hasEntry \|\| busy\}/);
     expect(src).toMatch(/const hasEntry = wordCount > 0;/);
     expect(src).toMatch(/onChangeText=\{onChangeMnemonic\}/);
     expect(src).toMatch(/setMnemonic\(text\);\s*setEntryNote\(null\);/);

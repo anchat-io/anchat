@@ -917,9 +917,17 @@ export class SeedStorage {
    * The accounts registered on this device by their ids alone (root id, user id),
    * the names left sealed: no history key is opened, so no secure-element read. For
    * the launch sweeps that judge by ids; throws as `readDeviceAccountsStrict` does.
+   * Says how long it took (`device_account.ids_read`), and whether the list was in memory.
    */
   static async readDeviceAccountIdsStrict(): Promise<DeviceAccount[]> {
+    const t0 = Date.now();
+    const cached = deviceRootsHeld();
     const accounts = await this.accountsOf(await this.readMembership(), { names: false });
+    logger.info("device_account.ids_read", {
+      ms: Date.now() - t0,
+      accounts: accounts.length,
+      cached,
+    });
     return accounts;
   }
 
@@ -933,6 +941,18 @@ export class SeedStorage {
     const membership = await this.readMembership();
     if (!membership.written) return null;
     return this.accountsOf(membership, {});
+  }
+
+  /**
+   * Whether `rootId` is a registered account (listed, with a profile item), or null when the
+   * registry was never written: the question `readDeviceAccountsIfWritten` answers for one root,
+   * by its ids alone (its own profile item, no name opened, no other account read). Throws when
+   * the registry or the item cannot be read.
+   */
+  static async isDeviceAccountIfWritten(rootId: string): Promise<boolean | null> {
+    const membership = await this.readMembership();
+    if (!membership.written) return null;
+    return this.isRegistered(membership, rootId);
   }
 
   /**

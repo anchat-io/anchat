@@ -27,7 +27,7 @@ describe("Android's back on the login screens", () => {
   it("handleBackPress says whether it moved, and the account picker moves", () => {
     const body = flow.slice(
       flow.indexOf("const handleBackPress = useCallback("),
-      flow.indexOf("}, [step]);"),
+      flow.indexOf("}, [step, wordsFor]);"),
     );
     expect(body).toMatch(/\(\): boolean =>/);
     expect(body).toMatch(/step === "account-picker"/);

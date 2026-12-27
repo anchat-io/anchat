@@ -51,6 +51,8 @@ export default function LoginScreen() {
     generatedMnemonic,
     generatedSeed,
     existingAccount,
+    wordsFor,
+    handleForgetAccount,
     signInWaiting,
     handleBeginSignUp,
     handleSignupNotice,
@@ -233,6 +235,15 @@ export default function LoginScreen() {
               onRestore={handleRestoreMnemonic}
               onBack={handleBackPress}
               error={error}
+              forAccount={
+                wordsFor
+                  ? {
+                      name: wordsFor.name,
+                      keyGone: wordsFor.keyGone,
+                      onForget: handleForgetAccount,
+                    }
+                  : undefined
+              }
             />
           )}
 

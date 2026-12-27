@@ -236,6 +236,36 @@ describe("4. the phone store's gate draws the screen and hands it the reset", ()
   });
 });
 
+describe("5. the account tap decides by the seed", () => {
+  it("the tap asks it once, with the strict seed read, and erases nothing", () => {
+    const flow = read("src/features/auth/hooks/useAuthFlow.ts");
+    const tap = flow.slice(flow.indexOf("const handleAccountTap = useCallback("));
+    expect(tap.match(/decideStaleTap\(/g)).toHaveLength(1);
+    expect(tap.match(/SeedStorage\.seedPresentStrict\(r\)/g)).toHaveLength(1);
+    // MUTATION: an erase of a root left on the sign-in tap — an account erased at a tap.
+    expect(tap.slice(0, tap.indexOf("sessionRecoveryController.beginAccountSwitch"))).not.toMatch(
+      /hasSeed\(|purgeWalletArtifacts|eraseRootFromDevice/,
+    );
+    expect(flow).not.toMatch(/removeItem\("anchat-device-accounts-v5"\)/);
+  });
+
+  it("the strict seed read throws on a failed read, where hasSeed answers absent", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { SeedStorage } = require("@/data/crypto/mnemonic/SeedStorage");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const secure = require("expo-secure-store") as {
+      __failReads: (m: string | null, only?: string | null) => void;
+    };
+    secure.__failReads("refused", "anchat-seed-v5_root-x");
+    try {
+      await expect(SeedStorage.seedPresentStrict("root-x")).rejects.toThrow("refused");
+    } finally {
+      secure.__failReads(null);
+    }
+    expect(await SeedStorage.seedPresentStrict("root-x")).toBe(false);
+  });
+});
+
 describe("6. the development app's key break", () => {
   it("the route is in the developer routes, which the production app's bundle leaves out", () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
