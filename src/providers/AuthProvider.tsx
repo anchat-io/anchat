@@ -1,18 +1,12 @@
 // Auth provider for session restoration
 import {
-  readAccountsOnDevice,
-  readAccountIdsOnDevice,
-  sweepFilesOfUnknownAccounts,
   sessionRestored,
   sweepNotificationDirectories,
-  sweepPickerAvatarsOfUnknownAccounts,
 } from "@/features/settings/services/eraseAccountFiles";
-import { sweepOrphanSeeds } from "@/features/settings/services/walletArtifacts";
 import { SeedStorage } from "@/data/crypto";
 import { hasAccountIdentity } from "@/data/crypto/v2/accountIdentityStore";
-import { keyStore } from "@/data/crypto/keys/KeyStore";
-import { sweepDeviceKeysOfUnknownAccounts } from "@/infrastructure/auth/deviceSessionKey";
-import { runLaunchSweeps } from "./launchSweeps";
+import { runLaunchSweeps, startLaunchSweepsAtOpen } from "./launchSweeps";
+import { accountSweepsOnce } from "./accountSweeps";
 import { getLocalFirstInfra, tryGetLocalFirstInfra } from "@/infrastructure/CompositionRoot";
 import { updateProfile } from "@/core/use-cases/settings";
 import { authStore } from "@/state/stores/authStore";
@@ -50,8 +44,12 @@ import { authGateSurface } from "./authGateSurface";
 import { AuthGateTree } from "./AuthGateTree";
 import { applyTeardownTarget } from "./navigateAfterTeardown";
 import { DatabaseRefusedScreen } from "./DatabaseRefusedScreen";
+import { healSignedInEntry } from "@/features/auth/services/registerSignedInAccount";
+import { appReinstallRuleDeps, eraseReinstallLeftovers } from "./reinstallLeftovers";
 import { useLinkArrival } from "@/features/deviceLink/linkArrival";
 import { GateArrivalScreen, GateLoadingScreen, InfraFailedScreen } from "./AuthGateWaitScreens";
+import { restoreAtLaunch } from "./restoreAtLaunch";
+import { onPhoneStoreOpen } from "@/infrastructure/phoneStore/phoneStoreVerdict";
 import { useNetworkStatus } from "@/infrastructure/sync/connection/useNetworkStatus";
 import { logger } from "@/infrastructure/logger";
 import { STUB_PROFILE_STATE } from "@/data/repositories/userStub";
@@ -343,9 +341,6 @@ function readAuthStatus() {
  * AuthProvider ensures session restoration runs on every app launch
  */
 
-/** The launch sweeps start once per process (see the effect in AuthProvider). */
-let launchSweepsStarted = false;
-
 export function AuthProvider({ children }: AuthProviderProps) {
   const [isRestoring, setIsRestoring] = useState(true);
   const [isEncryptionReady, setIsEncryptionReady] = useState(false);
@@ -392,43 +387,27 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // failed wipe, or that recorded having found one, would tell whoever compelled
   // that wipe it happened. Asking a question that is equally true after an
   // ordinary logout is the whole design.
-  useEffect(() => {
-    // Once per process, not per mount: a provider mounted again (a second root, a
-    // remount) would start the chain again under a sign-in already under way.
-    // MUTATION: run per mount — a second chain deletes what a sign-up just made.
-    if (launchSweepsStarted) return;
-    launchSweepsStarted = true;
-    // The old snapshot marks first and apart: they need no registry, so a registry that
-    // cannot be read never keeps them (runLaunchSweeps).
-    void runLaunchSweeps(async () => {
-      // Databases and files of accounts no longer on this device — what a
-      // Forget, Vanish or destruct could not finish. Every launch.
-      // Both read the accounts STRICTLY (readAccountsOnDevice): a registry
-      // that cannot be read stops both sweeps, never reads as "no accounts".
-      // By the ids alone (readAccountIdsOnDevice): no sealed name is opened, so the
-      // login screen's own read of the accounts never queues behind these.
-      await sweepFilesOfUnknownAccounts(async () => (await readAccountIdsOnDevice()).userIds);
-      // The notification directories: all but the signed-in account's.
+  //
+  // Started once the phone store is open, once per process (`startLaunchSweepsAtOpen`): the tree
+  // mounts while the store is still opening, and a store that does not open sweeps nothing.
+  useEffect(
+    () =>
+      startLaunchSweepsAtOpen(() => {
+        // The old snapshot marks first and apart: they need no registry, so a registry that
+        // cannot be read never keeps them (runLaunchSweeps).
+        // The account sweeps run once per process: after a reset of a phone store that could not
+        // be opened they ran already, before this first open (`accountSweeps.ts`).
+        void runLaunchSweeps(accountSweepsOnce);
+        // The notification directories: all but the signed-in account's, once the session's
+        // restore has said who that is. Apart from the chain above: it needs no registry, waits
+        // for the restore without holding the other sweeps, and never throws.
         void sweepNotificationDirectories(
           () => sessionRestored(authStore),
           () => authStore.getState().userId,
         );
-      // The picker's copies of avatars, named by root id.
-      await sweepPickerAvatarsOfUnknownAccounts(
-        async () => (await readAccountIdsOnDevice()).rootIds,
-      );
-      // The seeds no registered account owns and no import here is writing:
-      // an import whose sign-in never landed. Launch
-      // only, before anything of this run imports.
-      await sweepOrphanSeeds(async () => (await readAccountIdsOnDevice()).rootIds);
-      const { rootIds } = await readAccountIdsOnDevice();
-      await keyStore.sweepKeysForUnknownAccounts(rootIds);
-      // The device key each account's session is bound to.
-      await sweepDeviceKeysOfUnknownAccounts(
-        async () => (await readAccountsOnDevice()).solAddresses,
-      );
-    });
-  }, []);
+      }),
+    [],
+  );
   const { setNeedsRecovery, setRecoveryUserId } = useEncryptionSetup();
   // const versionCheckResult = useVersionCheck();
   // const { flags, setFlag } = useBootFlags(userId, versionCheckResult);
@@ -723,52 +702,41 @@ export function AuthProvider({ children }: AuthProviderProps) {
       }
     };
 
-    const restore = async () => {
-      try {
-        await authStore.restoreSession();
-
-        const authState = authStore.getState();
-        if (authState.status === "authenticated" && authState.userId) {
-          setUserId(authState.userId);
-
+    const restore = () =>
+      restoreAtLaunch({
+        restoreSession: () => authStore.restoreSession(),
+        getState: () => authStore.getState(),
+        onSignedIn: userId => {
+          setUserId(userId);
           // Fetch incognito status (non-blocking)
-          fetchUserIncognito(authState.userId);
-
-          // Initialize encryption - BLOCKING: UI should not be accessible until ready
-          // This prevents users from accessing chats before encryption is initialized
+          fetchUserIncognito(userId);
+        },
+        // BLOCKING: the UI is not reachable before the account's encryption is set up (or its
+        // recovery asked for: the needsRecovery flag is set then).
+        initializeEncryption: async userId => {
           console.log("[AuthProvider] 🔒 Waiting for encryption initialization...");
-          const encryptionSuccess = await tryInitializeEncryption(authState.userId);
-
-          if (mounted) {
-            // Mark encryption as ready (either success or recovery mode)
-            // If recovery is needed, needsRecovery flag is already set
-            setIsEncryptionReady(true);
-            console.log(`[AuthProvider] 🔓 Encryption ready (success: ${encryptionSuccess})`);
-          }
-        } else {
-          // Not authenticated - no encryption needed
-          if (mounted) {
-            setIsEncryptionReady(true);
-          }
-        }
-
-        if (mounted) {
+          const encryptionSuccess = await tryInitializeEncryption(userId);
+          console.log(`[AuthProvider] 🔓 Encryption ready (success: ${encryptionSuccess})`);
+          return encryptionSuccess;
+        },
+        settle: () => {
+          if (!mounted) return;
+          setIsEncryptionReady(true);
           setIsRestoring(false);
-        }
-      } catch (error) {
-        console.error("[AuthProvider] Error during session restore:", error);
-        await authStore.clearSession();
-        if (mounted) {
-          setIsEncryptionReady(true); // Allow UI to show login
-          setIsRestoring(false);
-        }
-      }
-    };
-
-    restore();
+        },
+        say: (message, error) => console.error(`[AuthProvider] ${message}:`, error),
+        eraseReinstallLeftovers: () => eraseReinstallLeftovers(appReinstallRuleDeps()),
+        healEntry: healSignedInEntry,
+      });
+    // Started once the phone store is open: the tree mounts while it is still opening, and the
+    // restore (the iPhone's reinstall rule inside it) reads nothing over a store that does not
+    // open. A tree taken down before the open cancels it.
+    // MUTATION: started at mount — the restore reads the store as its open fails.
+    const cancelRestore = onPhoneStoreOpen(() => void restore());
 
     return () => {
       mounted = false;
+      cancelRestore();
     };
   }, []);
 

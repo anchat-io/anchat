@@ -100,6 +100,29 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
       "Database stopped part-way along the migrations retired on 30/11, refused (db.layout_behind_baseline)",
     where: "DatabaseRefusedScreen (AuthProvider)",
   },
+  // The phone store (what the app keeps outside any account) refused to open
+  "DB-010": {
+    summary:
+      "Phone store key lost: the file is on the phone, its key is not (phone_store.key_lost)",
+    where: "PhoneStoreRefusedScreen (PhoneStoreGate)",
+  },
+  "DB-011": {
+    summary: "Phone store key does not open the file (phone_store.key_wrong)",
+    where: "PhoneStoreRefusedScreen (PhoneStoreGate)",
+  },
+  "DB-012": {
+    summary: "Phone store key item is not 32 bytes (phone_store.key_malformed)",
+    where: "PhoneStoreRefusedScreen (PhoneStoreGate)",
+  },
+  "DB-013": {
+    summary: "Phone store is a plain SQLite file, refused (db.plaintext_refused)",
+    where: "PhoneStoreRefusedScreen (PhoneStoreGate)",
+  },
+  "DB-014": {
+    summary:
+      "Phone store did not open and kept failing past the gate's wait: not the lock, not a refusal (carry-over, file, disk, journal, stall; the code is in the log)",
+    where: "PhoneStoreFailedScreen (PhoneStoreGate)",
+  },
   // Auth / onboarding
   "AUTH-002": {
     summary: "Signature / verification failed",
@@ -4074,6 +4097,55 @@ export function databaseRefusal(code: DbKeyFailure): DatabaseRefusal {
         action: "remove_account",
       };
   }
+}
+
+/** The one thing that is true to do about a phone store that cannot be opened. */
+export type PhoneStoreRefusalAction = "restore_words" | "update_app";
+
+export interface PhoneStoreRefusal {
+  friendly: FriendlyError;
+  action: PhoneStoreRefusalAction;
+}
+
+/** The phone store's refusals a restore with the 12 words answers, each with its support code. */
+const PHONE_STORE_RESTORE_SUPPORT: Readonly<Record<string, string>> = {
+  "phone_store.key_lost": "DB-010",
+  "phone_store.key_wrong": "DB-011",
+  "phone_store.key_malformed": "DB-012",
+  "db.plaintext_refused": "DB-013",
+};
+
+/**
+ * The support code of a phone store that keeps failing to open for a reason that is neither the
+ * phone's lock nor a refusal (`PhoneStoreFailedScreen`): one code, the failure's own name is in
+ * the log beside it (`storeFailed.shown`).
+ */
+export const PHONE_STORE_FAILED_SUPPORT_CODE = "DB-014";
+
+/**
+ * What the screen says when the phone store cannot be opened (`store_unopenable`, authStore), and
+ * the one action that is true for it. The data behind a lost, wrong or malformed key, or a plain
+ * file, cannot be read by any build: the person restores with the 12 words. A build that cannot key
+ * the store (`db.cipher_missing`, `db.key_refused`) is told to update, as for an account's
+ * database: a correct build opens the file, so nothing is offered to erase. Null for a code no
+ * screen is drawn for.
+ */
+export function phoneStoreRefusal(code: string): PhoneStoreRefusal | null {
+  const support = PHONE_STORE_RESTORE_SUPPORT[code];
+  if (support) {
+    return {
+      friendly: {
+        message:
+          "AnChat can't open its data on this phone. You can restore your account with your 12 words.",
+        code: support,
+      },
+      action: "restore_words",
+    };
+  }
+  if (code === "db.cipher_missing" || code === "db.key_refused") {
+    return { friendly: databaseRefusal(code).friendly, action: "update_app" };
+  }
+  return null;
 }
 
 /**

@@ -79,3 +79,19 @@ export function wakePositionTaskDeps(): WakePositionDeps {
     budgetMs: HEADLESS_POSITION_BUDGET_MS,
   };
 }
+
+/**
+ * The run's parts over a phone store that cannot be used (refused, or still opening past its
+ * bound): no stack, no session and no store read, so the wake is handed back to the native composer
+ * as it came (`no_stack`, `store_unusable`) and posted with its type's generic wording, as a wake
+ * whose item could not be read is. A message's wake is never ended with nothing posted. The rest
+ * (the post, the feed's told position) is native and reads nothing of the store.
+ */
+export function wakePositionHandBackDeps(): WakePositionDeps {
+  return {
+    ...wakePositionTaskDeps(),
+    // MUTATION: the app's stack or a stored session asked for — a read over a store that cannot
+    //   be opened, opening it again against a key that is gone.
+    withStack: async () => ({ ran: false, absent: "store_unusable" }),
+  };
+}

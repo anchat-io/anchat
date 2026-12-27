@@ -52,7 +52,11 @@ import { wakeMark } from "@/infrastructure/notify/wakeMark";
 export async function restoreAccount(): ReturnType<HeadlessLookDeps["restoreAccount"]> {
   const connection = getConnectionLayer();
   if (!connection.isInitialized()) await connection.initialize();
-  await authStore.restoreSession();
+  // One read: a task has its own budget, and a session that could not be read is not a signed-out
+  // one (the auth store publishes nothing for it).
+  if (!(await authStore.restoreSession({ once: true }))) {
+    return { kind: "none", why: "the stored session could not be read" };
+  }
   const auth = authStore.getState();
   if (auth.status !== "authenticated" || !auth.userId || !auth.rootId) {
     return { kind: "none", why: `no authenticated session is stored (status=${auth.status})` };

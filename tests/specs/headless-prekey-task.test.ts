@@ -72,6 +72,10 @@ describe("the task is registered where the bundle loads, before the root compone
       }));
       jest.doMock("@/infrastructure/sync/runHeadlessPrekeyLook", () => ({
         runHeadlessPrekeyLook: run,
+        HEADLESS_LOOK_BUDGET_MS: 45_000,
+      }));
+      jest.doMock("@/infrastructure/sync/headlessPrekeyLookDeps", () => ({
+        headlessLookDeps: () => ({ budgetMs: 45_000 }),
       }));
       let mod!: typeof import("@/headless/registerHeadlessTasks");
       jest.isolateModules(() => {
@@ -94,7 +98,10 @@ describe("the task is registered where the bundle loads, before the root compone
       await registered.AnchatPrekeysLow()({ user_id: "u1", device_id: "d1" });
       // MUTATION: the ids swapped or dropped — the look is for nobody's pool.
       expect(run).toHaveBeenCalledTimes(1);
-      expect(run).toHaveBeenCalledWith({ userId: "u1", deviceId: "d1" });
+      expect(run).toHaveBeenCalledWith(
+        { userId: "u1", deviceId: "d1" },
+        expect.objectContaining({ budgetMs: expect.any(Number) }),
+      );
     });
 
     it("refuses to run when it was started without both ids, and says so", async () => {

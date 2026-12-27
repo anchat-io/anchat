@@ -30,6 +30,11 @@ import { ringFromWire } from "@/data/crypto/v2/ringSeal";
 import { readDeviceInstallId } from "@/data/crypto/v2/deviceInstallId";
 import { resolveWakePosition, stackWakeReader } from "@/infrastructure/notify/wakePosition";
 import {
+  getPhoneStoreVerdict,
+  phoneStoreUsable,
+} from "@/infrastructure/phoneStore/phoneStoreVerdict";
+import { logger } from "@/infrastructure/logger";
+import {
   IOS_WAKE_BUDGET_MS,
   IOS_WAKE_DEADLINE_MS,
   type AppSettled,
@@ -87,6 +92,18 @@ function liveInfraOf(userId: string) {
 export function iosBackgroundWakeDeps(): IosWakeDeps {
   return {
     platform: Platform.OS,
+    storeVerdict: async () => {
+      const startedAt = Date.now();
+      const usable = await phoneStoreUsable();
+      const verdict = getPhoneStoreVerdict().kind;
+      // How long the wake waited for the open, every run, as the Android tasks say it.
+      logger.info("headless.store_waited", {
+        task: "AnchatBackgroundNotification",
+        ms: Date.now() - startedAt,
+        verdict,
+      });
+      return usable ? "open" : verdict;
+    },
     settleApp,
     dismissChat: conversationId =>
       dismissReadChatNotifications(conversationId, {

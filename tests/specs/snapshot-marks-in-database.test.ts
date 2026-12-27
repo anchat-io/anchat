@@ -518,9 +518,9 @@ describe("the old marks in the settings store", () => {
     const runner = readFileSync(join(ROOT, "src/infrastructure/sync/backfillSnapshot.ts"), "utf8");
     expect(runner).not.toMatch(/async-storage/);
     const auth = readFileSync(join(ROOT, "src/providers/AuthProvider.tsx"), "utf8");
-    const chain = auth.slice(auth.indexOf("launchSweepsStarted = true;"));
+    const chain = auth.slice(auth.indexOf("startLaunchSweepsAtOpen(() => {"));
     // MUTATION: the launch no longer runs them.
-    expect(chain).toMatch(/^[\s\S]{0,400}void runLaunchSweeps\(async \(\) => \{/);
+    expect(chain).toMatch(/^[\s\S]{0,600}void runLaunchSweeps\(accountSweepsOnce\);/);
     const teardown = readFileSync(
       join(ROOT, "src/features/settings/services/accountTeardown.ts"),
       "utf8",

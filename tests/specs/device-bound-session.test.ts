@@ -414,8 +414,10 @@ describe("a forgotten account's device key goes with it", () => {
       /siweReauth\(\{[^}]*existingKeyOnly: true,/s,
     );
     // MUTATION: run per mount — a second chain deletes what a sign-up just made.
-    const provider = source("src/providers/AuthProvider.tsx");
-    expect(provider).toMatch(/if \(launchSweepsStarted\) return;\s*launchSweepsStarted = true;/);
+    expect(source("src/providers/AuthProvider.tsx")).toContain("startLaunchSweepsAtOpen(() => {");
+    expect(source("src/providers/launchSweeps.ts")).toMatch(
+      /if \(launchSweepsStarted\) return;\s*launchSweepsStarted = true;/,
+    );
   });
 
   it("the re-mint after a sign-up signs with the key held, and never makes one", async () => {

@@ -49,6 +49,15 @@ export function navigateAfterTeardown(href: Href): void {
 }
 
 /**
+ * Record `href` for the gate to apply once it shows the app, whatever cover is up: for a wait
+ * whose tree was never shown (the phone-store screen), where a replace has no Stack to reach.
+ */
+export function holdGateLanding(href: Href): void {
+  recorded = href;
+  logger.info("authGate.navigation_held", { landing: href === LANDING });
+}
+
+/**
  * Called by the gate when it shows the app again: the recorded target, once. /login
  * is where the fresh Stack lands by itself; any other target (the account picker)
  * is replaced to now, from the Stack the gate has just mounted.

@@ -191,7 +191,7 @@ describe("the copy is made, read and swept in the places that own it", () => {
   });
 
   it("the launch sweep clears picker avatars of accounts the registry no longer lists, by root id", () => {
-    const provider = source("src/providers/AuthProvider.tsx");
+    const provider = source("src/providers/accountSweeps.ts");
     expect(provider).toMatch(
       /sweepPickerAvatarsOfUnknownAccounts\(\s*async \(\) => \(await readAccountIdsOnDevice\(\)\)\.rootIds/,
     );

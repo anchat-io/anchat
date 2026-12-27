@@ -31,7 +31,7 @@ import { RemovedDeviceNotice } from "../components/RemovedDeviceNotice";
 import { UsernameForm } from "../components/UsernameForm";
 import VerifyRecoveryPhraseStep from "../components/VerifyRecoveryPhraseStep";
 import { useAuthFlow } from "../hooks/useAuthFlow";
-import { ACCOUNT_PICKER_PARAM } from "../loginRoutes";
+import { ACCOUNT_PICKER_PARAM, WORDS_PARAM } from "../loginRoutes";
 import { createStyles } from "./LoginScreen.styles";
 import { authStore } from "@/state/stores/authStore";
 import { removedDeviceNotice } from "@/state/stores/removedDeviceNotice";
@@ -77,13 +77,19 @@ export default function LoginScreen() {
   // "Use another account" on the admission cover lands on the
   // account picker: the waiting account is one of its rows, the other accounts
   // beside it, and Create / Import one step back, as always.
+  // The reset of a phone store that could not be opened lands on the typed 12 words.
   const { open } = useLocalSearchParams<{ open?: string }>();
   const openedPicker = useRef(false);
   useEffect(() => {
-    if (open !== ACCOUNT_PICKER_PARAM || openedPicker.current) return;
-    openedPicker.current = true;
-    handleSignIn();
-  }, [open, handleSignIn]);
+    if (openedPicker.current) return;
+    if (open === ACCOUNT_PICKER_PARAM) {
+      openedPicker.current = true;
+      handleSignIn();
+    } else if (open === WORDS_PARAM) {
+      openedPicker.current = true;
+      handleChooseTypedPhrase();
+    }
+  }, [open, handleSignIn, handleChooseTypedPhrase]);
 
   // Android's back, the gesture or the key, is this screen's own back: unheard,
   // it went to the system, which closed the app from the account picker. A

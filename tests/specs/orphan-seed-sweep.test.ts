@@ -15,18 +15,21 @@ import * as SecureStore from "expo-secure-store";
 import { SeedStorage } from "@/data/crypto/mnemonic/SeedStorage";
 import { sweepOrphanSeeds } from "@/features/settings/services/walletArtifacts";
 import { holdLiveImport, isLiveImport } from "@/shared/liveImports";
+import { forgetDeviceRegistry } from "../helpers/deviceRegistry";
 
 const seed = (b: number) => new Uint8Array(64).fill(b);
 
 beforeEach(async () => {
   await AsyncStorage.clear();
   (SecureStore as unknown as { __store: Map<string, string> }).__store.clear();
+  // The list of roots lives beside the keys; this process's copy goes with them.
+  forgetDeviceRegistry();
 });
 
 async function sweep(known: string[]) {
   const purged: string[] = [];
   await sweepOrphanSeeds(async () => known, {
-    listSeeds: () => SeedStorage.listSeedRootIds(),
+    listRoots: () => SeedStorage.listDeviceRoots(),
     isLive: isLiveImport,
     purge: async root => {
       purged.push(root);
@@ -79,7 +82,7 @@ describe("the launch sweep of orphan seeds", () => {
         throw new Error("the registry does not parse");
       },
       {
-        listSeeds: () => SeedStorage.listSeedRootIds(),
+        listRoots: () => SeedStorage.listDeviceRoots(),
         isLive: isLiveImport,
         purge: async root => void purged.push(root),
       },
@@ -103,9 +106,10 @@ describe("where it runs, and what it spares", () => {
 
   it("runs at launch against the registry's root ids, and every import marks itself live", () => {
     // MUTATION: the sweep not called at launch.
-    expect(src("providers/AuthProvider.tsx")).toContain(
+    expect(src("providers/accountSweeps.ts")).toContain(
       "await sweepOrphanSeeds(async () => (await readAccountIdsOnDevice()).rootIds);",
     );
+    expect(src("providers/AuthProvider.tsx")).toContain("void runLaunchSweeps(accountSweepsOnce);");
     // MUTATION: the typed restore or the link session not marked live.
     expect(src("features/auth/hooks/useAuthFlow.ts")).toContain(
       "releaseLive = holdLiveImport(rootId);",

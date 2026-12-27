@@ -41,6 +41,11 @@
  * when it is the account the app is live for: a phone holds several accounts, and the
  * notifications and the badge are the active one's.
  *
+ * NOT OVER A STORE THAT IS NOT OPEN. The first thing a wake asks is the phone store's verdict
+ * (`phoneStoreUsable`): a store that cannot be opened, or is not open yet past its bound (a
+ * phone not unlocked since it started), ends the run there, with no data: nothing waited for,
+ * read, written or registered, and no reader opens the store again against a key that is gone.
+ *
  * Every way out is one named outcome, logged once as `wake.ios_background`, and
  * mapped to the result iOS is owed (`UIBackgroundFetchResult`).
  */
@@ -87,6 +92,8 @@ export type BackgroundResult = (typeof BACKGROUND_RESULT)[keyof typeof BACKGROUN
 export type IosWakeOutcome =
   /** The task ran on a platform whose wakes are native (Android: the native push services). */
   | "not_ios"
+  /** The phone store is not open (its verdict in `detail`): nothing of the wake is acted on. */
+  | "store_unusable"
   /** expo-task-manager handed the task an error instead of a payload. */
   | "task_error"
   /** No `type` at the payload's top level. */
@@ -138,6 +145,11 @@ export type AppSettled =
 
 export interface IosWakeDeps {
   platform: string;
+  /**
+   * The phone store's verdict once it settled, or as it stands past its bound
+   * (`phoneStoreUsable`): `open`, or why it is not.
+   */
+  storeVerdict: () => Promise<"open" | "opening" | "waits" | "refused">;
   /** Resolve when the app's stack is live, the auth store holds no account, or `budgetMs` passes. */
   settleApp: (budgetMs: number) => Promise<AppSettled>;
   /** The delivered notifications of the chat (as `conversationId` or `roomConversationId`); how many went. */
@@ -258,6 +270,10 @@ async function route(
   // MUTATION: run on Android too — a Play phone's wake (were it ever handed to
   // expo-notifications) would be pulled here AND by the native wake's task.
   if (deps.platform !== "ios") return nothing("not_ios", typeOf(body));
+  // MUTATION: not asked — the run waits its budget on a session a store that cannot be opened
+  //   never gives, and every reader on the way opens it again.
+  const store = await deps.storeVerdict();
+  if (store !== "open") return nothing("store_unusable", typeOf(body), store);
   if (body.error !== null && body.error !== undefined) {
     const msg = body.error instanceof Error ? body.error.message : String(body.error);
     return make("task_error", typeOf(body), msg, BACKGROUND_RESULT.failed);

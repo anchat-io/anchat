@@ -25,6 +25,13 @@ const ROWS: DevRow[] = [
       "Development build only. Fetches a contact's one-time prekeys without opening a session, to push their server pool below its low-water mark.",
     route: "/dev-tools/drain-prekeys",
   },
+  {
+    // Breaks the phone store's key to test the screen a store that cannot be opened draws.
+    label: "Break the phone store key (testing)",
+    infoDescription:
+      "Development build only. Deletes, replaces or shortens the phone store's key; the next launch cannot open the store.",
+    route: "/dev-tools/break-phone-store-key",
+  },
 ];
 
 function SettingsRows() {

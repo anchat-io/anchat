@@ -1,5 +1,8 @@
 // Import polyfills FIRST before any other imports
 import "@/shared/polyfills";
+// The splash is held from here, before the first commit, on every launch with a screen: the
+// release is asked for by what is ready to be seen (`splashHold.ts`).
+import "@/shared/splashHold";
 
 import {
   DarkTheme,
@@ -9,7 +12,8 @@ import {
 } from "expo-router";
 import { useEffect, useState, lazy, Suspense } from "react";
 import { View, Appearance, Text, StyleSheet } from "react-native";
-import { AppProviders } from "../providers/AppProviders";
+import { AccountProviders, AppShell } from "../providers/AppProviders";
+import { PhoneStoreGate } from "../providers/PhoneStoreGate";
 import { BiometricAuthGate } from "../providers/BiometricAuthGate";
 import { HistoryHeldBackBar } from "@/features/auth/historyUnlock/HistoryHeldBackBar";
 import { OwnDeviceMaintenance } from "@/providers/OwnDeviceMaintenance";
@@ -30,9 +34,7 @@ import { TrialWelcomeHost } from "@/features/subscription/components/TrialWelcom
 import Constants from "expo-constants";
 import { buildChannelRefusal, isBuildChannelError } from "@/infrastructure/buildChannel";
 import { darkTheme } from "@/ui/theme/darkTheme";
-import { usePendingPurgeRetry } from "@/features/settings/hooks/usePendingPurgeRetry";
 import { usePlainMediaSweep } from "@/features/settings/hooks/usePlainMediaSweep";
-import { usePendingVanishRetry } from "@/features/auth/appLock/usePendingVanishRetry";
 import { DuressHoldCover } from "@/features/auth/appLock/DuressHoldCover";
 import { logger } from "@/infrastructure/logger";
 import { CallScreenshotGuardBoundary } from "@/features/screenshotBlock/components/CallScreenshotGuardBoundary";
@@ -102,16 +104,12 @@ export default function RootLayout() {
   // account starts: the ErrorBoundary above shows why and which Metro to start.
   const channelRefusal = buildChannelRefusal();
   if (channelRefusal) throw channelRefusal;
-  // Finish any account wipe that a locked Keychain interrupted. Mounted here,
-  // above auth, because an unfinished wipe belongs to no session and the device
-  // may never be signed in again.
-  usePendingPurgeRetry();
+  // The retries of an unfinished wipe and of a duress Vanish read the phone store's ledgers: they
+  // run under its gate, at the top of the account's providers (`LaunchUpkeep`).
   // Decrypted media exists only while it is shown; this empties what a holder
-  // never released, at launch and on every return from the background.
+  // never released, at launch and on every return from the background. Files only: it runs
+  // here, above the phone store's gate, so it sweeps while the store cannot be opened too.
   usePlainMediaSweep();
-  // Send a duress Vanish that had no connection, once there is one — behind
-  // the app lock if need be.
-  usePendingVanishRetry();
   // Android: a link another app opened AnChat with, taken from its native slot and
   // parked, above the lock and the account (it opens only when both allow).
   useAndroidOpenedLinks();
@@ -217,186 +215,196 @@ export default function RootLayout() {
 
   return (
     <View style={{ flex: 1, backgroundColor: "#000000" }}>
-      <AppProviders>
-        <BiometricAuthGate>
-          {/* Renews this device only while a person is here. */}
-          <OwnDeviceMaintenance />
-          <NavigationThemeProvider value={navigationTheme}>
-            {/* No screen uses the navigator's header: each draws its own. Hidden here,
-                for every route, so it is never drawn for the first frame of a route the
-                list below does not name and then removed by the screen's own options
-                (the Requests page jumped up as it opened). */}
-            <Stack
-              screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "#000000" } }}
-            >
-              <Stack.Screen name="index" options={{ headerShown: false }} />
-              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-              <Stack.Screen name="login" options={{ headerShown: false }} />
-              <Stack.Screen
-                name="call/[id]"
-                options={{
-                  headerShown: false,
-                  // "card" (normal stack push), NOT "fullScreenModal": the native
-                  // full-screen modal fails to dismiss cleanly when the app
-                  // foregrounds from a LOCKED device on call-end, leaving a black
-                  // screen that needs a force-kill (iOS-only). Must match
-                  // the same option in src/app/call/[id].tsx — a mismatch between
-                  // the two declarations makes expo-router loop ("Maximum update
-                  // depth exceeded").
-                  presentation: "card",
-                  // No transition: a slide_from_bottom reveals the app
-                  // screen behind/below the call surface for the whole animation —
-                  // a real content exposure on an answer from a locked device, where
-                  // the app-lock is deliberately suppressed while a call covers the
-                  // app. Appearing instantly closes that window. MUST match the
-                  // declaration in src/app/call/[id].tsx.
-                  animation: "none",
-                  gestureEnabled: false,
-                }}
-              />
-              <Stack.Screen
-                name="wallet/chain"
-                options={{
-                  headerShown: false,
-                  animation: "slide_from_right",
-                }}
-              />
-              <Stack.Screen
-                name="wallet/token"
-                options={{
-                  headerShown: false,
-                  animation: "slide_from_right",
-                }}
-              />
-              <Stack.Screen
-                name="wallet/nft"
-                options={{
-                  headerShown: false,
-                  animation: "slide_from_right",
-                }}
-              />
-              <Stack.Screen
-                name="g/[slug]"
-                options={{
-                  headerShown: false,
-                  animation: "slide_from_right",
-                }}
-              />
-              {/* Declared explicitly (rather than falling through to the slower
-                  default transition) so opening a profile / group-info from the
-                  chat header avatar is as snappy as every other inner route. */}
-              <Stack.Screen
-                name="profile/[id]"
-                options={{
-                  headerShown: false,
-                  animation: "slide_from_right",
-                }}
-              />
-              <Stack.Screen
-                name="friend/add"
-                options={{
-                  headerShown: false,
-                  animation: "slide_from_right",
-                }}
-              />
-              <Stack.Screen
-                name="friend/qr"
-                options={{
-                  headerShown: false,
-                  animation: "slide_from_right",
-                }}
-              />
-              <Stack.Screen
-                name="friend/search"
-                options={{
-                  headerShown: false,
-                  animation: "slide_from_right",
-                }}
-              />
-              <Stack.Screen
-                name="friend/index"
-                options={{
-                  headerShown: false,
-                  animation: "slide_from_right",
-                }}
-              />
-              <Stack.Screen
-                name="group/[id]"
-                options={{
-                  headerShown: false,
-                  animation: "slide_from_right",
-                }}
-              />
-              <Stack.Screen name="+not-found" />
-            </Stack>
-          </NavigationThemeProvider>
-          {/* Global call overlay for incoming calls and active call mini-player */}
-          {/* Only load in development builds (not Expo Go) since it requires native modules */}
-          {/* Uses Portal + FullWindowOverlay internally - no wrapper needed here */}
-          {!isExpoGo && (
-            <>
-              <Suspense fallback={null}>
-                <GlobalCallOverlay />
-              </Suspense>
-              {/* Its own: a guard that fails takes no incoming call with it. */}
-              <CallScreenshotGuardBoundary>
-                <Suspense fallback={null}>
-                  <CallScreenshotGuard />
-                </Suspense>
-              </CallScreenshotGuardBoundary>
-            </>
-          )}
-          {/* Rolls back optimistic local state for outbox ops the server
-              permanently rejects (e.g. TIER_GATE'd DM create). */}
-          <OutboxFailureNotices />
-          {/* Photos, videos and files shared INTO the app from another app's share
-              sheet: held until the app lock is passed and an account
-              serves, then a "Share to…" picker; nothing is sent without a tap. */}
-          <ShareIntentHost />
-          {/* A group link or a friend code the system opened the app with: held until
-              the app lock is passed and an account serves, then opened. */}
-          <OpenedLinkHost />
-          {/* A device joined this account with its recovery phrase:
-              over every screen until the owner answers. */}
-          <NewDeviceAlert />
-          {/* A new device asks to join this account, and a recovery of it is
-              waiting or its words were tried: over every screen of a
-              device of the account until answered. */}
-          <JoinRequestAlert />
-          <AccountRecoveryAlert />
-          {/* This device was removed from its account: one screen over
-              everything, under the app lock. */}
-          <DeviceRemovedGate />
-          {/* This device is not yet a device of its account — the recovery
-              words of a new account, a join waiting for approval, or a
-              recovery: one screen over everything, under the app lock. */}
-          <DeviceAdmissionGate />
-          {/* Listed and lapsed, not final: a banner, never a cover —
-              the next present session is what can bring this phone back. */}
-          <InactiveDeviceBanner />
-          {/* The namespace refused this build or this device: an update required is a whole screen, a device not verified a banner; after the other banner,
-              so it is the one on top. */}
-          <AppRefusalBanner />
-          {/* Step-up authentication: the App Lock PIN pad
-              and the unprotected-phone warning, asked right before an action
-              that matters. Renders on its own native surface so it lands over
-              the send sheets' modals; stands down whenever the lock is up. */}
-          <StepUpHost />
-          {/* "Set up your phone": once per install, the permissions
-              asked in context and App Lock offered (it replaces the first-run
-              lock warning). Stands down for every cover, the
-              admission screens, a call and the App Lock screen itself. */}
-          <PermissionSetupGate />
-          <TrialWelcomeHost />
-          {/* Android: the history held back by a Keystore that stays locked on an unlocked
-              phone — the phone's own PIN sheet, and a bar. Inside the lock gate: never over
-              App Lock. */}
-          <HistoryHeldBackBar />
-        </BiometricAuthGate>
-        {/* A duress destruct that raised its blank and could not finish keeps
-            it — over everything, the lock included. */}
-        <DuressHoldCover />
-      </AppProviders>
+      <AppShell>
+        {/* The account's providers mount while the phone store opens, and what reads it at
+            launch starts once it opened; a store that cannot be opened is said here, by its
+            code, and the account's tree is taken down. */}
+        <PhoneStoreGate>
+          <AccountProviders>
+            <BiometricAuthGate>
+              {/* Renews this device only while a person is here. */}
+              <OwnDeviceMaintenance />
+              <NavigationThemeProvider value={navigationTheme}>
+                {/* No screen uses the navigator's header: each draws its own. Hidden here,
+                    for every route, so it is never drawn for the first frame of a route the
+                    list below does not name and then removed by the screen's own options
+                    (the Requests page jumped up as it opened). */}
+                <Stack
+                  screenOptions={{
+                    headerShown: false,
+                    contentStyle: { backgroundColor: "#000000" },
+                  }}
+                >
+                  <Stack.Screen name="index" options={{ headerShown: false }} />
+                  <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                  <Stack.Screen name="login" options={{ headerShown: false }} />
+                  <Stack.Screen
+                    name="call/[id]"
+                    options={{
+                      headerShown: false,
+                      // "card" (normal stack push), NOT "fullScreenModal": the native
+                      // full-screen modal fails to dismiss cleanly when the app
+                      // foregrounds from a LOCKED device on call-end, leaving a black
+                      // screen that needs a force-kill (iOS-only). Must match
+                      // the same option in src/app/call/[id].tsx — a mismatch between
+                      // the two declarations makes expo-router loop ("Maximum update
+                      // depth exceeded").
+                      presentation: "card",
+                      // No transition: a slide_from_bottom reveals the app
+                      // screen behind/below the call surface for the whole animation —
+                      // a real content exposure on an answer from a locked device, where
+                      // the app-lock is deliberately suppressed while a call covers the
+                      // app. Appearing instantly closes that window. MUST match the
+                      // declaration in src/app/call/[id].tsx.
+                      animation: "none",
+                      gestureEnabled: false,
+                    }}
+                  />
+                  <Stack.Screen
+                    name="wallet/chain"
+                    options={{
+                      headerShown: false,
+                      animation: "slide_from_right",
+                    }}
+                  />
+                  <Stack.Screen
+                    name="wallet/token"
+                    options={{
+                      headerShown: false,
+                      animation: "slide_from_right",
+                    }}
+                  />
+                  <Stack.Screen
+                    name="wallet/nft"
+                    options={{
+                      headerShown: false,
+                      animation: "slide_from_right",
+                    }}
+                  />
+                  <Stack.Screen
+                    name="g/[slug]"
+                    options={{
+                      headerShown: false,
+                      animation: "slide_from_right",
+                    }}
+                  />
+                  {/* Declared explicitly (rather than falling through to the slower
+                      default transition) so opening a profile / group-info from the
+                      chat header avatar is as snappy as every other inner route. */}
+                  <Stack.Screen
+                    name="profile/[id]"
+                    options={{
+                      headerShown: false,
+                      animation: "slide_from_right",
+                    }}
+                  />
+                  <Stack.Screen
+                    name="friend/add"
+                    options={{
+                      headerShown: false,
+                      animation: "slide_from_right",
+                    }}
+                  />
+                  <Stack.Screen
+                    name="friend/qr"
+                    options={{
+                      headerShown: false,
+                      animation: "slide_from_right",
+                    }}
+                  />
+                  <Stack.Screen
+                    name="friend/search"
+                    options={{
+                      headerShown: false,
+                      animation: "slide_from_right",
+                    }}
+                  />
+                  <Stack.Screen
+                    name="friend/index"
+                    options={{
+                      headerShown: false,
+                      animation: "slide_from_right",
+                    }}
+                  />
+                  <Stack.Screen
+                    name="group/[id]"
+                    options={{
+                      headerShown: false,
+                      animation: "slide_from_right",
+                    }}
+                  />
+                  <Stack.Screen name="+not-found" />
+                </Stack>
+              </NavigationThemeProvider>
+              {/* Global call overlay for incoming calls and active call mini-player */}
+              {/* Only load in development builds (not Expo Go) since it requires native modules */}
+              {/* Uses Portal + FullWindowOverlay internally - no wrapper needed here */}
+              {!isExpoGo && (
+                <>
+                  <Suspense fallback={null}>
+                    <GlobalCallOverlay />
+                  </Suspense>
+                  {/* Its own: a guard that fails takes no incoming call with it. */}
+                  <CallScreenshotGuardBoundary>
+                    <Suspense fallback={null}>
+                      <CallScreenshotGuard />
+                    </Suspense>
+                  </CallScreenshotGuardBoundary>
+                </>
+              )}
+              {/* Rolls back optimistic local state for outbox ops the server
+                  permanently rejects (e.g. TIER_GATE'd DM create). */}
+              <OutboxFailureNotices />
+              {/* Photos, videos and files shared INTO the app from another app's share
+                  sheet: held until the app lock is passed and an account
+                  serves, then a "Share to…" picker; nothing is sent without a tap. */}
+              <ShareIntentHost />
+              {/* A group link or a friend code the system opened the app with: held until
+                  the app lock is passed and an account serves, then opened. */}
+              <OpenedLinkHost />
+              {/* A device joined this account with its recovery phrase:
+                  over every screen until the owner answers. */}
+              <NewDeviceAlert />
+              {/* A new device asks to join this account, and a recovery of it is
+                  waiting or its words were tried: over every screen of a
+                  device of the account until answered. */}
+              <JoinRequestAlert />
+              <AccountRecoveryAlert />
+              {/* This device was removed from its account: one screen over
+                  everything, under the app lock. */}
+              <DeviceRemovedGate />
+              {/* This device is not yet a device of its account — the recovery
+                  words of a new account, a join waiting for approval, or a
+                  recovery: one screen over everything, under the app lock. */}
+              <DeviceAdmissionGate />
+              {/* Listed and lapsed, not final: a banner, never a cover —
+                  the next present session is what can bring this phone back. */}
+              <InactiveDeviceBanner />
+              {/* The namespace refused this build or this device: an update required is a whole screen, a device not verified a banner; after the other banner,
+                  so it is the one on top. */}
+              <AppRefusalBanner />
+              {/* Step-up authentication: the App Lock PIN pad
+                  and the unprotected-phone warning, asked right before an action
+                  that matters. Renders on its own native surface so it lands over
+                  the send sheets' modals; stands down whenever the lock is up. */}
+              <StepUpHost />
+              {/* "Set up your phone": once per install, the permissions
+                  asked in context and App Lock offered (it replaces the first-run
+                  lock warning). Stands down for every cover, the
+                  admission screens, a call and the App Lock screen itself. */}
+              <PermissionSetupGate />
+              <TrialWelcomeHost />
+              {/* Android: the history held back by a Keystore that stays locked on an unlocked
+                  phone — the phone's own PIN sheet, and a bar. Inside the lock gate: never over
+                  App Lock. */}
+              <HistoryHeldBackBar />
+            </BiometricAuthGate>
+            {/* A duress destruct that raised its blank and could not finish keeps
+                it — over everything, the lock included. */}
+            <DuressHoldCover />
+          </AccountProviders>
+        </PhoneStoreGate>
+      </AppShell>
     </View>
   );
 }

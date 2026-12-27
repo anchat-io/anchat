@@ -24,7 +24,11 @@ const mockReplace = jest.fn();
 jest.mock("expo-router", () => ({ router: { replace: (...a: unknown[]) => mockReplace(...a) } }));
 
 import { gateTree, type AuthGateSurface } from "@/providers/authGateSurface";
-import { applyTeardownTarget, navigateAfterTeardown } from "@/providers/navigateAfterTeardown";
+import {
+  applyTeardownTarget,
+  holdGateLanding,
+  navigateAfterTeardown,
+} from "@/providers/navigateAfterTeardown";
 import { authStore } from "@/state/stores/authStore";
 
 const ROOT = join(__dirname, "..", "..");
@@ -138,6 +142,25 @@ describe("navigateAfterTeardown", () => {
     applyTeardownTarget();
     expect(mockReplace).toHaveBeenCalledTimes(1);
     expect(mockReplace).toHaveBeenCalledWith("/login?open=account-picker");
+    applyTeardownTarget();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("holdGateLanding", () => {
+  afterEach(() => {
+    applyTeardownTarget();
+    mockReplace.mockClear();
+  });
+
+  it("records the landing under any cover and the gate applies it once, when it shows the app", () => {
+    // Under the phone-store screen: no teardown is running, and the app was never shown.
+    holdGateLanding("/login?open=words");
+    // MUTATION: replaced at once — there is no Stack under a cover never shown to reach.
+    expect(mockReplace).not.toHaveBeenCalled();
+    applyTeardownTarget();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith("/login?open=words");
     applyTeardownTarget();
     expect(mockReplace).toHaveBeenCalledTimes(1);
   });

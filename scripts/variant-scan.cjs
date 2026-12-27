@@ -27,8 +27,11 @@ const DEVELOPMENT_ONLY = [
   SENTINEL.development,
   "dev-tools/",
   "drain-prekeys",
+  "break-phone-store-key",
   "Drain a contact's prekeys (testing)",
+  "Break the phone store key (testing)",
   "a test tool of the development build only",
+  "key_broken_for_testing",
   "The tier switch was refused",
 ];
 

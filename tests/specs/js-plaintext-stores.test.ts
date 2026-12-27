@@ -138,6 +138,11 @@ const SECURE_NAMES: Record<string, { names: string[]; holds: string }> = {
     names: ["KEPT_KEY_NOTE_ITEM", "PHONE_STORE_KEY_ITEM"],
     holds: "fixed names",
   },
+  // The development build's break of the phone store's key, for the refused screen's tests.
+  "src/variants/development/breakKeyForTesting.ts": {
+    names: ["PHONE_STORE_KEY_ITEM"],
+    holds: "a fixed name",
+  },
   // The roots with material on this phone: one item, its name fixed; the root ids are its value.
   "src/data/crypto/mnemonic/deviceRoots.ts": {
     names: ["DEVICE_ROOTS_ITEM"],

@@ -49,6 +49,7 @@ function harness(
   };
   const deps: IosWakeDeps = {
     platform: "ios",
+    storeVerdict: async () => "open",
     settleApp: async () => settled,
     dismissChat: async id => {
       calls.dismissed.push(id);

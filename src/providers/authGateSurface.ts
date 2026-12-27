@@ -25,6 +25,10 @@
  * build that neither fails nor finishes is bounded under the arrival screen by the
  * admission gate's fact: past `SETTLE_SLOW_MS` it says so and offers the way off
  * (`gateArrivalView`).
+ *
+ * The phone store (what the app keeps outside any account) that cannot be opened is not a surface
+ * here: its gate, above this one, takes this tree down and draws it (`PhoneStoreGate`), and the
+ * restore this gate waits for starts only once the store opened.
  */
 
 import { DbKeyError, type DbKeyFailure } from "@/infrastructure/db/dbKey";

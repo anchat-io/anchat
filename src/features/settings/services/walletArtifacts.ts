@@ -374,36 +374,36 @@ export function settleOwedPurgeBeforeAdd(rootId: string): Promise<void> {
 }
 
 /**
- * At launch: clear every ORPHAN seed — a seed stored on this device whose root
- * id the account registry does not list (`readKnownRootIds`, the registry and
- * the last account) and that no import running in this process is writing
- * (`isLiveImport`) — through the account erase (`purgeWalletArtifacts`). What
- * leaves one: an import whose sign-in never landed (a typed restore that met
- * the network and was left, a QR link left while its sign-in waited). Its
- * owner holds the words, or the other phone that sends them again; nothing is
- * lost they do not hold elsewhere.
+ * At launch: erase every ORPHAN root — a root listed on this phone (`listDeviceRoots`, the device
+ * roots item beside the keys) that is no registered account (`readKnownRootIds`: listed with a
+ * profile item, and the last account) and that no import running in this process is writing
+ * (`isLiveImport`) — through the shared erase of a root (`eraseRootFromDevice`), seed or no
+ * seed. What leaves one: an import whose sign-in never landed (a typed restore that met the
+ * network and was left, a QR link left while its sign-in waited, a save cut between its keys), or
+ * an erase cut short. Its owner holds the words, or the other phone that sends them again; nothing
+ * is lost they do not hold elsewhere.
  *
- * The seeds are listed BEFORE the registry is read, so an account registered
- * while this runs is never a candidate. Clears NOTHING when either read fails:
- * "could not tell" is never "orphan". A registered account's seed is never
- * touched. Logs `auth.orphan_seed_cleared {root}` for each, never a secret.
+ * The roots are listed BEFORE the registry is read, so an account registered while this runs is
+ * never a candidate. Erases NOTHING when either read fails: "could not tell" is never "orphan". A
+ * registered account is never touched. Logs `auth.orphan_seed_cleared {root}` for each, never a
+ * secret.
  */
 export async function sweepOrphanSeeds(
   readKnownRootIds: () => Promise<readonly string[]>,
   deps: {
-    listSeeds: () => Promise<readonly string[]>;
+    listRoots: () => Promise<readonly string[]>;
     isLive: (rootId: string) => boolean;
     purge: (rootId: string) => Promise<void>;
   } = {
-    listSeeds: () => SeedStorage.listSeedRootIds(),
+    listRoots: () => SeedStorage.listDeviceRoots(),
     isLive: isLiveImport,
-    purge: purgeWalletArtifacts,
+    purge: async rootId => (await import("./eraseRoot")).eraseRootFromDevice(rootId, Date.now()),
   },
 ): Promise<void> {
-  let seeds: readonly string[];
+  let roots: readonly string[];
   let known: Set<string>;
   try {
-    seeds = await deps.listSeeds();
+    roots = await deps.listRoots();
     known = new Set(await readKnownRootIds());
   } catch (err) {
     logger.warn("auth.orphan_seed_sweep_unread", {
@@ -411,7 +411,7 @@ export async function sweepOrphanSeeds(
     });
     return;
   }
-  for (const root of seeds) {
+  for (const root of roots) {
     if (known.has(root) || deps.isLive(root)) continue;
     try {
       await deps.purge(root);

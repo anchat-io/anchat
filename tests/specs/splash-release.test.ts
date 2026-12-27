@@ -19,8 +19,13 @@
  * These specs model the release policy directly rather than importing the
  * module, which fires its work at import time and owns a real timer. What is
  * asserted is the ORDERING and the DEADLINE — the two things that decide
- * whether the screen is ever freed.
+ * whether the screen is ever freed. Where the hold is asked for is read from
+ * the sources: before the first commit, on every launch with a screen.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const read = (path: string) => readFileSync(join(__dirname, "..", "..", path), "utf8");
 
 /** The policy under test, mirroring useAppInitialization's release path. */
 function makeSplashController(deps: {
@@ -164,5 +169,33 @@ describe("splash release policy", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe("where the splash is held", () => {
+  it("from the root layout's module, right after the polyfills: before the first commit", () => {
+    const layout = read("src/app/_layout.tsx");
+    const imports = [...layout.matchAll(/^import [^;]*?["']([^"']+)["'];/gms)].map(m => m[1]);
+    // MUTATION: held from a module required under BootstrapProvider — evaluated only once the
+    //   tree renders it, after the gate's first commit, or never when the gate draws its screen.
+    expect(imports.slice(0, 2)).toEqual(["@/shared/polyfills", "@/shared/splashHold"]);
+    expect(read("src/shared/splashHold.ts")).toMatch(
+      /const splashHeld: Promise<void> = SplashScreen\.preventAutoHideAsync\(\)/,
+    );
+  });
+
+  it("from nowhere else: not the hook under BootstrapProvider, not the bundle's entry", () => {
+    expect(read("src/shared/hooks/useAppInitialization.ts")).not.toMatch(
+      /preventAutoHideAsync|expo-splash-screen/,
+    );
+    // A headless task has no splash to hold.
+    expect(read("index.js")).not.toMatch(/splash/i);
+  });
+
+  it("the phone store's gate takes it down when it draws a screen to read", () => {
+    const gate = read("src/providers/PhoneStoreGate.ts");
+    expect(gate).toMatch(
+      /if \(drawn === "refused" \|\| drawn === "failed"\) void hideSplashScreen\("phone_store_screen"\);/,
+    );
   });
 });
