@@ -85,6 +85,9 @@ proven vanish. A plain member and a hostile server together cannot add, remove o
 ### On the phone
 
 - The local database is encrypted (SQLCipher) under a key from the device's keychain/keystore.
+- Settings, lists and the account's ids are kept in a second encrypted store (SQLCipher)
+  under its own key in the device's keychain/keystore, not in plain files. Notification and
+  call records that the native code writes are sealed the same way.
 - Message bodies, attachment keys and media are additionally sealed under a history key that is
   readable only while the phone is unlocked (`src/data/crypto/v2/historyVault.ts`). AnChat also
   drops it from memory when the screen turns off or you leave the app, once the time the system
@@ -100,6 +103,8 @@ proven vanish. A plain member and a hostile server together cannot add, remove o
 - AnChat adds no analytics, crash-reporting, advertising or tracking SDK. The Google Play build
   links Google's push library (Firebase Cloud Messaging) and Play libraries; the direct APK
   holds no Google code. Check the dependency manifest ([package.json](package.json)) or a build.
+- Store builds carry no development code: the development screens are left out of the
+  bundle, and a scan of each built app refuses one that holds them.
 
 ---
 
