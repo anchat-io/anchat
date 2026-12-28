@@ -315,13 +315,10 @@ function PullToRefreshIOS({
   );
 
   // A reanimated list: the pull on the UI thread, composed with the list's own handler.
-  const pullHandler = useAnimatedScrollHandler(
-    {
-      onScroll: event => onPullScroll(event.contentOffset.y),
-      onEndDrag: event => onPullRelease(event.contentOffset.y),
-    },
-    [onPullScroll, onPullRelease],
-  );
+  const pullHandler = useAnimatedScrollHandler({
+    onScroll: event => onPullScroll(event.contentOffset.y),
+    onEndDrag: event => onPullRelease(event.contentOffset.y),
+  });
   const only = React.Children.toArray(children)[0];
   const childHandler =
     animatedList && React.isValidElement(only)

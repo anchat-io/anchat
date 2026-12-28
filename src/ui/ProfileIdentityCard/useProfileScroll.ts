@@ -76,21 +76,18 @@ export function useProfileScroll(snap?: ProfileSnapRange, rest = 0): ProfileScro
     const target = snapTarget(y - rest, from, to, maxY - rest);
     if (target !== y - rest) scrollTo(scrollRef, 0, target + rest, true);
   };
-  const onScroll = useAnimatedScrollHandler(
-    {
-      onScroll: event => {
-        scrollY.value = event.contentOffset.y - rest;
-      },
-      // A drag let go with no fling settles at once; a fling settles where its momentum ends.
-      onEndDrag: event => {
-        if (snap && Math.abs(event.velocity?.y ?? 0) < 0.1) settle(event.contentOffset.y);
-      },
-      onMomentumEnd: event => {
-        if (snap) settle(event.contentOffset.y);
-      },
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: event => {
+      scrollY.value = event.contentOffset.y - rest;
     },
-    [from, to, rest],
-  );
+    // A drag let go with no fling settles at once; a fling settles where its momentum ends.
+    onEndDrag: event => {
+      if (snap && Math.abs(event.velocity?.y ?? 0) < 0.1) settle(event.contentOffset.y);
+    },
+    onMomentumEnd: event => {
+      if (snap) settle(event.contentOffset.y);
+    },
+  });
   const onLayout = (event: { nativeEvent: { layout: { height: number } } }) => {
     viewportHeight.value = event.nativeEvent.layout.height;
   };

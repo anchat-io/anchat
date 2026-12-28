@@ -102,13 +102,10 @@ export function UnreadBadge({ count, style, textStyle }: UnreadBadgeProps) {
   }));
   // Not rolling, the window shows the one number at rest whatever `roll` holds.
   const rolling = shown.from !== null;
-  const rollStyle = useAnimatedStyle(
-    () => ({
-      opacity: fade.value,
-      transform: [{ translateY: rolling ? -UNREAD_ROLL_LINE * roll.value : 0 }],
-    }),
-    [rolling],
-  );
+  const rollStyle = useAnimatedStyle(() => ({
+    opacity: fade.value,
+    transform: [{ translateY: rolling ? -UNREAD_ROLL_LINE * roll.value : 0 }],
+  }));
 
   const line = [textStyle, styles.line];
   return (

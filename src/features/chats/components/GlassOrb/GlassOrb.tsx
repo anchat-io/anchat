@@ -87,7 +87,7 @@ export default function GlassOrb({
   const borderPulseStyle = useAnimatedStyle(() => {
     if (!hasNotification) return {};
     return { opacity: pulse.value };
-  }, [hasNotification]);
+  });
 
   // Display name (truncated)
   const displayName = name.length > 8 ? name.substring(0, 8) + "..." : name;

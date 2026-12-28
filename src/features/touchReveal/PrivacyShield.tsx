@@ -156,7 +156,6 @@ function PrivacyShieldActive({
         runOnJS(measure)();
       }
     },
-    [measure],
   );
 
   useEffect(() => {

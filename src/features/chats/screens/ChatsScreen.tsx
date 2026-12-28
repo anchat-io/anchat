@@ -770,19 +770,16 @@ export default function ChatsScreen() {
   );
   // Android's stretch overscroll can report an offset past the content's ends.
   const clampEdgeScroll = Platform.OS === "android";
-  const edgeScrollHandler = useAnimatedScrollHandler(
-    {
-      onScroll: event => {
-        edgeScroll.value = edgeScrollY(
-          event.contentOffset.y,
-          event.contentSize.height,
-          event.layoutMeasurement.height,
-          clampEdgeScroll,
-        );
-      },
+  const edgeScrollHandler = useAnimatedScrollHandler({
+    onScroll: event => {
+      edgeScroll.value = edgeScrollY(
+        event.contentOffset.y,
+        event.contentSize.height,
+        event.layoutMeasurement.height,
+        clampEdgeScroll,
+      );
     },
-    [clampEdgeScroll],
-  );
+  });
   // The edges are the window's (`edgeBox`), never a height the list measured.
   const { height: windowHeight } = useWindowDimensions();
   useEffect(() => {

@@ -126,7 +126,7 @@ export function useMessageDeleteAnimation({
       transform: [{ scaleY }],
       display: gone ? ("none" as const) : ("flex" as const),
     };
-  }, [reduced]);
+  });
 
   // Content style - pop and implode
   const contentAnimatedStyle = useAnimatedStyle(() => {
@@ -145,7 +145,7 @@ export function useMessageDeleteAnimation({
       opacity,
       transform: [{ scale: popScale * implodeScale }, { rotate: `${rotate}deg` }, { translateY }],
     };
-  }, [reduced]);
+  });
 
   return {
     animatedStyle,

@@ -80,7 +80,6 @@ export function ProfileActionBar({ actions, scroll, pinTop = 0, testID }: Profil
     (height, previous) => {
       if (height !== previous) runOnJS(measure)();
     },
-    [measure],
   );
 
   const barStyle = useAnimatedStyle(() => ({

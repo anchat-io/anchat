@@ -63,10 +63,9 @@ function IosLift({ offset, onLayout, children }: Props) {
     return () => appState.remove();
   }, []);
 
-  const spacer = useAnimatedStyle(
-    () => ({ height: Math.max(0, -height.value + offset * progress.value) }),
-    [offset],
-  );
+  const spacer = useAnimatedStyle(() => ({
+    height: Math.max(0, -height.value + offset * progress.value),
+  }));
   return (
     <View onLayout={onLayout}>
       {children}
@@ -101,10 +100,9 @@ function AndroidLift({ offset, onLayout, children }: Props) {
     };
   }, [shown]);
 
-  const lift = useAnimatedStyle(
-    () => ({ paddingBottom: shown.value === 1 ? Math.max(0, -height.value + offset) : 0 }),
-    [offset],
-  );
+  const lift = useAnimatedStyle(() => ({
+    paddingBottom: shown.value === 1 ? Math.max(0, -height.value + offset) : 0,
+  }));
   return (
     <Animated.View style={lift} onLayout={onLayout}>
       {children}
