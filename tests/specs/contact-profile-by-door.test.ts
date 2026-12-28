@@ -19,6 +19,10 @@ import {
 } from "@/infrastructure/delivery/doorProfile";
 import type { HeldDoor } from "@/infrastructure/delivery/doorKeeper";
 import { RpcError } from "@/infrastructure/sync/types";
+import { makeDoorSignerKey, ServedKeysCache } from "@/infrastructure/delivery/deliveryPorts";
+import type { HeldDoor as ReadableDoor } from "@/infrastructure/delivery/interfaces";
+import { logger } from "@/infrastructure/logger";
+import type { SignerKeyResolver } from "@/infrastructure/profile/profileSigner";
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 import { contentOf, fakeSealer, fullKeyOf, makeOwner, publishAs } from "../helpers/profileFixture";
 
@@ -103,6 +107,7 @@ function makeSync(
     userId: string;
     proof: unknown;
   }) => Promise<"vanished" | "unverifiable">,
+  signerKey?: SignerKeyResolver,
 ): ProfileSync {
   const sync = new ProfileSync({
     onKeyMissing,
@@ -135,12 +140,14 @@ function makeSync(
     },
     db: f.db,
     keys,
-    signerKey: async (userId, deviceId) =>
-      userId === contact.userId && deviceId === contact.deviceId
-        ? contact.device.publicKey
-        : userId === member.userId && deviceId === member.deviceId
-          ? member.device.publicKey
-          : null,
+    signerKey:
+      signerKey ??
+      (async (userId, deviceId) =>
+        userId === contact.userId && deviceId === contact.deviceId
+          ? contact.device.publicKey
+          : userId === member.userId && deviceId === member.deviceId
+            ? member.device.publicKey
+            : null),
     carriedFields: async () => [],
     queueKeyring: async () => undefined,
     run: (_label, work, onFailure) => {
@@ -464,6 +471,81 @@ describe("ProfileSync: a contact through its door, anyone else through profile.f
     // MUTATION: letting the failure escape the batch leaves carol unread behind dora.
     expect(doorReads).toEqual(["dora", contact.userId]);
     expect(row(contact.userId)).toMatchObject({ display_name: "Carol", profile_version: 2 });
+  });
+});
+
+describe("a contact whose signer key is read through a door the contact closed", () => {
+  it("records the door closed and goes on to the next contact in the same pass", async () => {
+    const dana = makeOwner("dana", 11, 3);
+    CONTACTS.add(dana.userId);
+    // carol first: her bare row is what the sweep reads first.
+    stub(contact.userId, null);
+    stub(dana.userId, null);
+    await grant(contact, 1);
+    await grant(dana, 1);
+    for (const [owner, name] of [
+      [contact, "Carol"],
+      [dana, "Dana"],
+    ] as const) {
+      const p = publishAs(owner, contentOf({ displayName: name }), 1, 2);
+      doorAnswer.set(owner.userId, async () => ({
+        kind: "read",
+        profile: { user_id: owner.userId, status: "ok", ...p },
+        tier: null,
+        usernameTag: null,
+        tierCert: null,
+      }));
+    }
+    // carol's signer is read through her contact door, which the server answers DOOR_CLOSED.
+    const closed: string[] = [];
+    const door: ReadableDoor = { doorId: "d1", token: "t1", expiresMin: 10, handshake: null };
+    const signerThroughDoor = makeDoorSignerKey({
+      selfUserId: SELF,
+      caller: {
+        raise: () => () => undefined,
+        call: async () => {
+          throw new RpcError({ code: "DOOR_CLOSED", message: "closed", retryable: false });
+        },
+      },
+      verifier: {
+        verifyServedKeys: async () => {
+          throw new Error("nothing is served through a closed door");
+        },
+      },
+      ownKeys: async () => {
+        throw new Error("not this account");
+      },
+      refreshOwnRoster: async () => undefined,
+      cache: new ServedKeysCache(),
+      afterRosterVersion: async () => 0,
+      introTokenFor: async () => {
+        throw new Error("no intro door here");
+      },
+      introTokenRefused: () => undefined,
+      clock: { nowMs: () => 0 },
+      doors: { openDoorFor: async () => (closed.includes(door.doorId) ? null : door) },
+      closeDoorNow: async (_peer, doorId) => void closed.push(doorId),
+    });
+    // The resolver the app builds over it, for a contact: a key, or no key to name.
+    const signerKey: SignerKeyResolver = async (userId, deviceId) => {
+      if (userId === dana.userId) return deviceId === dana.deviceId ? dana.device.publicKey : null;
+      const answer = await signerThroughDoor(userId, deviceId);
+      return answer.kind === "key" ? answer.ed25519Pub : null;
+    };
+    const errors = jest.spyOn(logger, "error").mockImplementation(() => {});
+
+    await ask(makeSync({}, undefined, undefined, undefined, signerKey), [
+      contact.userId,
+      dana.userId,
+    ]);
+
+    // MUTATION: DOOR_CLOSED thrown from the signer read — the pass ends at ERROR
+    // (`profile.sync_failed`), dana is not read, and carol's closed door is asked again next pass.
+    expect(errors.mock.calls.map(call => call[0])).toEqual([]);
+    expect(closed).toEqual(["d1"]);
+    expect(doorReads).toEqual([contact.userId, dana.userId]);
+    expect(row(dana.userId)).toMatchObject({ display_name: "Dana", profile_version: 2 });
+    errors.mockRestore();
   });
 });
 

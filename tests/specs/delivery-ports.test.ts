@@ -29,6 +29,7 @@ import {
   makeDoorRosterRefresh,
   makeDoorSealBundle,
   makeDoorServedSignedPrekey,
+  makeDoorSignerKey,
   NoDoorForCallError,
   makeSenderRosters,
   ServedKeysCache,
@@ -284,23 +285,26 @@ describe("a contact's keys outside a deposit, through its door", () => {
     for (const door of [null, introDoor]) {
       const { deps, calls } = readDeps(answer, served());
       const doors = { openDoorFor: async () => door };
+      const closeDoorNow = async () => undefined;
       // MUTATION: no door answered as a verdict — a roster never read is reported read.
       await expect(
-        makeDoorRosterRefresh({ ...deps, doors, closeDoorNow: async () => undefined })(BOB),
+        makeDoorRosterRefresh({ ...deps, doors, closeDoorNow })(BOB),
       ).rejects.toMatchObject({
         name: "NoSharedConversationError",
         reason: "no-open-door",
       });
       // That device is not sealed to now; the seal goes on for the others.
-      expect(await makeDoorSealBundle({ ...deps, doors })(BOB, "b1", "msg")).toEqual({
+      expect(await makeDoorSealBundle({ ...deps, doors, closeDoorNow })(BOB, "b1", "msg")).toEqual({
         ok: false,
         reason: "not-published",
         detail: "no-open-door",
       });
-      expect(await makeDoorServedSignedPrekey({ ...deps, doors })(BOB, "b1")).toEqual({
-        kind: "unknown",
-        detail: "no-open-door",
-      });
+      expect(await makeDoorServedSignedPrekey({ ...deps, doors, closeDoorNow })(BOB, "b1")).toEqual(
+        {
+          kind: "unknown",
+          detail: "no-open-door",
+        },
+      );
       // MUTATION: an intro door read through — a trust refresh spends an intro token.
       expect(calls).toEqual([]);
       expect(deps.introTokenFor).not.toHaveBeenCalled();
@@ -310,11 +314,16 @@ describe("a contact's keys outside a deposit, through its door", () => {
   it("a seal's bundle is claimed on the door from the pool asked; the served signed prekey is read unclaimed", async () => {
     const { deps, calls } = readDeps(answer, served());
     const doors = { openDoorFor: async () => contactDoor };
-    expect(await makeDoorSealBundle({ ...deps, doors })(BOB, "b1", "msg")).toMatchObject({
+    const closeDoorNow = async () => undefined;
+    expect(
+      await makeDoorSealBundle({ ...deps, doors, closeDoorNow })(BOB, "b1", "msg"),
+    ).toMatchObject({
       ok: true,
     });
     // The whole served bundle rides along: its advertisement is judged once verified.
-    expect(await makeDoorServedSignedPrekey({ ...deps, doors })(BOB, "b1")).toMatchObject({
+    expect(
+      await makeDoorServedSignedPrekey({ ...deps, doors, closeDoorNow })(BOB, "b1"),
+    ).toMatchObject({
       kind: "advertised",
       spkId: "spk-9",
       bundle: { signedPrekey: { spkId: "spk-9" } },
@@ -323,6 +332,129 @@ describe("a contact's keys outside a deposit, through its door", () => {
       { pool: "msg", claim_prekeys: true, after_roster_version: 2, device_ids: ["b1"] },
       { pool: "msg", claim_prekeys: false, after_roster_version: 2 },
     ]);
+  });
+});
+
+describe("a door the contact closed, to every reader of its keys outside a deposit", () => {
+  const served = (): VerifiedKeys =>
+    keys([
+      {
+        deviceId: "b1",
+        bundle: { ...bundle("b1"), signedPrekey: { spkId: "spk-9" } } as never,
+        mailboxId: "mb1",
+      },
+    ]);
+  const answer = () => ({ user_id: BOB, roster: {}, devices: [] });
+  const second: HeldDoor = { doorId: "d3", token: "t3", expiresMin: 10, handshake: null };
+  const refusal = (code: "DOOR_CLOSED" | "ACCOUNT_VANISHED" | "TIMEOUT") =>
+    new RpcError({ code, message: code, retryable: code === "TIMEOUT" });
+
+  type ReaderDeps = ReturnType<typeof readDeps>["deps"] & {
+    doors: { openDoorFor: (userId: string) => Promise<HeldDoor | null> };
+    closeDoorNow: (peerUserId: string, doorId: string) => Promise<void>;
+  };
+  const readers: Array<{
+    name: string;
+    tag: string;
+    read: (deps: ReaderDeps) => Promise<unknown>;
+    answered: unknown;
+    noDoor: unknown;
+  }> = [
+    {
+      name: "a seal's bundle",
+      tag: "doors.seal_bundle_door_closed",
+      read: deps => makeDoorSealBundle(deps)(BOB, "b1", "msg"),
+      answered: { ok: true },
+      noDoor: { ok: false, reason: "not-published", detail: "no-open-door" },
+    },
+    {
+      name: "the served signed prekey",
+      tag: "doors.served_prekey_door_closed",
+      read: deps => makeDoorServedSignedPrekey(deps)(BOB, "b1"),
+      answered: { kind: "advertised", spkId: "spk-9" },
+      noDoor: { kind: "unknown", detail: "no-open-door" },
+    },
+    {
+      name: "a profile's signer key",
+      tag: "doors.signer_key_door_closed",
+      read: deps => makeDoorSignerKey(deps)(BOB, "b1"),
+      answered: { kind: "key" },
+      noDoor: { kind: "none", reason: "no-open-door" },
+    },
+  ];
+
+  /** A door pool where the doors named answer `code`, and a keeper that records a close. */
+  function setup(refusing: Record<string, ReturnType<typeof refusal>>, held: HeldDoor[]) {
+    const closed: string[] = [];
+    const { deps, calls } = readDeps(answer, served());
+    const call = deps.caller.call;
+    deps.caller.call = async (door, op, payload) => {
+      calls.push({ door, op, payload });
+      const err = refusing[door.doorId];
+      if (err) throw err;
+      calls.pop();
+      return call(door, op, payload);
+    };
+    const reader: ReaderDeps = {
+      ...deps,
+      doors: { openDoorFor: async () => held.find(d => !closed.includes(d.doorId)) ?? null },
+      closeDoorNow: async (_peer, doorId) => void closed.push(doorId),
+    };
+    return { reader, closed, calls };
+  }
+
+  beforeEach(() => {
+    jest.spyOn(prekeyBundle, "verifyPrekeyBundle").mockReturnValue({ ok: true });
+  });
+
+  describe.each(readers)("$name", ({ tag, read, answered, noDoor }) => {
+    it("DOOR_CLOSED records that door closed once, at info, and the next contact door is read", async () => {
+      const info = jest.spyOn(logger, "info").mockImplementation(() => {});
+      const { reader, closed, calls } = setup({ d1: refusal("DOOR_CLOSED") }, [
+        contactDoor,
+        second,
+      ]);
+      // MUTATION: DOOR_CLOSED rethrown — the read fails (a profile pass ends at ERROR, a
+      // hand-over is not sealed) and the same closed door is asked again next time.
+      expect(await read(reader)).toMatchObject(answered as object);
+      expect(closed).toEqual(["d1"]);
+      expect(calls.map(c => c.door.doorId)).toEqual(["d1", "d3"]);
+      expect(info.mock.calls.filter(c => c[0] === tag)).toEqual([[tag, {}]]);
+      // The closed door is never asked again (the signer's next read is answered from what
+      // the open door served).
+      calls.length = 0;
+      expect(await read(reader)).toMatchObject(answered as object);
+      expect(calls.map(c => c.door.doorId)).not.toContain("d1");
+      expect(closed).toEqual(["d1"]);
+    });
+
+    it("every contact door closed: the reader's own answer for no open door", async () => {
+      const { reader, closed } = setup({ d1: refusal("DOOR_CLOSED"), d3: refusal("DOOR_CLOSED") }, [
+        contactDoor,
+        second,
+      ]);
+      expect(await read(reader)).toEqual(noDoor);
+      expect(closed).toEqual(["d1", "d3"]);
+    });
+
+    it("a closed door handed out again is thrown, never read in a loop", async () => {
+      const { reader } = setup({ d1: refusal("DOOR_CLOSED") }, [contactDoor]);
+      // The keeper records nothing: the same door comes back.
+      reader.closeDoorNow = async () => undefined;
+      await expect(read(reader)).rejects.toThrow(/door d1 was closed and handed out again/);
+    });
+
+    it.each(["ACCOUNT_VANISHED", "TIMEOUT"] as const)(
+      "%s is thrown as it came, and no door is closed",
+      async code => {
+        const err = refusal(code);
+        const { reader, closed } = setup({ d1: err }, [contactDoor, second]);
+        // MUTATION: every refusal read as a closed door — a vanished peer or a slow gateway
+        // closes a contact's door for good.
+        await expect(read(reader)).rejects.toBe(err);
+        expect(closed).toEqual([]);
+      },
+    );
   });
 });
 

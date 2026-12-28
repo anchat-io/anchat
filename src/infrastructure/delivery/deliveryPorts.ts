@@ -529,6 +529,50 @@ export async function readableDoorFor(
   return door && door.handshake === null ? door : null;
 }
 
+/** What a keys read through a contact's door needs to record a door the contact closed. */
+export interface ContactDoorReadDeps {
+  doors: Pick<DoorSource, "openDoorFor">;
+  /**
+   * Records a contact door that answered DOOR_CLOSED as closed, in its own transaction
+   * (`DoorKeeper.markClosedNow`, the keeper's one rule, as a deposit's and a profile read's).
+   */
+  closeDoorNow: (peerUserId: string, doorId: string) => Promise<void>;
+}
+
+/**
+ * A read of a contact's keys through its readable door (`readableDoorFor`), with the one rule
+ * for a door the contact closed (a Forget, a removal, a rotation): `DOOR_CLOSED` records that
+ * door closed, says so once at info (`closedTag`), and the next open contact door is read.
+ * None left is `null`: nothing was read, and each reader answers its own "no open door". Any
+ * other answer, `ACCOUNT_VANISHED` and a timeout included, is the read's own and thrown as it
+ * came.
+ */
+async function readThroughContactDoor<T>(
+  deps: ContactDoorReadDeps,
+  userId: string,
+  closedTag: string,
+  read: (door: HeldDoor) => Promise<T>,
+): Promise<{ value: T } | null> {
+  const tried = new Set<string>();
+  for (;;) {
+    const door = await readableDoorFor(deps.doors, userId);
+    if (!door) return null;
+    if (tried.has(door.doorId)) {
+      // The keeper did not record the close: nothing here can heal it.
+      throw new Error(`doors: door ${door.doorId} was closed and handed out again`);
+    }
+    tried.add(door.doorId);
+    try {
+      return { value: await read(door) };
+    } catch (err) {
+      // MUTATION: rethrown — the closed door is read again on every read, for good.
+      if (!(err instanceof RpcError) || err.code !== "DOOR_CLOSED") throw err;
+      logger.info(closedTag, {});
+      await deps.closeDoorNow(userId, door.doorId);
+    }
+  }
+}
+
 /**
  * A CONTACT's bundle for a seal that is not a deposit: a
  * sender-key or archive hand-over, a retry's answer, a call's control frame —
@@ -536,15 +580,20 @@ export async function readableDoorFor(
  * door, as a call's is; the account plane's `prekeys.fetch` would name the
  * pair. No readable door is that DEVICE not sealed to now (`not-published`,
  * detail `no-open-door`): the seal goes on for the others, and whoever queued
- * it asks again when a door arrives — never a failure of the whole seal.
+ * it asks again when a door arrives — never a failure of the whole seal. A door
+ * the contact closed is recorded closed and the next one read (`readThroughContactDoor`).
  */
 export function makeDoorSealBundle(
-  deps: DoorKeysReadDeps & { doors: Pick<DoorSource, "openDoorFor"> },
+  deps: DoorKeysReadDeps & ContactDoorReadDeps,
 ): PrekeyBundleSource {
   return async (peerUserId, peerDeviceId, domain) => {
-    const door = await readableDoorFor(deps.doors, peerUserId);
-    if (!door) return { ok: false, reason: "not-published", detail: NO_OPEN_DOOR };
-    return claimThroughDoor(deps, door, peerUserId, peerDeviceId, domain, "background");
+    const read = await readThroughContactDoor(
+      deps,
+      peerUserId,
+      "doors.seal_bundle_door_closed",
+      door => claimThroughDoor(deps, door, peerUserId, peerDeviceId, domain, "background"),
+    );
+    return read ? read.value : { ok: false, reason: "not-published", detail: NO_OPEN_DOOR };
   };
 }
 
@@ -553,10 +602,10 @@ export function makeDoorSealBundle(
  * session is replaced on, and the advertisement a session's suite is
  * compared with), from its door: one unclaimed read. No
  * readable door is `unknown`, by name — never `prekeys.fetch`, which would
- * name the pair.
+ * name the pair. A door the contact closed is recorded closed and the next one read.
  */
 export function makeDoorServedSignedPrekey(
-  deps: DoorKeysReadDeps & { doors: Pick<DoorSource, "openDoorFor"> },
+  deps: DoorKeysReadDeps & ContactDoorReadDeps,
 ): (userId: string, deviceId: string) => Promise<ServedSignedPrekey> {
   const of = (keys: VerifiedKeys, deviceId: string): ServedSignedPrekey | null => {
     const entry = keys.devices.find(d => d.deviceId === deviceId);
@@ -567,10 +616,14 @@ export function makeDoorServedSignedPrekey(
     return { kind: "advertised", spkId: entry.bundle.signedPrekey.spkId, bundle: entry.bundle };
   };
   return async (userId, deviceId) => {
-    const door = await readableDoorFor(deps.doors, userId);
-    if (!door) return { kind: "unknown", detail: NO_OPEN_DOOR };
-    const read = await readDoorKeys(deps, userId, door, { claim: false, cls: "background" });
-    return of(read, deviceId) ?? { kind: "unknown", detail: "not-served" };
+    const read = await readThroughContactDoor(
+      deps,
+      userId,
+      "doors.served_prekey_door_closed",
+      door => readDoorKeys(deps, userId, door, { claim: false, cls: "background" }),
+    );
+    if (!read) return { kind: "unknown", detail: NO_OPEN_DOOR };
+    return of(read.value, deviceId) ?? { kind: "unknown", detail: "not-served" };
   };
 }
 
@@ -584,43 +637,32 @@ export function makeDoorServedSignedPrekey(
  * `no-open-door`: nothing was asked, on either plane.
  */
 export function makeDoorRosterRefresh(
-  deps: DoorKeysReadDeps & {
-    doors: Pick<DoorSource, "openDoorFor">;
-    /**
-     * Records a contact door that answered DOOR_CLOSED as closed, in its own transaction
-     * (`DoorKeeper.markClosedNow`, the keeper's one rule, as a deposit's and a profile read's).
-     */
-    closeDoorNow: (peerUserId: string, doorId: string) => Promise<void>;
-  },
+  deps: DoorKeysReadDeps & ContactDoorReadDeps,
 ): (userId: string) => Promise<RefreshPeerTrustResult> {
   return async userId => {
     // A door the contact closed (a Forget, a removal, a rotation) is the same fact it is to a
     // deposit: recorded closed and the next open contact door asked. None left is
     // `no-open-door`, which the trust refresher waits on until a door arrives (the closed door was logged as a failed refresh and asked again after every
     // cooldown, on a door that opens nothing).
-    const tried = new Set<string>();
-    for (;;) {
-      const door = await readableDoorFor(deps.doors, userId);
-      // MUTATION: no door answered as "unchanged" — a contact whose roster was
-      // never read is reported as read and current.
-      if (!door) throw new NoSharedConversationError(userId, "no-open-door");
-      if (tried.has(door.doorId)) {
-        // The keeper did not record the close: nothing here can heal it.
-        throw new Error(`doors: door ${door.doorId} was closed and handed out again`);
-      }
-      tried.add(door.doorId);
-      try {
-        const keys = await readDoorKeys(deps, userId, door, { claim: false, cls: "background" });
-        if (!keys.verdict) throw new Error("door roster refresh: a peer's keys carry no verdict");
-        return keys.verdict;
-      } catch (err) {
-        if (err instanceof ServedRosterRefusedError) return err.verdict;
-        // MUTATION: rethrown — the closed door is read again after every cooldown, for good.
-        if (!(err instanceof RpcError) || err.code !== "DOOR_CLOSED") throw err;
-        logger.info("doors.roster_read_door_closed", {});
-        await deps.closeDoorNow(userId, door.doorId);
-      }
-    }
+    const read = await readThroughContactDoor(
+      deps,
+      userId,
+      "doors.roster_read_door_closed",
+      async door => {
+        try {
+          const keys = await readDoorKeys(deps, userId, door, { claim: false, cls: "background" });
+          if (!keys.verdict) throw new Error("door roster refresh: a peer's keys carry no verdict");
+          return keys.verdict;
+        } catch (err) {
+          if (err instanceof ServedRosterRefusedError) return err.verdict;
+          throw err;
+        }
+      },
+    );
+    // MUTATION: no door answered as "unchanged" — a contact whose roster was
+    // never read is reported as read and current.
+    if (!read) throw new NoSharedConversationError(userId, "no-open-door");
+    return read.value;
   };
 }
 
@@ -735,7 +777,7 @@ export type DoorSignerKey =
  * list is read through the door once (the reader rule's "fetched once").
  */
 export function makeDoorSignerKey(
-  deps: DoorKeysReadDeps & { doors: Pick<DoorSource, "openDoorFor"> },
+  deps: DoorKeysReadDeps & ContactDoorReadDeps,
 ): (userId: string, deviceId: string) => Promise<DoorSignerKey> {
   const judge = (keys: VerifiedKeys, deviceId: string): DoorSignerKey | null => {
     const entry = keys.devices.find(d => d.deviceId === deviceId);
@@ -756,11 +798,14 @@ export function makeDoorSignerKey(
     const held = deps.cache.get(userId)?.keys;
     const fromHeld = held ? judge(held, deviceId) : null;
     if (fromHeld?.kind === "key") return fromHeld;
-    // A roster read: through a contact door only.
-    const door = await readableDoorFor(deps.doors, userId);
-    if (!door) return fromHeld ?? { kind: "none", reason: "no-open-door" };
-    const read = await readDoorKeys(deps, userId, door, { claim: false, cls: "background" });
-    return judge(read, deviceId) ?? { kind: "none", reason: "not-served" };
+    // A roster read: through a contact door only. A door the contact closed is recorded
+    // closed and the next one read; none left is no key to name, never a failure of the
+    // profile pass that asked.
+    const read = await readThroughContactDoor(deps, userId, "doors.signer_key_door_closed", door =>
+      readDoorKeys(deps, userId, door, { claim: false, cls: "background" }),
+    );
+    if (!read) return fromHeld ?? { kind: "none", reason: "no-open-door" };
+    return judge(read.value, deviceId) ?? { kind: "none", reason: "not-served" };
   };
 }
 

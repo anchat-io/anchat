@@ -6916,6 +6916,14 @@ export async function createLocalFirstInfra(
       // The facts it announces on, a contact that became active included: `onWalletAnnounceFacts`.
       const stopWalletSignals = onWalletAnnounceFacts(emitter, deliveryUserId, announceOwnWallets);
       void announceOwnWallets("start");
+      // A contact's keys read through its door, outside a deposit: a door the contact closed is
+      // recorded closed by the keeper's one rule, and the next contact door read.
+      const contactDoorKeys = {
+        ...doorKeys,
+        doors: transportDoorSource(keeper),
+        closeDoorNow: (peerUserId: string, doorId: string) =>
+          keeper.markClosedNow(peerUserId, doorId),
+      };
       const built: AccountRelations = {
         runtime: {
           doors: keeper,
@@ -6923,11 +6931,7 @@ export async function createLocalFirstInfra(
           profiles: new DoorProfiles({ doors: keeper, caller: doorCalls, certs: tierCerts }),
           relationOf,
           contactLiveness: askContactLivenessNow,
-          rosterViaDoor: makeDoorRosterRefresh({
-            ...doorKeys,
-            doors: transportDoorSource(keeper),
-            closeDoorNow: (peerUserId, doorId) => keeper.markClosedNow(peerUserId, doorId),
-          }),
+          rosterViaDoor: makeDoorRosterRefresh(contactDoorKeys),
           relation,
           friendQr: {
             ownFingerprint: async () => {
@@ -6987,16 +6991,13 @@ export async function createLocalFirstInfra(
           rosters,
         },
         callPrekeyBundle: makeDoorPrekeyBundle({ ...doorKeys, doors: transportDoorSource(keeper) }),
-        profileSignerKey: makeDoorSignerKey({ ...doorKeys, doors: transportDoorSource(keeper) }),
-        sealPrekeyBundle: makeDoorSealBundle({ ...doorKeys, doors: transportDoorSource(keeper) }),
+        profileSignerKey: makeDoorSignerKey(contactDoorKeys),
+        sealPrekeyBundle: makeDoorSealBundle(contactDoorKeys),
         prekeyClaimOnly: makeDoorPrekeyClaimOnly({
           caller: delivery.pool,
           doors: transportDoorSource(keeper),
         }),
-        servedSignedPrekey: makeDoorServedSignedPrekey({
-          ...doorKeys,
-          doors: transportDoorSource(keeper),
-        }),
+        servedSignedPrekey: makeDoorServedSignedPrekey(contactDoorKeys),
         publisher,
         stopPublisher: (() => {
           const stop = publisher.start();
