@@ -23,6 +23,7 @@ import { activeMediaAccount } from "@/shared/mediaPaths";
 import { downloadUserAvatar } from "@/services/AttachmentService";
 import { Buffer } from "buffer";
 import { tryGetLocalFirstInfra } from "@/infrastructure/infraSingleton";
+import { isStorageReleased } from "@/shared/storageAvailability";
 import { outcomeOfFailure, type AvatarFetchOutcome } from "./avatarFetchOutcome";
 
 /**
@@ -144,6 +145,13 @@ export function registerInFlightAvatarFetch(
 }
 
 /**
+ * Avatar files the storage answered are gone (its final 404), by their url, for the open
+ * account; dropped with the account's other stores when it is released. The answer does not
+ * change: a view mounted again, or the connection coming back, draws the initials without asking.
+ */
+const goneAvatarFiles = new AccountScopedMap<true>();
+
+/**
  * Cap on avatar downloads running at once.
  *
  * `inFlightAvatarFetches` above collapses duplicate requests for the SAME
@@ -212,6 +220,8 @@ export function loadUserAvatarFile(
   // store into: its own outcome, never a throw.
   const account = activeMediaAccount();
   if (account === null) return Promise.resolve({ kind: "no_account" });
+  // MUTATION: not kept — every mount of a reclaimed avatar asks the storage again.
+  if (goneAvatarFiles.has(avatarUrl)) return Promise.resolve({ kind: "failed", cause: "other" });
   const cacheKey = userAvatarCacheKey(userId, avatarUrl);
   const existing = inFlightAvatarFetches.get(cacheKey);
   if (existing) return existing;
@@ -227,6 +237,7 @@ export function loadUserAvatarFile(
         sessionAvatarUriCache.setIn(account, cacheKey, uri);
         return { kind: "ready", uri };
       } catch (error) {
+        if (isStorageReleased(error)) goneAvatarFiles.setIn(account, avatarUrl, true);
         return outcomeOfFailure(error, connectionStateNow());
       }
     },

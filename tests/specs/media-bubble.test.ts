@@ -157,6 +157,15 @@ describe("what the bubble and the viewer ask", () => {
     }
   });
 
+  it("a thumbnail the network released is drawn without one, and without a warning", () => {
+    const bubble = read("src/ui/AttachmentBubble/AttachmentBubble.tsx");
+    const load = bubble.slice(bubble.indexOf("const loadThumbnail = async"));
+    const caught = load.slice(load.indexOf("} catch (error) {"), load.indexOf("loadThumbnail();"));
+    // MUTATION: warned — every mount of a released video says so again.
+    expect(caught).toMatch(/if \(error instanceof AttachmentReleasedError\) return;/);
+    expect(caught.indexOf("AttachmentReleasedError")).toBeLessThan(caught.indexOf("console.warn"));
+  });
+
   it("draws the sender's own thumbnail while its video waits to upload", () => {
     const bubble = read("src/ui/AttachmentBubble/AttachmentBubble.tsx");
     expect(bubble).toMatch(/const videoThumbnailUri = thumbnailUri \?\? ownThumbnailUri;/);

@@ -17,6 +17,9 @@ import { Buffer } from "buffer";
 import { logger } from "@/infrastructure/logger";
 import { fetchWithin } from "@/infrastructure/sdk/boundedFetch";
 import { noStoreFetch } from "@/infrastructure/sdk/noStoreFetch";
+import { AttachmentReleasedError, isStorageNotFound } from "@/shared/storageAvailability";
+import { AccountScopedMap } from "@/shared/accountScopedMap";
+import { activeMediaAccount } from "@/shared/mediaPaths";
 
 /**
  * The bound a proxied request (`/v1/proxy/anon`) is meant to have: the figure the
@@ -321,47 +324,15 @@ const gatewayFetch = fetchWithin(noStoreFetch, IPFS_GATEWAY_DEADLINE_MS);
  * An image as a base64 data URI, for React Native's Image. IPFS URLs are read from
  * storage, public IPFS-gateway URLs directly, anything else through the proxy. An
  * answer that does not say it is an image, or is larger than `PROXY_IMAGE_MAX_BYTES`
- * decoded, is a `ProxyImageRefusedError`.
+ * decoded, is a `ProxyImageRefusedError`; a stored image the network no longer holds is an
+ * `AttachmentReleasedError`, asked for once per process.
  */
 export async function proxyFetchImage(url: string): Promise<string> {
+  // Read from storage, and said by its own line: one failure, one line.
+  // MUTATION: inside the try below — a failed storage read is logged twice at ERROR.
+  if (url.startsWith("ipfs://")) return fetchStoredImage(url.replace("ipfs://", ""));
   try {
     const client = getClient();
-
-    // Handle IPFS URLs via storage client
-    if (url.startsWith("ipfs://")) {
-      const cid = url.replace("ipfs://", "");
-
-      try {
-        // Bind the resident user's real JWT before the read: /v1/storage/get is
-        // JWT-gated, and with no session it throws instead of sending.
-        await ensureStorageReadSession();
-
-        // Use httpClient directly to avoid streaming issues in React Native
-        // StorageClient.get() in the SDK tries to use response.body which is null in RN
-        const response = await (client.storage as any).httpClient.getBinary(
-          `/v1/storage/get/${cid}`,
-        );
-
-        if (!response || !response.ok) {
-          throw new Error(`Download failed with status ${response?.status || "unknown"}`);
-        }
-
-        const data: ArrayBuffer = await response.arrayBuffer();
-        if (data.byteLength > PROXY_IMAGE_MAX_BYTES) {
-          throw new ProxyImageRefusedError("storage", "too-large");
-        }
-        // Storage answers no media type: the bytes are drawn as PNG, as before.
-        return `data:image/png;base64,${Buffer.from(new Uint8Array(data)).toString("base64")}`;
-      } catch (error) {
-        // No session to read with is not a failed fetch: nothing was sent, and
-        // the caller waits for a sign-in rather than retrying.
-        if (error instanceof StorageSessionMissingError) throw error;
-        // logger, not console: serializeError digs the real code/status/body out
-        // of an SDKError whose own message is the opaque "[object Object]".
-        logger.error("proxy.ipfs_fetch_failed", error, { cid });
-        throw error;
-      }
-    }
 
     // Public-CDN images go DIRECT — the gateway proxy at /v1/proxy/anon
     // is currently slow/unstable on devnet (15s timeouts) and the content
@@ -459,10 +430,59 @@ export async function proxyFetchImage(url: string): Promise<string> {
     }
     return `data:${type};base64,${proxyRes.body}`;
   } catch (error) {
-    if (error instanceof StorageSessionMissingError) throw error;
     logger.error("proxy.image_fetch_failed", error, { url });
     // Re-throw the error instead of falling back
     // This ensures all external images MUST go through the proxy
+    throw error;
+  }
+}
+
+/**
+ * Stored images the storage answered are gone (its final 404, `isStorageNotFound`), by content
+ * id, kept for the open account and dropped with its other in-memory stores when it is released.
+ * Not a failure of the read and not one that changes: said once, at info, and not asked for again
+ * (an avatar's every mount would ask once more). With no account open nothing is kept.
+ */
+const goneStoredImages = new AccountScopedMap<true>();
+
+/** An image read from storage by its content id, as a data URI (`proxyFetchImage`'s `ipfs://`). */
+async function fetchStoredImage(cid: string): Promise<string> {
+  if (goneStoredImages.has(cid)) throw new AttachmentReleasedError();
+  // The account the read is for: an answer that lands after a switch is not the next one's.
+  const account = activeMediaAccount();
+  try {
+    const client = getClient();
+    // Bind the resident user's real JWT before the read: /v1/storage/get is
+    // JWT-gated, and with no session it throws instead of sending.
+    await ensureStorageReadSession();
+
+    // Use httpClient directly to avoid streaming issues in React Native
+    // StorageClient.get() in the SDK tries to use response.body which is null in RN
+    const response = await (client.storage as any).httpClient.getBinary(`/v1/storage/get/${cid}`);
+
+    if (!response || !response.ok) {
+      throw new Error(`Download failed with status ${response?.status || "unknown"}`);
+    }
+
+    const data: ArrayBuffer = await response.arrayBuffer();
+    if (data.byteLength > PROXY_IMAGE_MAX_BYTES) {
+      throw new ProxyImageRefusedError("storage", "too-large");
+    }
+    // Storage answers no media type: the bytes are drawn as PNG, as before.
+    return `data:image/png;base64,${Buffer.from(new Uint8Array(data)).toString("base64")}`;
+  } catch (error) {
+    // No session to read with is not a failed fetch: nothing was sent, and
+    // the caller waits for a sign-in rather than retrying.
+    if (error instanceof StorageSessionMissingError) throw error;
+    // MUTATION: logged as a failure — every contact's reclaimed avatar is an ERROR, every mount.
+    if (isStorageNotFound(error)) {
+      goneStoredImages.setIn(account, cid, true);
+      logger.info("proxy.ipfs_image_gone", { cid });
+      throw new AttachmentReleasedError();
+    }
+    // logger, not console: serializeError digs the real code/status/body out
+    // of an SDKError whose own message is the opaque "[object Object]".
+    logger.error("proxy.ipfs_fetch_failed", error, { cid });
     throw error;
   }
 }

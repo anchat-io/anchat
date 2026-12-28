@@ -315,6 +315,14 @@ export async function downloadUserAvatar(
     // noise — so log code/status (the actual WHY, e.g. HTTP_504) plus a
     // message only when it is a real one.
     const errObj = error as { message?: string; status?: number; code?: string | number };
+    // The network no longer holds the avatar (the storage's final 404): not a failure of the
+    // download and not one a retry changes. Said at info; the avatar view keeps the answer for
+    // the process and asks no more (`loadUserAvatarFile`).
+    // MUTATION: warned — a contact's reclaimed avatar is a warning on every launch, every mount.
+    if (isStorageNotFound(error)) {
+      logger.info("attachment.avatar_gone", { code: errObj?.code });
+      throw error;
+    }
     const message = error instanceof Error ? error.message : errObj?.message;
     logger.warn("attachment.avatar_download_failed", {
       code: errObj?.code,

@@ -14,6 +14,7 @@
 import type { AttachmentRow } from "@/data/repositories/AttachmentRepository";
 import { attachmentRowToDescriptor } from "@/shared/attachmentDescriptor";
 import type { AttachmentMetadata } from "@/services/AttachmentService";
+import { isStorageReleased } from "@/shared/storageAvailability";
 
 export type ThumbnailPrefetch =
   /** The row is gone (erased, purged) before the read began. */
@@ -25,7 +26,9 @@ export type ThumbnailPrefetch =
   /** On this device already. */
   | "held"
   /** Read, opened and kept. */
-  | "fetched";
+  | "fetched"
+  /** The storage no longer holds the thumbnail (its final 404): nothing to read, now or later. */
+  | "released";
 
 export interface PrefetchThumbnailDeps {
   findById(attachmentId: string): Promise<AttachmentRow | null>;
@@ -48,6 +51,12 @@ export async function prefetchThumbnail(
   if (author === deps.selfUserId && row.client_local_path) return "own";
   if (await deps.held(row.thumbnail_url)) return "held";
   const descriptor = attachmentRowToDescriptor(row) as unknown as AttachmentMetadata;
-  await deps.load({ ...descriptor, thumbnail_url: row.thumbnail_url });
+  try {
+    await deps.load({ ...descriptor, thumbnail_url: row.thumbnail_url });
+  } catch (err) {
+    // MUTATION: thrown — a thumbnail the network released is logged as an ERROR on every device.
+    if (isStorageReleased(err)) return "released";
+    throw err;
+  }
   return "fetched";
 }

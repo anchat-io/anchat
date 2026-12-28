@@ -3,6 +3,7 @@
  * caps (or gets fresh ones) raises
  * `ATTACHMENT_THUMBNAIL_READABLE` after its commit, and `prefetchThumbnail` reads it once.
  * A chat opened a week later draws the frame from this device and asks the author nothing.
+ * A thumbnail the storage no longer holds is its own outcome, `released`, never a failure.
  */
 import {
   ATTACHMENT_THUMBNAIL_READABLE,
@@ -10,6 +11,7 @@ import {
   type AttachmentRow,
 } from "@/data/repositories/AttachmentRepository";
 import { prefetchThumbnail } from "@/core/use-cases/attachments/prefetchThumbnail";
+import { AttachmentReleasedError } from "@/shared/storageAvailability";
 import { makeLocalDb, type LocalDbFixture } from "../helpers/localDb";
 
 const ATT = "11111111-2222-4333-8444-555555555555";
@@ -109,5 +111,36 @@ describe("prefetchThumbnail", () => {
     expect(
       await prefetchThumbnail(ATT, deps(row({ client_local_path: "/own" }), ME, null).deps),
     ).toBe("own");
+  });
+
+  describe("a read the storage refused", () => {
+    /** What the SDK throws for a gateway answer: its status, code and words. */
+    const answer = (httpStatus: number, code: string, message: string) =>
+      Object.assign(new Error(message), { name: "NotFoundError", httpStatus, code });
+    const failing = (err: unknown) => ({
+      ...deps(row({}), PEER, null).deps,
+      load: async () => {
+        throw err;
+      },
+    });
+
+    it("the final 404 is `released`, returned and not thrown, by its answer or by name", async () => {
+      // MUTATION: thrown — the prefetch logs an ERROR for a thumbnail the network released.
+      await expect(
+        prefetchThumbnail(ATT, failing(answer(404, "NOT_FOUND", "no such file"))),
+      ).resolves.toBe("released");
+      await expect(prefetchThumbnail(ATT, failing(new AttachmentReleasedError()))).resolves.toBe(
+        "released",
+      );
+    });
+
+    it("a wait, a gateway failure and anything else are still thrown to the caller", async () => {
+      const wait = answer(404, "CONTENT_NOT_YET_VISIBLE", "was pinned moments ago");
+      await expect(prefetchThumbnail(ATT, failing(wait))).rejects.toBe(wait);
+      const server = answer(500, "SERVER_ERROR", "internal");
+      await expect(prefetchThumbnail(ATT, failing(server))).rejects.toBe(server);
+      const other = new Error("no key");
+      await expect(prefetchThumbnail(ATT, failing(other))).rejects.toBe(other);
+    });
   });
 });

@@ -1,7 +1,9 @@
 /**
  * proxyClient's edges: a JSON answer reaches its caller only through the
  * caller's validator, an image only when it says it is one and is at most 5 MiB, the
- * allowlist is matched by host, and the direct IPFS-gateway requests have a deadline.
+ * allowlist is matched by host, and the direct IPFS-gateway requests have a deadline. A stored
+ * image read by its content id says each failure once, and one the network no longer holds is
+ * said at info and not asked for again.
  *
  * Only the SDK, the JWT and the platform fetch are faked, at their module seams.
  *
@@ -12,8 +14,12 @@
  */
 const mockProxyAnon = jest.fn();
 const mockFetch = jest.fn();
+const mockGetBinary = jest.fn();
 jest.mock("@/infrastructure/sdk/client", () => ({
-  getClient: () => ({ network: { proxyAnon: mockProxyAnon }, storage: {} }),
+  getClient: () => ({
+    network: { proxyAnon: mockProxyAnon },
+    storage: { httpClient: { getBinary: mockGetBinary } },
+  }),
 }));
 jest.mock("@/auth/getAuthToken", () => ({ getAuthToken: async () => "jwt" }));
 jest.mock("@/data/attachments/storageAuth", () => ({ ensureStorageReadSession: async () => {} }));
@@ -24,6 +30,8 @@ jest.mock("@/infrastructure/sdk/noStoreFetch", () => ({
 import { logger } from "@/infrastructure/logger";
 import { RequestDeadlineError } from "@/infrastructure/sdk/boundedFetch";
 import { GEOJS_NO_LOCATION, parseGeoJs } from "@/shared/geoJs";
+import { AttachmentReleasedError } from "@/shared/storageAvailability";
+import { releaseMediaAccount, setMediaAccount } from "@/shared/mediaPaths";
 import {
   IPFS_GATEWAY_DEADLINE_MS,
   PROXY_IMAGE_MAX_BYTES,
@@ -46,6 +54,7 @@ const fresh = (base: string) => `${base}/${++n}`;
 beforeEach(() => {
   mockProxyAnon.mockReset();
   mockFetch.mockReset();
+  mockGetBinary.mockReset();
   jest.spyOn(logger, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -252,5 +261,75 @@ describe("the direct IPFS gateways have a deadline", () => {
     expect(err).toBeInstanceOf(ProxyImageRefusedError);
     expect(err).toMatchObject({ host: "ipfs.io", reason: "too-large" });
     expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a stored image read by its content id", () => {
+  /** What the SDK throws for a gateway answer (`SDKError.fromResponse`): its status and code. */
+  const answer = (httpStatus: number, code: string, message: string) =>
+    Object.assign(new Error(message), { name: "NotFoundError", httpStatus, code });
+  const gone = (cid: string) =>
+    answer(
+      404,
+      "NOT_FOUND",
+      `content ${cid} is not stored in the cluster (never pinned, or unpinned and reclaimed); it cannot be retrieved`,
+    );
+  let errors: jest.SpyInstance;
+  let infos: jest.SpyInstance;
+  beforeEach(() => {
+    errors = jest.spyOn(logger, "error").mockImplementation(() => {});
+    infos = jest.spyOn(logger, "info").mockImplementation(() => {});
+    setMediaAccount("acct");
+  });
+  const linesOf = (spy: jest.SpyInstance) => spy.mock.calls.map(call => call[0]);
+
+  it("reads the bytes as a data URI", async () => {
+    mockGetBinary.mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
+    await expect(proxyFetchImage("ipfs://QmRead")).resolves.toMatch(/^data:image\/png;base64,/);
+    expect(mockGetBinary).toHaveBeenCalledWith("/v1/storage/get/QmRead");
+  });
+
+  it("content the network no longer holds: one info line, and never asked for again", async () => {
+    mockGetBinary.mockRejectedValue(gone("QmGone"));
+    await expect(proxyFetchImage("ipfs://QmGone")).rejects.toBeInstanceOf(AttachmentReleasedError);
+    await expect(proxyFetchImage("ipfs://QmGone")).rejects.toBeInstanceOf(AttachmentReleasedError);
+    // MUTATION: the answer not kept — a remount asks the storage again.
+    expect(mockGetBinary).toHaveBeenCalledTimes(1);
+    expect(infos.mock.calls).toEqual([["proxy.ipfs_image_gone", { cid: "QmGone" }]]);
+    // MUTATION: logged as a failure — an ERROR for every contact with a reclaimed avatar.
+    expect(errors).not.toHaveBeenCalled();
+    // Another content id is its own answer.
+    mockGetBinary.mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
+    await expect(proxyFetchImage("ipfs://QmOther")).resolves.toMatch(/^data:image\/png;base64,/);
+  });
+
+  it("the answer is the open account's, dropped when it is released", async () => {
+    mockGetBinary.mockRejectedValue(gone("QmGoneReleased"));
+    await expect(proxyFetchImage("ipfs://QmGoneReleased")).rejects.toBeInstanceOf(
+      AttachmentReleasedError,
+    );
+    // MUTATION: kept for the process — a released account's answers outlive it.
+    releaseMediaAccount("acct");
+    setMediaAccount("acct");
+    await expect(proxyFetchImage("ipfs://QmGoneReleased")).rejects.toBeInstanceOf(
+      AttachmentReleasedError,
+    );
+    expect(mockGetBinary).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a wait (a pin on its way)", answer(404, "CONTENT_NOT_YET_VISIBLE", "not yet visible")],
+    ["a gateway that failed", answer(500, "SERVER_ERROR", "internal")],
+    ["an attestation refusal", answer(403, "ATTESTATION_REQUIRED", "attestation required")],
+  ])("%s is one ERROR line per failure, and is asked again", async (_name, err) => {
+    const cid = `QmFail${++n}`;
+    mockGetBinary.mockRejectedValue(err);
+    await expect(proxyFetchImage(`ipfs://${cid}`)).rejects.toBe(err);
+    // MUTATION: the storage read inside the outer catch — the same failure said twice.
+    expect(linesOf(errors)).toEqual(["proxy.ipfs_fetch_failed"]);
+    await expect(proxyFetchImage(`ipfs://${cid}`)).rejects.toBe(err);
+    expect(mockGetBinary).toHaveBeenCalledTimes(2);
+    expect(linesOf(errors)).toEqual(["proxy.ipfs_fetch_failed", "proxy.ipfs_fetch_failed"]);
+    expect(linesOf(infos)).not.toContain("proxy.ipfs_image_gone");
   });
 });

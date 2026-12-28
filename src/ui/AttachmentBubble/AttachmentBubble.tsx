@@ -93,6 +93,7 @@ import { attachmentCapsArrived } from "@/data/repositories/AttachmentRepository"
 import { resolveAttachmentKeys } from "@/shared/attachmentKeys";
 import { fetchAttachmentFile } from "@/ui/AttachmentFile/fetchAttachmentFile";
 import { heldVideoThumbnail, loadVideoThumbnail } from "@/services/videoThumbnail";
+import { AttachmentReleasedError } from "@/shared/storageAvailability";
 import { useLockSuppressed } from "@/shared/hooks/useLockSuppressed";
 
 export function AttachmentBubble({
@@ -463,6 +464,9 @@ export function AttachmentBubble({
           setThumbnailUri(path);
         }
       } catch (error) {
+        // A thumbnail the network no longer holds: the bubble draws without one, as for any
+        // failure, and says nothing (the reader keeps the answer and asks no more).
+        if (error instanceof AttachmentReleasedError) return;
         console.warn("[AttachmentBubble] Error loading thumbnail:", error);
       }
     };
