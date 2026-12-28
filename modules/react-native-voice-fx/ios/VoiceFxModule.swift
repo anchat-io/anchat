@@ -13,9 +13,30 @@ import CallKit
  * Events:
  *   - "meter"    payload: { level: Double in [0,1] }
  *   - "duration" payload: { durationMs: Int }
+ *   - "ended"    payload: { reason: String } — the system ended the take (an
+ *                interruption, a route change that stopped the engine, a
+ *                media-services reset). Sent only for the module's current take;
+ *                the take's file is then collected with stopRecording as usual.
  */
 public final class VoiceFxModule: Module {
     private var recorder: AudioEngineRecorder?
+    /// The current take: an "ended" of an older recorder is not sent. Written on the
+    /// module's queue, read on the main queue: held under `takeLock`.
+    private var currentTake: UUID?
+    private let takeLock = NSLock()
+
+    private func isCurrentTake(_ take: UUID) -> Bool {
+        takeLock.lock()
+        defer { takeLock.unlock() }
+        return currentTake == take
+    }
+
+    /// No take is current: an "ended" still queued for the last one is dropped here.
+    private func clearCurrentTake() {
+        takeLock.lock()
+        currentTake = nil
+        takeLock.unlock()
+    }
     /// Read-only view of the system call list, used to refuse an audio-session
     /// deactivate while CallKit owns the session. Held as a property because a
     /// CXCallObserver must outlive the read to report reliably.
@@ -24,12 +45,15 @@ public final class VoiceFxModule: Module {
     public func definition() -> ModuleDefinition {
         Name("VoiceFx")
 
-        Events("meter", "duration")
+        Events("meter", "duration", "ended")
 
         AsyncFunction("startRecording") { (opts: [String: Any], promise: Promise) in
             do {
-                if self.recorder?.isActive == true {
-                    try self.recorder?.cancel()
+                // Whatever recorder is still held goes, finished or not: a take nobody
+                // collected (its file included) is not left behind the new one.
+                if let held = self.recorder {
+                    self.clearCurrentTake()
+                    try held.cancel()
                     self.recorder = nil
                 }
                 // The "effect" payload is opaque to the bridge — the native
@@ -49,6 +73,10 @@ public final class VoiceFxModule: Module {
                 let bypass = effectType == "off"
                 let metering = (opts["meteringEnabled"] as? Bool) ?? true
 
+                let take = UUID()
+                self.takeLock.lock()
+                self.currentTake = take
+                self.takeLock.unlock()
                 let recorder = try AudioEngineRecorder(
                     meteringEnabled: metering,
                     bypassEffect: bypass,
@@ -57,6 +85,10 @@ public final class VoiceFxModule: Module {
                     },
                     onDuration: { [weak self] ms in
                         self?.sendEvent("duration", ["durationMs": ms])
+                    },
+                    onEnded: { [weak self] reason in
+                        guard let self = self, self.isCurrentTake(take) else { return }
+                        self.sendEvent("ended", ["reason": reason])
                     }
                 )
                 try recorder.start()
@@ -72,13 +104,19 @@ public final class VoiceFxModule: Module {
                 promise.reject("E_VOICEFX_NOT_RECORDING", "No active recording")
                 return
             }
+            // The take is being collected: its "ended" is no longer news.
+            self.clearCurrentTake()
             recorder.stop { result in
-                self.recorder = nil
+                // A newer take may hold the module by now: only this take's recorder goes.
+                if self.recorder === recorder {
+                    self.recorder = nil
+                }
                 switch result {
                 case .success(let outcome):
                     promise.resolve([
                         "uri": outcome.fileURL.absoluteString,
-                        "durationMs": outcome.durationMs
+                        "durationMs": outcome.durationMs,
+                        "endedBySystem": outcome.endedBySystem
                     ])
                 case .failure(let error):
                     promise.reject("E_VOICEFX_STOP", error.localizedDescription)
@@ -88,6 +126,8 @@ public final class VoiceFxModule: Module {
 
         AsyncFunction("cancelRecording") { (promise: Promise) in
             do {
+                // An "ended" queued before this cancel (a re-acquire's) is dropped.
+                self.clearCurrentTake()
                 try self.recorder?.cancel()
                 self.recorder = nil
                 promise.resolve(nil)

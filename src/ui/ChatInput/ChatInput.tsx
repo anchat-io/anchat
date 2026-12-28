@@ -81,6 +81,7 @@ import { LinkPreviewCard } from "@/ui/LinkPreviewCard/LinkPreviewCard";
 import { LinkPreviewLoadingCard } from "@/ui/LinkPreviewCard/LinkPreviewLoadingCard";
 import type { LinkPreview } from "@/shared/linkPreviewShape";
 import { ExpandedComposer } from "./ExpandedComposer";
+import { afterTake, endsTakeOnSystemEnd, TakeStop } from "./voiceMemoTakeEnd";
 import { knownPeerName } from "@/shared/formatters/userDisplay";
 
 /** A live recorder reports progress well inside this; a dead one reports none at all. */
@@ -393,6 +394,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
    * single timer ref could not express "this attempt is no longer wanted".
    */
   const takeSeqRef = useRef(0);
+  /** The claim on the take's stop: the person's tap and the system's end, only the first. */
+  const takeStopRef = useRef(new TakeStop());
+  /**
+   * The latest render's end of a take the system stopped. Read by the take's `onEnded`, which
+   * was registered by an earlier render (`startRecording`'s closure).
+   */
+  const endTakeBySystemRef = useRef<() => Promise<void>>(async () => undefined);
 
   /**
    * Single entry point for metering samples — BOTH the standard recorder's status
@@ -1205,6 +1213,23 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
             actualDurationRef.current = durationMs;
             setRecordingDuration(Math.floor(durationMs / 1000));
           },
+          // iOS: the system stopped the recorder (a call ringing, Siri, an alarm, a route
+          // change, a media-services reset). The take ends here, as a stop would end it; the
+          // arming loop above returns on the take it bumps. An older take's end is not this one,
+          // nor is the end of a recorder the composer no longer holds. Before the first sound
+          // only an interruption ends it: a route change or a reset there is the stall the
+          // arming loop re-acquires the microphone for.
+          // MUTATION: ignored — the composer stays "recording" on a recorder that has stopped.
+          onEnded: reason => {
+            if (takeSeqRef.current !== take) return;
+            const ends = endsTakeOnSystemEnd({
+              reason,
+              recorderLive: voiceFxActiveRef.current,
+              capturedMs: actualDurationRef.current,
+            });
+            logger.info("voicememo.record.ended_by_system", { reason, take, ends });
+            if (ends) void endTakeBySystemRef.current();
+          },
         });
         voiceFxActiveRef.current = true;
 
@@ -1308,7 +1333,28 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
     }
   };
 
-  const stopRecording = async () => {
+  /**
+   * The take's one stop. The person's tap and the system's end can arrive together (a tap as
+   * the call rings): the first claims the take and the other returns at once, so the recorder
+   * is stopped once and its file finished once.
+   */
+  const stopTakeOnce = async (endedBySystemEvent: boolean) => {
+    // MUTATION: not claimed — both reach the native stop: the second is refused (stop_failed)
+    // or finishes the file twice.
+    if (!takeStopRef.current.claim()) {
+      logger.info("voicememo.record.stop_already_claimed", { endedBySystem: endedBySystemEvent });
+      return;
+    }
+    try {
+      await endTake(endedBySystemEvent);
+    } finally {
+      takeStopRef.current.release();
+    }
+  };
+  const stopRecording = () => stopTakeOnce(false);
+  endTakeBySystemRef.current = () => stopTakeOnce(true);
+
+  const endTake = async (endedBySystemEvent: boolean) => {
     // Capture refs to avoid race conditions
     const currentTimer = timerRef.current;
     const wasVoiceFx = voiceFxActiveRef.current;
@@ -1336,6 +1382,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
       take: endedTake,
       durationMs: actualDurationRef.current,
       path: "voicefx",
+      endedBySystem: endedBySystemEvent,
     });
 
     // Deactivate keep-awake immediately
@@ -1352,6 +1399,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
 
       let finalUri: string | null = null;
       let finalDurationMs = 0;
+      // The system ended the take: said by its event, or by the stop's own result (a tap that
+      // reached the recorder after the system had already ended the take).
+      let endedBySystem = endedBySystemEvent;
 
       if (wasVoiceFx) {
         const voiceFx = getVoiceFx();
@@ -1360,6 +1410,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
           finalUri = result.uri;
           // Audio-derived, not a clock: encodedFrameCount / outputSampleRate.
           finalDurationMs = result.durationMs;
+          endedBySystem = endedBySystem || result.endedBySystem === true;
         }
       }
 
@@ -1430,8 +1481,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
       const silentSamples = meterCount >= 5 && meterPeak === 0;
       const noMeteringAtAll = finalDurationMs >= 1000 && meterCount === 0;
       const capturedNothing = missingFile || emptyFile || silentSamples || noMeteringAtAll;
+      const after = afterTake({
+        endedBySystem,
+        capturedNothing: finalUri !== null && capturedNothing,
+        stallReported: stallReportedRef.current,
+      });
       if (finalUri && capturedNothing) {
-        logger.error("voicememo.record.captured_silence", undefined, {
+        const emptyTake = {
           path: "voicefx",
           durationMs: finalDurationMs,
           fileSize,
@@ -1444,8 +1500,16 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
               : silentSamples
                 ? "silent_samples"
                 : "no_metering",
-        });
-        if (!stallReportedRef.current) {
+        };
+        // A take the system ended before any sound (a ring in its first moment) is not the
+        // microphone failing: discarded quietly, said at info.
+        // MUTATION: the failure's alert — "No sound was recorded" over a ringing call.
+        if (after.emptyIsFailure) {
+          logger.error("voicememo.record.captured_silence", undefined, emptyTake);
+        } else {
+          logger.info("voicememo.record.ended_by_system_empty", emptyTake);
+        }
+        if (after.sayNoSound) {
           showAlert(
             "No sound was recorded",
             formatUserError({
@@ -1513,10 +1577,17 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function Ch
       // RECORDING mode that must claim the input exclusively — see
       // applyRecordingAudioMode, which re-asserts doNotMix before every take, so
       // this reset cannot leak back into the next recording.
-      await setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-      });
+      //
+      // Not after a take the system ended: a call may own the audio session now
+      // (CallKit), and this is a setCategory. The players set playback mode when
+      // they play, and the recorder states its session on every take.
+      // MUTATION: reset anyway — the category of a ringing call's session is changed.
+      if (after.resetAudioMode) {
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        });
+      }
     } catch (err) {
       logger.error("voicememo.record.stop_failed", err);
     } finally {

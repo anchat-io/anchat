@@ -14,11 +14,29 @@ import Security
  *
  * All randomized parameters are generated per recording from SecRandomCopyBytes
  * and never leave this object. They are not persisted, logged, or returned.
+ *
+ * A take ends ONCE, by whoever ends it first: the person's stop, or the system. An
+ * interruption (an incoming call, Siri, an alarm), a configuration change that stopped
+ * the engine (a headset or Bluetooth route mid-take) or a media-services reset stops
+ * the engine under us, and the tap goes quiet with nothing said. The recorder ends the
+ * take there: capture stops, the file is finished, the outcome is kept, and `onEnded`
+ * tells the module. A stop after that returns the kept outcome. Nothing on this path
+ * touches the audio session (no setActive, no setCategory): a call may own it now.
  */
 final class AudioEngineRecorder {
     struct Outcome {
         let fileURL: URL
         let durationMs: Int
+        /// The system ended the take (`onEnded`), not the person's stop.
+        let endedBySystem: Bool
+    }
+
+    /// recording -> finishing -> finished. A stop or the system's end moves it once.
+    private enum Phase {
+        case idle
+        case recording
+        case finishing
+        case finished
     }
 
     private let meteringEnabled: Bool
@@ -39,6 +57,8 @@ final class AudioEngineRecorder {
     private let bypassEffect: Bool
     private let onMeter: (Double) -> Void
     private let onDuration: (Int) -> Void
+    /// The system ended the take; the reason: "interruption", "route_change", "media_reset".
+    private let onEnded: (String) -> Void
 
     private let engine = AVAudioEngine()
     private var assetWriter: AVAssetWriter?
@@ -69,18 +89,34 @@ final class AudioEngineRecorder {
 
     private let processingQueue = DispatchQueue(label: "io.anchat.voicefx.recorder", qos: .userInitiated)
 
-    private(set) var isActive: Bool = false
+    // ----- How the take ends (guarded by `lock`) -----
+    private let lock = NSLock()
+    private var phase: Phase = .idle
+    private var systemEnded = false
+    private var cancelled = false
+    private var kept: Result<Outcome, Error>?
+    private var waiting: [(Result<Outcome, Error>) -> Void] = []
+    private var observers: [NSObjectProtocol] = []
+
+    /// A take is running, or finishing its file.
+    var isActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return phase == .recording || phase == .finishing
+    }
 
     init(
         meteringEnabled: Bool,
         bypassEffect: Bool = false,
         onMeter: @escaping (Double) -> Void,
-        onDuration: @escaping (Int) -> Void
+        onDuration: @escaping (Int) -> Void,
+        onEnded: @escaping (String) -> Void
     ) throws {
         self.meteringEnabled = meteringEnabled
         self.bypassEffect = bypassEffect
         self.onMeter = onMeter
         self.onDuration = onDuration
+        self.onEnded = onEnded
 
         let semitones = Self.randomDouble(in: -4.0 ... -2.0)
         self.pitchRatio = pow(2.0, semitones / 12.0)
@@ -90,53 +126,184 @@ final class AudioEngineRecorder {
         self.wetMix = Self.randomDouble(in: 0.35 ... 0.50)
     }
 
+    deinit {
+        removeObservers()
+    }
+
     func start() throws {
         try configureSession()
         try setupAssetWriter()
         try setupEngineTap()
         try engine.start()
-        isActive = true
+        lock.lock()
+        phase = .recording
+        lock.unlock()
+        observeSystemEnds()
     }
 
+    /// Ends the take, or joins the end already under way: every caller gets the one outcome.
     func stop(_ completion: @escaping (Result<Outcome, Error>) -> Void) {
-        guard isActive else {
+        lock.lock()
+        switch phase {
+        case .idle:
+            lock.unlock()
             completion(.failure(NSError(domain: "VoiceFx", code: -1,
                 userInfo: [NSLocalizedDescriptionKey: "Recorder is not active"])))
             return
+        case .finished:
+            let result = kept ?? .failure(Self.cancelledError)
+            lock.unlock()
+            DispatchQueue.main.async { completion(result) }
+            return
+        case .finishing:
+            waiting.append(completion)
+            lock.unlock()
+            return
+        case .recording:
+            phase = .finishing
+            waiting.append(completion)
+            lock.unlock()
         }
+        endCapture()
+        finishFile()
+    }
+
+    func cancel() throws {
+        lock.lock()
+        let was = phase
+        phase = .finished
+        cancelled = true
+        kept = .failure(Self.cancelledError)
+        let callers = waiting
+        waiting = []
+        lock.unlock()
+        removeObservers()
+        if was == .recording {
+            endCapture()
+            assetWriterInput?.markAsFinished()
+            assetWriter?.cancelWriting()
+        }
+        // A file still finishing is removed when it settles (`settle`).
+        if was != .finishing {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+        let result: Result<Outcome, Error> = .failure(Self.cancelledError)
+        if !callers.isEmpty {
+            DispatchQueue.main.async { callers.forEach { $0(result) } }
+        }
+    }
+
+    // MARK: - The end of a take
+
+    private static let cancelledError = NSError(domain: "VoiceFx", code: -4,
+        userInfo: [NSLocalizedDescriptionKey: "Recording was cancelled"])
+
+    /// The system stopped the engine: the take ends here, once, and the module is told.
+    private func endBySystem(_ reason: String) {
+        lock.lock()
+        guard phase == .recording else {
+            lock.unlock()
+            return
+        }
+        phase = .finishing
+        systemEnded = true
+        lock.unlock()
+        endCapture()
+        finishFile()
+        DispatchQueue.main.async { [weak self] in self?.onEnded(reason) }
+    }
+
+    /// No more buffers: the tap removed and the engine stopped. The session is left as it is.
+    private func endCapture() {
         stopping = true
+        removeObservers()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+    }
 
-        processingQueue.async { [weak self] in
-            guard let self = self else { return }
+    private func finishFile() {
+        // Held strongly until the file is settled: a cancel landing while it finishes, or the
+        // module letting the recorder go, must not leave the writer open or its file behind.
+        processingQueue.async { [self] in
+            self.lock.lock()
+            let bySystem = self.systemEnded
+            self.lock.unlock()
+            // Ended by the system before any sound was captured: nothing to keep, no file.
+            if bySystem && self.encodedFrameCount == 0 {
+                self.assetWriter?.cancelWriting()
+                try? FileManager.default.removeItem(at: self.fileURL)
+                self.settle(.success(Outcome(fileURL: self.fileURL, durationMs: 0, endedBySystem: true)))
+                return
+            }
+            guard let writer = self.assetWriter else {
+                self.settle(.failure(NSError(domain: "VoiceFx", code: -5,
+                    userInfo: [NSLocalizedDescriptionKey: "Recorder has no file"])))
+                return
+            }
             self.assetWriterInput?.markAsFinished()
-
-            let writer = self.assetWriter
-            writer?.finishWriting {
-                self.isActive = false
-                if let err = writer?.error {
-                    DispatchQueue.main.async { completion(.failure(err)) }
+            writer.finishWriting {
+                if let err = writer.error {
+                    // A partial file is not a memo: it is not left in the caches.
+                    try? FileManager.default.removeItem(at: self.fileURL)
+                    self.settle(.failure(err))
                     return
                 }
                 let durationMs = Int(Double(self.encodedFrameCount) / self.outputSampleRate * 1000.0)
-                let outcome = Outcome(fileURL: self.fileURL, durationMs: durationMs)
-                DispatchQueue.main.async { completion(.success(outcome)) }
+                self.settle(.success(Outcome(fileURL: self.fileURL, durationMs: durationMs,
+                    endedBySystem: bySystem)))
             }
         }
     }
 
-    func cancel() throws {
-        stopping = true
-        if engine.isRunning {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
+    /// The take's one outcome, kept for a stop that comes later, and handed to every stop waiting.
+    private func settle(_ outcome: Result<Outcome, Error>) {
+        lock.lock()
+        let wasCancelled = cancelled
+        let result: Result<Outcome, Error> = wasCancelled ? .failure(Self.cancelledError) : outcome
+        phase = .finished
+        kept = result
+        let callers = waiting
+        waiting = []
+        lock.unlock()
+        if wasCancelled {
+            try? FileManager.default.removeItem(at: fileURL)
         }
-        assetWriterInput?.markAsFinished()
-        let writer = assetWriter
-        writer?.cancelWriting()
-        try? FileManager.default.removeItem(at: fileURL)
-        isActive = false
+        DispatchQueue.main.async { callers.forEach { $0(result) } }
+    }
+
+    /// The three ways the system stops the engine under a take.
+    private func observeSystemEnds() {
+        let center = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+        var added: [NSObjectProtocol] = []
+        added.append(center.addObserver(forName: AVAudioSession.interruptionNotification,
+            object: session, queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+            // `.ended` is not watched: the take is over by then.
+            self?.endBySystem("interruption")
+        })
+        added.append(center.addObserver(forName: .AVAudioEngineConfigurationChange,
+            object: engine, queue: .main) { [weak self] _ in
+            // A route the engine could not keep (a headset, Bluetooth): it stopped itself.
+            guard let self = self, !self.engine.isRunning else { return }
+            self.endBySystem("route_change")
+        })
+        added.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: session, queue: .main) { [weak self] _ in
+            self?.endBySystem("media_reset")
+        })
+        lock.lock()
+        observers = added
+        lock.unlock()
+    }
+
+    private func removeObservers() {
+        lock.lock()
+        let held = observers
+        observers = []
+        lock.unlock()
+        held.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     // MARK: - Setup

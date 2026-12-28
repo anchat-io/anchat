@@ -8,7 +8,8 @@
  *      programs against.
  *   2. A safe runtime probe (`isVoiceFxAvailable`) so JS can decide whether to
  *      take the modulated path or fall back to the existing recorder/track.
- *   3. Translation of native event streams ("meter" / "duration") back into
+ *   3. Translation of native event streams ("meter" / "duration", and on iOS
+ *      "ended") back into
  *      the per-recording callbacks the consumer registered, since Expo
  *      modules don't support per-call function arguments.
  *
@@ -16,6 +17,8 @@
  * prebuild), `getVoiceFx()` returns null and all consumers fall back to the
  * vanilla expo-av / WebRTC paths transparently.
  */
+
+import { Platform } from "react-native";
 
 import type { VoiceEffectConfig } from "./types";
 
@@ -35,12 +38,20 @@ interface VoiceFxStartRecordingOptions {
   onMeter?: (normalizedLevel: number) => void;
   /** Called with elapsed duration in milliseconds, roughly every 100ms. */
   onDuration?: (durationMs: number) => void;
+  /**
+   * iOS: the system ended this take (an interruption such as an incoming call, a route
+   * change that stopped the engine, a media-services reset). The take's file is still
+   * collected with `stopRecording`. Never called on Android.
+   */
+  onEnded?: (reason: string) => void;
 }
 
 interface VoiceFxRecordingResult {
   /** Local file URI of the m4a/AAC output, ready for upload. */
   uri: string;
   durationMs: number;
+  /** iOS: the system ended the take before the stop (absent on Android). */
+  endedBySystem?: boolean;
 }
 
 interface VoiceFxAttachResult {
@@ -88,7 +99,10 @@ interface RawNativeModule {
   detachFromWebRTCAudio(): Promise<void>;
   updateRealtimeEffect(effect: VoiceEffectConfig): Promise<void>;
   processFile(input: { uri: string; effect: VoiceEffectConfig }): Promise<VoiceFxRecordingResult>;
-  addListener(eventName: "meter" | "duration", listener: (event: any) => void): EventSubscription;
+  addListener(
+    eventName: "meter" | "duration" | "ended",
+    listener: (event: any) => void,
+  ): EventSubscription;
 }
 
 let cachedRaw: RawNativeModule | null | undefined;
@@ -126,6 +140,7 @@ export function getVoiceFx(): VoiceFxNativeModule | null {
   // Subscriptions held only between startRecording / stopRecording.
   let meterSub: EventSubscription | null = null;
   let durationSub: EventSubscription | null = null;
+  let endedSub: EventSubscription | null = null;
 
   const detachListeners = () => {
     if (meterSub) {
@@ -135,6 +150,10 @@ export function getVoiceFx(): VoiceFxNativeModule | null {
     if (durationSub) {
       durationSub.remove();
       durationSub = null;
+    }
+    if (endedSub) {
+      endedSub.remove();
+      endedSub = null;
     }
   };
 
@@ -152,6 +171,14 @@ export function getVoiceFx(): VoiceFxNativeModule | null {
         const cb = opts.onDuration;
         durationSub = raw.addListener("duration", event => {
           if (typeof event?.durationMs === "number") cb(event.durationMs);
+        });
+      }
+      // Only iOS's module declares the event; Android's is not asked for one it never sends.
+      // MUTATION: not subscribed — a memo the system stopped stays "recording" for good.
+      if (opts.onEnded && Platform.OS === "ios") {
+        const cb = opts.onEnded;
+        endedSub = raw.addListener("ended", event => {
+          cb(typeof event?.reason === "string" ? event.reason : "unknown");
         });
       }
 
