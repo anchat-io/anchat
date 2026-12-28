@@ -66,7 +66,7 @@ export function DatabaseRefusedScreen({ code }: { code: DbKeyFailure }) {
   }, []);
 
   useEffect(() => {
-    logger.error("dbRefused.shown", null, { code, support_code: refusal.friendly.code });
+    logger.info("dbRefused.shown", { code, support_code: refusal.friendly.code });
   }, [code, refusal.friendly.code]);
 
   const remove = useCallback(async () => {

@@ -121,9 +121,7 @@ describe("2b. a store that keeps failing for a reason that is not the lock", () 
       /Pressable|showAlert|reset/,
     );
     // Its code and the failure's name go to the log, never to the screen.
-    expect(failed).toContain(
-      'logger.error("storeFailed.shown", null, { code, support_code: support });',
-    );
+    expect(failed).toContain('logger.info("storeFailed.shown", { code, support_code: support });');
   });
 
   it("the gate draws it for a store that waits for anything but the lock, past its wait", () => {
@@ -133,6 +131,32 @@ describe("2b. a store that keeps failing for a reason that is not the lock", () 
     );
     expect(gate).toContain("export const STORE_FAILED_SHOWN_AFTER_MS = 15_000;");
     expect(gate).toContain("createElement(PhoneStoreFailedScreen, { code: failed! })");
+  });
+});
+
+describe("2c. a drawn screen is said at info; the failure behind it is said where it happens", () => {
+  const store = read("src/providers/PhoneStoreRefusedScreen.tsx");
+  const database = read("src/providers/DatabaseRefusedScreen.tsx");
+
+  it("the three screens log their mount at info, with the code and its support code", () => {
+    expect(store).toContain('logger.info("storeRefused.shown", { code, support_code: support });');
+    expect(store).toContain('logger.info("storeFailed.shown", { code, support_code: support });');
+    expect(database).toContain(
+      'logger.info("dbRefused.shown", { code, support_code: refusal.friendly.code });',
+    );
+    for (const source of [store, database]) {
+      expect(source).not.toMatch(
+        /logger\.(error|warn)\("(storeRefused|storeFailed|dbRefused)\.shown"/,
+      );
+    }
+  });
+
+  it("a reset or remove that failed is still an error, and so is the store's open", () => {
+    expect(store).toContain('logger.error("storeRefused.reset_failed", err);');
+    expect(database).toContain('logger.error("dbRefused.remove_failed", err);');
+    expect(read("src/infrastructure/phoneStore/phoneStoreEngine.ts")).toMatch(
+      /logger\.error\(\s*"phone_store\.open_failed"/,
+    );
   });
 });
 

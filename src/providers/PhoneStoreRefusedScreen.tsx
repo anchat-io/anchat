@@ -48,7 +48,7 @@ export function PhoneStoreRefusedScreen({
   const support = refusal?.friendly.code ?? null;
 
   useEffect(() => {
-    logger.error("storeRefused.shown", null, { code, support_code: support });
+    logger.info("storeRefused.shown", { code, support_code: support });
   }, [code, support]);
 
   // The screen goes when the restore settles; while it is still here, it is drawn as it was.
@@ -127,7 +127,7 @@ export function PhoneStoreFailedScreen({ code }: { code: string }) {
   const support = PHONE_STORE_FAILED_SUPPORT_CODE;
 
   useEffect(() => {
-    logger.error("storeFailed.shown", null, { code, support_code: support });
+    logger.info("storeFailed.shown", { code, support_code: support });
   }, [code, support]);
 
   return (
