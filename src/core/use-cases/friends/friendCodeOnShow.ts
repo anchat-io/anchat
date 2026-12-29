@@ -30,6 +30,13 @@ export const QR_SHOW_FLOOR_MS = 2 * 60 * 1000;
 /** A failed renewal is tried again this often while the code on show still stands. */
 export const QR_RENEW_RETRY_MS = 20 * 1000;
 
+/**
+ * The longest server-named wait the screen waits out for a code. The router's mint budget
+ * names under a minute; a longer one (a limit of another layer, or a mistake) is a failure,
+ * not a screen counting down for minutes.
+ */
+export const QR_MINT_WAIT_MAX_MS = 2 * 60 * 1000;
+
 /** A code as the holder needs it: its door, and the server's minute it runs out at. */
 export interface ShownCode {
   door_id: string;
@@ -86,6 +93,39 @@ export type CodeLook = "keep" | "renew" | "rest" | "fail";
 export interface AppStatePort {
   current(): string;
   onChange(listener: (state: string) => void): () => void;
+}
+
+/**
+ * A code minted for the screen, through the server's named waits.
+ *
+ * A mint the server refuses for now with a named wait (`waitOf` reads it from the refusal)
+ * is a wait, not a failure: `onWait` is told when the next try is due, the wait is slept,
+ * the app is waited for in front, and the mint is tried once more. Any other failure, or a
+ * wait longer than `QR_MINT_WAIT_MAX_MS`, is thrown as before. Undefined once the screen's run is over (`over`): nothing more is
+ * minted for a screen that was left.
+ */
+export async function mintThroughWaits<T>(run: {
+  mint: () => Promise<T>;
+  waitOf: (err: unknown) => number | null;
+  onWait: (readyAtMs: number) => void;
+  sleep: (ms: number) => Promise<void>;
+  untilActive: () => Promise<void>;
+  over: () => boolean;
+  nowMs: () => number;
+}): Promise<T | undefined> {
+  for (;;) {
+    try {
+      return await run.mint();
+    } catch (err) {
+      const waitMs = run.waitOf(err);
+      if (waitMs === null || waitMs > QR_MINT_WAIT_MAX_MS || run.over()) throw err;
+      run.onWait(run.nowMs() + waitMs);
+      await run.sleep(waitMs);
+      if (run.over()) return undefined;
+      await run.untilActive();
+      if (run.over()) return undefined;
+    }
+  }
 }
 
 /**

@@ -54,7 +54,7 @@ describe("showing a code (useFriendInviteCode)", () => {
     // MUTATION: no withdrawal on close → a code nobody looks at stays live until it runs out.
     expect(hook).toContain("void holder.leave(codeAccountFor);");
     expect(hook).toContain("void holder.used(account, use.doorId);");
-    expect(hook).toContain("await holder.newCode(account)");
+    expect(hook).toContain("holder.newCode(account)");
     expect(read("src/core/use-cases/friends/friendCodeOnShow.ts")).toContain(
       "await account.doors.withdrawQr(doorIds);",
     );

@@ -38,6 +38,7 @@ import {
   FriendCodeOnShow,
   codeLeftOrFailure,
   lookAtCode,
+  mintThroughWaits,
   untilActive,
   QR_RENEW_LEFT_MS,
   QR_RENEW_RETRY_MS,
@@ -64,6 +65,11 @@ export type FriendInviteCodeState =
    */
   | { phase: "waiting_for_delivery" }
   | { phase: "ready"; uri: string }
+  /**
+   * The server refused the mint for now and named when to ask again (`retry_after`): the
+   * screen waits and mints once at that time, while it is open and the app is in front.
+   */
+  | { phase: "waiting"; readyAtMs: number }
   /** The code was taken off untouched: "Show my code" mints the next. */
   | { phase: "resting" }
   | { phase: "failed"; error: FriendlyError };
@@ -97,13 +103,18 @@ const appStatePort = {
 /** What a press asked for: a new code (the screen's withdrawn first) or the next after a rest. */
 type Ask = { n: number; kind: "new" | "show" };
 
-/** When a failed mint may be tried again: the server's `retry_after`, else `QR_RENEW_RETRY_MS`. */
-function retryAtAfter(err: unknown, nowMs: number): number {
+/** The wait the server named for a refused mint (`RATE_LIMITED` with `retry_after`), or null. */
+export function namedMintWaitMs(err: unknown): number | null {
   const after =
     err instanceof RpcError && err.code === "RATE_LIMITED"
       ? Number(err.details?.retry_after)
       : Number.NaN;
-  return nowMs + (Number.isFinite(after) && after > 0 ? after * 1000 : QR_RENEW_RETRY_MS);
+  return Number.isFinite(after) && after > 0 ? after * 1000 : null;
+}
+
+/** When a failed mint may be tried again: the server's `retry_after`, else `QR_RENEW_RETRY_MS`. */
+function retryAtAfter(err: unknown, nowMs: number): number {
+  return nowMs + (namedMintWaitMs(err) ?? QR_RENEW_RETRY_MS);
 }
 
 export function useFriendInviteCode(enabled: boolean): {
@@ -178,6 +189,7 @@ export function useFriendInviteCode(enabled: boolean): {
     }
     let cancelled = false;
     let tick: ReturnType<typeof setInterval> | null = null;
+    let waitTimer: ReturnType<typeof setTimeout> | null = null;
     setState({ phase: "loading" });
     void (async () => {
       const selfUserId = infra.selfUserId();
@@ -213,7 +225,32 @@ export function useFriendInviteCode(enabled: boolean): {
       // MUTATION: minted in the background — a code made in a pocket, its mint telling the server.
       await untilActive(appStatePort);
       if (cancelled) return;
-      const shown = fresh ? await holder.newCode(account) : await holder.show(account);
+      // A mint the server refused for now with a named wait is a wait, not a failure: the
+      // screen says when, and mints once at that time (in front, and only while it is open).
+      // MUTATION: the refusal shown as a failure — "Try again" is refused again.
+      const shown = await mintThroughWaits({
+        mint: () => (fresh ? holder.newCode(account) : holder.show(account)),
+        waitOf: namedMintWaitMs,
+        onWait: readyAtMs => {
+          logger.info("friend_qr.mint_waits", {
+            wait_s: Math.round((readyAtMs - Date.now()) / 1000),
+          });
+          setState({ phase: "waiting", readyAtMs });
+        },
+        sleep: ms =>
+          new Promise<void>(resolve => {
+            waitTimer = setTimeout(() => {
+              waitTimer = null;
+              resolve();
+            }, ms);
+          }),
+        untilActive: async () => {
+          await untilActive(appStatePort);
+          if (!cancelled) setState({ phase: "loading" });
+        },
+        over: () => cancelled,
+        nowMs: () => Date.now(),
+      });
       // Left meanwhile (the holder withdrew it), or this run was replaced: the next run shows it.
       if (!shown || cancelled) return;
       const uriOf = (qr: QrDoor) =>
@@ -330,6 +367,7 @@ export function useFriendInviteCode(enabled: boolean): {
     return () => {
       cancelled = true;
       if (tick) clearInterval(tick);
+      if (waitTimer) clearTimeout(waitTimer);
       lookNow.current = null;
     };
   }, [enabled, infra, ask, used, holder]);

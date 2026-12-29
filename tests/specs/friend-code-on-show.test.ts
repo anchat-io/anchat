@@ -20,7 +20,9 @@ import {
   codeLeftOrFailure,
   FriendCodeOnShow,
   lookAtCode,
+  mintThroughWaits,
   untilActive,
+  QR_MINT_WAIT_MAX_MS,
   QR_RENEW_LEFT_MS,
   QR_RENEW_RETRY_MS,
   QR_SHOW_FLOOR_MS,
@@ -338,7 +340,9 @@ describe("the hook renews in place and earns a successor only from the person", 
 
   it("a hidden renewal tells the look it is hidden, so the floor never shows the old code", () => {
     // MUTATION: the flag never set — a hidden renewal draws the code it is replacing.
-    expect(hook).toMatch(/const renew = \(hide: boolean\) => \{\s*renewing = true;\s*hidden = hide;/);
+    expect(hook).toMatch(
+      /const renew = \(hide: boolean\) => \{\s*renewing = true;\s*hidden = hide;/,
+    );
     // MUTATION: the flag never passed — the look cannot tell a hidden renewal from a shown one.
     expect(hook).toMatch(/renewing,\s*hidden,/);
   });
@@ -457,7 +461,7 @@ describe("the hook and the screen keep the code for the screen", () => {
     expect(hook).toMatch(
       /holder\.open\(\);\s*return \(\) => \{\s*void holder\.leave\(codeAccountFor\);/,
     );
-    expect(hook).toContain("fresh ? await holder.newCode(account) : await holder.show(account)");
+    expect(hook).toContain("mint: () => (fresh ? holder.newCode(account) : holder.show(account)),");
   });
 
   it("the code is drawn as large as the screen allows, at error correction M", () => {
@@ -559,5 +563,94 @@ describe("a scanned code whose door is closed", () => {
     expect(branch).toMatch(
       /setState\(\{ phase: "refused", error: friendQrNoLongerWorks \}\);\s*return;/,
     );
+  });
+});
+
+describe("a mint the server refuses with a named wait is a wait (mintThroughWaits)", () => {
+  const WAIT = new Error("wait, please");
+  const BROKEN = new Error("broken");
+  function run(results: unknown[], over: () => boolean = () => false) {
+    const calls = { mint: 0, waits: [] as number[], slept: [] as number[], active: 0 };
+    let now = 1_000;
+    const go = mintThroughWaits({
+      mint: async () => {
+        const next = results[calls.mint++];
+        if (next instanceof Error) throw next;
+        return next as string;
+      },
+      waitOf: err => (err === WAIT ? 12_000 : null),
+      onWait: readyAtMs => calls.waits.push(readyAtMs),
+      sleep: async ms => {
+        calls.slept.push(ms);
+        now += ms;
+      },
+      untilActive: async () => {
+        calls.active++;
+      },
+      over,
+      nowMs: () => now,
+    });
+    return { go, calls };
+  }
+
+  it("says when, waits that long, and mints once more", async () => {
+    const { go, calls } = run([WAIT, "code"]);
+    // MUTATION: the refusal thrown — the screen shows a failure whose "Try again" is refused again.
+    await expect(go).resolves.toBe("code");
+    expect(calls.waits).toEqual([13_000]);
+    expect(calls.slept).toEqual([12_000]);
+    expect(calls.active).toBe(1);
+    expect(calls.mint).toBe(2);
+  });
+
+  it("waits again when the server names another wait", async () => {
+    const { go, calls } = run([WAIT, WAIT, "code"]);
+    await expect(go).resolves.toBe("code");
+    expect(calls.mint).toBe(3);
+    expect(calls.slept).toEqual([12_000, 12_000]);
+  });
+
+  it("a wait longer than two minutes is a failure, not a countdown", async () => {
+    const LONG = new Error("come back much later");
+    let waits = 0;
+    const go = mintThroughWaits({
+      mint: async () => {
+        throw LONG;
+      },
+      waitOf: () => QR_MINT_WAIT_MAX_MS + 1_000,
+      onWait: () => waits++,
+      sleep: async () => undefined,
+      untilActive: async () => undefined,
+      over: () => false,
+      nowMs: () => 0,
+    });
+    // MUTATION: no bound — the screen counts down for as long as any layer names.
+    await expect(go).rejects.toBe(LONG);
+    expect(waits).toBe(0);
+    expect(QR_MINT_WAIT_MAX_MS).toBe(120_000);
+  });
+
+  it("any other failure is a failure, with no wait", async () => {
+    const { go, calls } = run([BROKEN]);
+    await expect(go).rejects.toBe(BROKEN);
+    expect(calls.waits).toEqual([]);
+    expect(calls.mint).toBe(1);
+  });
+
+  it("a screen left during the wait mints nothing more", async () => {
+    // Left while the wait runs: the sleep ends, nothing is minted.
+    let calls: { slept: number[]; mint: number; active: number } = {
+      slept: [],
+      mint: 0,
+      active: 0,
+    };
+    const started = run([WAIT, "code"], () => calls.slept.length > 0);
+    calls = started.calls;
+    const go = started.go;
+    await expect(go).resolves.toBeUndefined();
+    // MUTATION: minted after a leave — a live code for a screen nobody is looking at.
+    expect(calls.mint).toBe(1);
+    // Nor waited on: a left screen does not wait for the app to come back to the front.
+    expect(calls.active).toBe(0);
   });
 });

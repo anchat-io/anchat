@@ -24,7 +24,7 @@
  * which texts are its own.
  */
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ScrollView, Text, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { Spinner } from "@/ui/motion";
 import { Stack } from "expo-router";
@@ -67,6 +67,19 @@ const isOurs = (text: string): boolean => {
 };
 
 type Tab = "show" | "scan";
+
+/** "Your code will be ready in N s.", counting down to the time the server named. */
+function CodeWaitLine({ readyAtMs, style }: { readyAtMs: number; style: object }) {
+  const left = () => Math.max(1, Math.ceil((readyAtMs - Date.now()) / 1000));
+  const [seconds, setSeconds] = useState(left);
+  useEffect(() => {
+    setSeconds(left());
+    const timer = setInterval(() => setSeconds(left()), 1000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `left` reads only readyAtMs
+  }, [readyAtMs]);
+  return <Text style={style}>Your code will be ready in {seconds} s.</Text>;
+}
 
 export default function FriendQrScreen() {
   const { theme } = useTheme();
@@ -212,6 +225,13 @@ export default function FriendQrScreen() {
           <View style={[styles.qrPlaceholder, { width: qrSize + 32, height: qrSize + 32 }]}>
             <Spinner size={20} tone="brand" />
             <Text style={styles.hint}>Getting this phone ready to make a code…</Text>
+          </View>
+        )}
+
+        {state.phase === "waiting" && (
+          <View style={[styles.qrPlaceholder, { width: qrSize + 32, height: qrSize + 32 }]}>
+            <Spinner size={20} tone="brand" />
+            <CodeWaitLine readyAtMs={state.readyAtMs} style={styles.hint} />
           </View>
         )}
 
