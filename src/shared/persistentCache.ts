@@ -328,7 +328,13 @@ class PersistentCacheManager {
       snapshot = this.snapshotForPersist();
     } catch (err) {
       // Not sealed (the key is not held): nothing is written, the index stored
-      // stays as it was — never written in the clear instead.
+      // stays as it was — never written in the clear instead. With the phone
+      // locked that is the designed state: the next write after the unlock
+      // carries the whole index.
+      if (err instanceof PlainMediaError && err.code === "media.locked") {
+        logger.info("media.cache_index_held_until_unlock", {});
+        return;
+      }
       logger.error("media.cache_index_not_sealed", err, {});
       return;
     }
