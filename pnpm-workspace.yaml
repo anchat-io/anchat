@@ -127,6 +127,8 @@ overrides:
   postcss@<8.5.23: ^8.5.33
   # @babel/core and its helpers (build tools only; never in the bundle)
   semver@>=6.0.0 <6.3.2: ^6.3.2
+  # @expo/cli, react-native's tooling, eslint, jest (build tools only; never in the bundle)
+  semver@>=7.0.0 <7.8.6: ^7.8.6
   # react-devtools-core (react-native's dev tooling)
   shell-quote@<1.9.0: ^1.12.0
   # postcss
