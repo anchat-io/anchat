@@ -13,6 +13,7 @@ import RNCallKeep from "react-native-callkeep";
 import VoipPushNotification from "react-native-voip-push-notification";
 import { CallType, type CallEndReason, type CallInvitePayload } from "../types/CallTypes";
 import type { CallKeepConfig, ICallKeepService, NativeCallEnded } from "./CallKeepService.types";
+import { CallKitMuteEcho } from "./callKitMuteEcho";
 import { logger } from "@/infrastructure/logger";
 import { callTag } from "@/infrastructure/logger/callTag";
 import { authStore } from "@/state/stores/authStore";
@@ -163,6 +164,8 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
   // via RNCallKeep didLoadWithEvents) BEFORE the VoIP-push replay seated the
   // call in JS. Completed by handleVoIPNotification the moment the call seats.
   private pendingAnswerCallUUID: string | null = null;
+  // The app's own mute actions coming back from CallKit, told apart from the person's taps.
+  private readonly muteEcho = new CallKitMuteEcho();
   // Calls the user DECLINED on CallKit, and which ring (a group call
   // keeps its id across re-invitations: declinedRings.ts). CallKit has ended
   // them: a VoIP push for one of them — the replay at boot, which runs after the
@@ -533,10 +536,14 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
       this.handleEndAction(callUUID, "live");
     });
 
-    // Mute toggled from CallKit UI
-    RNCallKeep.addEventListener("didPerformSetMutedCallAction", ({ callUUID, muted }) => {
+    // Mute set from the CallKit UI. One the app asked for itself (the app's own mute, shown on
+    // CallKit) comes back here too, with its twin (callKitMuteEcho): both are already the
+    // call's state and are not passed on, so a late one never undoes a newer change.
+    RNCallKeep.addEventListener("didPerformSetMutedCallAction", ({ callUUID, muted, fromApp }) => {
       const call = this.getCallByUUID(callUUID);
-      if (call) {
+      const source = this.muteEcho.sourceOf(callUUID, muted, Boolean(fromApp));
+      logger.info("call.callkit_mute", { muted, known: Boolean(call), source });
+      if (call && source === "person") {
         this.emit("callMuted", { callId: call.callId, muted });
       }
     });
@@ -1146,7 +1153,10 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
     }
     this.forgetRing(callUUID);
     RNCallKeep.reportEndCallWithUUID(callUUID, this.mapEndReason(reason));
-    if (call) this.activeCalls.delete(call.callUUID);
+    if (call) {
+      this.activeCalls.delete(call.callUUID);
+      this.muteEcho.forget(call.callUUID);
+    }
     console.log("[CallKeepService] Reported call ended:", callTag(callId));
   }
 
@@ -1176,7 +1186,10 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
     // must not read as the user's decline of a ring it still remembers.
     this.forgetRing(callUUID);
     RNCallKeep.endCall(callUUID);
-    if (call) this.activeCalls.delete(call.callUUID);
+    if (call) {
+      this.activeCalls.delete(call.callUUID);
+      this.muteEcho.forget(call.callUUID);
+    }
     console.log("[CallKeepService] Ended call:", callTag(callId));
   }
 
@@ -1406,6 +1419,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
     const call = this.getCallByUUID(callUUID);
     if (call) {
       this.activeCalls.delete(call.callUUID);
+      this.muteEcho.forget(call.callUUID);
       this.forgetRing(call.callUUID);
       if (!call.isOutgoing && !call.answered) {
         void this.declineIncoming(
@@ -1656,6 +1670,7 @@ class CallKeepService extends EventEmitter implements ICallKeepService {
       ringId: older.ring.ringId,
     });
     this.activeCalls.delete(older.callUUID);
+    this.muteEcho.forget(older.callUUID);
     this.forgetRing(older.callUUID);
     RNCallKeep.reportEndCallWithUUID(older.callUUID, CK_END_REASON_REMOTE_ENDED);
   }

@@ -1,5 +1,18 @@
+diff --git a/index.d.ts b/index.d.ts
+index 25b43da9726f61ccdb3cf31233c21ff7941507eb..10707b4e235f12c4ab5c47e6915ec7dc04210abe 100644
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -40,7 +40,7 @@ declare module 'react-native-callkeep' {
+       fromPushKit: '1' | '0',
+       payload: object,
+     };
+-    didPerformSetMutedCallAction: { muted: boolean, callUUID: string };
++    didPerformSetMutedCallAction: { muted: boolean, callUUID: string, fromApp?: boolean };
+     didToggleHoldCallAction: { hold: boolean, callUUID: string };
+     didChangeAudioRoute: {
+       output: string,
 diff --git a/ios/RNCallKeep/RNCallKeep.m b/ios/RNCallKeep/RNCallKeep.m
-index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b7ed5aca2 100644
+index 786045fea8f667bd112f90050c8018c96cde6a3b..a0b532c0100ea4545d4b46d399fc099fc92d7cb6 100644
 --- a/ios/RNCallKeep/RNCallKeep.m
 +++ b/ios/RNCallKeep/RNCallKeep.m
 @@ -29,6 +29,33 @@ static NSString *const RNCallKeepPerformAnswerCallAction = @"RNCallKeepPerformAn
@@ -36,7 +49,16 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
  static NSString *const RNCallKeepDidDisplayIncomingCall = @"RNCallKeepDidDisplayIncomingCall";
  static NSString *const RNCallKeepDidPerformSetMutedCallAction = @"RNCallKeepDidPerformSetMutedCallAction";
  static NSString *const RNCallKeepPerformPlayDTMFCallAction = @"RNCallKeepDidPerformDTMFAction";
-@@ -63,6 +90,12 @@ RCT_EXPORT_MODULE()
+@@ -45,6 +72,8 @@ static NSString *const RNCallKeepDidLoadWithEvents = @"RNCallKeepDidLoadWithEven
+     bool _hasListeners;
+     bool _isReachable;
+     NSMutableArray *_delayedEvents;
++    // AnChat patch: the mute actions this app asked CallKit for and has not yet seen performed.
++    NSMutableSet<NSUUID *> *_appMuteActions;
+ }
+ 
+ static bool isSetupNatively;
+@@ -63,6 +92,12 @@ RCT_EXPORT_MODULE()
          _isReachable = NO;
          if (_delayedEvents == nil) _delayedEvents = [NSMutableArray array];
  
@@ -49,7 +71,7 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
          [[NSNotificationCenter defaultCenter] addObserver:self
                                                   selector:@selector(onAudioRouteChange:)
                                                       name:AVAudioSessionRouteChangeNotification
-@@ -153,6 +186,13 @@ RCT_EXPORT_MODULE()
+@@ -153,6 +188,13 @@ RCT_EXPORT_MODULE()
      if (output == nil) {
          return;
      }
@@ -63,7 +85,7 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
  
      [self sendEventWithName:RNCallKeepDidChangeAudioRoute body:@{
          @"output": output,
-@@ -188,6 +228,49 @@ RCT_EXPORT_MODULE()
+@@ -188,6 +230,49 @@ RCT_EXPORT_MODULE()
      }
  }
  
@@ -113,7 +135,7 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
  + (NSString *) getAudioOutput {
      @try{
          NSArray<AVAudioSessionPortDescription *>* outputs = [AVAudioSession sharedInstance].currentRoute.outputs;
-@@ -340,6 +423,11 @@ RCT_EXPORT_METHOD(startCall:(NSString *)uuidString
+@@ -340,6 +425,11 @@ RCT_EXPORT_METHOD(startCall:(NSString *)uuidString
  #ifdef DEBUG
      NSLog(@"[RNCallKeep][startCall] uuidString = %@", uuidString);
  #endif
@@ -125,7 +147,43 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
      int _handleType = [RNCallKeep getHandleType:handleType];
      NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:uuidString];
      CXHandle *callHandle = [[CXHandle alloc] initWithType:_handleType value:handle];
-@@ -755,8 +843,12 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
+@@ -460,11 +550,34 @@ RCT_EXPORT_METHOD(setMutedCall:(NSString *)uuidString :(BOOL)muted)
+     NSLog(@"[RNCallKeep][setMutedCall] muted = %i", muted);
+ #endif
+     NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:uuidString];
++    // AnChat patch: a call with no valid UUID is not a CallKit call; nothing is asked for it.
++    if (uuid == nil) {
++        return;
++    }
+     CXSetMutedCallAction *setMutedAction = [[CXSetMutedCallAction alloc] initWithCallUUID:uuid muted:muted];
+     CXTransaction *transaction = [[CXTransaction alloc] init];
+     [transaction addAction:setMutedAction];
+ 
+-    [self requestTransaction:transaction];
++    // AnChat patch: the action is remembered, so that when CallKit performs it the event says it
++    // came from this app and not from the person's tap. A request CallKit refuses is forgotten.
++    NSUUID *actionUUID = setMutedAction.UUID;
++    @synchronized (self) {
++        if (_appMuteActions == nil) {
++            _appMuteActions = [NSMutableSet set];
++        }
++        [_appMuteActions addObject:actionUUID];
++    }
++    if (self.callKeepCallController == nil) {
++        self.callKeepCallController = [[CXCallController alloc] init];
++    }
++    [self.callKeepCallController requestTransaction:transaction completion:^(NSError * _Nullable error) {
++        if (error != nil) {
++            NSLog(@"[RNCallKeep][setMutedCall] Error requesting transaction: (%@)", error);
++            @synchronized (self) {
++                [self->_appMuteActions removeObject:actionUUID];
++            }
++        }
++    }];
+ }
+ 
+ RCT_EXPORT_METHOD(sendDTMF:(NSString *)uuidString dtmf:(NSString *)key)
+@@ -755,8 +868,12 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
              [sharedProvider reportCallWithUUID:uuid endedAtDate:[NSDate date] reason:CXCallEndedReasonDeclinedElsewhere];
              break;
          default:
@@ -139,7 +197,7 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
  }
  
  + (void)reportNewIncomingCall:(NSString *)uuidString
-@@ -787,6 +879,11 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
+@@ -787,6 +904,11 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
      callUpdate.localizedCallerName = localizedCallerName;
  
      [RNCallKeep initCallKitProvider];
@@ -151,7 +209,7 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
      [sharedProvider reportNewIncomingCallWithUUID:uuid update:callUpdate completion:^(NSError * _Nullable error) {
          RNCallKeep *callKeep = [RNCallKeep allocWithZone: nil];
          [callKeep sendEventWithNameWrapper:RNCallKeepDidDisplayIncomingCall body:@{
-@@ -806,7 +903,7 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
+@@ -806,7 +928,7 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
          if (error == nil) {
              // Workaround per https://forums.developer.apple.com/message/169511
              if ([callKeep lessThanIos10_2]) {
@@ -160,7 +218,7 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
              }
          }
          if (completion != nil) {
-@@ -910,37 +1007,34 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
+@@ -910,37 +1032,34 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
      return providerConfiguration;
  }
  
@@ -223,16 +281,20 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
  }
  
  + (BOOL)application:(UIApplication *)application
-@@ -1042,6 +1136,8 @@ continueUserActivity:(NSUserActivity *)userActivity
+@@ -1042,6 +1161,12 @@ continueUserActivity:(NSUserActivity *)userActivity
  #ifdef DEBUG
      NSLog(@"[RNCallKeep][providerDidReset]");
  #endif
 +    // AnChat patch: CallKit dropped every call; the audio module forgets them all.
 +    [[NSNotificationCenter defaultCenter] postNotificationName:AnchatCallAudioProviderReset object:nil];
++    // AnChat patch: no asked-for mute is still to come.
++    @synchronized (self) {
++        [_appMuteActions removeAllObjects];
++    }
      //this means something big changed, so tell the JS. The JS should
      //probably respond by hanging up all calls.
      [self sendEventWithNameWrapper:RNCallKeepProviderReset body:nil];
-@@ -1054,7 +1150,7 @@ continueUserActivity:(NSUserActivity *)userActivity
+@@ -1054,7 +1179,7 @@ continueUserActivity:(NSUserActivity *)userActivity
      NSLog(@"[RNCallKeep][CXProviderDelegate][provider:performStartCallAction]");
  #endif
      //do this first, audio sessions are flakey
@@ -241,7 +303,7 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
      //tell the JS to actually make the call
      [self sendEventWithNameWrapper:RNCallKeepDidReceiveStartCallAction body:@{ @"callUUID": [action.callUUID.UUIDString lowercaseString], @"handle": action.handle.value }];
      [action fulfill];
-@@ -1080,7 +1176,7 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
+@@ -1080,7 +1205,7 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
  #ifdef DEBUG
      NSLog(@"[RNCallKeep][CXProviderDelegate][provider:performAnswerCallAction]");
  #endif
@@ -250,7 +312,7 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
      [self sendEventWithNameWrapper:RNCallKeepPerformAnswerCallAction body:@{ @"callUUID": [action.callUUID.UUIDString lowercaseString] }];
      [action fulfill];
  }
-@@ -1091,6 +1187,9 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
+@@ -1091,6 +1216,9 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
  #ifdef DEBUG
      NSLog(@"[RNCallKeep][CXProviderDelegate][provider:performEndCallAction]");
  #endif
@@ -260,7 +322,7 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
      [self sendEventWithNameWrapper:RNCallKeepPerformEndCallAction body:@{ @"callUUID": [action.callUUID.UUIDString lowercaseString] }];
      [action fulfill];
  }
-@@ -1100,6 +1199,9 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
+@@ -1100,6 +1228,9 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
  #ifdef DEBUG
      NSLog(@"[RNCallKeep][CXProviderDelegate][provider:performSetHeldCallAction]");
  #endif
@@ -270,7 +332,24 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
  
      [self sendEventWithNameWrapper:RNCallKeepDidToggleHoldAction body:@{ @"hold": @(action.onHold), @"callUUID": [action.callUUID.UUIDString lowercaseString] }];
      [action fulfill];
-@@ -1135,14 +1237,22 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
+@@ -1119,7 +1250,15 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
+     NSLog(@"[RNCallKeep][CXProviderDelegate][provider:performSetMutedCallAction]");
+ #endif
+ 
+-    [self sendEventWithNameWrapper:RNCallKeepDidPerformSetMutedCallAction body:@{ @"muted": @(action.muted), @"callUUID": [action.callUUID.UUIDString lowercaseString] }];
++    // AnChat patch: says whether this action is one the app asked for (see setMutedCall).
++    BOOL fromApp = NO;
++    @synchronized (self) {
++        if ([_appMuteActions containsObject:action.UUID]) {
++            fromApp = YES;
++            [_appMuteActions removeObject:action.UUID];
++        }
++    }
++    [self sendEventWithNameWrapper:RNCallKeepDidPerformSetMutedCallAction body:@{ @"muted": @(action.muted), @"callUUID": [action.callUUID.UUIDString lowercaseString], @"fromApp": @(fromApp) }];
+     [action fulfill];
+ }
+ 
+@@ -1135,14 +1274,22 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
  #ifdef DEBUG
      NSLog(@"[RNCallKeep][CXProviderDelegate][provider:didActivateAudioSession]");
  #endif
@@ -301,7 +380,7 @@ index 786045fea8f667bd112f90050c8018c96cde6a3b..90b19aa55d5588524b106bc9322f8d0b
      [self sendEventWithNameWrapper:RNCallKeepDidActivateAudioSession body:nil];
  }
  
-@@ -1151,6 +1261,8 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
+@@ -1151,6 +1298,8 @@ RCT_EXPORT_METHOD(reportUpdatedCall:(NSString *)uuidString contactIdentifier:(NS
  #ifdef DEBUG
      NSLog(@"[RNCallKeep][CXProviderDelegate][provider:didDeactivateAudioSession]");
  #endif

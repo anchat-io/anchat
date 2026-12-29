@@ -155,6 +155,47 @@ describe("the system ended the call", () => {
   });
 });
 
+describe("the system's call screen sets the mute, the app's own mutes are shown on it", () => {
+  function withMedia() {
+    const t = setup();
+    const setAudioMuted = jest.fn(async () => undefined);
+    t.manager.setWebRTCManager({ setAudioMuted, cleanup: () => undefined } as never);
+    t.call.isLocalAudioMuted = false;
+    const shown = jest.fn();
+    t.manager.on("call:local_mute", ({ muted }: { muted: boolean }) => shown(muted));
+    return { ...t, setAudioMuted, shown };
+  }
+
+  it("an unmute from the system opens a muted call, and a mute never opens one", () => {
+    const t = withMedia();
+    t.call.isLocalAudioMuted = true;
+    // MUTATION: a mute that flips — the microphone opens while the system says muted.
+    t.manager.systemMuted("c1", true);
+    expect(t.call.isLocalAudioMuted).toBe(true);
+    expect(t.setAudioMuted).not.toHaveBeenCalled();
+    // MUTATION: an unmute dropped — the system says live, the other side hears nothing.
+    t.manager.systemMuted("c1", false);
+    expect(t.call.isLocalAudioMuted).toBe(false);
+    expect(t.setAudioMuted).toHaveBeenCalledWith(false);
+  });
+
+  it("a change the system made is not told back to it", () => {
+    const t = withMedia();
+    t.manager.systemMuted("c1", true);
+    t.manager.systemMuted("c1", false);
+    expect(t.shown).not.toHaveBeenCalled();
+  });
+
+  it("each change the app makes is told once, with its value", () => {
+    const t = withMedia();
+    t.manager.toggleMute();
+    t.manager.toggleMute();
+    t.manager.setMuted(true);
+    // MUTATION: not told — the lock screen says live while the app is muted.
+    expect(t.shown.mock.calls).toEqual([[true], [false], [true]]);
+  });
+});
+
 describe("a car or a watch muted the call", () => {
   function withMedia() {
     const t = setup();

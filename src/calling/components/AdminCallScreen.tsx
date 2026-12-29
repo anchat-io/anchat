@@ -6,6 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { spaceMicrophoneHold } from "@/core/use-cases/spaces/microphoneHold";
 import { formatCallDuration } from "@/shared/formatters";
 import {
   BackHandler,
@@ -870,12 +871,18 @@ export function AdminCallScreen({
   // Handle control button press
   // Participants must be in panel to use mic/video (permissions are granted when added to panel)
   const handleMuteToggle = useCallback(() => {
-    if (!isHostLocal && !amOnStage) {
+    // The same hold the system's call screen meets (spaceMicrophoneHold).
+    const hold = spaceMicrophoneHold({
+      isHost: isHostLocal,
+      onStage: amOnStage,
+      moderatorMuted: amHostMuted,
+    });
+    if (hold === "off_stage") {
       showAlert("Not in Panel", "Ask the host to add you to the panel to speak.");
       return;
     }
     // Closing it is always this user's; opening it waits for the moderator.
-    if (isAudioMuted && amHostMuted) {
+    if (isAudioMuted && hold === "moderator_muted") {
       showAlert("You are muted", "A moderator muted you. Only they can lift it.");
       return;
     }

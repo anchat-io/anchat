@@ -55,7 +55,7 @@ patchedDependencies:
     hash: ce753665238b96e7616f6bb79ded820157cf70fe260d7dabd94fce3a4bd87d79
     path: ../patches/expo-sqlite@57.0.5.patch
   react-native-callkeep:
-    hash: 60a8ffb3535ddd88540303b4fc77e809684ea6fdae02d40c6659f34f54aa630c
+    hash: 7a5b096ed0292660df0d96f448e1eb2c099ab4eb89903d450f3b46a597e0de9d
     path: ../patches/react-native-callkeep.patch
   react-native-webrtc:
     hash: 5900acb38b5ee0be88669ff33e20dccce21e72406f6f279a75778069d578d827

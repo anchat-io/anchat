@@ -109,6 +109,7 @@ function controls(call: Call, signaling: CallSignaling, userId: string) {
     addCameraTrack: async () => ({ getVideoTracks: () => [{}] }),
   };
   manager.settleMicrophone = proto.settleMicrophone;
+  manager.applyLocalMute = proto.applyLocalMute;
   return {
     toggleMute: () => proto.toggleMute.call(manager),
     toggleVideo: () => {

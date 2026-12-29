@@ -649,11 +649,16 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
             }
           });
 
-          wire().on(callKeep, "callMuted", ({ muted }) => {
-            console.log("[GlobalCallOverlay] Native surface: mute toggled:", muted);
-            if (muted) {
-              manager.toggleMute();
-            }
+          // The system's call screen sets the call's mute, for the call it names: a Mute
+          // while muted, or an Unmute while live, changes nothing.
+          wire().on(callKeep, "callMuted", ({ callId, muted }: { callId: string; muted: boolean }) => {
+            console.log("[GlobalCallOverlay] Native surface: mute set:", muted);
+            manager.systemMuted(callId, muted);
+          });
+
+          // A mute the app made is shown on the system's call screen too.
+          wire().on(manager, "call:local_mute", ({ call, muted }: { call: Call; muted: boolean }) => {
+            callKeep.setMuted(nativeCallIdOf(call), muted);
           });
         } catch (error) {
           console.warn(
@@ -744,6 +749,12 @@ export function GlobalCallOverlay({ userId: propUserId }: GlobalCallOverlayProps
             // Log when connected - timer should start
             if (call.state === "CONNECTED") {
               console.log("[GlobalCallOverlay] Call CONNECTED - timer should start now");
+
+              // A call that starts muted (a group call, a Space) shows muted on the system's
+              // call screen from the start.
+              if (previousState !== "CONNECTED" && call.isLocalAudioMuted) {
+                getCallKeepService().setMuted(nativeCallIdOf(call), true);
+              }
 
               // Sync the local mute state from CallManager to zustand
               // This is important for group call participants who join muted by default

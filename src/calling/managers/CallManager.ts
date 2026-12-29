@@ -10,6 +10,7 @@
  */
 
 import { EventEmitter } from "@/shared/EventEmitter";
+import { spaceMicrophoneHold } from "@/core/use-cases/spaces/microphoneHold";
 import { logger } from "@/infrastructure/logger";
 import { callTag } from "@/infrastructure/logger/callTag";
 import { CallMediaAfterEndError } from "../media/releaseLocalStream";
@@ -2089,16 +2090,53 @@ export class CallManager extends EventEmitter {
   }
 
   /**
-   * Android: a car or a watch muted or unmuted the call the system holds for `key`. When it
-   * differs from the call's own state, it goes the way the mute button goes: the microphone, the
-   * other side and the screen follow.
+   * The system's call screen (CallKit, the lock screen), a car, a watch or earbuds muted or
+   * unmuted the call the system holds for `key`. It sets the call's state, never flips it: when
+   * it differs, the microphone, the other side and the screen follow. Nothing is reported back
+   * to the system, which already has it.
    */
   systemMuted(key: string, muted: boolean): void {
     const call = this.currentCall;
     if (!call || nativeCallIdOf(call) !== key || !this.isLive(call)) return;
     if (call.isLocalAudioMuted === muted) return;
+    if (!this.sfuClient && !this.webrtcManager) return;
+    // In a Space an unmute meets the same hold as the Space screen's button.
+    if (!muted && callKind(call) === "space") {
+      void this.systemUnmuteSpace(call);
+      return;
+    }
     logger.info("call.system_mute", { muted });
-    this.toggleMute();
+    this.applyLocalMute(call, muted, "system");
+    this.emit("call:state_changed", { call, previousState: call.state });
+  }
+
+  /**
+   * An unmute from the system's call screen in a Space: opened only where the Space
+   * screen's button would open it (spaceMicrophoneHold). Held, the microphone stays closed
+   * and the system's call screen is told muted again, so it shows what the call is.
+   */
+  private async systemUnmuteSpace(call: Call): Promise<void> {
+    const repo = this.getSpaceDeps().spaceRepo;
+    const self = this.config.userId;
+    const [row, people, muted] = await Promise.all([
+      repo.findById(call.callId),
+      repo.listPeople(call.callId, { fresh: true }),
+      repo.listMuted(call.callId, { fresh: true }),
+    ]);
+    // The call may have ended, another begun, or the mute changed while the Space was read.
+    if (this.currentCall !== call || !this.isLive(call) || !call.isLocalAudioMuted) return;
+    const hold = spaceMicrophoneHold({
+      isHost: (row?.host_user_id ?? call.callerId) === self,
+      onStage: people.some(p => p.user_id === self && p.on_stage_at !== null),
+      moderatorMuted: muted.includes(self),
+    });
+    if (hold) {
+      logger.info("call.system_unmute_held", { why: hold });
+      this.emit("call:local_mute", { call, muted: true });
+      return;
+    }
+    logger.info("call.system_mute", { muted: false });
+    this.applyLocalMute(call, false, "system");
     this.emit("call:state_changed", { call, previousState: call.state });
   }
 
@@ -2800,8 +2838,10 @@ export class CallManager extends EventEmitter {
         muted,
         cause: String(error),
       });
-      // Whatever failed, the microphone is not live: the call is muted.
+      // Whatever failed, the microphone is not live: the call is muted, and the system's call
+      // screen is told so.
       call.isLocalAudioMuted = true;
+      this.emit("call:local_mute", { call, muted: true });
       sendBestEffort(
         "media_state",
         this.signaling?.sendMediaState({
@@ -2817,46 +2857,34 @@ export class CallManager extends EventEmitter {
     });
   }
 
-  toggleMute(): boolean {
-    if (!this.currentCall) return false;
-
-    if (this.sfuClient) {
-      this.currentCall.isLocalAudioMuted = !this.currentCall.isLocalAudioMuted;
-      this.settleMicrophone(this.currentCall, this.currentCall.isLocalAudioMuted);
-
-      sendBestEffort(
-        "media_state",
-        this.signaling?.sendMediaState({
-          callId: this.currentCall.callId,
-          conversationId: this.currentCall.conversationId,
-          userId: this.config.userId,
-          isAudioMuted: this.currentCall.isLocalAudioMuted,
-          timestamp: Date.now(),
-        }),
-      );
-
-      return this.currentCall.isLocalAudioMuted;
-    }
-
-    if (!this.webrtcManager) {
-      return false;
-    }
-
-    this.currentCall.isLocalAudioMuted = !this.currentCall.isLocalAudioMuted;
-    this.settleMicrophone(this.currentCall, this.currentCall.isLocalAudioMuted);
-
+  /**
+   * The one place a call's mute changes: the state, the microphone, the other side. A change
+   * this app makes (`person`: the mute button, a moderator's mute, leaving the stage) is also
+   * told to the system's call screen, so CallKit and the lock screen show what the app does; a
+   * change the system made (`system`) is not told back.
+   */
+  private applyLocalMute(call: Call, muted: boolean, from: "person" | "system"): void {
+    call.isLocalAudioMuted = muted;
+    this.settleMicrophone(call, muted);
     sendBestEffort(
       "media_state",
       this.signaling?.sendMediaState({
-        callId: this.currentCall.callId,
-        conversationId: this.currentCall.conversationId,
+        callId: call.callId,
+        conversationId: call.conversationId,
         userId: this.config.userId,
-        isAudioMuted: this.currentCall.isLocalAudioMuted,
+        isAudioMuted: muted,
         timestamp: Date.now(),
       }),
     );
+    if (from === "person") this.emit("call:local_mute", { call, muted });
+  }
 
-    return this.currentCall.isLocalAudioMuted;
+  toggleMute(): boolean {
+    const call = this.currentCall;
+    if (!call) return false;
+    if (!this.sfuClient && !this.webrtcManager) return false;
+    this.applyLocalMute(call, !call.isLocalAudioMuted, "person");
+    return call.isLocalAudioMuted;
   }
 
   toggleVideo(): boolean {
@@ -3130,20 +3158,7 @@ export class CallManager extends EventEmitter {
 
   setMuted(muted: boolean): void {
     if (!this.currentCall || !this.webrtcManager) return;
-
-    this.currentCall.isLocalAudioMuted = muted;
-    this.settleMicrophone(this.currentCall, muted);
-
-    sendBestEffort(
-      "media_state",
-      this.signaling?.sendMediaState({
-        callId: this.currentCall.callId,
-        conversationId: this.currentCall.conversationId,
-        userId: this.config.userId,
-        isAudioMuted: muted,
-        timestamp: Date.now(),
-      }),
-    );
+    this.applyLocalMute(this.currentCall, muted, "person");
   }
 
   getLocalStream(): MediaStream | null {

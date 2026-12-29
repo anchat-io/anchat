@@ -294,6 +294,10 @@ describe("a CallKit UUID maps back to its call and its ring", () => {
     expect(answered).toHaveBeenCalledWith({ callId: id, callUUID: uuid });
     fire("callkeep:didPerformSetMutedCallAction", { callUUID: uuid, muted: true });
     expect(muted).toHaveBeenCalledWith({ callId: id, muted: true });
+    // The app's own request coming back is not the person's tap.
+    // MUTATION: passed on — a late echo of an older mute undoes a newer one.
+    fire("callkeep:didPerformSetMutedCallAction", { callUUID: uuid, muted: false, fromApp: true });
+    expect(muted).toHaveBeenCalledTimes(1);
 
     keep.reportCallEnded(id, "ENDED_BY_USER" as never);
     expect(endedFor(uuid)).toBe(1);
