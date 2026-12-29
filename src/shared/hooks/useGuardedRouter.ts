@@ -37,7 +37,9 @@
  * legitimate is not: switching tabs (/friends → /calls), drilling down
  * (/wallet → /wallet/token), or opening a profile from a chat. The tab bar
  * pushes through this same router, so a blanket rule on "different destination"
- * would have made rapid tab switching feel broken.
+ * would have made rapid tab switching feel broken. Nor is a push made by the screen the
+ * last push opened: the person is already on it and chose something there (Add Friend,
+ * then its "QR code"), so the rule leaves it alone (`isStrayListTap`).
  *
  * It is the SAME window as the duplicate rule, and one window is the point: a
  * burst of taps is spread over hundreds of milliseconds, and a shorter one
@@ -56,11 +58,12 @@
  * The slot is module-level on purpose: per-instance refs cannot dedupe
  * across elements or across screen remounts.
  */
-import { useMemo } from "react";
+import { useContext, useEffect, useMemo } from "react";
 // eslint-disable-next-line no-restricted-imports -- the one allowed useRouter import: this IS the guard layer
 import { useRouter, useNavigationContainerRef, type ImperativeRouter } from "expo-router";
+import { NavigationRouteContext } from "expo-router/react-navigation";
 import { logger } from "@/infrastructure/logger";
-import { areSiblingDestinations } from "./siblingDestinations";
+import { areSiblingDestinations, isStrayListTap } from "./siblingDestinations";
 
 // Only load-bearing when the target key could not be captured (deferred
 // dispatch): both taps of a congestion burst unblock together with a small
@@ -74,6 +77,12 @@ let lastPushKey = "";
 let lastPushPath = "";
 let lastPushAt = 0;
 let lastTargetRouteKey: string | undefined;
+// The path of the last accepted push whose route was not committed yet when the push
+// returned. expo-router queues a push and dispatches it after the next render, so the
+// pushed route is read when the navigation state commits, not at push time.
+let pendingTargetPath: string | undefined;
+// The container refs whose commits are followed: one listener each, for the app's life.
+const followedRefs = new WeakSet<object>();
 
 // String and object forms of the same logical route produce different keys
 // (as do different param orders) — that is fail-open: a missed dedupe, never
@@ -134,14 +143,37 @@ function clearWindow(): void {
   lastPushPath = "";
   lastPushAt = 0;
   lastTargetRouteKey = undefined;
+  pendingTargetPath = undefined;
+}
+
+/**
+ * Learn the pushed route when the navigation actually commits it: the first state change
+ * whose focused route is the pushed path names the route the push created. A push of an
+ * object href has no path to match and keeps the time window alone, as before.
+ */
+function followCommits(navRef: ReturnType<typeof useNavigationContainerRef>): void {
+  if (followedRefs.has(navRef)) return;
+  followedRefs.add(navRef);
+  navRef.addListener("state", () => {
+    if (pendingTargetPath === undefined) return;
+    const route = focusedRoute(navRef);
+    if (route && routePathname(route) === pendingTargetPath) {
+      lastTargetRouteKey = route.key;
+      pendingTargetPath = undefined;
+    }
+  });
 }
 
 export function useGuardedRouter(): ImperativeRouter {
   const router = useRouter();
   // Stable ref to the root navigation container; getCurrentRoute() reads the
-  // navigation store imperatively (updated synchronously at dispatch — no
-  // subscription, no re-renders).
+  // navigation store imperatively (no subscription, no re-renders). The store
+  // changes when expo-router dispatches a queued push, a render after `push`.
   const navRef = useNavigationContainerRef();
+  // The route of the screen this hook is rendered in: the one that pushes. Undefined
+  // outside a screen (no throw), which keeps the sibling rule as it was.
+  const pusherKey = useContext(NavigationRouteContext)?.key;
+  useEffect(() => followCommits(navRef), [navRef]);
 
   return useMemo(
     () => ({
@@ -154,11 +186,11 @@ export function useGuardedRouter(): ImperativeRouter {
         // Timing-independent dedup: if the live current route already IS the
         // destination, this push is a duplicate — either a fast double-tap or an
         // impatient re-tap while the (slow) target screen is still transitioning
-        // in. react-navigation commits the pushed route the instant push
-        // dispatches, well before the animation finishes, so the live route is
-        // the truth here — no wall-clock window, and no reliance on a key
-        // captured from the prior push (which is undefined whenever the store
-        // hadn't yet reflected that push). Pushing a screen identical to the one
+        // in. react-navigation commits the pushed route the instant expo-router
+        // dispatches it (a render after `push`), well before the animation
+        // finishes, so the live route is the truth for any later tap — no
+        // wall-clock window, and no reliance on a key captured from the prior
+        // push. Pushing a screen identical to the one
         // already focused is never a desired outcome, so dropping it is always
         // correct.
         if (currentRoute && typeof href === "string") {
@@ -183,8 +215,12 @@ export function useGuardedRouter(): ImperativeRouter {
         if (
           path &&
           lastPushPath &&
-          now - lastPushAt < PUSH_WINDOW_MS &&
-          areSiblingDestinations(lastPushPath, path)
+          isStrayListTap({
+            siblings: areSiblingDestinations(lastPushPath, path),
+            withinWindow: now - lastPushAt < PUSH_WINDOW_MS,
+            pusherKey,
+            lastTargetKey: lastTargetRouteKey,
+          })
         ) {
           logger.info("nav.push_dropped", {
             reason: "sibling_mid_transition",
@@ -211,13 +247,17 @@ export function useGuardedRouter(): ImperativeRouter {
         lastPushPath = path;
         lastPushAt = now;
         router.push(href, options);
-        // react-navigation v7 updates its store synchronously at dispatch, so
-        // the pushed screen's key is readable here. If dispatch was deferred
-        // (navigator not ready yet) this reads back the pre-push route —
-        // store undefined instead and degrade to the time window (fail-open).
+        // expo-router queues the push and dispatches it after the next render, so the pushed
+        // route is usually not in the store yet: it is learned when the state commits
+        // (followCommits). Read here too, for a dispatch that did happen at once.
         const afterKey = focusedRoute(navRef)?.key;
-        lastTargetRouteKey =
-          afterKey !== undefined && afterKey !== beforeKey ? afterKey : undefined;
+        if (afterKey !== undefined && afterKey !== beforeKey) {
+          lastTargetRouteKey = afterKey;
+          pendingTargetPath = undefined;
+        } else {
+          lastTargetRouteKey = undefined;
+          pendingTargetPath = path || undefined;
+        }
       }) as ImperativeRouter["push"],
       back: (() => {
         clearWindow();
@@ -240,6 +280,6 @@ export function useGuardedRouter(): ImperativeRouter {
         router.dismissTo(href, options);
       }) as ImperativeRouter["dismissTo"],
     }),
-    [router, navRef],
+    [router, navRef, pusherKey],
   );
 }

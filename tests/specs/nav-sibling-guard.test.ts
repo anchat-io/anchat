@@ -9,7 +9,7 @@
  * RULE FOR THIS FILE: every assertion traces to a rule stated in the source.
  * Never to inferred behaviour.
  */
-import { areSiblingDestinations } from "@/shared/hooks/siblingDestinations";
+import { areSiblingDestinations, isStrayListTap } from "@/shared/hooks/siblingDestinations";
 
 describe("siblings — what the guard may drop", () => {
   it("treats two items of one list as siblings", () => {
@@ -41,5 +41,38 @@ describe("siblings — what the guard may drop", () => {
     // Identical destinations are the DUPLICATE rule's business, which has its
     // own reasons and its own log line; this predicate must leave them alone.
     expect(areSiblingDestinations("/chat/A", "/chat/A")).toBe(false);
+  });
+});
+
+describe("a stray tap — which sibling push the guard drops", () => {
+  const tap = (over: Partial<Parameters<typeof isStrayListTap>[0]>) =>
+    isStrayListTap({
+      siblings: true,
+      withinWindow: true,
+      pusherKey: "list",
+      lastTargetKey: "opened",
+      ...over,
+    });
+
+  it("drops a second tap on the list underneath while the first screen goes in", () => {
+    // Two chat rows tapped quickly: the second push comes from the list's screen.
+    expect(tap({})).toBe(true);
+  });
+
+  it("lets the screen the last push opened push a sibling of its own", () => {
+    // Add Friend then its "QR code" at once: the first tap did nothing.
+    // MUTATION: the opened screen's own choice dropped as a stray tap.
+    expect(tap({ pusherKey: "opened" })).toBe(false);
+  });
+
+  it("keeps the rule when the pushing screen or the opened one is not known", () => {
+    // Outside a screen, or the push not committed yet: as before.
+    expect(tap({ pusherKey: undefined })).toBe(true);
+    expect(tap({ pusherKey: "opened", lastTargetKey: undefined })).toBe(true);
+  });
+
+  it("drops nothing that is not a sibling, or outside the window", () => {
+    expect(tap({ siblings: false })).toBe(false);
+    expect(tap({ withinWindow: false })).toBe(false);
   });
 });

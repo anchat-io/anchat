@@ -18,6 +18,9 @@ module.exports = {
     // (phone-store.test.ts imports phoneStoreEngine, which this does not map).
     "^@/infrastructure/phoneStore/phoneStorage$": resolve(__dirname, "stubs/async-storage.js"),
     "^@/(.*)$": resolve(APP, "src/$1"),
+    // expo-router's react-navigation entry loads image assets at require time; the app reads
+    // only its route context.
+    "^expo-router/react-navigation$": resolve(__dirname, "stubs/expo-router-react-navigation.js"),
     // The build's push transport, which Metro resolves per channel
     // (scripts/metro-channels.cjs). The suite runs as the APK, the build its
     // stubbed constants name (stubs/expo-constants.js: anchatChannel "direct");

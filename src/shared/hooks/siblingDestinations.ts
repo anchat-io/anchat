@@ -22,3 +22,26 @@ export function areSiblingDestinations(a: string, b: string): boolean {
   if (as.length !== bs.length) return false;
   return as[0] === bs[0] && a !== b;
 }
+
+/**
+ * Whether a push to a sibling is the stray second tap on a list, which the guard drops.
+ *
+ * The sibling rule is for a second tap on the list underneath while the first pushed
+ * screen is still going in. A push made BY the screen the last push opened is never that:
+ * the person is already on the new screen and chose something on it — a chooser and its
+ * own choice ("/friend/add" then "/friend/qr") share a family but are a sequence, not a
+ * stray tap. When the pushing screen or the opened one is not known (the hook used outside
+ * a screen, or the push not committed yet) the rule stands as before: nothing dropped for
+ * a real list double-tap passes, since a list row's push belongs to the list's screen,
+ * never to the screen it opened.
+ */
+export function isStrayListTap(tap: {
+  siblings: boolean;
+  withinWindow: boolean;
+  pusherKey: string | undefined;
+  lastTargetKey: string | undefined;
+}): boolean {
+  if (!tap.siblings || !tap.withinWindow) return false;
+  const fromOpenedScreen = tap.pusherKey !== undefined && tap.pusherKey === tap.lastTargetKey;
+  return !fromOpenedScreen;
+}
