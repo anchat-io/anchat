@@ -93,13 +93,16 @@ func main() {
 	// Which topics the snapshot carries the state of: the feed (conversations,
 	// memberships, messages, receipts, reactions, pins, rooms, privacy
 	// exceptions), each conversation's topic (its
-	// state), settings (the settings row) and the
-	// account (the subscriptions). NOT the profile's state (pulled by
-	// ProfileSync), the blocks' (blocks-reconcile is their one writer) or the
-	// requests'. Their topics are reported at their pruned marks alone
+	// state), settings (the settings row), the
+	// account (the subscriptions) and the requests (an own request's end is
+	// the list of conversations the caller's row stands in; its approval and
+	// what the admins are told are the participants read). NOT the profile's
+	// state (pulled by ProfileSync) or the blocks' (blocks-reconcile is their
+	// one writer). Their topics are reported at their pruned marks alone
 	// (readWithMarks), so a device past the prune pulls every event left above
 	// each mark instead of meeting the same gap on every launch.
 	feedTopic := "user/" + caller + "/feed"
+	requestsTopic := "user/" + caller + "/requests"
 	tips := newTopicTips()
 	// The page-0 user-global sets, each only when its read succeeded (see the
 	// success-flag rationale above): one place for the empty page and the full
@@ -208,13 +211,12 @@ func main() {
 	// applied), and a null is laid at the tip this read reports. Attached only
 	// when the read succeeded.
 	if req.Cursor == 0 {
-		// And the pruned marks of the requests, profile and blocks topics, in
+		// And the pruned marks of the profile and blocks topics, in
 		// the same statement as the account's tip (see readWithMarks).
 		suspensionOK = tips.readWithMarks([]interface{}{"user/" + caller + "/account"},
 			// MUTATION: one of them left out — reported nowhere, pulled from
 			// below its mark, a gap and a snapshot on every launch.
 			[]interface{}{
-				"user/" + caller + "/requests",
 				"user/" + caller + "/profile",
 				"user/" + caller + "/blocks",
 			},
@@ -246,7 +248,11 @@ func main() {
 		var ownOpen []struct {
 			ConversationID string `json:"conversation_id"`
 		}
-		if err := tips.read([]interface{}{feedTopic},
+		// The requests' tip read first too: the list carries the state of an
+		// own request's end, which rides that topic alone.
+		// MUTATION: the requests topic left out — seeded from the
+		// participants reads alone, or (an empty page) nowhere.
+		if err := tips.read([]interface{}{feedTopic, requestsTopic},
 			[]oh.DBOp{
 				oh.Query(
 					`SELECT * FROM conversation_privacy_exceptions WHERE user_id = ?`,
@@ -372,8 +378,12 @@ func main() {
 	// pulled by sync.deltas (idempotent on what the snapshot already wrote).
 	// What every conversation-state read below covers: each conversation's
 	// topic and the feed, which carries a copy of every membership, message and
-	// receipt of them.
-	stateTopics := []interface{}{feedTopic}
+	// receipt of them; and the requests, which carry an approval of the
+	// caller's and the departures its admins are told of, both stated by the
+	// participants read.
+	// MUTATION: the requests topic left out — its cursor seeded past an
+	// approval a lagging participants read did not see.
+	stateTopics := []interface{}{feedTopic, requestsTopic}
 	for _, id := range convIDs {
 		stateTopics = append(stateTopics, "conversation/"+id)
 	}

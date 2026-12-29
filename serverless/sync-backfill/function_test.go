@@ -833,7 +833,7 @@ func TestBackfill_aStateReadThatFailedSeedsNoConversationCursor(t *testing.T) {
 	}
 	// And said: the topics it covered are reported unread, so the client seeds
 	// them nowhere even if another page read them whole.
-	if !strings.Contains(out, `"topic_tips_unread":["conversation/c1","user/user-1/feed"]`) {
+	if !strings.Contains(out, `"topic_tips_unread":["conversation/c1","user/user-1/feed","user/user-1/requests"]`) {
 		t.Fatalf("the failed read's topics are reported unread; got %s", out)
 	}
 }
@@ -854,16 +854,17 @@ func TestBackfill_page0ReportsEachAccountTopicAtItsOwnRead_aLaggingFollowerLower
 	oh.Host.BatchResults = []string{
 		// subscriptions, then the test tier
 		`{"results":[{"rows":` + tip("account", 9) + `,"error":""},{"rows":[],"error":""},{"rows":[],"error":""}]}`,
-		tippedAt(tip("settings", 4), `[]`),            // settings
-		tippedAt(tip("account", 9), `[]`),             // system notices (leader)
-		tippedAt(tip("account", 9), `[]`),             // the suspension (leader)
-		exceptionsAnswer(tip("feed", 30), `[]`, `[]`), // privacy exceptions (leader)
+		tippedAt(tip("settings", 4), `[]`), // settings
+		tippedAt(tip("account", 9), `[]`),  // system notices (leader)
+		tippedAt(tip("account", 9), `[]`),  // the suspension (leader)
+		// privacy exceptions and the list (leader): the feed's and the requests' tips
+		exceptionsAnswer(`[{"topic":"user/user-1/feed","max_seq":30},{"topic":"user/user-1/requests","max_seq":6}]`, `[]`, `[]`),
 		// The conversations read answered by a follower behind the leader.
 		tippedAt(tip("feed", 12), `[]`),
 	}
 	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
 	want := map[string]uint64{
-		"user/user-1/account": 9, "user/user-1/settings": 4,
+		"user/user-1/account": 9, "user/user-1/settings": 4, "user/user-1/requests": 6,
 		// MUTATION: the highest tip kept, or a leader watermark — 30.
 		"user/user-1/feed": 12,
 	}
@@ -872,10 +873,10 @@ func TestBackfill_page0ReportsEachAccountTopicAtItsOwnRead_aLaggingFollowerLower
 			t.Fatalf("%s is reported at %d; got %d (present %v): %s", topic, seq, got, ok, out)
 		}
 	}
-	// MUTATION: the old watermark's topics — profile, blocks, requests — seeded
+	// MUTATION: the old watermark's topics — profile, blocks — seeded
 	// though no read of the snapshot holds their state.
 	// Nor the calls topic: no group call is held.
-	for _, topic := range []string{"profile", "blocks", "requests", "calls"} {
+	for _, topic := range []string{"profile", "blocks", "calls"} {
 		if _, ok := cursorOf(t, out, "user/user-1/"+topic); ok {
 			t.Fatalf("%s is not reported: the snapshot holds none of its state; got %s", topic, out)
 		}
@@ -1486,7 +1487,71 @@ func TestBackfill_aConversationPrunedWholeIsReportedAtItsMark(t *testing.T) {
 	}
 }
 
-// THE REQUESTS, PROFILE AND BLOCKS TOPICS carry no state in the snapshot, so
+// THE REQUESTS TOPIC carries state in the snapshot: an own request's end is
+// page 0's list of the conversations the caller's row stands in, its approval
+// and the departures its admins are told of are the participants read. So it is
+// reported as the feed is: at the lowest tip of the reads that carry it, each
+// tip the higher of its newest event and its mark.
+func TestBackfill_theRequestsAreReportedAtTheLowestOfTheReadsThatCarryThem(t *testing.T) {
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-1"
+	oh.Host.QueryResults = []string{`[{"user_id":"user-1"}]`, `[{"revoked":0}]`}
+	req := func(seq int) string { return `{"topic":"user/user-1/requests","max_seq":` + itoa(seq) + `}` }
+	fillPage0(4)
+	oh.Host.BatchResults = append(oh.Host.BatchResults,
+		// The list's read, at the leader: newest event 9 over a mark of 3.
+		exceptionsAnswer(`[`+req(9)+`,`+req(3)+`]`, `[]`, `[{"conversation_id":"c1"}]`),
+		rows(`[{"conversation_id":"c1","backfill_caller_requests":0}]`),
+		// The participants read, on a follower behind: the requests at 7.
+		tippedAt(`[`+req(7)+`]`, `[]`),
+		tippedAt(`[`+req(8)+`]`, `[{"conversation_id":"c1","acceptance_status":"ACCEPTED"}]`),
+		// The conversation's messages, then its pins and their bodies, the
+		// released attachments and the rooms: nothing.
+		`{"results":[{"rows":[`+req(8)+`],"error":""},{"rows":[],"error":""},{"rows":[],"error":""}]}`,
+		tippedAt(`[`+req(8)+`]`, `[]`),
+		tippedAt(`[`+req(8)+`]`, `[]`),
+		tippedAt(`[`+req(8)+`]`, `[]`),
+		tippedAt(`[`+req(8)+`]`, `[]`),
+		plain(`[]`), // the groups it administers: none
+	)
+	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
+	// MUTATION: left out of the participants reads — 8, past what a lagging
+	// participants read saw; or out of the list's batch — 7 here, and nothing at
+	// all on a page with no conversation.
+	if got, ok := cursorOf(t, out, "user/user-1/requests"); !ok || got != 7 {
+		t.Fatalf("the requests at the lowest read (7); got %d (present %v): %s", got, ok, out)
+	}
+
+	// A page with no conversation: the list's read alone carries them.
+	oh.ResetHost()
+	oh.Host.CallerJWT = "wallet-1"
+	oh.Host.QueryResults = []string{`[{"user_id":"user-1"}]`, `[{"revoked":0}]`}
+	fillPage0(4)
+	oh.Host.BatchResults = append(oh.Host.BatchResults,
+		exceptionsAnswer(`[`+req(4)+`]`, `[]`, `[]`),
+		rows(`[]`),
+	)
+	out = oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
+	if got, ok := cursorOf(t, out, "user/user-1/requests"); !ok || got != 4 {
+		t.Fatalf("the requests at the list's read (4); got %d (present %v): %s", got, ok, out)
+	}
+	// And never among the mark-only topics: its newest event is read.
+	for _, r := range tipStatementsOf(t) {
+		if !strings.Contains(r.SQL, "pruned_through > 0") {
+			continue
+		}
+		last := r.SQL[strings.LastIndex(r.SQL, "UNION ALL"):]
+		marks := r.Args[len(r.Args)-strings.Count(last, "?"):]
+		for _, a := range marks {
+			// MUTATION: the requests kept among the marks.
+			if a == "user/user-1/requests" {
+				t.Fatalf("the requests are no mark-only topic; got %v", r.Args)
+			}
+		}
+	}
+}
+
+// THE PROFILE AND BLOCKS TOPICS carry no state in the snapshot, so
 // each is reported at its pruned mark ALONE, read in the account's tip
 // statement: a device whose cursor fell below the prune is brought to the mark
 // (everything at or below it is gone from the log) and pulls every event left
@@ -1494,7 +1559,7 @@ func TestBackfill_aConversationPrunedWholeIsReportedAtItsMark(t *testing.T) {
 
 // markOnlyTopics are the topics reported at their mark alone, in the order the
 // statement names them.
-var markOnlyTopics = []string{"requests", "profile", "blocks"}
+var markOnlyTopics = []string{"profile", "blocks"}
 
 // page0WithRequests answers page 0 of an account with no conversations; the
 // suspension read answers with `suspensionTips`.
@@ -1513,12 +1578,12 @@ func page0WithRequests(suspensionTips string) {
 	}
 }
 
-// requestsMarkStatement is the tip statement that names the requests topic.
-func requestsMarkStatement(t *testing.T) (string, []interface{}) {
+// marksStatement is the tip statement that names the mark-only topics.
+func marksStatement(t *testing.T) (string, []interface{}) {
 	t.Helper()
 	for _, r := range tipStatementsOf(t) {
 		for _, a := range r.Args {
-			if a == "user/user-1/requests" {
+			if a == "user/user-1/profile" {
 				return r.SQL, r.Args
 			}
 		}
@@ -1528,12 +1593,11 @@ func requestsMarkStatement(t *testing.T) (string, []interface{}) {
 
 func TestBackfill_theMarkOnlyTopicsAreReportedAtTheirPrunedMarks(t *testing.T) {
 	page0WithRequests(tippedAt(`[{"topic":"user/user-1/account","max_seq":9},`+
-		`{"topic":"user/user-1/requests","max_seq":4},`+
 		`{"topic":"user/user-1/profile","max_seq":6},`+
 		`{"topic":"user/user-1/blocks","max_seq":2}]`, `[]`))
 	out := oh.RunMain(t, main, `{"cursor":0,"device_id":"ios-new"}`)
 	// MUTATION: a topic left out of the marks — reported nowhere.
-	for topic, seq := range map[string]uint64{"requests": 4, "profile": 6, "blocks": 2} {
+	for topic, seq := range map[string]uint64{"profile": 6, "blocks": 2} {
 		if got, ok := cursorOf(t, out, "user/user-1/"+topic); !ok || got != seq {
 			t.Fatalf("the %s topic is reported at its mark (%d); got %d (present %v): %s", topic, seq, got, ok, out)
 		}
@@ -1541,9 +1605,9 @@ func TestBackfill_theMarkOnlyTopicsAreReportedAtTheirPrunedMarks(t *testing.T) {
 	if got, _ := cursorOf(t, out, "user/user-1/account"); got != 9 {
 		t.Fatalf("the account stays at its own tip (9); got %d: %s", got, out)
 	}
-	sql, args := requestsMarkStatement(t)
+	sql, args := marksStatement(t)
 	if sql == "" {
-		t.Fatalf("no tip statement names the requests topic: %v", oh.Host.TxOps)
+		t.Fatalf("no tip statement names the mark-only topics: %v", oh.Host.TxOps)
 	}
 	// Read with the account's tip, in the one statement that opens the
 	// suspension's batch, at the leader.
@@ -1596,7 +1660,7 @@ func TestBackfill_aFailedMarkReadIsReportedUnread(t *testing.T) {
 	}
 	// MUTATION: the failure ignored for the mark-only topics.
 	if !strings.Contains(out, `"topic_tips_unread":["user/user-1/account","user/user-1/blocks",`+
-		`"user/user-1/profile","user/user-1/requests"]`) {
+		`"user/user-1/profile"]`) {
 		t.Fatalf("the mark-only topics are reported unread with the account; got %s", out)
 	}
 }

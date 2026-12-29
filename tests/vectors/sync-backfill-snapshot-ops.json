@@ -9,11 +9,10 @@
   },
   {
     "name": "tips_with_marks",
-    "sql": "SELECT topic, MAX(seq) AS max_seq FROM events\n\t\t\t WHERE topic IN (?) GROUP BY topic\n\t\t\t UNION ALL\n\t\t\t SELECT topic, pruned_through AS max_seq FROM event_seq\n\t\t\t WHERE topic IN (?)\n\t\t\t UNION ALL\n\t\t\t SELECT topic, pruned_through AS max_seq FROM event_seq\n\t\t\t WHERE topic IN (?,?,?) AND pruned_through \u003e 0",
+    "sql": "SELECT topic, MAX(seq) AS max_seq FROM events\n\t\t\t WHERE topic IN (?) GROUP BY topic\n\t\t\t UNION ALL\n\t\t\t SELECT topic, pruned_through AS max_seq FROM event_seq\n\t\t\t WHERE topic IN (?)\n\t\t\t UNION ALL\n\t\t\t SELECT topic, pruned_through AS max_seq FROM event_seq\n\t\t\t WHERE topic IN (?,?) AND pruned_through \u003e 0",
     "args": [
       "user/user-1/account",
       "user/user-1/account",
-      "user/user-1/requests",
       "user/user-1/profile",
       "user/user-1/blocks"
     ]

@@ -43,7 +43,7 @@ func TestSnapshot_vectors(t *testing.T) {
 		// A topic's position: its newest event and its pruned mark, one statement.
 		{"tips", "pruned_through AS max_seq FROM event_seq", ""},
 		// And a topic whose state the snapshot does not carry: its mark alone.
-		{"tips_with_marks", "AS max_seq FROM events", "user/user-1/requests"},
+		{"tips_with_marks", "AS max_seq FROM events", "user/user-1/profile"},
 		{"conversations", "AS backfill_topic_tip", ""},
 		// The conversations where the caller's own row still stands.
 		{"own open conversations", "SELECT cp.conversation_id", ""},

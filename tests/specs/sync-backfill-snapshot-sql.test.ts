@@ -544,7 +544,7 @@ describe("a topic stands at the higher of its newest event and its pruned mark",
   });
 });
 
-describe("the requests, profile and blocks topics stand at their pruned marks alone", () => {
+describe("the profile and blocks topics stand at their pruned marks alone", () => {
   const ACCOUNT = `user/${CALLER}/account`;
   const REQUESTS = `user/${CALLER}/requests`;
   const PROFILE = `user/${CALLER}/profile`;
@@ -571,21 +571,19 @@ describe("the requests, profile and blocks topics stand at their pruned marks al
     return out;
   };
 
-  it("passes no event still in the log: a rejected request above the mark is pulled", () => {
+  it("does not read the requests topic: its state is page 0's list, read with its own tip", () => {
     seqRow(ACCOUNT, 3, 0);
     event(ACCOUNT, 3);
     seqRow(REQUESTS, 9, 4);
-    // The device's own request, rejected after the prune: still in the log.
-    event(REQUESTS, 6, "join-request.rejected-self");
     event(REQUESTS, 9);
-    // MUTATION: the requests topic read at its newest event — 9, past the
-    // rejected request the snapshot does not carry.
-    expect(tipsOf()).toEqual({ [ACCOUNT]: 3, [REQUESTS]: 4 });
+    // MUTATION: the requests topic back among the marks — reported at its mark, below
+    // the tip the list's read saw.
+    expect(tipsOf()).toEqual({ [ACCOUNT]: 3 });
   });
 
   it("stands at its mark when every event was pruned", () => {
-    seqRow(REQUESTS, 4, 4);
-    expect(tipsOf()).toEqual({ [REQUESTS]: 4 });
+    seqRow(PROFILE, 4, 4);
+    expect(tipsOf()).toEqual({ [PROFILE]: 4 });
   });
 
   it("reads the profile and blocks topics at their marks, never their newest events", () => {
@@ -600,8 +598,8 @@ describe("the requests, profile and blocks topics stand at their pruned marks al
   });
 
   it("reports nothing for a topic never pruned, or that never had a seq", () => {
-    seqRow(REQUESTS, 2, 0);
-    event(REQUESTS, 2);
+    seqRow(PROFILE, 2, 0);
+    event(PROFILE, 2);
     // MUTATION: the `pruned_through > 0` dropped — a mark of 0 reported.
     expect(tipsOf()).toEqual({});
     db.prepare(`DELETE FROM events`).run();
