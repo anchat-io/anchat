@@ -185,7 +185,7 @@ require("./scripts/dev-overrides-guard.cjs").assertNoDevOverridesInProduction(
 // build that ships. It is the iOS CFBundleVersion and the Android versionCode —
 // what device attestation proves and the namespace's minimum app version is
 // held against — so it lives here, in the repository.
-const BUILD_NUMBER = 121;
+const BUILD_NUMBER = 122;
 
 /** The microphone's purpose, said once for Info.plist and the expo-audio plugin. */
 const MICROPHONE_USAGE =
@@ -207,7 +207,7 @@ function playGoogleServicesConfig() {
 const config = {
   name: variant.name,
   slug: "anchat",
-  version: "1.2.0",
+  version: "1.2.1",
   orientation: "portrait",
   icon: "./assets/images/icon.png",
   scheme: variant.scheme,
