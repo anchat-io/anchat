@@ -129,7 +129,7 @@ const VARIANT_DIRECTORIES = {
     "@variant/*",
   ],
   message:
-    "Developer tools are reached only through @/variants/devTools: the development directory is in the development app's bundle alone (scripts/metro-variants.cjs).",
+    "Developer tools are reached only through @/variants/devTools (screens) or @/variants/devInfra (the composition root's hooks): the development directory is in the development app's bundle alone (scripts/metro-variants.cjs).",
 };
 
 export default [
@@ -396,12 +396,13 @@ export default [
       ],
     },
   },
-  // The variant seam and the developer routes: the one site that imports `@variant/dev-tools`,
-  // the development directory's own files, and the routes that draw its screens. Nothing else
-  // (the production directory included) is exempt.
+  // The variant seams and the developer routes: the one site that imports `@variant/dev-tools`,
+  // the one that imports `@variant/dev-infra`, the development directory's own files, and the
+  // routes that draw its screens. Nothing else (the production directory included) is exempt.
   {
     files: [
       "src/variants/devTools.ts",
+      "src/variants/devInfra.ts",
       "src/variants/development/**/*.{ts,tsx}",
       "src/app/dev-tools/**/*.{ts,tsx}",
     ],

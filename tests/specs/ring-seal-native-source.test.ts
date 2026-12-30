@@ -15,7 +15,7 @@
  *   - the self-test run in a release build                   → "both modules expose the AEAD and self-test in debug only"
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -35,6 +35,28 @@ const ANDROID = [
   "android",
   "src",
   "main",
+  "java",
+  "expo",
+  "modules",
+  "anchatnotify",
+];
+const ANDROID_DEBUG = [
+  "modules",
+  "anchat-notify",
+  "android",
+  "src",
+  "debug",
+  "java",
+  "expo",
+  "modules",
+  "anchatnotify",
+];
+const ANDROID_RELEASE = [
+  "modules",
+  "anchat-notify",
+  "android",
+  "src",
+  "release",
   "java",
   "expo",
   "modules",
@@ -74,7 +96,10 @@ describe("the self-tests embed case 0 of the vectors", () => {
     const c = vectors.cases[0]!;
     for (const [file, line] of [
       [read(...IOS, "RingSealSelfTest.swift"), (k: string, v: string) => `"${k}": "${v}",`],
-      [read(...ANDROID, "RingSealSelfTest.kt"), (k: string, v: string) => `"${k}" to "${v}",`],
+      [
+        read(...ANDROID_DEBUG, "RingSealSelfTest.kt"),
+        (k: string, v: string) => `"${k}" to "${v}",`,
+      ],
     ] as const) {
       expect(file).toContain(line("r_b64", c.r_b64));
       expect(file).toContain(line("key_b64", c.key_b64));
@@ -156,9 +181,15 @@ describe("both modules expose the AEAD and self-test in debug only", () => {
     const mod = read(...ANDROID, "AnchatNotifyModule.kt");
     expect(mod).toContain('AsyncFunction("ringAeadSeal")');
     expect(mod).toContain('AsyncFunction("ringAeadOpen")');
-    expect(mod).toMatch(
-      /OnCreate \{[\s\S]*ApplicationInfo\.FLAG_DEBUGGABLE\) != 0\) \{\s*when \(val outcome = RingSealSelfTest\.run\(\)\)[\s\S]*ring\.selftest_failed/,
+    // At module start through the debug source set's checks; the release set's are empty, and
+    // the self-test is in the debug set alone.
+    expect(mod).toMatch(/OnCreate \{ DebugChecks\.atModuleStart\(\) \}/);
+    expect(read(...ANDROID_DEBUG, "DebugChecks.kt")).toMatch(
+      /when \(val outcome = RingSealSelfTest\.run\(\)\)[\s\S]*ring\.selftest_failed/,
     );
+    // MUTATION: the self-test in the main set — a release build carries it.
+    expect(read(...ANDROID_RELEASE, "DebugChecks.kt")).not.toMatch(/RingSealSelfTest|selftest/);
+    expect(existsSync(join(ROOT, ...ANDROID, "RingSealSelfTest.kt"))).toBe(false);
   });
 
   it("the JS module names them", () => {

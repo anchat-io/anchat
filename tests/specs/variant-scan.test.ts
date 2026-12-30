@@ -12,6 +12,7 @@ import { join } from "node:path";
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- the scan is CommonJS
 const scan = require("../../scripts/variant-scan.cjs") as {
   SENTINEL: { development: string; production: string };
+  INFRA_SENTINEL: { development: string; production: string };
   DEVELOPMENT_ONLY: string[];
   DEBUG_ONLY: string[];
   variantRulesFor(v: string): unknown;
@@ -25,8 +26,8 @@ const ROOT = join(__dirname, "..", "..");
 const bundle = (text: string, encoding: BufferEncoding = "utf8") => [
   { name: "index.bundle", bytes: Buffer.from(text, encoding) },
 ];
-const PROD_CLEAN = `var a=1;${scan.SENTINEL.production};`;
-const DEV_CLEAN = `${scan.SENTINEL.development};"/dev-tools/drain-prekeys"`;
+const PROD_CLEAN = `var a=1;${scan.SENTINEL.production};${scan.INFRA_SENTINEL.production};`;
+const DEV_CLEAN = `${scan.SENTINEL.development};${scan.INFRA_SENTINEL.development};"/dev-tools/drain-prekeys"`;
 
 describe("the production app's bundle", () => {
   it("is clean with its sentinel and no tool", () => {
@@ -52,6 +53,7 @@ describe("the production app's bundle", () => {
     // MUTATION: no required sentinel — the check passes on an export that produced nothing.
     expect(scan.judgeVariant("production", bundle("var a=1;"))).toEqual([
       { kind: "missing", needle: scan.SENTINEL.production },
+      { kind: "missing", needle: scan.INFRA_SENTINEL.production },
     ]);
   });
 });
@@ -64,8 +66,10 @@ describe("the development app's bundle", () => {
   it("lacking its tools is a finding (the check cannot pass on a production bundle)", () => {
     expect(scan.judgeVariant("development", bundle(PROD_CLEAN))).toEqual([
       { kind: "missing", needle: scan.SENTINEL.development },
+      { kind: "missing", needle: scan.INFRA_SENTINEL.development },
       { kind: "missing", needle: "dev-tools/drain-prekeys" },
       { kind: "forbidden", needle: scan.SENTINEL.production, files: ["index.bundle"] },
+      { kind: "forbidden", needle: scan.INFRA_SENTINEL.production, files: ["index.bundle"] },
     ]);
   });
 

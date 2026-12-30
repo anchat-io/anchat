@@ -6,3 +6,11 @@
 declare module "@variant/dev-tools" {
   export const devTools: import("./devToolsTypes").DevTools;
 }
+
+/**
+ * `@variant/dev-infra`: the build's own infrastructure hooks, resolved the same way to
+ * `src/variants/<APP_VARIANT>/devInfra.ts`.
+ */
+declare module "@variant/dev-infra" {
+  export const devInfra: import("./devInfraTypes").DevInfra;
+}

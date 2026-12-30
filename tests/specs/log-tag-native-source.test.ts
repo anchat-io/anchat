@@ -33,6 +33,28 @@ const ANDROID = [
   "modules",
   "anchatnotify",
 ];
+const ANDROID_DEBUG = [
+  "modules",
+  "anchat-notify",
+  "android",
+  "src",
+  "debug",
+  "java",
+  "expo",
+  "modules",
+  "anchatnotify",
+];
+const ANDROID_RELEASE = [
+  "modules",
+  "anchat-notify",
+  "android",
+  "src",
+  "release",
+  "java",
+  "expo",
+  "modules",
+  "anchatnotify",
+];
 const IOS = ["modules", "anchat-notify", "ios"];
 
 const kotlin = read(...ANDROID, "LogTag.kt");
@@ -99,7 +121,7 @@ describe("the key at rest", () => {
     expect(ensure).toContain("NotificationDirectoryStore.sealRecord(SEAL_NAME, fresh)");
     const erase = kotlin.slice(
       kotlin.indexOf("fun erase(ctx: Context)"),
-      kotlin.indexOf("fun selfTest()"),
+      kotlin.indexOf("private fun load(ctx: Context)"),
     );
     const keyAt = erase.indexOf("NotificationDirectoryStore.eraseRecordKey(SEAL_NAME)");
     const fileAt = erase.indexOf("target.delete()");
@@ -191,17 +213,21 @@ describe("the modules make the key with a directory and take it with the last", 
 describe("the self-tests", () => {
   it("embed case 0 of the vectors", () => {
     const c = vectors.cases[0];
-    expect(kotlin).toContain(`SELFTEST_KEY_HEX = "${vectors.key_hex}"`);
-    expect(kotlin).toContain(`SELFTEST_ID = "${c.id}"`);
-    expect(kotlin).toContain(`SELFTEST_TAG = "${c.tag}"`);
+    const kotlinTest = read(...ANDROID_DEBUG, "LogTagSelfTest.kt");
+    expect(kotlinTest).toContain(`SELFTEST_KEY_HEX = "${vectors.key_hex}"`);
+    expect(kotlinTest).toContain(`SELFTEST_ID = "${c.id}"`);
+    expect(kotlinTest).toContain(`SELFTEST_TAG = "${c.tag}"`);
+    // MUTATION: the vectors back in the main set — a release build carries the self-test.
+    expect(kotlin).not.toMatch(/SELFTEST_|fun selfTest/);
     expect(swift).toContain(`selfTestKeyHex = "${vectors.key_hex}"`);
     expect(swift).toContain(`selfTestId = "${c.id}"`);
     expect(swift).toContain(`selfTestTag = "${c.tag}"`);
   });
 
   it("run at module start in a debug build only", () => {
-    const onCreate = block(kotlinModule, "OnCreate {");
-    expect(onCreate).toMatch(/FLAG_DEBUGGABLE[\s\S]*LogTag\.selfTest\(\)/);
+    expect(kotlinModule).toMatch(/OnCreate \{ DebugChecks\.atModuleStart\(\) \}/);
+    expect(read(...ANDROID_DEBUG, "DebugChecks.kt")).toMatch(/LogTagSelfTest\.run\(\)/);
+    expect(read(...ANDROID_RELEASE, "DebugChecks.kt")).not.toMatch(/SelfTest/);
     const swiftOnCreate = block(swiftModule, "OnCreate {");
     expect(swiftOnCreate).toMatch(/#if DEBUG[\s\S]*LogTag\.selfTest\(\)[\s\S]*#endif/);
   });

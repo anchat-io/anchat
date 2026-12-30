@@ -33,7 +33,8 @@ const metro = require("../../scripts/metro-variants.cjs") as {
   VARIANT_MODULE: string;
   parseBundleVariant(v: unknown): string;
   variantBlockList(root: string, variant: string): RegExp[];
-  variantModulePath(root: string, variant: string): string;
+  variantModulePath(root: string, variant: string, name?: string): string;
+  VARIANT_MODULES: Record<string, Record<string, string>>;
   variantResolveRequest(
     root: string,
     variant: string,
@@ -124,6 +125,24 @@ describe("Metro resolves the developer tools per variant", () => {
       expect(passed).toEqual(["react-native"]);
     },
   );
+
+  it.each([
+    ["development", "src/variants/development/devInfra.ts"],
+    ["production", "src/variants/production/devInfra.ts"],
+  ])("%s resolves @variant/dev-infra to its own file", (variant, file) => {
+    const resolveRequest = metro.variantResolveRequest(ROOT, variant);
+    const ctx = { resolveRequest: () => null };
+    // MUTATION: the infrastructure hooks left unmapped — the composition root's import fails.
+    expect(resolveRequest(ctx, "@variant/dev-infra", "android")).toEqual({
+      type: "sourceFile",
+      filePath: join(ROOT, file),
+    });
+    expect(statSync(join(ROOT, file)).isFile()).toBe(true);
+    expect(Object.keys(metro.VARIANT_MODULES).sort()).toEqual([
+      "@variant/dev-infra",
+      "@variant/dev-tools",
+    ]);
+  });
 });
 
 describe("every import keeps to the seam", () => {
@@ -143,14 +162,14 @@ describe("every import keeps to the seam", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("the production directory is imported by nothing; @variant/dev-tools by the seam alone", () => {
+  it("the production directory is imported by nothing; each @variant/ name by its seam alone", () => {
     const users = FILES.filter(file =>
       specifiers(readFileSync(file, "utf8")).some(spec => {
         const t = target(file, spec);
         return spec.startsWith("@variant/") || (t !== null && inside(t, PROD_DIR));
       }),
     ).map(f => relative(ROOT, f));
-    expect(users).toEqual(["src/variants/devTools.ts"]);
+    expect(users.sort()).toEqual(["src/variants/devInfra.ts", "src/variants/devTools.ts"]);
   });
 
   it("the developer routes import the development directory alone", () => {

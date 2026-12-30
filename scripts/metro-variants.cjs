@@ -32,6 +32,16 @@ const VARIANT_MODULE_FILES = {
   production: "devTools.ts",
 };
 
+/**
+ * Every name Metro maps per variant, and the file each variant's directory holds for it: the
+ * developer tools (screens), and the infrastructure hooks the composition root wires
+ * (`@variant/dev-infra`, src/variants/devInfra.ts).
+ */
+const VARIANT_MODULES = {
+  [VARIANT_MODULE]: VARIANT_MODULE_FILES,
+  "@variant/dev-infra": { development: "devInfra.ts", production: "devInfra.ts" },
+};
+
 function parseBundleVariant(value) {
   if (VARIANTS.includes(value)) return value;
   throw new Error(
@@ -58,17 +68,24 @@ function variantBlockList(projectRoot, variant) {
   );
 }
 
-/** The file `@variant/dev-tools` stands for in `variant`'s bundle. */
-function variantModulePath(projectRoot, variant) {
+/** The file `name` (`@variant/dev-tools` when not named) stands for in `variant`'s bundle. */
+function variantModulePath(projectRoot, variant, name = VARIANT_MODULE) {
   const v = parseBundleVariant(variant);
-  return path.resolve(projectRoot, "src", "variants", v, VARIANT_MODULE_FILES[v]);
+  const files = VARIANT_MODULES[name];
+  if (!files) throw new Error(`metro-variants: ${JSON.stringify(name)} is not a variant module`);
+  return path.resolve(projectRoot, "src", "variants", v, files[v]);
 }
 
-/** A `resolveRequest` that maps `@variant/dev-tools` and hands every other name on. */
+/** A `resolveRequest` that maps every variant module name and hands every other name on. */
 function variantResolveRequest(projectRoot, variant, upstream) {
-  const file = variantModulePath(projectRoot, variant);
+  const files = Object.fromEntries(
+    Object.keys(VARIANT_MODULES).map(name => [name, variantModulePath(projectRoot, variant, name)]),
+  );
   return (context, moduleName, platform) => {
-    if (moduleName === VARIANT_MODULE) return { type: "sourceFile", filePath: file };
+    // MUTATION: one name left unmapped — its import fails, or reaches the other variant.
+    if (Object.hasOwn(files, moduleName)) {
+      return { type: "sourceFile", filePath: files[moduleName] };
+    }
     if (upstream) return upstream(context, moduleName, platform);
     return context.resolveRequest(context, moduleName, platform);
   };
@@ -78,6 +95,7 @@ module.exports = {
   VARIANTS,
   VARIANT_MODULE,
   VARIANT_MODULE_FILES,
+  VARIANT_MODULES,
   parseBundleVariant,
   blockedDirs,
   variantBlockList,

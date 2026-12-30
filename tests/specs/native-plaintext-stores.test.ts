@@ -59,6 +59,8 @@ const ALLOWED: Record<string, string> = {
     "the sealed log tag key: random bytes",
   "modules/anchat-notify/android/src/main/java/expo/modules/anchatnotify/RingTrace.kt":
     "the last ring pushes' outcomes and seconds, development builds only (native-traces-debug-only.test.ts)",
+  "modules/anchat-notify/android/src/debug/java/expo/modules/anchatnotify/RingTraceWriter.kt":
+    "the ring trace's writer, compiled into debug builds only (native-traces-debug-only.test.ts)",
   "modules/anchat-device-key/android/src/main/java/expo/modules/anchatdevicekey/AnchatDeviceKeyModule.kt":
     "the device key's sealed history",
   "modules/anchat-notify/ios/NotificationDirectoryStore.swift":
@@ -110,7 +112,11 @@ function nativeFiles(): string[] {
       : [];
   const jvm = (n: string) => /\.(kt|java)$/.test(n);
   return [
+    // Every source set a build compiles: main, and the debug and release sets beside it.
+    // MUTATION: the debug set left out — a writer moved there is never judged.
     ...under("modules", ["android", "src", "main"], jvm),
+    ...under("modules", ["android", "src", "debug"], jvm),
+    ...under("modules", ["android", "src", "release"], jvm),
     ...under("modules-play", ["android", "src", "main"], jvm),
     ...under("modules", ["ios"], n => n.endsWith(".swift")),
     ...walk(path.join(ROOT, "native", "ios-nse"), n => n.endsWith(".swift")),

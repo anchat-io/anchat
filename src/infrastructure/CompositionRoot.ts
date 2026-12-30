@@ -63,7 +63,6 @@ import {
   makeDeliveryTargets,
   makeDepositOpener,
   makeDoorPrekeyBundle,
-  makeDoorPrekeyClaimOnly,
   makeDoorRosterRefresh,
   makeDoorSealBundle,
   makeDoorServedSignedPrekey,
@@ -71,9 +70,9 @@ import {
   makeSenderRosters,
   refreshBehindRoster,
   ServedKeysCache,
-  type DoorClaimOnly,
   type DoorKeyPool,
 } from "@/infrastructure/delivery/deliveryPorts";
+import { devInfra, type DoorClaimOnly, type PrekeyClaimOnly } from "@/variants/devInfra";
 import {
   deliveryRegistrar,
   NotWiredError,
@@ -290,8 +289,11 @@ interface AccountRelations {
   sealPrekeyBundle: PrekeyBundleSource;
   /** The signed prekey a contact's device serves now, read through its door. */
   servedSignedPrekey: ReturnType<typeof makeDoorServedSignedPrekey>;
-  /** One one-time prekey claimed through a contact's door, nothing kept. */
-  prekeyClaimOnly: ReturnType<typeof makeDoorPrekeyClaimOnly>;
+  /**
+   * One one-time prekey claimed through a contact's door, nothing kept: the development
+   * app's prekey drain only (`@variant/dev-infra`); `null` in the production app.
+   */
+  prekeyClaimOnly: PrekeyClaimOnly | null;
   publisher: DirectoryPublisher;
   /** Stops the directory publisher and the tier signal to the contacts. */
   stopPublisher: () => void;
@@ -926,7 +928,7 @@ export interface LocalFirstInfra {
   /**
    * The development build's prekey drain: ONE one-time prekey of
    * `pool` claimed from a contact's device through its door, and nothing kept —
-   * no roster judged, no bundle cached, no session (`makeDoorPrekeyClaimOnly`).
+   * no roster judged, no bundle cached, no session (`@variant/dev-infra`).
    * `drainPrekeys` refuses to run outside the development variant.
    */
   doorPrekeyClaimOnly: (
@@ -6993,10 +6995,11 @@ export async function createLocalFirstInfra(
         callPrekeyBundle: makeDoorPrekeyBundle({ ...doorKeys, doors: transportDoorSource(keeper) }),
         profileSignerKey: makeDoorSignerKey(contactDoorKeys),
         sealPrekeyBundle: makeDoorSealBundle(contactDoorKeys),
-        prekeyClaimOnly: makeDoorPrekeyClaimOnly({
-          caller: delivery.pool,
-          doors: transportDoorSource(keeper),
-        }),
+        prekeyClaimOnly:
+          devInfra.prekeyClaimOnly?.({
+            caller: delivery.pool,
+            doors: transportDoorSource(keeper),
+          }) ?? null,
         servedSignedPrekey: makeDoorServedSignedPrekey(contactDoorKeys),
         publisher,
         stopPublisher: (() => {
@@ -9386,7 +9389,10 @@ export async function createLocalFirstInfra(
     callDoors,
     doorPrekeyClaimOnly: (peerUserId, deviceId, pool) => {
       if (!accountRelations) throw new RelationsNotWiredError();
-      return accountRelations.prekeyClaimOnly(peerUserId, deviceId, pool);
+      const claim = accountRelations.prekeyClaimOnly;
+      // The production app has no drain, and no screen that would call this.
+      if (!claim) throw new Error("the prekey claim-only read is in the development app only");
+      return claim(peerUserId, deviceId, pool);
     },
     callInbox,
     groupCalls,

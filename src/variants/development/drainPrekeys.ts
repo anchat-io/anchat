@@ -28,7 +28,8 @@
 import pools from "@/data/crypto/v2/prekeyPools.json";
 import { ENV } from "@/config/env";
 import { RpcError } from "@/infrastructure/sync/types";
-import type { DoorClaimOnly, DoorKeyPool } from "@/infrastructure/delivery/deliveryPorts";
+import type { DoorKeyPool } from "@/infrastructure/delivery/deliveryPorts";
+import type { DoorClaimOnly } from "../devInfraTypes";
 
 /** Both pools a door serves and claims from (`servedPools` in door-keys). */
 export type DrainPool = DoorKeyPool;

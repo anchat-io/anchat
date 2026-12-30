@@ -35,14 +35,17 @@ export function startupMeasuring(): boolean {
 }
 
 export function startupMark(name: StartupMark): void {
+  // `__DEV__` read here, not through `startupMeasuring()`: the bundler folds it, so a release
+  // bundle holds no body for this function at all.
   // MUTATION: said in every build — a release build logs a line at every step of its start.
-  if (!startupMeasuring()) return;
-  try {
-    logger.info("startup.mark", { name, t_ms: Math.round(performance.now()) });
-  } catch (err) {
-    logger.warn("startup.mark_failed", {
-      name,
-      error: err instanceof Error ? err.message : String(err),
-    });
+  if (__DEV__) {
+    try {
+      logger.info("startup.mark", { name, t_ms: Math.round(performance.now()) });
+    } catch (err) {
+      logger.warn("startup.mark_failed", {
+        name,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 }

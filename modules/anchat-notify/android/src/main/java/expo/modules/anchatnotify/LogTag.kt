@@ -42,12 +42,6 @@ object LogTag {
   private const val CACHE_LIMIT = 64
   private const val HMAC = "HmacSHA256"
 
-  // Case 0 of tests/vectors/log-tag.json, for the debug self-test (log-tag-native-source.test.ts
-  // holds these equal to the JSON).
-  private const val SELFTEST_KEY_HEX = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-  private const val SELFTEST_ID = "53179d38-91f7-4714-8242-b02ceb97b3e6"
-  private const val SELFTEST_TAG = "#22dbaf777c"
-
   /** The key in memory and the tags made under it (see [TagKeySlot] for who waits on what). */
   private val slot = TagKeySlot(CACHE_LIMIT)
 
@@ -104,14 +98,6 @@ object LogTag {
       if (temp.exists() && !temp.delete()) throw IOException("could not delete ${temp.name}")
       if (target.exists() && !target.delete()) throw IOException("could not delete ${target.name}")
     }
-
-  /** The vectors' case 0 under this phone's javax.crypto: true when the tag is the vector's. */
-  fun selfTest(): Boolean {
-    val k = ByteArray(KEY_BYTES) { i ->
-      SELFTEST_KEY_HEX.substring(i * 2, i * 2 + 2).toInt(16).toByte()
-    }
-    return tag(k, SELFTEST_ID) == SELFTEST_TAG && tag(k, SELFTEST_ID.uppercase()) == SELFTEST_TAG
-  }
 
   /** The key from its file, or the word that says why there is none. Never makes one. */
   private fun load(ctx: Context): Loaded {

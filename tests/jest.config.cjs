@@ -31,6 +31,7 @@ module.exports = {
     // The build's developer tools, which Metro resolves per variant (scripts/metro-variants.cjs).
     // The suite runs as the development app (stubs/expo-constants.js), so the real ones.
     "^@variant/dev-tools$": resolve(APP, "src/variants/development/devTools.tsx"),
+    "^@variant/dev-infra$": resolve(APP, "src/variants/development/devInfra.ts"),
     // The pinned keys, which Metro resolves from the deployment's config overlay
     // (scripts/deployment-config.cjs). The suite reads the example overlay in
     // fixtures/config, whose keys are derived from fixed public seeds and pin

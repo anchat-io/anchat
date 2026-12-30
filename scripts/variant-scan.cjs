@@ -22,9 +22,17 @@ const SENTINEL = {
   production: "ANCHAT_VARIANT_SENTINEL_PRODUCTION",
 };
 
+/** The same, for the infrastructure hooks the composition root wires (`@variant/dev-infra`). */
+const INFRA_SENTINEL = {
+  development: "ANCHAT_VARIANT_INFRA_SENTINEL_DEVELOPMENT",
+  production: "ANCHAT_VARIANT_INFRA_SENTINEL_PRODUCTION",
+};
+
 /** What only the development app's tools hold: in no production bundle. */
 const DEVELOPMENT_ONLY = [
   SENTINEL.development,
+  INFRA_SENTINEL.development,
+  "door-claim-malformed",
   "dev-tools/",
   "drain-prekeys",
   "break-phone-store-key",
@@ -36,15 +44,15 @@ const DEVELOPMENT_ONLY = [
 ];
 
 /** The helpers of a Metro-served bundle (`if (__DEV__)`): in no release-mode bundle at all. */
-const DEBUG_ONLY = ["debugCallSignaling", "relayProbe"];
+const DEBUG_ONLY = ["debugCallSignaling", "relayProbe", "startup.mark"];
 
 const RULES = {
   development: {
-    required: [SENTINEL.development, "dev-tools/drain-prekeys"],
-    forbidden: [SENTINEL.production, ...DEBUG_ONLY],
+    required: [SENTINEL.development, INFRA_SENTINEL.development, "dev-tools/drain-prekeys"],
+    forbidden: [SENTINEL.production, INFRA_SENTINEL.production, ...DEBUG_ONLY],
   },
   production: {
-    required: [SENTINEL.production],
+    required: [SENTINEL.production, INFRA_SENTINEL.production],
     forbidden: [...DEVELOPMENT_ONLY, ...DEBUG_ONLY],
   },
 };
@@ -73,4 +81,12 @@ function judgeVariant(variant, files) {
   return findings;
 }
 
-module.exports = { SENTINEL, DEVELOPMENT_ONLY, DEBUG_ONLY, RULES, variantRulesFor, judgeVariant };
+module.exports = {
+  SENTINEL,
+  INFRA_SENTINEL,
+  DEVELOPMENT_ONLY,
+  DEBUG_ONLY,
+  RULES,
+  variantRulesFor,
+  judgeVariant,
+};

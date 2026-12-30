@@ -17,6 +17,10 @@ const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf8");
 
 const RING_KT =
   "modules/anchat-notify/android/src/main/java/expo/modules/anchatnotify/RingTrace.kt";
+const RING_WRITER_DEBUG_KT =
+  "modules/anchat-notify/android/src/debug/java/expo/modules/anchatnotify/RingTraceWriter.kt";
+const RING_WRITER_RELEASE_KT =
+  "modules/anchat-notify/android/src/release/java/expo/modules/anchatnotify/RingTraceWriter.kt";
 const RING_SWIFT = "modules/anchat-notify/ios/RingTrace.swift";
 const AUDIO_SWIFT = "modules/anchat-call-audio/ios/CallAudioSession.swift";
 
@@ -39,15 +43,15 @@ function releaseOnly(text: string): string {
 }
 
 describe("the ring trace", () => {
-  it("Android: append returns before any file call unless the build is debuggable", () => {
-    const append = body(read(RING_KT), "fun append(");
-    const gate = append.search(
-      /if \(\(ctx\.applicationInfo\.flags and ApplicationInfo\.FLAG_DEBUGGABLE\) == 0\) return/,
-    );
-    expect(gate).toBeGreaterThan(-1);
-    for (const fileCall of ["file(ctx)", "writeText(", "read("]) {
-      expect(append.indexOf(fileCall)).toBeGreaterThan(gate);
-    }
+  it("Android: append hands to the writer, which only the debug source set fills", () => {
+    const ring = read(RING_KT);
+    expect(ring).toMatch(/fun append\([^)]*\) =\s*RingTraceWriter\.append\(ctx, outcome, reason\)/);
+    // MUTATION: a file write in the main set — a release build keeps the times of its rings.
+    expect(ring).not.toMatch(/writeText\(/);
+    expect(read(RING_WRITER_DEBUG_KT)).toMatch(/writeText\(/);
+    const release = body(read(RING_WRITER_RELEASE_KT), "object RingTraceWriter");
+    expect(release).not.toMatch(/writeText|file\(|JSON/);
+    expect(release).toMatch(/fun append\([^)]*\) = Unit/);
   });
 
   it("Android: take still reads and deletes the file in any build", () => {

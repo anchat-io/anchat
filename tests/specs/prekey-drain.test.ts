@@ -15,12 +15,12 @@ import {
   type DrainPool,
 } from "@/variants/development/drainPrekeys";
 import { RpcError } from "@/infrastructure/sync/types";
+import { DoorKeysAccountMismatchError } from "@/infrastructure/delivery/deliveryPorts";
 import {
   DoorClaimMalformedError,
-  DoorKeysAccountMismatchError,
   makeDoorPrekeyClaimOnly,
-  type DoorClaimOnly,
-} from "@/infrastructure/delivery/deliveryPorts";
+} from "@/variants/development/prekeyClaimOnly";
+import type { DoorClaimOnly } from "@/variants/devInfra";
 import type { HeldDoor } from "@/infrastructure/delivery/interfaces";
 
 const ROOT = join(__dirname, "..", "..");
@@ -292,20 +292,24 @@ describe("the door claim keeps nothing (makeDoorPrekeyClaimOnly)", () => {
   it("is the door read's lowest layer: no verifier, no cache, no roster version", () => {
     // MUTATION: the claim routed through readDoorKeys — its verifier holds the
     // judged roster and its cache feeds the opener; the drain must store nothing.
-    const src = read("src/infrastructure/delivery/deliveryPorts.ts");
-    const body = src.slice(
-      src.indexOf("export function makeDoorPrekeyClaimOnly("),
-      src.indexOf("/** What a contact's door says of the device that signed its profile. */"),
-    );
+    const src = read("src/variants/development/prekeyClaimOnly.ts");
+    const body = src.slice(src.indexOf("export function makeDoorPrekeyClaimOnly("));
     expect(body.length).toBeGreaterThan(0);
     expect(body).not.toMatch(
       /readDoorKeys|verifyServedKeys|cache\.put|afterRosterVersion|introTokenFor/,
     );
     expect(body).toMatch(/readableDoorFor\(deps\.doors, peerUserId\)/);
     expect(body.match(/deps\.caller\.call\(/g)).toHaveLength(1);
-    // The composition hands it the socket pool and the door source, nothing else.
-    expect(read("src/infrastructure/CompositionRoot.ts")).toMatch(
-      /prekeyClaimOnly: makeDoorPrekeyClaimOnly\(\{\s*caller: delivery\.pool,\s*doors: transportDoorSource\(keeper\),\s*\}\)/,
+    // The composition hands it the socket pool and the door source, nothing else, and only
+    // when the development app's hooks carry it (`@variant/dev-infra`).
+    const root = read("src/infrastructure/CompositionRoot.ts");
+    expect(root).toMatch(
+      /prekeyClaimOnly:\s*devInfra\.prekeyClaimOnly\?\.\(\{\s*caller: delivery\.pool,\s*doors: transportDoorSource\(keeper\),\s*\}\) \?\? null/,
+    );
+    // MUTATION: the port back in the production code — the release bundle carries the drain's read.
+    expect(root).not.toMatch(/makeDoorPrekeyClaimOnly/);
+    expect(read("src/infrastructure/delivery/deliveryPorts.ts")).not.toMatch(
+      /makeDoorPrekeyClaimOnly|door-claim-malformed/,
     );
   });
 });

@@ -1,7 +1,6 @@
 package expo.modules.anchatnotify
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.util.Base64
 import android.util.Log
 import expo.modules.kotlin.exception.Exceptions
@@ -118,19 +117,9 @@ class AnchatNotifyModule : Module() {
         ?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
     }
 
-    // A debuggable build proves the ring seal on this phone at once:
-    // javax.crypto opens and re-seals the vectors' case 0. A release build does not run it.
-    OnCreate {
-      val info = appContext.reactContext?.applicationInfo
-      if (info != null && (info.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-        when (val outcome = RingSealSelfTest.run()) {
-          is RingSealSelfTest.Outcome.Passed -> Log.i(RING_TAG, "ring.selftest_ok")
-          is RingSealSelfTest.Outcome.Failed -> Log.e(RING_TAG, "ring.selftest_failed step=${outcome.step}")
-        }
-        // And the log tag: this phone's HMAC gives the vectors' case 0.
-        if (LogTag.selfTest()) Log.i(LOG_TAG_TAG, "log_tag.selftest_ok") else Log.e(LOG_TAG_TAG, "log_tag.selftest_failed")
-      }
-    }
+    // A debug build proves the ring seal and the log tag on this phone at once ([DebugChecks],
+    // the debug source set); a release build compiles an empty one.
+    OnCreate { DebugChecks.atModuleStart() }
   }
 
   private fun b64(text: String): ByteArray = try {
@@ -139,7 +128,8 @@ class AnchatNotifyModule : Module() {
     throw RingSeal.Failure.BadEnvelope("an argument is not base64")
   }
 
-  private companion object {
+  // Internal, not private: the debug source set's checks ([DebugChecks]) log under these tags.
+  internal companion object {
     const val RING_TAG = "AnchatRing"
     const val LOG_TAG_TAG = "AnchatLogTag"
 

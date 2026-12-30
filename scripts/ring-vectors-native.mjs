@@ -4,7 +4,7 @@
  * what is embedded equals the JSON (`--check`, exit 1 on a difference).
  *
  *   modules/anchat-notify/ios/RingSealSelfTest.swift
- *   modules/anchat-notify/android/src/main/java/expo/modules/anchatnotify/RingSealSelfTest.kt
+ *   modules/anchat-notify/android/src/debug/java/expo/modules/anchatnotify/RingSealSelfTest.kt
  *
  * The block between `// BEGIN ring-seal-vector` and `// END ring-seal-vector` is this script's: one
  * string map, the same keys in both languages, sorted. Neither file compiles under Node, so the check
@@ -24,7 +24,7 @@ const KEYS = join(ROOT, "tests/vectors/ring-key.json");
 export const SWIFT = join(ROOT, "modules/anchat-notify/ios/RingSealSelfTest.swift");
 export const KOTLIN = join(
   ROOT,
-  "modules/anchat-notify/android/src/main/java/expo/modules/anchatnotify/RingSealSelfTest.kt",
+  "modules/anchat-notify/android/src/debug/java/expo/modules/anchatnotify/RingSealSelfTest.kt",
 );
 const BEGIN = "// BEGIN ring-seal-vector";
 const END = "// END ring-seal-vector";
