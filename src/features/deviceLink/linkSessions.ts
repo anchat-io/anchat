@@ -53,6 +53,7 @@ import {
 } from "@/core/use-cases/deviceAdmission/answerJoinRequest";
 import { requestJoin } from "@/core/use-cases/deviceAdmission/joinAsNewDevice";
 import {
+  LinkRefusedError,
   offerLink,
   type LinkApprovalOutcome,
   type OfferLinkHandle,
@@ -66,6 +67,7 @@ import {
   type LinkedJoinEnd,
 } from "@/core/use-cases/deviceLink/acceptLink";
 import { verifyLinkedChain } from "@/core/use-cases/deviceLink/verifyLinkedChain";
+import { TokensExhaustedError } from "@/infrastructure/tokens/TokenWallet";
 import { linkAbortReason, type LinkTimer } from "@/core/use-cases/deviceLink/linkRelay";
 import { linkRelayRpc } from "@/infrastructure/deviceLink/linkRelayRpc";
 import { directoryWiring } from "@/infrastructure/directory/directoryWiring";
@@ -209,7 +211,20 @@ export function startLinkOffer(wallet: () => OfferWallet): void {
         return joinAdmissionOf({ rpc: getLocalFirstInfra().rpc });
       },
       async takeToken() {
-        return encodeIntroToken(await directoryWiring().tokens.take("link"));
+        try {
+          return encodeIntroToken(await directoryWiring().tokens.take("link"));
+        } catch (err) {
+          // The day's link codes used: this phone's own five, or the account's cap. Said with
+          // when the next day starts; any other failure stays the use case's
+          // `link-token-unavailable`.
+          if (err instanceof TokensExhaustedError) {
+            throw new LinkRefusedError({
+              reason: err.spent === "account" ? "link-tokens-spent-account" : "link-tokens-spent",
+              retryAtMs: err.nextIssueAtMs,
+            });
+          }
+          throw err;
+        }
       },
       stepUp: () => requireStepUp({ reason: "Link a new device" }),
       async readPhrase() {

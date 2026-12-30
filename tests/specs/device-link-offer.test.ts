@@ -11,6 +11,8 @@
  *     ephemeral key for this transcript;
  *   - the approval asked for exactly the device id and keys the HELLO named.
  */
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { runRngHealthCheck } from "@/data/crypto/rng/healthCheck";
 import * as core from "@/data/crypto/core";
 import { CURRENT_SUITE } from "@/data/crypto/v2/cipherSuite";
@@ -33,6 +35,7 @@ import {
   type LinkQr,
 } from "@/data/crypto/v2/deviceLink";
 import {
+  LinkRefusedError,
   offerLink,
   type LinkedDevicePin,
   type OfferLinkDeps,
@@ -656,5 +659,82 @@ describe("the new reasons are named, decoded and told", () => {
     ).toBe(
       "Your other phone couldn't check your account with the network. Nothing was sent. Start again.",
     );
+  });
+});
+
+describe("The day's link codes used are told as that, never as a connection problem", () => {
+  it.each(["link-tokens-spent", "link-tokens-spent-account"] as const)(
+    "%s from the token step: failed by that reason, with when the next day starts, no rendezvous",
+    async reason => {
+      // MUTATION: the named refusal flattened — a used day is told as a connection problem.
+      const w = world({
+        takeToken: async () => {
+          throw new LinkRefusedError({ reason, retryAtMs: 1_800_000_000_000 });
+        },
+      });
+      expect(await offerLink(w.deps, s => w.states.push(s)).done).toEqual({
+        kind: "failed",
+        reason,
+        peerReason: null,
+        retryAtMs: 1_800_000_000_000,
+      });
+      expect(w.relay.rendezvous.size).toBe(0);
+      expect(w.states.some(s => s.kind === "showing-qr")).toBe(false);
+    },
+  );
+
+  it("any other token failure is link-token-unavailable", async () => {
+    const w = world({
+      takeToken: async () => {
+        throw new Error("the issuance's proof did not verify");
+      },
+    });
+    expect(await offerLink(w.deps, s => w.states.push(s)).done).toEqual({
+      kind: "failed",
+      reason: "link-token-unavailable",
+      peerReason: null,
+    });
+  });
+
+  it("each is a reason, with its own registered code and the time on this phone's clock", () => {
+    const now = new Date(2026, 11, 30, 9, 0).getTime();
+    const later = new Date(2026, 11, 30, 14, 30).getTime();
+    const nextDay = new Date(2026, 11, 31, 2, 0).getTime();
+    const own = deviceLinkProblem("link-tokens-spent", null, "existing", later, now);
+    const account = deviceLinkProblem("link-tokens-spent-account", null, "existing", nextDay, now);
+    expect(isDeviceLinkReason("link-tokens-spent")).toBe(true);
+    expect(isDeviceLinkReason("link-tokens-spent-account")).toBe(true);
+    expect(own).toMatchObject({ code: "LNK-041", retryable: false });
+    expect(account).toMatchObject({ code: "LNK-042", retryable: false });
+    expect(ERROR_CODES["LNK-041"]).toBeDefined();
+    expect(ERROR_CODES["LNK-042"]).toBeDefined();
+    expect(own.message).toBe(
+      "This phone has no link codes left for today. Try again after 14:30, or show the code on another of your phones.",
+    );
+    expect(account.message).toBe(
+      "Your account has no link codes left for today. Try again tomorrow after 02:00.",
+    );
+    // No time known: "tomorrow".
+    expect(deviceLinkProblem("link-tokens-spent", null, "existing", null, now).message).toMatch(
+      /Try again tomorrow, or show the code on another of your phones\.$/,
+    );
+    // MUTATION: the old quota sentence kept — a connection failure told as five devices a day.
+    expect(deviceLinkProblem("link-token-unavailable", null, "existing")).toMatchObject({
+      code: "LNK-004",
+      message: "Couldn't prepare a link code. Check your connection and try again.",
+    });
+  });
+
+  it("the session maps the wallet's spent day to the two reasons, and nothing else to them", () => {
+    const src = fs.readFileSync(
+      path.join(__dirname, "..", "..", "src", "features", "deviceLink", "linkSessions.ts"),
+      "utf8",
+    );
+    const take = src.slice(src.indexOf("async takeToken()"), src.indexOf("stepUp:"));
+    // MUTATION: the bound read the other way round — this phone's day blamed on the account.
+    expect(take).toMatch(
+      /if \(err instanceof TokensExhaustedError\) \{\s*throw new LinkRefusedError\(\{\s*reason: err\.spent === "account" \? "link-tokens-spent-account" : "link-tokens-spent",\s*retryAtMs: err\.nextIssueAtMs,/,
+    );
+    expect(take).toMatch(/throw err;/);
   });
 });

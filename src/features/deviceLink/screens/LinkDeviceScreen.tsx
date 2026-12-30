@@ -171,10 +171,12 @@ export default function LinkDeviceScreen() {
             deviceLinkProblem(state.reason, state.peerReason, "existing", state.retryAtMs ?? null),
           )}
         </Text>
-        {/* A join the account cannot take now (the day's quota, another phone waiting) is not
-            ended by starting again. */}
+        {/* A join the account cannot take now (the day's quota, another phone waiting, the day's
+            link codes used) is not ended by starting again. */}
         {state.reason !== "link-not-member" &&
           state.reason !== "link-join-quota" &&
+          state.reason !== "link-tokens-spent" &&
+          state.reason !== "link-tokens-spent-account" &&
           state.reason !== "link-join-pending" &&
           state.reason !== "link-no-phrase" &&
           state.reason !== "link-device-limit" &&

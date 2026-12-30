@@ -310,20 +310,4 @@ describe("the account's own records", () => {
       db.prepare(`SELECT SUM(tokens) AS t FROM intro_issued WHERE user_id = 'alice'`).get(),
     ).toEqual({ t: 100 });
   });
-
-  it("counts the devices that stand: not lapsed, not revoked", () => {
-    const cred = db.prepare(
-      `INSERT INTO device_credentials (user_id, device_id, ed25519_pub, x25519_pub, mlkem_pub, account_sig, created_at, expires_at)
-       VALUES ('alice', ?, 'e', 'x', 'm', 's', 't', ?)`,
-    );
-    cred.run("ios-a", "2999-01-01T00:00:00.000Z");
-    cred.run("pixel", "2999-01-01T00:00:00.000Z");
-    cred.run("old", "2001-01-01T00:00:00.000Z");
-    cred.run("gone", "2999-01-01T00:00:00.000Z");
-    db.prepare(
-      `INSERT INTO revoked_devices (user_id, device_id, revoked_at) VALUES ('alice', 'gone', 't')`,
-    ).run();
-    // MUTATION: lapsed or revoked devices counted — every share shrinks for a phone that cannot ask.
-    expect(db.prepare(sqlOf("intro-issue")["standing devices"]).get("alice")).toEqual({ n: 2 });
-  });
 });

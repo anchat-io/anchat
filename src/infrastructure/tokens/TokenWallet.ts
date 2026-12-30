@@ -10,14 +10,12 @@
  * `verifyHandle` takes it, so the checks a screen runs never spend the searches.
  *
  * ISSUANCE (`intro.issue { purpose, key_epoch, blinded }`, account plane). INTRO
- * (FREE 20, PREMIUM and VIP 60, `oh.IntroTokensPerDay`), LOOKUP (25)
- * and VERIFY (30, every tier alike) are PER DEVICE: each
- * device its own figure a UTC day, a device linked during the day included, the
- * account capped at that × the device limit over all its devices' issuance of the
- * day (removed devices included). LINK (5) is the ACCOUNT's day, SHARED among its
- * active devices: each device is issued its own share (ceil(budget / active roster
- * devices), the account's total capped). Either way a device is issued, keyed per
- * device, one batch of exactly what is left of its figure. The server states it
+ * (FREE 20, PREMIUM and VIP 60, `oh.IntroTokensPerDay`), LOOKUP (25), VERIFY (30)
+ * and LINK (5), the last three every tier alike, are all PER DEVICE: each device its
+ * own figure a UTC day, a device linked during the day included, the account capped
+ * at that × the device limit over all its devices' issuance of the day (removed
+ * devices included). A device is issued, keyed per device, one batch of exactly what
+ * is left of its figure. The server states it
  * (`expected`); the device does not compute it. The server proves the batch under the
  * purpose's pinned root tweaked by the month (RFC 9497 POPRF, `introToken.ts`), and
  * answers the SAME request again with the answer it first gave (a client write keyed
@@ -90,10 +88,9 @@ import type { SqlArg, Tx } from "@/infrastructure/db";
 import { logger } from "@/infrastructure/logger";
 
 /**
- * The day's budget per purpose and tier, ONE DEVICE's for intro (per device),
- * lookup and verify (per device), the
- * ACCOUNT's for link (five device links a day per account, any tier;
- * `oh.LinkTokensPerDay`). A link token is issued in the daily batch like the
+ * The day's budget per purpose and tier, ONE DEVICE's for every purpose (link:
+ * `oh.LinkTokensPerDevicePerDay`, any tier; the links actually made are bounded by
+ * the account plane's join quota, not by these). A link token is issued in the daily batch like the
  * others, never at the moment a link starts: an issuance followed a second later
  * by a relay `open` would tie the rendezvous to the account, which is what the
  * blind token is for.
@@ -104,6 +101,7 @@ export const TOKEN_DAILY_BUDGET: Record<TokenPurpose, Record<Tier, number>> = {
   // Per DEVICE: `oh.LookupTokensPerDevicePerDay`, `oh.VerifyTokensPerDevicePerDay`.
   lookup: { FREE: 25, PREMIUM: 25, VIP: 25 },
   verify: { FREE: 30, PREMIUM: 30, VIP: 30 },
+  // Per DEVICE: `oh.LinkTokensPerDevicePerDay`.
   link: { FREE: 5, PREMIUM: 5, VIP: 5 },
 };
 

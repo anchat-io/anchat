@@ -25,44 +25,38 @@
 // account took n tokens today, and cannot tell which redemption
 // (mailbox-deposit) spends which of them.
 //
-// THE BUDGET, two rules (budgetRule):
-//
-//   - PER DEVICE (intro, lookup, verify): each device may take its own figure a
-//     UTC day — intro FREE 20, PREMIUM and VIP 60 (oh.IntroTokensPerDay, the
-//     tier read strictly), lookup 25 and verify 30 every tier alike
-//     (oh.LookupTokensPerDevicePerDay, oh.VerifyTokensPerDevicePerDay) — a device linked during the day included, the same day. The
-//     account takes at most that figure × oh.WireMaxDevicesPerAccount (the
-//     device limit: intro 100 / 300, lookup 125, verify 150) over ALL its rows
-//     of the day, removed devices included: a removal never starves the others,
-//     and a link → Forget → link cycle cannot pass the account's cap. The
-//     standing count is not read into these.
-//   - SHARED (link): 5 a day for every tier (oh.LinkTokensPerDay).
-//     The day's budget is the ACCOUNT's, shared by its devices: each standing
-//     device (the AnChat device the session is bound to, as a mailbox is) may
-//     take at most ceil(budget / devices that stand) a day, and the account's
-//     total never exceeds the budget. A device removed during the day keeps its
-//     rows: the others' shares grow with the count, never past what is left of
-//     the total.
+// THE BUDGET, one rule for every purpose (budgetRule): PER DEVICE. Each device
+// may take its own figure a UTC day — intro FREE 20, PREMIUM and VIP 60
+// (oh.IntroTokensPerDay, the tier read strictly), lookup 25, verify 30 and link
+// 5 every tier alike (oh.LookupTokensPerDevicePerDay,
+// oh.VerifyTokensPerDevicePerDay, oh.LinkTokensPerDevicePerDay) — a device
+// linked during the day included, the same day. The account takes at most that
+// figure × oh.WireMaxDevicesPerAccount (the device limit: intro 100 / 300,
+// lookup 125, verify 150, link 25) over ALL its rows of the day, removed devices
+// included: a removal never starves the others, and a link → Forget → link cycle
+// cannot pass the account's cap. No device's day is another's: the first device
+// to ask never takes a sibling's link codes. What limits the links actually made
+// is the account plane's join quota, never these tokens, which pay for the
+// anonymous relay only.
 //
 // Counted per (account, device, purpose, day). The server learns nothing it did
 // not know: the session's device and the roster. The request must ask for
-// exactly what is left of this device's figure (min(share − device_today,
+// exactly what is left of this device's figure (min(figure − device_today,
 // account cap − account_today)): the whole of it the first time, a top-up after
-// an upgrade or a removal. A count that differs is INTRO_COUNT_MISMATCH with the
+// an upgrade. A count that differs is INTRO_COUNT_MISMATCH with the
 // count expected; nothing left is the same code with the reason `issued_today`,
 // the wait to the next UTC day, and which bound is spent (`spent`): "device",
-// this device's own figure, or "account", the account's day (its cap, or a
-// shared day's total) — two facts, never one answer.
+// this device's own figure, or "account", the account's cap — two facts, never
+// one answer.
 //
 // A CLIENT WRITE: the same request sent again — a
 // lost answer — gets the answer it was first given, so a lost answer never
 // loses the day's tokens. Its key is the day and the digest of the blinded
 // elements (a top-up the same day is another request, with other elements);
-// the commit holds the bounds it was judged within (guard): a per-device day
-// commits only while this device's count + n stays within its figure and the
-// account's count + n within its cap, as the commit finds them, so two devices
-// refilling at once under the cap are both issued and nothing passes either
-// bound; a shared day commits only on the counts its share was read from. A
+// the commit holds the bounds it was judged within (guard): it commits only
+// while this device's count + n stays within its figure and the account's
+// count + n within its cap, as the commit finds them, so two devices refilling
+// at once under the cap are both issued and nothing passes either bound. A
 // batch the guard holds back is INTRO_COUNT_MISMATCH `issued_concurrently`. The intro ROOT's public key is recorded at the
 // month's first issuance (`intro_keys`, keyed by the month): which root the
 // month's intro tokens were issued under, so a seed rotation is visible month by
@@ -94,18 +88,7 @@ const (
 	// device removed since included.
 	accountIssuedSQL = `SELECT COALESCE(SUM(tokens), 0) AS tokens FROM intro_issued
 	 WHERE user_id = ? AND day = ? AND purpose = ?`
-	// standingDevicesSQL: the account's devices that stand — a credential not
-	// lapsed (the database clock, as DeviceStanding judges it) and not revoked.
-	standingDevicesSQL = `SELECT COUNT(*) AS n FROM device_credentials c
-	 WHERE c.user_id = ?
-	   AND c.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-	   AND NOT EXISTS (SELECT 1 FROM revoked_devices r WHERE r.user_id = c.user_id AND r.device_id = c.device_id)`
-	// sharedGuardSQL (a shared day: link): the two counts the request was
-	// judged on still stand. A share is ceil(budget / devices) judged on the
-	// counts read, so a commit holds them exactly.
-	sharedGuardSQL = `COALESCE((SELECT SUM(tokens) FROM intro_issued WHERE user_id = ? AND device_id = ? AND day = ? AND purpose = ?), 0) = ?
-	 AND COALESCE((SELECT SUM(tokens) FROM intro_issued WHERE user_id = ? AND day = ? AND purpose = ?), 0) = ?`
-	// perDeviceGuardSQL (intro, lookup, verify): the batch still fits both
+	// perDeviceGuardSQL: the batch still fits both
 	// bounds as the commit finds them — this device's count + n within its
 	// figure, the account's count + n within its cap. Not the counts read: a
 	// sibling device that committed meanwhile, the account still under its cap,
@@ -223,26 +206,21 @@ func main() {
 	var devCount, accCount []struct {
 		Tokens int `json:"tokens"`
 	}
-	var devices []struct {
-		N int `json:"n"`
-	}
 	if err := oh.DBQueryBatchInto([]oh.DBOp{
 		oh.Query(deviceIssuedSQL, caller, deviceID, day, req.Purpose),
 		oh.Query(accountIssuedSQL, caller, day, req.Purpose),
-		oh.Query(standingDevicesSQL, caller),
-	}, []interface{}{&devCount, &accCount, &devices}); err != nil {
+	}, []interface{}{&devCount, &accCount}); err != nil {
 		oh.AckDBError("intro-issue: step:issued_read", err)
 		return
 	}
-	if len(devCount) != 1 || len(accCount) != 1 || len(devices) != 1 || devices[0].N < 1 {
-		// The caller's own device stands (RequireOwnActiveDevice), so the
-		// roster counts at least it: anything else is a read that did not answer.
+	if len(devCount) != 1 || len(accCount) != 1 {
+		// Each sum answers one row, 0 when none: anything else is a read that did not answer.
 		oh.LogError("intro-issue: step:issued_read malformed")
 		oh.AckError("STORAGE_ERROR", "the day's counts could not be read", true)
 		return
 	}
 	deviceAlready, accountAlready := devCount[0].Tokens, accCount[0].Tokens
-	expected, spent := deviceShareLeft(rule, devices[0].N, deviceAlready, accountAlready)
+	expected, spent := deviceShareLeft(rule, deviceAlready, accountAlready)
 	if expected <= 0 {
 		oh.AckReason("INTRO_COUNT_MISMATCH", "issued_today", true, map[string]interface{}{
 			"expected": 0, "retry_after": oh.SecondsToNextUTCDay(nowMs), "spent": spent})
@@ -284,16 +262,10 @@ func main() {
 		 ON CONFLICT(key_epoch) DO NOTHING`,
 			append([]interface{}{current, base64.StdEncoding.EncodeToString(key.publicKey[:]), nowMin}, applied.Args...)...))
 	}
-	// The commit holds the bounds the batch was judged within: a per-device
-	// day by its two limits, a shared day by the counts its share was read from.
-	var guard oh.Cond
-	if rule.perDevice != 0 {
-		guard = oh.Cond{SQL: perDeviceGuardSQL, Args: []interface{}{caller, deviceID, day, req.Purpose, len(blinded), rule.perDevice,
-			caller, day, req.Purpose, len(blinded), rule.account}}
-	} else {
-		guard = oh.Cond{SQL: sharedGuardSQL, Args: []interface{}{caller, deviceID, day, req.Purpose, deviceAlready,
-			caller, day, req.Purpose, accountAlready}}
-	}
+	// The commit holds the bounds the batch was judged within: this device's
+	// figure and the account's cap, as the commit finds them.
+	guard := oh.Cond{SQL: perDeviceGuardSQL, Args: []interface{}{caller, deviceID, day, req.Purpose, len(blinded), rule.perDevice,
+		caller, day, req.Purpose, len(blinded), rule.account}}
 	w.Commit(oh.Write{
 		Guard:  guard,
 		Change: change,
@@ -302,10 +274,8 @@ func main() {
 	}), oh.Refused("INTRO_COUNT_MISMATCH", "issued_concurrently"))
 }
 
-// budgetRule is a purpose's day. account is the most the account takes over
-// all its devices; perDevice, when not 0, the most one device takes (intro,
-// lookup, verify), and when 0 the account's day is shared by its standing
-// devices (link).
+// budgetRule is a purpose's day: perDevice, the most one device takes; account,
+// the most the account takes over all its devices.
 type budgetRule struct {
 	account   int
 	perDevice int
@@ -320,8 +290,7 @@ func perDeviceRule(n int) budgetRule {
 
 // dayBudget is the day's rule of a purpose: an intro token's per device by the
 // caller's tier (read strictly: a failed read is said, retryable, never FREE),
-// a lookup or verify token's per device, every tier alike; a link token's the
-// same for every tier, shared. An unknown purpose is refused (main refuses it
+// a lookup, verify or link token's per device, every tier alike. An unknown purpose is refused (main refuses it
 // first). On a failure it has answered.
 func dayBudget(caller, purpose string) (budgetRule, bool) {
 	switch purpose {
@@ -330,7 +299,9 @@ func dayBudget(caller, purpose string) (budgetRule, bool) {
 	case oh.TokenPurposeVerify:
 		return perDeviceRule(oh.VerifyTokensPerDevicePerDay), true
 	case oh.TokenPurposeLink:
-		return budgetRule{account: oh.LinkTokensPerDay}, true
+		// MUTATION: the account's day shared again — the first device to ask takes every
+		// sibling's link codes, and a phone linked later that day cannot show one.
+		return perDeviceRule(oh.LinkTokensPerDevicePerDay), true
 	case oh.TokenPurposeIntro:
 		tier, ok := oh.ResolveTierStrict(caller)
 		if !ok {
@@ -350,16 +321,11 @@ const (
 )
 
 // deviceShareLeft is how many tokens of a purpose this device may take now:
-// what is left of its figure (its own per-device figure, or its share of a
-// shared day, ceil(account / devices)), and never more than what is left of
-// the account's day. spent names the bound that holds it: spentAccount when the
-// account's day is what limits it (or is spent too), else spentDevice.
-func deviceShareLeft(rule budgetRule, devices, deviceAlready, accountAlready int) (left int, spent string) {
-	share := rule.perDevice
-	if share == 0 {
-		share = (rule.account + devices - 1) / devices
-	}
-	left, spent = share-deviceAlready, spentDevice
+// what is left of its own figure, and never more than what is left of the
+// account's cap. spent names the bound that holds it: spentAccount when the
+// account's cap is what limits it (or is spent too), else spentDevice.
+func deviceShareLeft(rule budgetRule, deviceAlready, accountAlready int) (left int, spent string) {
+	left, spent = rule.perDevice-deviceAlready, spentDevice
 	if rest := rule.account - accountAlready; rest < left || rest <= 0 {
 		left, spent = rest, spentAccount
 	}

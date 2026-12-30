@@ -18,9 +18,11 @@ package oramahost
 // rendezvous.
 const TokenPurposeLink = "link"
 
-// LinkTokensPerDay is the day's link-token budget of an account, every tier
-// alike (five links a day; the device limit is five).
-const LinkTokensPerDay = 5
+// LinkTokensPerDevicePerDay is what each device may be issued of link tokens a
+// UTC day, every tier alike; the account is capped at that × the device limit
+// (intro-issue). The links actually made are bounded by the account plane's
+// join quota, not by these.
+const LinkTokensPerDevicePerDay = 5
 
 // LinkRedeemableEpoch reports whether a link token of `epoch` may open a
 // rendezvous at `ms`: issued this month or the last, the intro tokens' rule.

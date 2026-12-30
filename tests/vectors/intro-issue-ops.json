@@ -10,19 +10,9 @@
     "sql": "SELECT COALESCE(SUM(tokens), 0) AS tokens FROM intro_issued\n\t WHERE user_id = ? AND day = ? AND purpose = ?"
   },
   {
-    "name": "standing devices",
-    "kind": "query",
-    "sql": "SELECT COUNT(*) AS n FROM device_credentials c\n\t WHERE c.user_id = ?\n\t   AND c.expires_at \u003e strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n\t   AND NOT EXISTS (SELECT 1 FROM revoked_devices r WHERE r.user_id = c.user_id AND r.device_id = c.device_id)"
-  },
-  {
     "name": "guard (per device)",
     "kind": "term",
     "sql": "COALESCE((SELECT SUM(tokens) FROM intro_issued WHERE user_id = ? AND device_id = ? AND day = ? AND purpose = ?), 0) + ? \u003c= ?\n\t AND COALESCE((SELECT SUM(tokens) FROM intro_issued WHERE user_id = ? AND day = ? AND purpose = ?), 0) + ? \u003c= ?"
-  },
-  {
-    "name": "guard (shared)",
-    "kind": "term",
-    "sql": "COALESCE((SELECT SUM(tokens) FROM intro_issued WHERE user_id = ? AND device_id = ? AND day = ? AND purpose = ?), 0) = ?\n\t AND COALESCE((SELECT SUM(tokens) FROM intro_issued WHERE user_id = ? AND day = ? AND purpose = ?), 0) = ?"
   },
   {
     "name": "count issued",

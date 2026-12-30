@@ -1356,7 +1356,7 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
   },
   "LNK-004": {
     summary:
-      "No link token: today's 5 are used, the issuance failed, or the relay refused the token",
+      "No link token could be had: the issuance or its proof failed, the network, or the relay refused the token",
     where: "deviceLink (link-token-unavailable)",
   },
   "LNK-005": {
@@ -1509,6 +1509,15 @@ export const ERROR_CODES: Record<string, { summary: string; where: string }> = {
     summary:
       "The existing phone left the link before the grant (its header back, the screen closed): its abort says link-cancelled. Shown on the new phone only",
     where: "deviceLink (link-cancelled)",
+  },
+  "LNK-041": {
+    summary: "This phone's link codes for the day are used (5 a device a UTC day)",
+    where: "deviceLink (link-tokens-spent)",
+  },
+  "LNK-042": {
+    summary:
+      "The account's link codes for the day are used (its cap over every device's issuance of the UTC day, removed devices included)",
+    where: "deviceLink (link-tokens-spent-account)",
   },
 };
 
@@ -4195,6 +4204,28 @@ export function deviceLinkProblem(
   if (reason === "link-device-limit") {
     return { message: deviceLimitText(), code: "LNK-002", retryable: false };
   }
+  // The day's link codes used: this phone's own, or the account's; with when the next day
+  // starts on this phone's clock.
+  if (reason === "link-tokens-spent") {
+    return {
+      message: `This phone has no link codes left for today. Try again ${joinQuotaWhen(
+        retryAtMs,
+        nowMs,
+      )}, or show the code on another of your phones.`,
+      code: "LNK-041",
+      retryable: false,
+    };
+  }
+  if (reason === "link-tokens-spent-account") {
+    return {
+      message: `Your account has no link codes left for today. Try again ${joinQuotaWhen(
+        retryAtMs,
+        nowMs,
+      )}.`,
+      code: "LNK-042",
+      retryable: false,
+    };
+  }
   // The join quota: on the existing phone with the time the oldest request leaves the day;
   // on the new phone (a peer reason, no time) "tomorrow".
   if (
@@ -4300,8 +4331,7 @@ const DEVICE_LINK_MESSAGES: Record<string, { code: string; message: string }> = 
   },
   "link-token-unavailable": {
     code: "LNK-004",
-    message:
-      "You can link up to 5 devices a day. Try again tomorrow, or later today if this was a connection problem.",
+    message: "Couldn't prepare a link code. Check your connection and try again.",
   },
   "link-join-pending": {
     code: "LNK-038",

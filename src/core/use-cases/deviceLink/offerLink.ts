@@ -130,7 +130,11 @@ export interface OfferLinkDeps {
    * `link-admission-unavailable`.
    */
   recheckBeforeGrant(signal: AbortSignal): Promise<LinkRefusal | null>;
-  /** One blind link token; throws when none can be had (`link-token-unavailable`). */
+  /**
+   * One blind link token. Throws a `LinkRefusedError` when the day's link codes are used
+   * (`link-tokens-spent`, `link-tokens-spent-account`, with when the next day starts); anything
+   * else it throws is `link-token-unavailable`.
+   */
   takeToken(): Promise<LinkTokenWire>;
   /** Step-up authentication: true when passed. */
   stepUp(): Promise<boolean>;
@@ -186,8 +190,11 @@ export interface OfferLinkHandle {
   done: Promise<OfferState>;
 }
 
-/** A refusal the network named, with when it may succeed. */
-class LinkRefusedError extends DeviceLinkError {
+/**
+ * A refusal the network named, with when it may succeed. `takeToken` throws it for a day's
+ * link codes used (this phone's, or the account's), with the next day's start.
+ */
+export class LinkRefusedError extends DeviceLinkError {
   constructor(readonly refusal: LinkRefusal) {
     super(refusal.reason);
     this.name = "LinkRefusedError";
@@ -304,6 +311,8 @@ async function run(
     try {
       token = await deps.takeToken();
     } catch (err) {
+      // MUTATION: the named refusal flattened — a used day is told as a connection problem.
+      if (err instanceof LinkRefusedError) throw err;
       deps.log("token_failed", { error: err instanceof Error ? err.message : String(err) });
       throw new DeviceLinkError("link-token-unavailable");
     }

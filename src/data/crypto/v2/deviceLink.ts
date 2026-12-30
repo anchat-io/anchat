@@ -118,6 +118,11 @@ export type DeviceLinkReason =
   | "link-not-member"
   | "link-device-limit"
   | "link-no-phrase"
+  // This phone's link codes for the day are used (its own five), or the account's day is
+  // (its cap, devices added and removed many times today); both before any rendezvous.
+  | "link-tokens-spent"
+  | "link-tokens-spent-account"
+  // The token could not be had otherwise: the network, the proof, the relay's refusal.
   | "link-token-unavailable"
   // A's question to the network, before the QR and again right before the grant: a join request made now would be refused — another device's request is open
   // (`join_pending`), or today's join requests are used (`join_quota`) — or the question could
@@ -188,6 +193,8 @@ export const DEVICE_LINK_REASONS: readonly DeviceLinkReason[] = [
   "link-not-member",
   "link-device-limit",
   "link-no-phrase",
+  "link-tokens-spent",
+  "link-tokens-spent-account",
   "link-token-unavailable",
   "link-join-quota",
   "link-join-pending",

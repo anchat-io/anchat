@@ -59,12 +59,12 @@ func bodyFor(purpose string, epoch int, blinded []string) string {
 
 // account scripts a finished caller of `tier`, on the standing device ios-a,
 // the account's only device, that was issued `already` today.
-func account(tier string, already int) { devices(tier, already, already, 1) }
+func account(tier string, already int) { devices(tier, already, already) }
 
-// devices scripts a finished caller of `tier` on the standing device ios-a,
-// with `n` standing devices on the account: this device took `mine` today and
-// the account `all`.
-func devices(tier string, mine, all, n int) {
+// devices scripts a finished caller of `tier` on the standing device ios-a:
+// this device took `mine` today and the account `all` (its other devices,
+// removed ones included). How many devices stand is never read.
+func devices(tier string, mine, all int) {
 	oh.CallerOfDevice()
 	oh.Host.ClockMs = clock
 	oh.Host.Secrets[oh.IntroSeedSecret] = strings.Repeat("ab", 32)
@@ -75,13 +75,12 @@ func devices(tier string, mine, all, n int) {
 		subs = `{"rows":[{"tier":"` + tier + `"}]}`
 	}
 	oh.Host.QueryResults = append(oh.Host.QueryResults, oh.NoRecord, `{"rows":[{"preferences":""}]}`, subs)
-	oh.Host.BatchResults = append(oh.Host.BatchResults, counts(mine, all, n))
+	oh.Host.BatchResults = append(oh.Host.BatchResults, counts(mine, all))
 	oh.Host.TxResults = []string{oh.TxAuto}
 }
 
-func counts(mine, all, n int) string {
-	return oh.BatchOf([]map[string]interface{}{{"tokens": mine}}, []map[string]interface{}{{"tokens": all}},
-		[]map[string]interface{}{{"n": n}})
+func counts(mine, all int) string {
+	return oh.BatchOf([]map[string]interface{}{{"tokens": mine}}, []map[string]interface{}{{"tokens": all}})
 }
 
 func TestIssue_aFullDaysBatchEvaluatedAndRecorded(t *testing.T) {
@@ -261,9 +260,7 @@ func TestIssue_vector(t *testing.T) {
 	oh.CheckOpsVector(t, "intro-issue-ops.json", []oh.OpsVectorEntry{
 		{Name: "this device today", Kind: "query", SQL: deviceIssuedSQL},
 		{Name: "the account today", Kind: "query", SQL: accountIssuedSQL},
-		{Name: "standing devices", Kind: "query", SQL: standingDevicesSQL},
 		{Name: "guard (per device)", Kind: "term", SQL: perDeviceGuardSQL},
-		{Name: "guard (shared)", Kind: "term", SQL: sharedGuardSQL},
 		{Name: "count issued", Kind: "exec", SQL: oh.SQLOf(ops, "INSERT INTO intro_issued")},
 		{Name: "month's key", Kind: "exec", SQL: oh.SQLOf(ops, "INSERT INTO intro_keys")},
 	})
@@ -321,9 +318,9 @@ func TestIssue_aSecondDeviceTheSameDayTakesItsWholeDay(t *testing.T) {
 	}{{"FREE", 20}, {"PREMIUM", 60}, {"VIP", 60}} {
 		// The account's other device took its whole day; this one, linked later
 		// the same day, has taken nothing.
-		devices(c.tier, 0, c.per, 2)
-		// MUTATION: the shared rule kept for intro — ceil(budget / 2), capped at
-		// the budget: a phone linked after the first drew its day gets 0.
+		devices(c.tier, 0, c.per)
+		// MUTATION: a shared rule for intro — the budget split among the devices:
+		// a phone linked after the first drew its day gets 0.
 		out := oh.RunMain(t, main, body(202611, blindedList(c.per, 1)))
 		if !strings.Contains(out, `"ok":true`) || len(derived) != 1 {
 			t.Fatalf("%s: the second device's own %d: %s", c.tier, c.per, out)
@@ -340,8 +337,8 @@ func TestIssue_aSecondDeviceTheSameDayTakesItsWholeDay(t *testing.T) {
 			t.Fatalf("%s: both bounds guarded: %s, want %s", c.tier, got, want)
 		}
 	}
-	// The standing count changes nothing: five devices, each its whole day.
-	devices("FREE", 0, 0, 5)
+	// No device count is read: every device takes its whole day.
+	devices("FREE", 0, 0)
 	if out := oh.RunMain(t, main, body(202611, blindedList(4, 1))); !strings.Contains(out, `"expected":20`) {
 		t.Fatalf("not a fifth of the day: %s", out)
 	}
@@ -350,7 +347,7 @@ func TestIssue_aSecondDeviceTheSameDayTakesItsWholeDay(t *testing.T) {
 func TestIssue_aRemovedDevicesIntroTokensCountTowardTheAccountCap(t *testing.T) {
 	// FREE: the account's cap is 20 × 5 = 100. Devices linked and removed today
 	// took 90 of it; one device stands, and has taken nothing.
-	devices("FREE", 0, 90, 1)
+	devices("FREE", 0, 90)
 	out := oh.RunMain(t, main, body(202611, blindedList(20, 1)))
 	// MUTATION: the account's rows unread (or only the standing devices') — a
 	// link → Forget → link cycle takes the day again and again.
@@ -359,7 +356,7 @@ func TestIssue_aRemovedDevicesIntroTokensCountTowardTheAccountCap(t *testing.T) 
 		t.Fatalf("ten left of the account's hundred: %s", out)
 	}
 	// PREMIUM: 60 × 5 = 300.
-	devices("PREMIUM", 0, 290, 2)
+	devices("PREMIUM", 0, 290)
 	if out := oh.RunMain(t, main, body(202611, blindedList(60, 1))); !strings.Contains(out, `"expected":10`) {
 		t.Fatalf("ten left of the account's three hundred: %s", out)
 	}
@@ -368,7 +365,7 @@ func TestIssue_aRemovedDevicesIntroTokensCountTowardTheAccountCap(t *testing.T) 
 func TestIssue_aSpentDayIsRefusedNamingWhichBound(t *testing.T) {
 	// The account's cap is spent (by devices removed since), this device's own
 	// day is not.
-	devices("FREE", 0, 20*oh.WireMaxDevicesPerAccount, 1)
+	devices("FREE", 0, 20*oh.WireMaxDevicesPerAccount)
 	out := oh.RunMain(t, main, body(202611, blindedList(1, 1)))
 	// MUTATION: one representation for both — the account's cap said as this
 	// device's day, or not said at all.
@@ -378,39 +375,49 @@ func TestIssue_aSpentDayIsRefusedNamingWhichBound(t *testing.T) {
 		t.Fatalf("the account's cap is spent, by name: %s", out)
 	}
 	// This device's day is spent, the account has more left.
-	devices("FREE", 20, 40, 3)
+	devices("FREE", 20, 40)
 	out = oh.RunMain(t, main, body(202611, blindedList(1, 1)))
 	if !strings.Contains(out, `"reason":"issued_today"`) || !strings.Contains(out, `"spent":"device"`) ||
 		!strings.Contains(out, `"retry_after":3600`) || len(derived) != 0 {
 		t.Fatalf("this device's day is spent, by name: %s", out)
 	}
 	// Both at once: the account's cap is what holds it.
-	devices("PREMIUM", 60, 300, 1)
+	devices("PREMIUM", 60, 300)
 	if out := oh.RunMain(t, main, body(202611, blindedList(1, 1))); !strings.Contains(out, `"spent":"account"`) {
 		t.Fatalf("both spent: the account's cap is named: %s", out)
 	}
 }
 
-// Link tokens keep the shared rule: five a day for the account.
-func TestIssue_linkTokensStayShared(t *testing.T) {
-	devices("FREE", 0, 0, 2)
-	// MUTATION: link moved to the per-device rule with intro — a 5-device account
-	// takes 25 device links a day.
-	if out := oh.RunMain(t, main, bodyFor("link", 202611, blindedList(5, 1))); !strings.Contains(out, `"expected":3`) {
-		t.Fatalf("half of five, rounded up: %s", out)
+// Link tokens are per DEVICE like the others: each device five a day, the
+// account capped at 25 over all its rows of the day, removed devices included.
+func TestIssue_linkTokensArePerDeviceWithTheAccountCapped(t *testing.T) {
+	// Another device of the account took its five today: this one, linked later
+	// the same day, still takes its own five.
+	devices("FREE", 0, 5)
+	// MUTATION: the account's day shared again — the first device to ask takes
+	// every sibling's link codes, and a phone linked later that day shows none.
+	if out := oh.RunMain(t, main, bodyFor("link", 202611, blindedList(5, 1))); !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("a second device's own five: %s", out)
 	}
-	devices("FREE", 0, 5, 1)
-	if out := oh.RunMain(t, main, bodyFor("link", 202611, blindedList(1, 1))); !strings.Contains(out, `"spent":"account"`) {
-		t.Fatalf("the account's five are spent: %s", out)
-	}
-	devices("FREE", 3, 3, 2)
+	devices("FREE", 5, 5)
 	if out := oh.RunMain(t, main, bodyFor("link", 202611, blindedList(1, 1))); !strings.Contains(out, `"spent":"device"`) {
-		t.Fatalf("this device's share is spent: %s", out)
+		t.Fatalf("this device's five are spent: %s", out)
+	}
+	// The account's cap: 5 × the device limit, removed devices' rows counted.
+	linkCap := oh.LinkTokensPerDevicePerDay * oh.WireMaxDevicesPerAccount
+	devices("FREE", 0, linkCap-2)
+	// MUTATION: the account's rows unread — a link → Forget → link cycle takes the day again.
+	if out := oh.RunMain(t, main, bodyFor("link", 202611, blindedList(5, 1))); !strings.Contains(out, `"expected":2`) {
+		t.Fatalf("two left of the account's %d: %s", linkCap, out)
+	}
+	devices("FREE", 0, linkCap)
+	if out := oh.RunMain(t, main, bodyFor("link", 202611, blindedList(1, 1))); !strings.Contains(out, `"spent":"account"`) || len(derived) != 0 {
+		t.Fatalf("the account's cap is spent: %s", out)
 	}
 }
 
 func TestIssue_aDeviceThatDoesNotStandIsRefused(t *testing.T) {
-	devices("FREE", 0, 0, 1)
+	devices("FREE", 0, 0)
 	oh.Host.BatchResults[1] = oh.RevokedDeviceStanding
 	// MUTATION: the device unread — a removed phone keeps drawing the account's tokens.
 	if out := oh.RunMain(t, main, body(202611, blindedList(20, 1))); strings.Contains(out, `"ok":true`) || len(derived) != 0 {
@@ -419,29 +426,17 @@ func TestIssue_aDeviceThatDoesNotStandIsRefused(t *testing.T) {
 }
 
 func TestDeviceShareLeft(t *testing.T) {
-	// Shared (link).
+	// Every purpose per device (intro 20/60, lookup 25, verify 30, link 5).
 	for _, c := range []struct {
-		budget, n, mine, all, want int
-		spent                      string
+		per, mine, all, want int
+		spent                string
 	}{
-		{20, 1, 0, 0, 20, spentDevice}, {20, 2, 0, 0, 10, spentDevice}, {20, 3, 0, 0, 7, spentDevice},
-		{50, 3, 0, 34, 16, spentAccount}, {60, 5, 12, 12, 0, spentDevice}, {20, 1, 0, 10, 10, spentAccount},
-		{20, 2, 3, 13, 7, spentDevice}, {5, 1, 0, 5, 0, spentAccount},
+		{20, 0, 20, 20, spentDevice}, {60, 0, 240, 60, spentDevice}, {20, 0, 95, 5, spentAccount},
+		{25, 0, 0, 25, spentDevice}, {25, 0, 50, 25, spentDevice}, {30, 0, 120, 30, spentDevice},
+		{30, 10, 140, 10, spentAccount}, {30, 30, 150, 0, spentAccount}, {30, 0, 150, 0, spentAccount}, {25, 25, 25, 0, spentDevice},
+		{5, 0, 0, 5, spentDevice}, {5, 0, 20, 5, spentDevice}, {5, 0, 23, 2, spentAccount}, {5, 5, 5, 0, spentDevice},
 	} {
-		if got, spent := deviceShareLeft(budgetRule{account: c.budget}, c.n, c.mine, c.all); got != c.want || spent != c.spent {
-			t.Errorf("shared %+v: %d %s", c, got, spent)
-		}
-	}
-	// Per device (intro 20/60, lookup 25, verify 30): the standing count changes nothing.
-	for _, c := range []struct {
-		per, n, mine, all, want int
-		spent                   string
-	}{
-		{20, 2, 0, 20, 20, spentDevice}, {60, 5, 0, 240, 60, spentDevice}, {20, 1, 0, 95, 5, spentAccount},
-		{25, 1, 0, 0, 25, spentDevice}, {25, 3, 0, 50, 25, spentDevice}, {30, 5, 0, 120, 30, spentDevice},
-		{30, 2, 10, 140, 10, spentAccount}, {30, 2, 30, 150, 0, spentAccount}, {30, 1, 0, 150, 0, spentAccount}, {25, 4, 25, 25, 0, spentDevice},
-	} {
-		if got, spent := deviceShareLeft(perDeviceRule(c.per), c.n, c.mine, c.all); got != c.want || spent != c.spent {
+		if got, spent := deviceShareLeft(perDeviceRule(c.per), c.mine, c.all); got != c.want || spent != c.spent {
 			t.Errorf("per device %+v: %d %s", c, got, spent)
 		}
 	}
@@ -455,18 +450,17 @@ func TestIssue_anUnknownPurposeHasNoRoot(t *testing.T) {
 	}
 }
 
-// verifyAccount scripts a finished caller on ios-a with `n` standing devices:
-// this device took `mine` verify (or lookup) tokens today and the account `all`.
+// verifyAccount scripts a finished caller on ios-a: this device took `mine` verify (or lookup) tokens today and the account `all`.
 // No tier is read for a per-device budget.
-func verifyAccount(mine, all, n int) {
-	devices("FREE", mine, all, n)
+func verifyAccount(mine, all int) {
+	devices("FREE", mine, all)
 	oh.Host.QueryResults = oh.Host.QueryResults[:2]
 }
 
 // A background handle check pays with a VERIFY token: its own count
 // and budget, issued under the LOOKUP root, so a check is a lookup at spend time.
 func TestIssue_verifyTokensUnderTheLookupRootWithTheirOwnBudgetAndCount(t *testing.T) {
-	verifyAccount(0, 0, 1)
+	verifyAccount(0, 0)
 	out := oh.RunMain(t, main, bodyFor("verify", 202611, blindedList(30, 1)))
 	var a struct {
 		Result struct {
@@ -494,13 +488,13 @@ func TestIssue_verifyTokensUnderTheLookupRootWithTheirOwnBudgetAndCount(t *testi
 		t.Fatalf("the guard judges the verify count: %s", oh.ArgsOf(ops, "INSERT INTO idempotency_log"))
 	}
 	// MUTATION: the lookup figure (25) used for verify.
-	verifyAccount(0, 0, 1)
+	verifyAccount(0, 0)
 	out = oh.RunMain(t, main, bodyFor("verify", 202611, blindedList(25, 1)))
 	if !strings.Contains(out, `"reason":"count"`) || !strings.Contains(out, `"expected":30`) {
 		t.Fatalf("thirty, not twenty-five: %s", out)
 	}
 	// A device's second request the same day: nothing left.
-	verifyAccount(30, 30, 1)
+	verifyAccount(30, 30)
 	out = oh.RunMain(t, main, bodyFor("verify", 202611, blindedList(1, 1)))
 	if !strings.Contains(out, `"reason":"issued_today"`) || len(derived) != 0 {
 		t.Fatalf("the device's thirty are spent: %s", out)
@@ -516,35 +510,30 @@ func TestIssue_lookupAndVerifyArePerDeviceWithTheAccountCapped(t *testing.T) {
 		per     int
 	}{{"lookup", 25}, {"verify", 30}} {
 		// Three devices, two already took theirs: the third still takes its whole figure.
-		verifyAccount(0, 2*c.per, 3)
+		verifyAccount(0, 2*c.per)
 		// MUTATION: the shared rule for these two — a 3-device account's phone gets a third of the day.
 		out := oh.RunMain(t, main, bodyFor(c.purpose, 202611, blindedList(c.per/3, 1)))
 		if !strings.Contains(out, fmt.Sprintf(`"expected":%d`, c.per)) {
 			t.Fatalf("%s: each of three devices takes %d: %s", c.purpose, c.per, out)
 		}
-		verifyAccount(0, 2*c.per, 3)
+		verifyAccount(0, 2*c.per)
 		if out := oh.RunMain(t, main, bodyFor(c.purpose, 202611, blindedList(c.per, 1))); !strings.Contains(out, `"ok":true`) {
 			t.Fatalf("%s: the third device's day: %s", c.purpose, out)
 		}
 		// The account's cap: devices removed today took 4 × the figure and more; a
 		// device standing alone gets only what is left of 5 × the figure.
 		accountCap := c.per * oh.WireMaxDevicesPerAccount
-		verifyAccount(0, accountCap-10, 1)
+		verifyAccount(0, accountCap-10)
 		// MUTATION: the account's rows unread — a device removed and added again takes the day once more.
 		out = oh.RunMain(t, main, bodyFor(c.purpose, 202611, blindedList(c.per, 1)))
 		if !strings.Contains(out, `"expected":10`) {
 			t.Fatalf("%s: ten left of the account's %d: %s", c.purpose, accountCap, out)
 		}
-		verifyAccount(0, accountCap, 1)
+		verifyAccount(0, accountCap)
 		out = oh.RunMain(t, main, bodyFor(c.purpose, 202611, blindedList(1, 1)))
 		if !strings.Contains(out, `"reason":"issued_today"`) || len(derived) != 0 {
 			t.Fatalf("%s: the account's day is spent: %s", c.purpose, out)
 		}
-	}
-	// link keeps the shared rule.
-	verifyAccount(0, 0, 5)
-	if out := oh.RunMain(t, main, bodyFor("link", 202611, blindedList(5, 1))); !strings.Contains(out, `"expected":1`) {
-		t.Fatalf("link stays shared: %s", out)
 	}
 }
 
@@ -641,7 +630,7 @@ func onDevice(id string) {
 // guard its commit carries.
 func judged(t *testing.T, device string, mine, all, n int) []interface{} {
 	t.Helper()
-	devices("FREE", mine, all, 2)
+	devices("FREE", mine, all)
 	onDevice(device)
 	if out := oh.RunMain(t, main, body(202611, blindedList(n, 1))); !strings.Contains(out, `"ok":true`) {
 		t.Fatalf("%s: judged and committed: %s", device, out)
@@ -698,7 +687,7 @@ func TestIssue_theCommitStillHoldsTheCapAndTheDevicesFigure(t *testing.T) {
 		t.Fatal("five that reach both bounds exactly are issued")
 	}
 	// A refused commit answers by name: the refusal the record stores.
-	devices("FREE", 0, 0, 1)
+	devices("FREE", 0, 0)
 	oh.RunMain(t, main, body(202611, blindedList(20, 1)))
 	if rec := oh.ArgsOf(oh.CommitWith(t, "INSERT INTO idempotency_log"), "INSERT INTO idempotency_log"); !strings.Contains(rec, `"code":"INTRO_COUNT_MISMATCH"`) ||
 		!strings.Contains(rec, `"reason":"issued_concurrently"`) {
@@ -706,19 +695,20 @@ func TestIssue_theCommitStillHoldsTheCapAndTheDevicesFigure(t *testing.T) {
 	}
 }
 
-// Link keeps the shared guard: the exact counts its share was read from.
-func TestIssue_linkTokensKeepTheSharedGuard(t *testing.T) {
-	devices("FREE", 1, 2, 2)
+// Link commits under the per-device guard: its figure and the account's cap,
+// as the commit finds them.
+func TestIssue_linkTokensCommitUnderThePerDeviceGuard(t *testing.T) {
+	devices("FREE", 3, 8)
 	if out := oh.RunMain(t, main, bodyFor("link", 202611, blindedList(2, 1))); !strings.Contains(out, `"ok":true`) {
-		t.Fatalf("two left of a three share: %s", out)
+		t.Fatalf("two left of this device's five: %s", out)
 	}
 	ops := oh.CommitWith(t, "INSERT INTO idempotency_log")
 	day := clock / 60000 / 1440
-	// MUTATION: link moved to the per-device guard.
-	if sql := oh.SQLOf(ops, "INSERT INTO idempotency_log"); !strings.Contains(sql, "("+sharedGuardSQL+")") || strings.Contains(sql, "<=") {
-		t.Fatalf("the shared guard: %s", sql)
+	if sql := oh.SQLOf(ops, "INSERT INTO idempotency_log"); !strings.Contains(sql, "("+perDeviceGuardSQL+")") {
+		t.Fatalf("the per-device guard: %s", sql)
 	}
-	if got := oh.ArgsOf(ops, "INSERT INTO idempotency_log"); !strings.Contains(got, fmt.Sprintf("user-1 ios-a %d link 1 user-1 %d link 2", day, day)) {
-		t.Fatalf("the counts read, held: %s", got)
+	linkCap := oh.LinkTokensPerDevicePerDay * oh.WireMaxDevicesPerAccount
+	if got := oh.ArgsOf(ops, "INSERT INTO idempotency_log"); !strings.Contains(got, fmt.Sprintf("user-1 ios-a %d link 2 5 user-1 %d link 2 %d", day, day, linkCap)) {
+		t.Fatalf("the batch held to both bounds: %s", got)
 	}
 }
